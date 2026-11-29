@@ -146,7 +146,9 @@ Four behaviours the preflight did not record, all reproduced:
 **The registers a callback is entered with**, and dispatch's ecx and edx
 on return, are retail's (`0x2066125c`). Asm modules read what the C
 convention leaves undefined: ANALYSIS's sample test counts with ecx's top
-half, which is the dispatch's first argument. At each call:
+half, which is the dispatch's first argument. MAIN's `+0x18` call of DYNAMIC comes straight after the list-1 dispatch
+(`0x207ed019-0x207ed029`), so DYNAMIC's frame is entered with that dispatch's ecx: 0 for a missing or empty list or a
+completed top-level dispatch, a compaction's heap pointer otherwise (DYN-5; ours starts at 0). At each call:
 
 | register | value |
 | --- | --- |

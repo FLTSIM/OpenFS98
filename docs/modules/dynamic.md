@@ -123,9 +123,18 @@ The slice loop ends when the time is used up -- or on the x86 `loop`
 instruction's ecx reaching zero. With objects, the stepping leaves ecx zero,
 `loop` wraps it and goes on. With no object array it leaves ecx untouched,
 and the loop counts down whatever ecx was: the caller's, or, on the frame
-that registers with CHAIN, whatever CHAIN's add left in it. The
-reimplementation's Linkage slot is a stub that passes ecx in, and the CHAIN
-registration goes through a thunk that hands back CHAIN's ecx.
+that registers with CHAIN, whatever CHAIN's add left in it (DYN-5).
+
+Neither value is read from a register here. MAIN calls `+0x18` straight
+after CHAIN's list-1 dispatch, so the entry ecx is what that dispatch
+returns: 0, or a compaction's heap pointer (at least `0x10000`). A frame is at
+most 171 slices (sim rate `0x8000`, frame time `0x7fff`), so such a count
+never reaches zero before the time does, and `dyn_frame` starts at 0. On the
+frame that registers, retail's ecx is CHAIN's new list-3 count K (15 in every
+flight that registers); ours is 0, exact while that frame needs at most K
+slices. Otherwise retail stops after K slices and ours finishes the
+time: `S_CLOCK` ends larger, by the unrun time, and the final `S_DT` is at
+most one slice (`docs/open-differences.md`, DYN-5).
 
 ## The interpreter
 
@@ -245,9 +254,9 @@ as reads rather than writes; they are now one instruction each.
 ## The harness
 
 `tools/ofs dynamicdiff-run` (`tools/difftest/dynamicdiff.c`): both builds in one
-process, driven as the sim drives them -- `+0x18` every frame with a
-chosen ecx, `+0x04`/`+0x08`, CHAIN lists 3, 4 and 16 dispatched by retail
-CHAIN. UTIL is retail's behind forwarders that fold every argument and
+process, driven as the sim drives them -- `+0x18` every frame, entered with
+MAIN's ecx (0 or a heap pointer), `+0x04`/`+0x08`, CHAIN lists 3, 4 and 16
+dispatched by retail CHAIN. UTIL is retail's behind forwarders that fold every argument and
 result into a digest logged after each step of the script. FE is a stub
 serving the CD's twelve blocks as FE reads them (the probe, then the read;
 with GLOBAL `+0x3e0` bit 0 clear the probe moves past the record, as FE's
@@ -307,6 +316,23 @@ Steering, each added because a deliberate break showed the gap:
 
 UTIL is reached through asm thunks that keep ecx and edx (and eax where
 UTIL does): retail DYNAMIC counts loops in ecx across UTIL calls.
+
+The frame's two ecx values (DYN-5): each scenario fills CHAIN's list 3 with 14
+no-op callbacks after `chain->init()`, so DYNAMIC's add returns K = 15, the
+game's count; the harness's `c_add` is an asm thunk that hands CHAIN's
+registers back and asserts that count on every list-3 add. A registering
+frame with no object array whose time needs more than 15 slices has its frame
+time cut (GLOBAL `+0x2aa`, restored after the call, on a fault too), the case
+the converted frame is exact for. Two directed witnesses run a registering
+frame at exactly 15 slices (must match retail) and at 16 with the cut off
+(by default must differ in `S_CLOCK` and `S_DT` only: retail stops after 15
+slices, ours finishes; `DYN_EXPECT_SAME=1`, for the unconverted module,
+requires a match). Both witnesses assert the frame registered (`S_INITED` 0
+to 1, no object array) with the computed `S_CLOCK` and `S_DT`. Frame counters (ended by time with no object array entered
+with 0 and with a pointer, registering, clamps) are taken from each side's
+own state and compared. The prefill moves CHAIN's heap allocation, and list 3
+still dispatches after DYNAMIC removes itself; the pinned fixtures were
+re-derived with it (`docs/tools.md`).
 
 ## Verification
 

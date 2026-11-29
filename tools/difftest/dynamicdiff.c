@@ -43,9 +43,23 @@
  * transcripts are compared (method.md, "a hang is an outcome").  Unallocated
  * heap reads 0xa5, past every opcode, so a stray program counter stops.
  *
- * +0x18 runs its stepping loop on the caller's ecx when there is no object
- * array (see dyn_frame in dynamic.c), so each frame is called with a chosen
- * ecx: usually large, sometimes 0, 1, 2 or 3.
+ * +0x18 counted its stepping loop down from ecx when there is no object
+ * array (DYN-5, dyn_frame in dynamic.c); the converted module starts at 0.
+ * Retail's two ecx values are modelled as the game's: a frame is entered
+ * with what MAIN's list-1 dispatch returns, 0 or a heap pointer, and on the
+ * frame that registers, K -- the count CHAIN's list-3 add leaves in ecx.
+ * run() fills list 3 with K_MIN - 1 no-ops so DYNAMIC's add returns the
+ * game's count (c_add forwards CHAIN's registers and asserts it), and a
+ * registering frame whose time needs more than K_MIN slices has its frame
+ * time cut (one_frame), the case the converted module is exact for.  Two
+ * directed witnesses (witness()) run a registering frame at K_MIN and at
+ * K_MIN + 1 slices unclamped, and check that the frame registered (S_INITED
+ * 0 to 1, no object array) with the computed S_CLOCK and S_DT.  By default
+ * the second must differ from retail in S_CLOCK and S_DT only, as documented
+ * (retail stops after K_MIN slices, the converted module runs them all);
+ * DYN_EXPECT_SAME=1, for the unconverted module, requires it to match.  The frame counters
+ * (time ended with no object array, entered with 0 and with a pointer;
+ * registering; clamps) are taken from each side's own state and compared.
  *
  * Steering (method.md, "steer onto boundaries"), each piece added because a
  * deliberate break went uncaught without it:
@@ -312,13 +326,46 @@ static int32_t STDCALL h_memmove(void *d, const void *s, uint32_t n)
 static struct chain_linkage *chain;
 static uint8_t chain_fwd[0x24];
 
-static int32_t STDCALL c_add(uint32_t list, cb_fn fn)
+/* DYNAMIC's list-3 add leaves the list's new count K in ecx, and retail's +0x18 counts its stepping loop down from it on the frame
+ * that registers (DYN-5).  The game's lists hold K_MIN - 1 other callbacks by then (~/openfs98-verify/p19e/k.txt), so run() fills list 3
+ * with no-ops and every add DYNAMIC makes returns K_MIN.  c_add forwards CHAIN's registers unchanged -- eax, ecx and edx are saved
+ * around the logging and handed back -- and c_add_done asserts the count. */
+#define K_MIN 15
+int32_t (STDCALL *chain_add_fn)(uint32_t, cb_fn);         /* not static: the asm below names them */
+int32_t STDCALL c_add(uint32_t list, cb_fn fn);
+uint32_t c_add_eax, c_add_ecx;
+static unsigned long k_adds, k_bad;
+
+__attribute__((used)) static void c_add_log(uint32_t list, cb_fn fn)
 {
     put(" chain.add(%u,", list);
     put_ptr((uint32_t)fn);
     put(")");
-    return chain->add(list, fn);
 }
+
+__attribute__((used)) static void c_add_done(uint32_t list)
+{
+    if (list != 3 || c_add_eax != 0)
+        return;
+    k_adds++;
+    if (c_add_ecx != K_MIN) {
+        if (k_bad++ < 4) printf("list-3 add left ecx %u, intended K %u\n", c_add_ecx, (unsigned)K_MIN);
+    }
+}
+
+__asm__(".text\n"
+        "_c_add@8:\n\t"
+        "pushl 8(%esp)\n\tpushl 8(%esp)\n\tcall _c_add_log\n\taddl $8, %esp\n\t"
+        "pushl 8(%esp)\n\tpushl 8(%esp)\n\tcall *_chain_add_fn\n\t"
+        "movl %eax, _c_add_eax\n\tmovl %ecx, _c_add_ecx\n\t"
+        "pushl %edx\n\tpushl %ecx\n\tpushl %eax\n\t"
+        "pushl 16(%esp)\n\tcall _c_add_done\n\taddl $4, %esp\n\t"
+        "popl %eax\n\tpopl %ecx\n\tpopl %edx\n\t"
+        "ret $8");
+
+/* a list-3 callback that does nothing and keeps every register */
+void STDCALL k_fill(uint32_t, uint32_t);
+__asm__(".text\n_k_fill@8:\n\tret $8");
 
 static int32_t STDCALL c_remove(uint32_t list, cb_fn fn)
 {
@@ -848,20 +895,24 @@ enum { OP_FRAME, OP_TICK, OP_L3, OP_L4, OP_L16, OP_POKE, OP_MOVE, OP_PLAYERS, OP
        OP_INIT, OP_MEET, OP_OFF, OP_COUNT };
 /* Story 1.10b1's directed fixtures (DYN_DIRECTED=1): scenario numbers of the 20000-scenario stream at which a retail divide first
  * faulted and was repaired, with the retail VAs that must be repaired and the crc of the retail transcript (the host's repair
- * applied; a crc of 0 only records). The 26 other VAs: docs/implementation/spec-1-10b1 "Manifest". */
+ * applied; a crc of 0 only records). The 26 other VAs: docs/implementation/spec-1-10b1 "Manifest".
+ * Story 1.9e re-derived the crcs and arena use (retail's run, under the revised harness: list 3 filled to K, MAIN's frame ecx, the
+ * registering frame's time cut); every repaired VA and its count are the 1.10b1 ones, and the old pins still hold under the legacy
+ * harness (~/openfs98-verify/p19e/pins.txt).  The image and GLOBAL crcs hold addresses of the harness's own static data (+0x11e0
+ * points at speed_rec), so they move with the executable's layout: re-derive them when this file's data changes. */
 struct dyn_pin { unsigned v; struct { uint32_t va; unsigned long n; } rep[4]; uint32_t crc, image_crc, global_crc, arena_used; };
 #define R(va, n) {0x206a##va, n}
 static const struct dyn_pin dyn_pins[] = {
-    {46,    {R(2fb4, 4)}, 0xf687acfa, 0xbe845784, 0xca699cdd, 0x6190},
-    {48,    {R(254a, 9), R(26b8, 3)}, 0xae79af7c, 0x3c3ccaa3, 0xa53c719c, 0x9def0},
-    {884,   {R(2b9a, 1)}, 0xd10479bb, 0xb0ed3d3a, 0xca2653ae, 0xb0d0},
-    {1384,  {R(2c56, 1544), R(2c0a, 1185)}, 0x1e0aae96, 0xebb92b9e, 0xa8002918, 0x6100},
-    {2439,  {R(2b7d, 1)}, 0xace7c4c1, 0x73e0276f, 0x2f5ccad4, 0x4570},
-    {2492,  {R(2b9a, 1), R(2be4, 17)}, 0xa3bf79cc, 0x101a5385, 0xca43f750, 0x3510},
-    {2966,  {R(2c0a, 570), R(2c7c, 167)}, 0x5ed21e4e, 0xfef4aad0, 0x9f8b300b, 0x13590},
-    {6123,  {R(2fb4, 1), R(2be4, 138), R(1f6c, 1)}, 0x2e799a98, 0x75ee0c28, 0x1daae136, 0x5060},
-    {7407,  {R(2c0a, 61), R(2be4, 1), R(2c30, 61)}, 0xeebd9913, 0xb4d121e8, 0x65ca1848, 0x6380},
-    {19373, {R(2b9a, 2), R(2c89, 234)}, 0x11853263, 0x656ef652, 0x1273da25, 0xbad0},
+    {46,    {R(2fb4, 4)}, 0x0456193b, 0xc52b67a2, 0xca699cdd, 0x61e0},
+    {48,    {R(254a, 9), R(26b8, 3)}, 0xbffb3b11, 0x4ab6327b, 0x15ce32d0, 0x9df40},
+    {884,   {R(2b9a, 1)}, 0x0fd5fd74, 0x475922da, 0x7ad410e2, 0xb120},
+    {1384,  {R(2c56, 1544), R(2c0a, 1185)}, 0x447725cf, 0xc4317d95, 0x18f26a54, 0x6150},
+    {2439,  {R(2b7d, 1)}, 0x2572d59b, 0x31fb49d4, 0x2f5ccad4, 0x45c0},
+    {2492,  {R(2b9a, 1), R(2be4, 17)}, 0xab15d21b, 0x2a32fcd9, 0xca43f750, 0x3560},
+    {2966,  {R(2c0a, 570), R(2c7c, 167)}, 0x6507dbf3, 0x8020bcd0, 0x9f8b300b, 0x135e0},
+    {6123,  {R(2fb4, 1), R(2be4, 138), R(1f6c, 1)}, 0x8e03d76b, 0x727b3a73, 0xad58a27a, 0x50b0},
+    {7407,  {R(2c0a, 61), R(2be4, 1), R(2c30, 61)}, 0xdd93843e, 0x0eec4b63, 0x65ca1848, 0x63d0},
+    {19373, {R(2b9a, 2), R(2c89, 234)}, 0xa3b0e54f, 0xabee8a7f, 0xa2819969, 0xbb20},
 };
 #undef R
 static const char *const op_names[OP_COUNT] = {
@@ -1596,10 +1647,50 @@ static void dispatch(uint32_t list)
     put("]");
 }
 
+/* the frame's time as +0x18 computes it, and the slice it cuts that into */
+static uint32_t frame_total(void)
+{
+    return (uint32_t)(((uint64_t)G16(0xc1a) << 8) * G16(0x2aa) >> 16);
+}
+static uint32_t slice_size(uint32_t t) { return t / (t / 0x6000 + 1) + 1; }
+static uint32_t slice_count(uint32_t t) { return t ? (t + slice_size(t) - 1) / slice_size(t) : 0; }
+
+/* coverage of the frame, taken from each side's own state after the call (run() compares the two) */
+struct frame_cov { unsigned long time0, timeptr, reg, clamp; };
+static struct frame_cov fcov;
+static int clamp_on = 1, clamp_pending;
+static uint16_t clamp_orig;
+
+static void clamp_restore(void)
+{
+    if (clamp_pending) G16(0x2aa) = clamp_orig;
+    clamp_pending = 0;
+}
+
 static void one_frame(struct side *sd, uint32_t ecx)
 {
+    uint32_t t, clock0 = *(uint32_t *)(sd->image + 0x20c), dt;
+    int live = !G32(0x268) && (G32(0x1180) | G32(0x1184) | G32(0x1188) | G32(0x118c));
+    int registering = live && *(uint32_t *)(sd->image + 0x240) == 0 && *(uint32_t *)(sd->image + 0x1f0) == 0;
+    /* the converted +0x18 starts its slice countdown at 0, retail's on the frame that registers at K: they agree when that frame needs at most
+     * K slices (DYN-5).  Cut the frame's time until it does, and put it back afterwards. */
+    if (registering && clamp_on && (t = frame_total()) > 0 && slice_count(t) > K_MIN) {
+        clamp_orig = G16(0x2aa);
+        clamp_pending = 1;
+        while (G16(0x2aa) && slice_count(frame_total()) > K_MIN)
+            G16(0x2aa) >>= 1;
+        fcov.clamp++;
+    }
+    t = frame_total();
     call_start = GetTickCount();
     call_frame(sd->link->frame, ecx);
+    clamp_restore();
+    dt = *(uint32_t *)(sd->image + 0x20c) - clock0;
+    if (live && t > 0 && *(uint32_t *)(sd->image + 0x1f0) == 0 && dt == t) {
+        if (registering && *(uint32_t *)(sd->image + 0x240) == 1) fcov.reg++;
+        else if (ecx == 0) fcov.time0++;
+        else fcov.timeptr++;
+    }
     if (getenv("DYNTRACE")) {
         put(" S%x/%x/%x/%x/%x/%x/%x", *(uint32_t *)(sd->image + 0x224), *(uint32_t *)(sd->image + 0x228),
             *(uint32_t *)(sd->image + 0x22c), *(uint32_t *)(sd->image + 0x230), *(uint32_t *)(sd->image + 0x234),
@@ -1673,6 +1764,10 @@ static void run(struct side *sd, const struct scenario *s, int count)
     digest = 0;
     util_verbose = getenv("DYNUTIL") != NULL;
     chain->init();
+    for (k = 1; k < K_MIN; k++)         /* the game's other list-3 callbacks, so DYNAMIC's add returns K_MIN */
+        chain->add(3, k_fill);
+    memset(&fcov, 0, sizeof fcov);
+    clamp_pending = 0;
     set_precision(s->precision);
     tanks = G32(0xb74) ^ G32(0xb7c) ^ G32(0xb94) ^ G32(0xb84) ^ G32(0xb9c);
 
@@ -1695,6 +1790,7 @@ static void run(struct side *sd, const struct scenario *s, int count)
                  * not comparable, so the scenario ends here and only the
                  * transcript is compared */
                 put(" HANG");
+                clamp_restore();
                 run_hung = 1;
                 in_module = 0;
                 if (count) cover_hang++;
@@ -1702,13 +1798,14 @@ static void run(struct side *sd, const struct scenario *s, int count)
             } else if (count) {
                 cover_fault++;
             }
+            clamp_restore();
             set_precision(s->precision);
             put(" u%08x", digest);
             continue;
         }
         switch (o->kind) {
         case OP_FRAME: {
-            uint32_t ecx = o->b % 4 ? o->c | 0x10000 : o->c % 4;
+            uint32_t ecx = o->b % 4 ? o->c | 0x10000 : 0;      /* MAIN's: the list-1 dispatch's result, a heap pointer or 0 */
             put("\nFRAME %u", ecx);
             one_frame(sd, ecx);
             break;
@@ -1895,6 +1992,87 @@ static uint8_t *guarded(uint32_t size, uint32_t before)
     return r + before;
 }
 
+
+/* The directed witnesses of the CHAIN-add bound (DYN-5): one registering frame, no object array, needing exactly `slices` slices, run with
+ * the clamp off.  At K_MIN slices the converted module must match retail in everything.  At K_MIN + 1 retail stops after K_MIN slices and
+ * ours finishes the time, so the two may differ in S_CLOCK (+0x20c) and S_DT (+0x208) -- by exactly the last slice and the clock to match --
+ * and in nothing else, the transcript's clock apart; the unconverted module, which gets retail's ecx, matches.  Prints which. */
+static void strip_clock(char *dst, const char *log)
+{
+    const char *u = strrchr(log, 'u'), *c;
+    if (!u) { strcpy(dst, log); return; }
+    for (c = u - 2; c > log && strchr("0123456789abcdef", *c); c--) ;
+    memcpy(dst, log, (size_t)(c - log) + 1);
+    strcpy(dst + (c - log) + 1, u - 1);
+}
+
+static unsigned witness(const char *name, unsigned slices, uint8_t *rarena)
+{
+    static char rlog[sizeof tlog], rs_[sizeof tlog], os_[sizeof tlog];
+    static uint8_t rimage[IMAGE_SIZE], rglobal[GLOBAL_SIZE];
+    static struct scenario s;
+    uint32_t rate, ftime = 0, t = 0, sl, rused, rclock, rdt, oclock, odt;
+    unsigned bad = 0, found = 0, k;
+    static const uint16_t rates[] = { 0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000, 0x4000, 0x8000 };
+    for (k = 0; k < sizeof rates / sizeof rates[0] && !found; k++)
+        for (ftime = 1; ftime < 0x8000 && !found; ftime++) {
+            uint32_t tt = (uint32_t)(((uint64_t)rates[k] << 8) * ftime >> 16);
+            if (slice_count(tt) == slices) { rate = rates[k]; t = tt; found = 1; }
+        }
+    if (!found) { printf("witness %s: no frame time needs %u slices\n", name, slices); return 1; }
+    ftime--;
+    memset(&s, 0, sizeof s);
+    make_global(&s);
+    *(uint32_t *)(s.g + 0x268) = 0;
+    for (k = 0; k < 4; k++) *(uint32_t *)(s.g + 0x1180 + 4 * k) = 1;
+    *(uint32_t *)(s.g + 0x1190) = 5;
+    *(uint16_t *)(s.g + 0xc1a) = (uint16_t)rate;
+    *(uint16_t *)(s.g + 0x2aa) = (uint16_t)ftime;
+    s.nops = 1;
+    s.op[0].kind = OP_FRAME;
+    s.op[0].b = 1;
+    clamp_on = 0;
+    run(&retail, &s, 0);
+    memcpy(rlog, tlog, tlen + 1);
+    memcpy(rimage, retail.image, IMAGE_SIZE);
+    memcpy(rglobal, global, GLOBAL_SIZE);
+    rused = arena_used;
+    memcpy(rarena, arena - ARENA_START, ARENA_SIZE);
+    run(&ours, &s, 0);
+    clamp_on = 1;
+    rclock = *(uint32_t *)(rimage + 0x20c); rdt = *(uint32_t *)(rimage + 0x208);
+    oclock = *(uint32_t *)(ours.image + 0x20c); odt = *(uint32_t *)(ours.image + 0x208);
+    sl = slice_size(t);
+    {
+        /* retail runs at most K_MIN slices; the converted module (the default) runs them all, the unconverted one (DYN_EXPECT_SAME=1) is retail's */
+        int same = getenv("DYN_EXPECT_SAME") != NULL, identical;
+        uint32_t erc = slices <= K_MIN ? t : K_MIN * sl, erd = slices <= K_MIN ? t - (slices - 1) * sl : sl;
+        uint32_t eoc = same ? erc : t, eod = same ? erd : t - (slices - 1) * sl;
+        /* the frame must really have registered, with no object array, and the clock and step time be the computed ones */
+        bad |= *(uint32_t *)(rimage + 0x240) != 1 || *(uint32_t *)(ours.image + 0x240) != 1
+            || *(uint32_t *)(rimage + 0x1f0) != 0 || *(uint32_t *)(ours.image + 0x1f0) != 0
+            || *(uint32_t *)(ours.pristine + 0x240) != 0 || *(uint32_t *)(ours.pristine + 0x20c) != 0
+            || rclock != erc || rdt != erd || oclock != eoc || odt != eod;
+        identical = !strcmp(rlog, tlog) && compare(rimage, ours.image, IMAGE_SIZE) < 0 && !memcmp(rglobal, global, GLOBAL_SIZE)
+            && rused == arena_used && compare(rarena, arena - ARENA_START, ARENA_SIZE) < 0;
+        if (same || slices <= K_MIN) {
+            bad |= !identical;
+        } else {
+            /* the documented difference only, and it must be there */
+            uint8_t ri[IMAGE_SIZE], oi[IMAGE_SIZE];
+            memcpy(ri, rimage, IMAGE_SIZE); memcpy(oi, ours.image, IMAGE_SIZE);
+            memset(ri + 0x208, 0, 8); memset(oi + 0x208, 0, 8);
+            strip_clock(rs_, rlog); strip_clock(os_, tlog);
+            bad |= identical || strcmp(rs_, os_) != 0 || compare(ri, oi, IMAGE_SIZE) >= 0 || memcmp(rglobal, global, GLOBAL_SIZE) != 0
+                || rused != arena_used || compare(rarena, arena - ARENA_START, ARENA_SIZE) >= 0;
+        }
+        printf("witness %s: %u slices (rate %#x time %#x): retail S_CLOCK %#x S_DT %#x (expected %#x/%#x), ours S_CLOCK %#x S_DT %#x (expected %#x/%#x): %s%s\n",
+               name, slices, rate, ftime, rclock, rdt, (unsigned)erc, (unsigned)erd, oclock, odt, (unsigned)eoc, (unsigned)eod,
+               bad ? "WITNESS FAIL" : identical ? "ours matches retail" : "differs as documented, nothing else", same ? " [baseline mode]" : "");
+    }
+    return bad;
+}
+
 #define SET(blob, off, fn) (*(void **)((blob) + (off)) = (void *)(fn))
 
 int main(int argc, char **argv)
@@ -1950,6 +2128,7 @@ int main(int argc, char **argv)
     SET(mp_blob, 0x24, mp_get);
 
     chain = (struct chain_linkage *)load_support("CHAIN_retail.dll", 4, &chain_lo, &chain_hi);
+    chain_add_fn = chain->add;
     *(uint32_t *)chain_fwd = 4;
     SET(chain_fwd, 0x18, c_add);
     SET(chain_fwd, 0x1c, c_remove);
@@ -1977,6 +2156,7 @@ int main(int argc, char **argv)
     }
 
     unsigned pins_run = 0, generated = 0;
+    struct frame_cov rcov, tot = { 0 }, otot = { 0 };
     if (getenv("DYN_DIRECTED") != NULL)
         n = dyn_pins[sizeof dyn_pins / sizeof dyn_pins[0] - 1].v + 1;     /* the pinned fixtures only: generated in order, run when pinned */
     for (v = 0; v < n; v++) {
@@ -1997,6 +2177,7 @@ int main(int argc, char **argv)
         memcpy(rimage, retail.image, IMAGE_SIZE);
         memcpy(rglobal, global, GLOBAL_SIZE);
         rused = arena_used;
+        rcov = fcov;
         rhung = run_hung;
         cover_hung_runs += rhung;
         divrepair_scenario(v, cover_fault - fault0, (unsigned long)rhung, !rhung, rlog, strlen(rlog));
@@ -2034,6 +2215,11 @@ int main(int argc, char **argv)
         }
         memcpy(rarena, arena - ARENA_START, ARENA_SIZE);
         run(&ours, &s, 0);
+        tot.time0 += rcov.time0; tot.timeptr += rcov.timeptr; tot.reg += rcov.reg; tot.clamp += rcov.clamp;
+        otot.time0 += fcov.time0; otot.timeptr += fcov.timeptr; otot.reg += fcov.reg; otot.clamp += fcov.clamp;
+        if (!rhung && memcmp(&rcov, &fcov, sizeof rcov) && bad++ < 4)
+            printf("scenario %u: frame coverage differs: retail %lu/%lu/%lu/%lu ours %lu/%lu/%lu/%lu\n", v, rcov.time0, rcov.timeptr, rcov.reg, rcov.clamp,
+                   fcov.time0, fcov.timeptr, fcov.reg, fcov.clamp);
         if (strcmp(rlog, tlog) || (!rhung && (0
             || compare(rimage, ours.image, IMAGE_SIZE) >= 0
             || memcmp(rglobal, global, GLOBAL_SIZE)
@@ -2066,6 +2252,10 @@ int main(int argc, char **argv)
         if (getenv("DYNDUMP") && v == (unsigned)atoi(getenv("DYNDUMP"))) printf("%s\n", rlog);
     }
 
+    if (getenv("DYNONLY") == NULL) {
+        bad += witness("K", K_MIN, rarena);
+        bad += witness("K+1", K_MIN + 1, rarena);
+    }
     printf("ops:");
     for (k = 0; k < OP_COUNT; k++) printf(" %s %lu", op_names[k], cover_ops[k]);
     printf("\nframes %lu, blocks loaded %lu, fe none/probe/read %lu/%lu/%lu, draws %lu\n",
@@ -2078,6 +2268,9 @@ int main(int argc, char **argv)
     printf("objects stopped at:");
     for (k = 0; k < 0x46; k++) if (cover_pc[k]) printf(" %02x:%lu", k, cover_pc[k]);
     printf("\npath points emptied %lu, turns put across 64K %lu", cover_emptied, cover_wrapped);
+    printf("\nframes ending by time, no object array: entered with 0 %lu, with a pointer %lu; registering %lu; clamps %lu (ours %lu/%lu/%lu/%lu)",
+           tot.time0, tot.timeptr, tot.reg, tot.clamp, otot.time0, otot.timeptr, otot.reg, otot.clamp);
+    printf("\nlist-3 adds asserted at K=%u: %lu, off %lu", (unsigned)K_MIN, k_adds, k_bad);
     printf("\nfaults %lu, hangs %lu (scenarios ended by one, state not compared: %lu)\n",
            cover_fault, cover_hang, cover_hung_runs);
     if (getenv("DYN_DIRECTED") != NULL) {
@@ -2087,6 +2280,13 @@ int main(int argc, char **argv)
             bad++;
         }
         printf("directed: %u pinned fixtures executed of %u, %u scenarios generated\n", pins_run, want, generated);
+    }
+    bad += k_bad != 0;
+    if (!tot.time0 || !tot.timeptr || !tot.reg || !tot.clamp || !otot.time0 || !otot.timeptr || !otot.reg || !otot.clamp) {
+        if (getenv("DYNONLY") == NULL && getenv("DYN_DIRECTED") == NULL && n >= 2000) {
+            printf("frame coverage counter is zero  COVERAGE FAIL\n");
+            bad++;
+        }
     }
     printf("%u scenarios, %u differ\n", n, bad);
     if (!bad) printf("IDENTICAL\n");

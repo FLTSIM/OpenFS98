@@ -24,10 +24,9 @@ src/numeric/numeric.c|FS98_KEEP_ECX|numeric_parse_internal_entry|"_fs98_numeric_
 src/main/main.c|FS98_KEEP_EDX|clouds_textures_entry|"_clouds_textures@0"|0|clouds_textures_entry->clouds_textures|clouds_textures|c|clouds_textures||
 src/main/main.c|FS98_KEEP_ECX_EDX|nav_eye_entry|"_nav_eye@4"|4|nav_eye_entry->nav_eye|nav_eye|c|nav_eye||
 src/weatherm/weatherm.c|FS98_KEEP_EDX|wx_reset_entry|"_wx_reset"|0|wx_reset_entry->wx_reset|wx_reset|c|wx_reset||
-src/dynamic/dynamic.c|FS98_KEEP_EDX|dyn_frame_entry|"_dyn_frame"|0|dyn_frame_entry->dyn_frame|dyn_frame|thunk-in:ecx|dyn_frame_ecx||
+src/dynamic/dynamic.c|FS98_KEEP_EDX|dyn_frame_entry|"_dyn_frame"|0|dyn_frame_entry->dyn_frame|dyn_frame|c|dyn_frame||
 thunk|_palette_select|pushl 4(%esp); call _palette_select_body@4; btl $0,_hg2d_palette_changed; ret $4
 thunk|_colour_remap|pushl %eax; pushl 12(%esp); pushl 12(%esp); call _colour_remap_body@12; ret $8
-thunk|_dyn_frame|pushl %ecx; call _dyn_frame_ecx; addl $4, %esp; ret
 src/util/util_math.c|FS98_KEEP_ECX_EDX|fs98_util_sqrt64_entry|"_fs98_util_sqrt64@4"|4|fs98_util_sqrt64_entry->fs98_util_sqrt64|fs98_util_sqrt64|c|fs98_util_sqrt64|src/util/util.c|0x18
 src/util/util_math.c|FS98_KEEP_ECX_EDX|fs98_util_sqrt32_entry|"_fs98_util_sqrt32@4"|4|fs98_util_sqrt32_entry->fs98_util_sqrt32|fs98_util_sqrt32|c-asm|fs98_util_sqrt32|src/util/util.c|0x1c
 src/util/util_math.c|FS98_KEEP_ECX_EDX|fs98_util_sqrt16_entry|"_fs98_util_sqrt16@4"|4|fs98_util_sqrt16_entry->fs98_util_sqrt16|fs98_util_sqrt16|c-asm|fs98_util_sqrt16|src/util/util.c|0x20

@@ -33,9 +33,10 @@
  *     faults, or hangs, at the same instruction it would in retail.  The
  *     divides are x86 divides for the same reason (see the div helpers), and
  *     the one floating-point step is retail's x87 sequence (dyn_scale).
- *   - +0x18 depends on ecx at entry: when there are no objects its stepping
- *     loop runs on the caller's ecx (see dyn_frame).  It is entered through a
- *     stub that passes ecx on.
+ *   - +0x18's stepping loop counts down from ecx when there are no objects
+ *     (DYN-5, dyn_frame): retail's is MAIN's list-1 dispatch result on
+ *     entry, and CHAIN's list count on the frame that registers.  Both are
+ *     explicit values here, 0.
  */
 #include <windows.h>
 #include "fs98/image_end.h"
@@ -326,26 +327,19 @@ static uint32_t step_all(uint32_t ecx)
     return ecx;
 }
 
-/* CHAIN_ADD, returning the ecx CHAIN leaves: +0x18's stepping loop counts on
- * it the frame DYNAMIC registers. */
-static uint32_t chain_add_ecx(uint32_t list, dyn_cb_fn cb)
-{
-    uint32_t ecx;
-    __asm__ volatile("pushl %2\n\tpushl %1\n\tcall *%3"
-                     : "=c"(ecx) : "g"(list), "g"(cb), "r"(CHAIN_ADD)
-                     : "eax", "edx", "memory", "cc");
-    return ecx;
-}
-
 /* .text+0x1188 -- +0x18, every frame.  Steps the objects in slices of at most
  * about 0x6000 of time.  The loop ends when the time runs out, or on
  * `loop`'s ecx reaching zero: step_all leaves ecx zero whenever there are
  * objects, so `loop` carries on, but with no object array it is ecx as the
- * loop found it -- the caller's, or on the frame that registers with CHAIN,
- * whatever CHAIN's add left there -- counting down. */
-static void __attribute__((used)) dyn_frame_ecx(uint32_t ecx)
+ * loop found it, counting down (DYN-5).  Retail's ecx there is what MAIN's
+ * list-1 dispatch returned (0, or a heap pointer from a compaction), so it
+ * starts at 0: a frame is at most 171 slices, never the 2^32 that bring it
+ * to zero.  On the frame that registers, retail's is CHAIN's list count K
+ * instead (see below). */
+static void __attribute__((used)) dyn_frame(void)
 {
     uint32_t total, step, eax, ebx;
+    uint32_t ecx = 0;
     uint64_t p;
 
     if (M32(G + 0x268) != 0)
@@ -361,7 +355,8 @@ static void __attribute__((used)) dyn_frame_ecx(uint32_t ecx)
             ALLOC(0x50, &S_PLAYERS, 1);
             M32(S_PLAYERS) = 1;
         }
-        ecx = chain_add_ecx(3, dyn_players);
+        CHAIN_ADD(3, dyn_players);
+        ecx = 0;    /* retail's is K, the list's new count: exact while this frame needs at most K slices (DYN-5) */
         S_INITED = 1;
     }
     eax = udiv(0, (uint32_t)M16(G + 0xc1a) << 16, 0x100, NULL);
@@ -383,15 +378,6 @@ static void __attribute__((used)) dyn_frame_ecx(uint32_t ecx)
             break;
     }
 }
-
-/* The Linkage slot: MAIN calls it with whatever ecx it has. */
-void dyn_frame(void);
-__asm__(".text\n"
-        "_dyn_frame:\n\t"
-        "pushl %ecx\n\t"
-        "call _dyn_frame_ecx\n\t"
-        "addl $4, %esp\n\t"
-        "ret");
 
 /* .text+0x1309 -- CHAIN list 3: the table of aircraft.  Record 0 is the
  * user's, from GLOBAL; the rest are MULTIP's players, matched by id, added

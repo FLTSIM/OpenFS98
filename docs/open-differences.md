@@ -58,7 +58,7 @@ does not is a broken contract. On 2026-11-01 it found 18, now fixed with entries
 | NUMERIC | `+0x18`, `+0x1c`, `+0x20` | ecx | c | retail ATC printed the ATIS ceiling as `Scattered -` |
 | ATC | `+0x20`, `+0x24` | eax, ecx, edx | c | |
 | WEATHERM | `+0x24` | edx | c | |
-| DYNAMIC | `+0x18` | edx | thunk-in:ecx (`_dyn_frame` reads ecx: DYN-5) | |
+| DYNAMIC | `+0x18` | edx | c | |
 | MAIN | `+0x94`; `+0xc0` | edx; ecx, edx | c | |
 | HG2D | `+0x70`, `+0xac`, `+0xb4` | edx | c | |
 | HG2D | `+0x24` | ecx holds the third argument | c | |
@@ -67,12 +67,25 @@ does not is a broken contract. On 2026-11-01 it found 18, now fixed with entries
 
 Class is pinned by `tools/keep_entries.txt` and `tools/check_keep_entries.py` (Story 1.9b): **c** means
 the entry only preserves registers (or, `+0x24`, leaves an argument in ecx) around a C body with no
-asm, so there is nothing to convert; the two thunk-in slots read a register and are Story 1.9e's.
+asm, so there is nothing to convert; `colour_remap`'s thunk-in slot reads eax and is Story 1.9f's (DYNAMIC's `dyn_frame` was converted by Story 1.9e: its entry ecx is now an explicit 0).
 
 **ANALYSIS's CHAIN add (Story 1.9d, ANA-3).** After a CHAIN add, ANALYSIS's change test reads ecx's top half,
 which retail's add leaves as the list's new count. Ours sets ecx to 0 after the add. This is exact for a
 successful add whose new count is below 65536; it differs at or above that count, and when a substitute host's
 allocator returns an error (which bypasses retail's count load). The stock host terminates or faults first.
+
+**DYNAMIC's frame ecx (Story 1.9e, DYN-5).** With no object array `+0x18`'s slice loop counts down ecx. Retail's entry
+ecx is what MAIN's list-1 dispatch returns (MAIN calls `+0x18` straight after it, at top level): 0, or a compaction's
+heap pointer, at least `0x10000`. Ours starts at 0, which is exact: a frame is at most 171 slices (sim rate at most
+`0x8000`, frame time at most `0x7fff`, time `T = floor(rate * frame time / 256)` at most `0x3fff80`, slices of
+`s = floor(T/(floor(T/0x6000)+1))+1`), never the 2^32 that bring it to zero. On the frame that registers, retail's
+ecx is CHAIN's new list-3 count K (`0x20661128-0x20661133`); ours is 0. This is exact when that frame needs at most
+K slices (`T <= K*s`); K was 15 in every one of the 18 flights that register (the other 56 never do: all four
+switches are off). Otherwise retail runs K slices of `s` and stops, and ours finishes the remaining time, so `S_CLOCK`
+(`+0x20c`) ends larger than retail's, by the unrun time, and the final `S_DT` (`+0x208`) is at most `s` (the K+1 witness:
+clock `0x5460f` retail, `0x5a000` ours; step `0x5a01` retail, `0x59f1` ours). Nothing else differs: with no object array the
+slices step nothing. The harness covers it (`dynamicdiff.c`): list 3 is filled to K=15, a registering frame's time is
+cut to fit, and two witnesses run a registering frame at exactly K and K+1 slices.
 
 and one the other way: retail ATC `+0x20` reads GLOBAL through the caller's edi, which our MAIN's
 COM tuning now loads (`main_call_edi1`); without it MAIN alone faulted in retail ATC on `KAUAI`.

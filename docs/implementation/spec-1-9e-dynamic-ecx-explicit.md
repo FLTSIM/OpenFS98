@@ -2,8 +2,8 @@
 title: 'Story 1.9, slice e: DYNAMIC''s ecx becomes explicit'
 type: 'refactor'
 created: '2026-11-28'
-status: 'ready-for-dev'
-baseline_commit: 'fdc4bd2b22c753dbe716a6f1415e5c685bfa98ef'
+status: 'done'
+baseline_commit: '7b76feff1fbbbfbdff48e3f5b92179f044eef6cc'
 route: 'dispatch'
 review_loop_iteration: 0
 context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/modules/dynamic.md', '{project-root}/OpenFS98/docs/implementation/spec-1-9d-analysis-ecx-explicit.md']
@@ -133,11 +133,11 @@ No native build can read either register.
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `~/openfs98-verify/p19e/k.txt` -- measure `K` -- sets the harness and the bound.
-- [ ] `tools/difftest/dynamicdiff.c` -- MAIN's ecx, list-3 fill, clamp, counters, re-pinned fixtures -- baseline run first.
-- [ ] `src/dynamic/dynamic.c`, `tools/keep_entries.txt` -- the two values explicit, asm deleted.
-- [ ] `docs/modules/dynamic.md`, `docs/modules/chain.md`, `docs/retail-bugs.md`, `docs/open-differences.md`, `docs/tools.md`, `docs/implementation/deferred-work.md` -- the convention and the bound.
-- [ ] `~/openfs98-verify/p19e/` -- the proof runs.
+- [x] `~/openfs98-verify/p19e/k.txt` -- measure `K` -- sets the harness and the bound.
+- [x] `tools/difftest/dynamicdiff.c` -- MAIN's ecx, list-3 fill, clamp, counters, re-pinned fixtures -- baseline run first.
+- [x] `src/dynamic/dynamic.c`, `tools/keep_entries.txt` -- the two values explicit, asm deleted.
+- [x] `docs/modules/dynamic.md`, `docs/modules/chain.md`, `docs/retail-bugs.md`, `docs/open-differences.md`, `docs/tools.md`, `docs/implementation/deferred-work.md` -- the convention and the bound.
+- [x] `~/openfs98-verify/p19e/` -- the proof runs.
 
 **Acceptance Criteria:**
 - **No ecx transfers:** given the converted tree, when `grep -n '"=c"\|"+c"\|%ecx\|_ecx' src/dynamic/dynamic.c` runs, then only `fe_probe`'s lines match.
@@ -148,13 +148,26 @@ No native build can read either register.
 
 ## Implementation Notes
 
+- `K` = 15 in each of the 18 flights that register DYNAMIC (56 never do), measured by a throwaway probe (`~/openfs98-verify/p19e/k.txt`).
+- `c_add` is a register-preserving asm thunk that forwards CHAIN's eax, ecx and edx, and asserts `K` on every list-3 add (43010 asserts, none off).
+- The K+1 witness requires the documented difference by default. `DYN_EXPECT_SAME=1` is the unconverted baseline's mode, which requires equality.
+- The `DYN_DIRECTED` pins include harness data addresses, so they were re-derived twice, after each harness data change. The repair VAs and counts never changed, and the legacy run holds the old pins (`pins.txt`, `legacy-directed.out`).
+- The flights ran with `FRAMES_MANY_JOBS=4`, identical on both trees.
+
 ## Spec Change Log
 
 ## Review Triage Log
 
+Codex three-layer review (`~/openfs98-verify/p19e/code-review.out`); no defect in `dynamic.c`:
+- **medium, fixed:** the `S_DT` direction was reversed in the docs.
+- **medium, fixed:** the K+1 witness accepted equality, so it now requires the difference by default, with an explicit baseline mode.
+- **low, fixed:** the witnesses and the registering counter now assert that a real registration happened (`S_INITED` 0 to 1, a null array, the expected clock and step).
+- **low, fixed:** the `deferred-work.md` and register-table pointers to 1.9f-1.9j, and the `COVERAGE FAIL` print in directed runs.
+- **low, accepted:** two flights needed a no-sound retry on the baseline side only. All 74 verdicts match.
+
 ## Verification
 
 **Commands:**
-- `N=20000 tools/ofs dynamicdiff-run` and `DYN_DIRECTED=1 tools/ofs dynamicdiff-run` -- expected: 0 differ and every fixture matching its pin.
+- `N=20000 tools/ofs dynamicdiff-run` and `DYN_DIRECTED=1 tools/ofs dynamicdiff-run` on the converted module -- expected: 0 differ and every fixture matching its pin; the K+1 witness must show the documented difference. Against the unconverted module add `DYN_EXPECT_SAME=1` (the K+1 witness must then match).
 - `python3 -B tools/check_keep_entries.py --prior ~/openfs98-verify/p19c/keep_prior.txt` -- expected: pass, 1 `thunk-in`.
 - `tools/reg_contracts.sh <DYNAMIC>` and both `frames_many.sh` runs -- expected: verdicts equal to the baseline's.

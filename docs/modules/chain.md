@@ -151,7 +151,7 @@ half, which is the dispatch's first argument. At each call:
 | register | value |
 | --- | --- |
 | eax | the list's block |
-| ecx | the dispatch's first argument |
+| ecx | the dispatch's first argument (so a callback's entry ecx is its first argument: ANALYSIS's `an_frame(a, b)` starts from `a`) |
 | edx | the list's depth after the increment, for the first callback; after that, what the callback before left in edx (it is not reloaded) |
 | ebx | the list's slot in `.data` (`+0x40 + 4 * index`) |
 | esi | `0x10 + 8 * i` |

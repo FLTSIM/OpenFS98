@@ -17,8 +17,10 @@
  *             0, and the CD MSVCRT's 7 -- because retail reads it.
  *   CHAIN     add and remove, logged; add leaves the list's new count in
  *             ecx, as retail CHAIN does.  The callbacks are called with a
- *             chosen ecx: mostly 0, which is what retail CHAIN passes for
- *             MAIN's list 5 (its first argument), sometimes not.
+ *             chosen ecx, which is also their first argument, as CHAIN
+ *             calls them: mostly 0, which is what retail MAIN's list 5
+ *             dispatch passes, sometimes not.  List 5 gets a distinct
+ *             non-zero second argument per frame and must return it.
  *   UTIL      retail's, its state restored per side: +0x64, +0x48 and the
  *             48-bit conversions, and the exchange (+0x8c, +0x90).
  *   NUMERIC   retail's, its state restored per side, for the texts.
@@ -108,7 +110,9 @@ static unsigned long cover_ops[12], cover_frames, cover_samples, cover_compactio
     cover_landing, cover_manoeuvre, cover_options, cover_trails, cover_lines, cover_divfix,
     cover_faults, cover_poison, cover_wide, cover_wide_sample, cover_mode[6], cover_armed,
     cover_recording, cover_commands, cover_ended, cover_checks, cover_refused, cover_lists[4],
-    cover_speed, cover_landed_crash, cover_unsigned, cover_long_list, cover_one;
+    cover_speed, cover_landed_crash, cover_unsigned, cover_long_list, cover_one,
+    cover_wide_unmoved, cover_wide_entry, cover_wide_armed, cover_wide_trail, cover_wide_command;
+static uint32_t frame_bad;          /* list 5 returned something but its second argument */
 
 #define G8(o)  (*(uint8_t *)(global + (o)))
 #define G16(o) (*(uint16_t *)(global + (o)))
@@ -1023,12 +1027,18 @@ static uint32_t frame_ecx(void)
 
 static void frames(uint32_t n)
 {
-    uint32_t i, before, ecx;
+    uint32_t i, before, ecx, b, ret, unmoved, entry, landing, trail_on, cmd_on;
 
     for (i = 0; i < n && !faulted; i++) {
         g_move();
         before = I32(0x24);
         ecx = frame_ecx();
+        b = 0x0f000001u + i + 0x100u * (scenario & 0xffff);   /* distinct, non-zero */
+        unmoved = memcmp(global + 0x560, cur->image + 0x2c, 0x18) == 0;
+        entry = I32(4) != 0 || G32(0x820) != 0;
+        landing = I8(0x72);
+        trail_on = I32(0x4c);
+        cmd_on = I32(0x48);
         if (counting) {
             cover_frames++;
             cover_mode[G32(0x814) < 5 ? G32(0x814) : 5]++;
@@ -1037,13 +1047,27 @@ static void frames(uint32_t n)
             if (ecx >> 16) cover_wide++;
         }
         put("\n#frame ecx=%#x", ecx);
-        if (cur->list5)
-            callback(cur->list5, ecx, 0, 0);
+        if (cur->list5) {
+            /* CHAIN calls a callback with ecx equal to its first argument */
+            ret = callback(cur->list5, ecx, ecx, b);
+            put(" ret=%#x", ret);
+            if (ret != b)
+                frame_bad = 1;
+        }
         if (counting) {
             if (I32(0x24) == before + 1) {
                 cover_samples++;
-                if ((ecx >> 16) && memcmp(global + 0x560, cur->image + 0x2c, 0x18) == 0)
+                if ((ecx >> 16) && unmoved)
                     cover_wide_sample++;
+            }
+            if ((ecx >> 16) && unmoved &&
+                (I32(0x24) == before + 1 || (before >= 990 && I32(0x24) == MEMMOVE_ECX + 1)))
+                cover_wide_unmoved++;
+            if (ecx >> 16) {
+                if (entry) cover_wide_entry++;
+                if (landing < 2 && I8(0x72) == 2) cover_wide_armed++;
+                if (!trail_on && I32(0x4c)) cover_wide_trail++;
+                if (!cmd_on && I32(0x48)) cover_wide_command++;
             }
             if (before >= 990 && I32(0x24) == MEMMOVE_ECX + 1) cover_compactions++;
         }
@@ -1344,6 +1368,7 @@ int main(int argc, char **argv)
         rng = 0x9e3779b9u ^ (i * 0x85ebca6bu);
         scenario_seed = rnd() | 1;
         counting = 1;
+        frame_bad = 0;
         run_side(&retail);
         counting = 0;
         run_side(&ours);
@@ -1355,7 +1380,7 @@ int main(int argc, char **argv)
             fwrite(ours.transcript, 1, ours.length, f);
             fclose(f);
         }
-        if (retail.length != ours.length ||
+        if (frame_bad || retail.length != ours.length ||
             memcmp(retail.transcript, ours.transcript, retail.length) != 0) {
             if (differ++ < 3)
                 show_difference();
@@ -1384,6 +1409,10 @@ int main(int argc, char **argv)
            cover_lists[1], cover_lists[2], cover_lists[3]);
     printf("  ecx with a top half %lu, a sample of an unmoved position from it %lu;"
            " fills %lu\n", cover_wide, cover_wide_sample, cover_one);
+    printf("  wide a: sample reached with the position unmoved %lu; ecx then cleared by the entry"
+           " reset %lu, the armed reset %lu, the trail add %lu, the command add %lu\n",
+           cover_wide_unmoved, cover_wide_entry, cover_wide_armed, cover_wide_trail,
+           cover_wide_command);
     printf("  lines %lu, divide fixes %lu, stops with no samples %lu\n", cover_lines,
            cover_divfix, cover_poison);
     printf("  faults (both sides alike, the scenario ends) %lu; retail's at:", cover_faults);

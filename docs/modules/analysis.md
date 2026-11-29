@@ -165,9 +165,15 @@ All reproduced unless said otherwise.
   Retail CHAIN calls a callback with ecx set to the dispatch's first
   argument (OpenFS98's CHAIN now does too, with the rest of retail's
   registers: [chain.md](chain.md)), and MAIN dispatches list 5 with (0, 0),
-  so in the retail game the top half is always 0. The defect is latent. The reimplementation takes
-  ecx through an entry stub, and those calls go through thunks that hand ecx
-  back.
+  so in the retail game the top half is always 0. The defect is latent. The
+  convention is that a CHAIN callback's entry ecx is its first argument
+  (chain.md), so `an_frame(a, b)` starts ecx from `a` and returns `b`, as
+  retail's epilogue does. The reset's ecx is the constant 0 (`rep stos`). A
+  CHAIN add is followed by an explicit 0: retail leaves the list's new
+  count, so this is exact below 65536 entries on the list and differs at or
+  above that, or when a substitute host's allocator fails the add (which
+  skips retail's count load); the stock host terminates or faults first
+  (open-differences.md). There is no register read left.
 - **The landing height's borrow is bit 7 of the ground's low byte.** `sub
   ah,bl` / `sar ebx,8` / `sbb edx,ebx`: the `sar` replaces the subtraction's
   carry. The fraction's low byte (`al`) is never subtracted at all.
@@ -208,8 +214,13 @@ callbacks.
 
 - **Registers:** the host's memset stub leaves ecx 0, its memmove stub 7 (the
   CD's runtime), and CHAIN's add the list's new count, all as asm wrappers.
-  Callbacks are called with a chosen ecx: 0 mostly, as retail CHAIN passes
-  it, otherwise random, with and without a top half.
+  Callbacks are called with a chosen ecx, which is also their first argument,
+  as CHAIN calls them: 0 mostly, as retail MAIN dispatches list 5, otherwise
+  random, with and without a top half. List 5 gets a distinct non-zero second
+  argument per frame and must return it (a mismatch counts as a difference).
+  Coverage counts (Story 1.9d) for a wide first argument: samples reached
+  with the position unmoved, and ecx then cleared by the entry reset, the
+  armed reset, the trail add and the command add.
 - **host:** the bump arena and window-record model of `realitydiff`. The
   dialog stand-in attaches, paints (0..2 times), asks an unknown mode now and
   then, and releases the graphs, logging every text and flag they leave. It
@@ -234,7 +245,10 @@ Coverage in the 20,000-scenario baseline: 4.8 million frames, 454,393
 samples, 14,838 compactions, 12,290 landing dialogs (4,656 with a touchdown
 speed), 51,326 manoeuvre dialogs, 25,596 options dialogs (10,129
 refusals), 362,069 trails (47,704 reaching the block's last 0x40 bytes),
-106,366 samples of an unmoved position taken because of ecx's top half,
+19,176 samples of an unmoved position taken because of ecx's top half
+(the position compared before the frame; 19,576 wide-ecx frames reaching the
+change test unmoved; wide-ecx frames whose ecx the entry reset cleared 8,111,
+the armed reset 1,520, the trail add 2,068, the command add 10,491),
 5,815 divide fixes. 2,740 scenarios end at a graph with no samples and 230
 at a retail UTIL fault on an out-of-range latitude, both sides alike.
 Random vectors are not coverage: the boundaries above are steered onto, and

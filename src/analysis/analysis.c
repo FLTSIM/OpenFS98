@@ -22,10 +22,11 @@
  * The assembly reads registers that callees leave, and three of them show:
  *
  *   - The change test counts `repz cmpsw` with only cx set, so ecx's top
- *     half is the caller's: the frame's entry ecx (retail CHAIN passes the
- *     dispatch's first argument there), or what a CHAIN add or the host's
- *     memset left.  The frame is entered through a stub that passes ecx in,
- *     and those calls go through thunks that hand ecx back.
+ *     half is the caller's: the frame's entry ecx (a CHAIN callback's ecx is
+ *     its first argument, `a`), or what a CHAIN add or the host's memset
+ *     left.  The memset's `rep stos` leaves 0 and a CHAIN add leaves the
+ *     list's new count, whose top half is 0 below 65536 entries: both are
+ *     explicit values here (ANA-3, docs/open-differences.md).
  *   - The compaction keeps its slot in ecx across host +0x21c, which loads
  *     ecx itself and calls MSVCRT memmove.  What memmove leaves is a
  *     property of the C runtime: wine's builtin leaves 0, the CD's 1997
@@ -110,6 +111,7 @@ typedef uint32_t (FS98_STDCALL *f6)(uint32_t, uint32_t, uint32_t, uint32_t,
 #define H_MEMMOVE     HOST_(0x21c, f3)   /* (dst, src, n) */
 #define H_STRCPY      HOST_(0x2a8, f2)
 
+#define CHAIN_ADD     CALL(CHAIN, 0x18, f2)    /* (list, callback) */
 #define CHAIN_REMOVE  CALL(CHAIN, 0x1c, f2)    /* (list, callback) */
 #define G3D_LIST      CALL(G3D, 0x28, f1)      /* (display list) */
 #define HG2D_LINE_H   CALL(HG2D, 0x2c, f4)     /* (&surface, x1, x2, y) */
@@ -183,32 +185,6 @@ typedef uint32_t (FS98_STDCALL *f6)(uint32_t, uint32_t, uint32_t, uint32_t,
 #define W  M32(S_WIDTH)
 #define H  M32(S_HEIGHT)
 
-/* ---- registers across calls ------------------------------------------------ */
-
-/* A stdcall call that hands back the ecx the callee left. */
-static uint32_t call2_ecx(uint32_t fn, uint32_t a, uint32_t b)
-{
-    uint32_t ecx;
-
-    __asm__ volatile("pushl %3\n\tpushl %2\n\tcall *%1"
-                     : "=c"(ecx) : "r"(fn), "r"(a), "r"(b)
-                     : "eax", "edx", "memory", "cc");
-    return ecx;
-}
-
-static uint32_t call3_ecx(uint32_t fn, uint32_t a, uint32_t b, uint32_t c)
-{
-    uint32_t ecx;
-
-    __asm__ volatile("pushl %4\n\tpushl %3\n\tpushl %2\n\tcall *%1"
-                     : "=c"(ecx) : "r"(fn), "r"(a), "r"(b), "r"(c)
-                     : "eax", "edx", "memory", "cc");
-    return ecx;
-}
-
-#define CHAIN_ADD_ECX(list, cb) call2_ecx(M32(CHAIN + 0x18), (list), fs98_handle(cb))
-#define H_MEMSET_ECX(d, b, n)   call3_ecx(M32(HOST + 0x218), (d), (b), (n))
-
 /* ---- x87 ------------------------------------------------------------------- */
 
 /* MSVCRT _ftol: truncate whatever the precision control left, 64 bits. */
@@ -226,7 +202,7 @@ static int64_t ftol(long double v)
 
 /* ---- the assembly: .text+0x020..+0x912 ------------------------------------- */
 
-void an_frame(void);
+static uint32_t FS98_STDCALL an_frame(uint32_t a, uint32_t b);
 static uint32_t FS98_STDCALL on_command(uint32_t command, uint32_t arg);
 static uint32_t FS98_STDCALL on_trail(uint32_t a, uint32_t b);
 
@@ -243,17 +219,15 @@ static void sample_in(uint32_t index, uint32_t src)
 }
 
 /* .text+0x804 -- forget the run.  Returns ecx as the host's memset leaves
- * it. */
+ * it: `rep stos` leaves 0. */
 static uint32_t reset(void)
 {
-    uint32_t ecx;
-
-    H_MEMSET_ECX(S_SCRATCH, 0, 0x1c);
-    ecx = H_MEMSET_ECX(M32(S_SAMPLES), 0, 0x6d60);
+    H_MEMSET(S_SCRATCH, 0, 0x1c);
+    H_MEMSET(M32(S_SAMPLES), 0, 0x6d60);
     GLB32(0x820) = 0;
     M32(S_RESET) = 0;
     M32(S_COUNT) = 0;
-    return ecx;
+    return 0;
 }
 
 /* .text+0x020 -- +0x04.  The allocation is not checked. */
@@ -261,7 +235,7 @@ static uint32_t FS98_STDCALL analysis_init(void)
 {
     H_ALLOC(1, 0x6d60, S_SAMPLES, 0);
     reset();
-    CHAIN_ADD_ECX(5, an_frame);
+    CHAIN_ADD(5, fs98_handle(an_frame));
     return 0;
 }
 
@@ -395,34 +369,33 @@ static void sample(uint32_t ecx)
 static void landing_dialog(void);
 static void manoeuvre_dialog(void);
 
-/* .text+0x2ae -- CHAIN list 5, every frame, ecx as the dispatch left it */
-static void __attribute__((used)) an_frame_ecx(uint32_t ecx, uint32_t a, uint32_t b)
+/* .text+0x2ae -- CHAIN list 5, every frame.  CHAIN calls a callback with ecx
+ * equal to its first argument, so ecx starts as `a`; retail returns `b`. */
+static uint32_t FS98_STDCALL an_frame(uint32_t a, uint32_t b)
 {
-    uint32_t mode, edx, ebx;
+    uint32_t ecx = a, mode, edx, ebx;
     uint16_t ax;
     uint8_t c, al;
 
-    (void)a;
-    (void)b;
     if (M32(S_RESET) != 0 || GLB32(0x820) != 0)
         ecx = reset();
     if (GLB32(0x814) == 0)
-        return;
+        return b;
     c = GLB8(0x838);
     if (c != 0 && c <= 4) {
         if (M32(S_COUNT) == 0)
-            return;
+            return b;
         if (GLB32(0x814) == 3)
             goto manoeuvre_end;
         if (GLB32(0x814) == 1)
             goto landed;
     }
     if (GLB32(0x268) != 0)
-        return;
+        return b;
     mode = GLB32(0x814);
     if (mode == 1) {
         if (GLB8(0x365) != 0)
-            return;
+            return b;
         /* the height above the ground: GLOBAL +0x574:+0x572 less +0x20 (24.8),
          * with `sub ah,bl` / `sar ebx,8` / `sbb`: the borrow sbb takes is the
          * sar's carry, bit 7 of the ground's low byte */
@@ -437,39 +410,41 @@ static void __attribute__((used)) an_frame_ecx(uint32_t ecx, uint32_t a, uint32_
             goto take;
         if (M8(S_LANDING) == 0) {
             if (edx < 0x22)
-                return;
+                return b;
             M8(S_LANDING) = M8(S_LANDING) + 1;
         }
         if (edx > 0xff)
-            return;
+            return b;
         if (edx > 0x1e)
-            return;
+            return b;
         if (edx == 0x1e && ax > 0x7ae5)
-            return;
+            return b;
         M8(S_LANDING) = M8(S_LANDING) + 1;
         ecx = reset();
     } else if (mode == 2) {
         if (GLB32(0x81c) != 0 && M32(S_TRAIL_ON) == 0) {
-            ecx = CHAIN_ADD_ECX(0xe, on_trail);
+            CHAIN_ADD(0xe, fs98_handle(on_trail));
+            ecx = 0;   /* the new count's top half: 0 below 65536 entries */
             M32(S_TRAIL_ON) = 1;
         }
         if (GLB32(0x818) == 0)
-            return;
+            return b;
     } else if (mode == 3) {
         if (M32(S_CMD_ON) == 0) {
-            ecx = CHAIN_ADD_ECX(0xc, on_command);
+            CHAIN_ADD(0xc, fs98_handle(on_command));
+            ecx = 0;   /* the new count's top half: 0 below 65536 entries */
             M32(S_CMD_ON) = 1;
         }
     }
 take:
     M8(S_COUNTDOWN) = M8(S_COUNTDOWN) - 1;
     if ((int8_t)M8(S_COUNTDOWN) >= 0)
-        return;
+        return b;
     mode = GLB32(0x814);
     if (mode < 2)
         al = 2;
     else if (mode == 2)
-        /* RETAIL BUG (kept): ANA-9 -- (an_frame_ecx) the frame-delay table is indexed by GLOBAL +0x824 with
+        /* RETAIL BUG (kept): ANA-9 -- (an_frame) the frame-delay table is indexed by GLOBAL +0x824 with
          * no bound; the harness keeps the index inside the image. */
         al = M8(S_FRAMES + GLB32(0x824));
     else
@@ -478,18 +453,18 @@ take:
     sample(ecx);
     mode = GLB32(0x814);
     if (mode == 2)
-        return;
+        return b;
     if (mode < 2) {
         if (GLB32(0x2b8) > 0xc7f)
-            return;
+            return b;
         if (GLB8(0x366) == 0)
-            return;
+            return b;
         goto landed;
     }
     if (M32(S_ENDED) == 0) {
         al = GLB8(0x838);
         if (al == 0 || al > 4)
-            return;
+            return b;
     }
 manoeuvre_end:
     M32(S_ENDED) = 0;
@@ -507,19 +482,8 @@ off:
     GLB32(0x814) = 0;
     GLB16(0x1a) &= 0xfdff;
     reset();
+    return b;
 }
-
-/* The Linkage-less entry CHAIN calls: stdcall (a, b), ecx passed on, and b
- * returned as retail returns it. */
-__asm__(".text\n"
-        "_an_frame:\n\t"
-        "pushl 8(%esp)\n\t"
-        "pushl 8(%esp)\n\t"
-        "pushl %ecx\n\t"
-        "call _an_frame_ecx\n\t"
-        "addl $12, %esp\n\t"
-        "movl 8(%esp), %eax\n\t"
-        "ret $8");
 
 /* .text+0x773 -- one segment of the trail, for sample `index`: a 0x2f/0x2e
  * point record with the sample's three 48-bit coordinates, then a 0x0e

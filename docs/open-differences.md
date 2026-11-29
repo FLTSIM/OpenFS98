@@ -69,6 +69,11 @@ Class is pinned by `tools/keep_entries.txt` and `tools/check_keep_entries.py` (S
 the entry only preserves registers (or, `+0x24`, leaves an argument in ecx) around a C body with no
 asm, so there is nothing to convert; the two thunk-in slots read a register and are Story 1.9e's.
 
+**ANALYSIS's CHAIN add (Story 1.9d, ANA-3).** After a CHAIN add, ANALYSIS's change test reads ecx's top half,
+which retail's add leaves as the list's new count. Ours sets ecx to 0 after the add. This is exact for a
+successful add whose new count is below 65536; it differs at or above that count, and when a substitute host's
+allocator returns an error (which bypasses retail's count load). The stock host terminates or faults first.
+
 and one the other way: retail ATC `+0x20` reads GLOBAL through the caller's edi, which our MAIN's
 COM tuning now loads (`main_call_edi1`); without it MAIN alone faulted in retail ATC on `KAUAI`.
 The `radios` suite's stand-in now logs edi, and catches the old call.

@@ -155,18 +155,24 @@ Retail details preserved:
   the count indexed by record +0x1c at `0x2079a800`, and subtracts
   `1 << (((8 - index) * 2) & 31)` from `0x207ba9ec`. The COM Release result
   is discarded. A host free, if performed, supplies the eventual return.
-- Free and update return incoming eax for an out-of-range handle.
+- For an invalid handle, retail destroy echoes incoming eax. PANELS passes
+  the handle in eax at `1000adc4`, `1000cd42` and `1000d294` and discards
+  the result. G3D at `206f083f` passes the loaded Linkage address (`L`) in
+  eax and forwards the result, so our destroy returns `L`. Every destroy
+  site also passes the handle on the stack. MAIN passes `L` in eax to
+  update, which returns it for an invalid handle.
 - Update first clears flag 0x10000. For an in-range handle it replaces only
   al with the flags' low byte; flag bit 1 then replaces eax with the pixels
   pointer while remapping. Either low flag bit sets 0x20000 and clears
-  0x40000. The upper bytes of incoming eax survive when no remap occurs.
+  0x40000. The upper three bytes come from Linkage when no remap occurs.
 - Pixel access sets 0x10000 even for an empty record, then returns zero.
 
 ## Slice 2: software palettes and colour conversion
 
 `src/hg2d/hg2d_palette.inc` adds six services and the internal palette-layout
 routine, `0x20731c42`. The layout routine is exported to the harness as
-`hg2d_palette_layout` until its initialization caller is implemented.
+`hg2d_palette_layout`. It returns the first palette word in AX. The EXE
+passes its init pointer in eax and default palette loading overwrites the result.
 
 | Linkage | retail `.text` offset | behavior |
 | --- | --- | --- |
@@ -181,7 +187,8 @@ Refresh takes its inputs from GLOBAL: brightness in the high byte of +0xcba,
 mode and night overrides at +0xc46, +0x374, +0x280 and +0xb6a, view/count
 selection at +0x390 and +0xcbc, and the red adjustment at +0x12a0. A cached
 brightness can return early. `+0x60`, `+0x64` and `+0x7c` return that cache's
-changed bit in carry; assembly entry shims preserve it. Their eax returns
+changed bit in carry through the retail ABI adapters. Native slots call the
+C bodies directly. Their eax returns
 are compared independently, including the upper bits on an early return.
 
 The palette's duplicate-colour layout uses signed 16-bit comparisons and
@@ -205,7 +212,8 @@ Retail details preserved:
   doubling adds just its carry to the high byte. It is not a full doubling
   of the product. Conversion updates the current colour at `0x2079290c`.
 - `+0x70` writes two words, in order, after completing all palette reads.
-  `+0x88` writes one word and keeps incoming eax's upper half.
+  `+0x88` writes one word and returns it with the upper half of Linkage,
+  which MAIN and G3D pass in eax.
 - A normal remap writes only the forward table. Brightness mode also writes
   the inverse table, indexed by the full palette word. Colours 0x74..0x7f
   retain their own mapping. Changing ramp mode sends CHAIN list 0x14 message
@@ -240,7 +248,7 @@ path are outside this slice.
 
 | Linkage | retail `.text` offset | behavior |
 | --- | --- | --- |
-| +0x18 | +0x57 | realize a dirty palette; otherwise preserve incoming eax |
+| +0x18 | +0x57 | realize a dirty palette, or return zero when clean (MAIN discards the clean result) |
 | +0x1c | +0xde | integer point, no clipping |
 | +0x20 | +0x3a9 | retail no-op, three arguments |
 | +0x24 | +0x3c3 | depth-shaded point, with optional right/upper neighbours |
@@ -1172,7 +1180,9 @@ protection failure and repeated initialization with a cached result.
 
 The haze callback retains its 16-bit target history, fractional movement,
 change cap, immediate-update flag and seven breakpoint records, including
-the extra record preceding the nominal table. A differential failure at
+the extra record preceding the nominal table. The early return yields the
+previous target word. CHAIN reloads eax after the callback, and initialization
+discards the result. A differential failure at
 current value 0x8000 exposed a signed-overflow error in the breakpoint test:
 retail's JLE compares signed operands even when subtraction overflows. The
 corrected signed comparison passes the full callback script.
@@ -2113,3 +2123,36 @@ implementations. See slices 49–55 for final verification and integration limit
 ## Registers
 
 `+0x70`, `+0x88`, `+0xac` and `+0xb4` leave edx alone, `+0x7c` ecx and edx, and `+0x24` has its third argument in ecx, as retail's do, through `include/fs98/keep.h`. See [open-differences.md](../open-differences.md#our-modules-alone-in-a-retail-game).
+
+
+### Scalar register boundaries (1.9f1)
+
+The loaded Linkage address is `L` (`0x20792038` on the reference CD).
+Texture destroy and update, colour remap, palette layout, the haze callback
+and palette flush are ordinary stdcall functions. The fan at `+0xa4` retains
+its rejected-call eax echo in a retail-only adapter because its caller is
+unresolved. Its native entry supplies `L`. The palette carry adapters also
+build only with the retail ABI. The `+0x7c` wrapper preserves ecx and edx
+without altering the outgoing carry.
+
+The revised harness seeds each side with its own `L` or the traced alternate
+caller value. It checks the complete invalid-handle results for update and
+Linkage-seeded destroy, the update byte merge, and the remap word merge
+before accounting for load addresses. It also checks the stored remap word,
+layout AX, and both carry outcomes at each palette slot. It masks the
+discarded handle-seeded destroy and clean flush results, and compares AX on
+the haze callback's early exit. A single rejected fan path checks three
+distinct eax values. Paired counters report branch coverage on both DLLs.
+
+At N=20000, `hg2ddiff` reported 0 differ across all 59 suites on both trees,
+with equal per-suite totals and 19 equal, non-zero paired counters. Across
+the six break families, the baseline caught 173/174 and the candidate
+caught 173/173. The baseline's `haze early eax upper` mutation is equivalent
+because CHAIN reloads eax and init discards it.
+
+All four flight runs matched 74/74. The STKITTS rerun with sound explicitly
+disabled on both trees is pending. The `reg_contracts` rerun
+(`~/openfs98-verify/p19f1/regs2-*.log`) found the same register contracts
+except for `+0xb0 BREAKS eax`, the deleted handle echo that PANELS
+discards. Register coverage for `+0x60` and `+0xa4`, the PANELS model result
+and the post-1.9e keep lint remain pending.

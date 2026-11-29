@@ -33,9 +33,18 @@ static void run_fans(uint32_t rounding)
     __asm__ volatile("fnclex; fldcw %0" : : "m"(control));
     draw_reset(); fan_case();
     for (index = 0; index < sizeof fan_pixels; index++) fan_pixels[index] = (uint8_t)(index * 13 + (index >> 8) * 29 + scenario);
+    const uint32_t rejected[] = {draw_surface(), 0, 100, ADDRESS(fan_vertices), 0, 0x12345678};
+    const uint32_t extra_seeds[] = {0, 0x13579bdf};
+    for (index = 0; index < sizeof extra_seeds / sizeof extra_seeds[0]; index++) {
+        CHECK(extra_seeds[index] != linkage_address());
+        scalar_expect("rejected fan echo", drawing_seeded(0xa4, rejected, 6, extra_seeds[index]),
+                      extra_seeds[index]);
+        CHECK(!draw_fault_code);
+    }
+    CHECK(0xaabbccddu != linkage_address());
     for (index = 0; index < 6; index++) {
-        CHECK(fan_finish(index == 0 ? 0 : index == 1 ? 7 : 6, index == 2 ? 99 : 100, 0) ==
-              (index < 3 ? 0xaabbccddu : 0));
+        scalar_expect("fan gate result", fan_finish(index == 0 ? 0 : index == 1 ? 7 : 6, index == 2 ? 99 : 100, 0),
+                      index < 3 ? 0xaabbccddu : 0);
     }
     WORD(global, 0xcb6) = 0x10000;
     CHECK(fan_finish(6, 100, 0) == ADDRESS(global));

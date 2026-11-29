@@ -79,12 +79,12 @@ static void fan_triangle(void *surface, const uint32_t *top, const uint32_t *mid
     }
 }
 
-uint32_t STDCALL __attribute__((used)) fan_draw_body(void *surface, uint32_t kind, uint32_t format,
-    const uint32_t *vertices, uint32_t count, uint32_t flags, uint32_t entry_eax)
+static uint32_t STDCALL __attribute__((used)) fan_draw_body(void *surface, uint32_t kind, uint32_t format,
+    const uint32_t *vertices, uint32_t count, uint32_t flags, uint32_t rejected_result)
 {
     uint32_t index, texture;
     (void)flags;
-    if (kind != 6 || format != 100) return entry_eax;
+    if (kind != 6 || format != 100) return rejected_result;
     if (!GLOBAL_HALF(0xcb6) || GLOBAL_HALF(0xca0)) return ADDRESS(GLOBAL);
     texture = *(uint32_t *)POINTER(GLOBAL_WORD(0xc8c));
     if ((int32_t)(count - 1) <= 1) return count;
@@ -92,8 +92,18 @@ uint32_t STDCALL __attribute__((used)) fan_draw_body(void *surface, uint32_t kin
         fan_triangle(surface, vertices, vertices + index * 5, vertices + (index + 1) * 5, texture);
     return ADDRESS(vertices + (count - 1) * 5);
 }
+#if defined(FS98_RETAIL_ABI)
+/* The retail caller is unresolved, so preserve its eax on rejection. */
 void fan_draw(void);
 __asm__(".text\n_fan_draw:\n\tpushl %eax\n\t"
         "pushl 28(%esp)\n\tpushl 28(%esp)\n\tpushl 28(%esp)\n\t"
         "pushl 28(%esp)\n\tpushl 28(%esp)\n\tpushl 28(%esp)\n\t"
         "call _fan_draw_body@28\n\tret $24\n");
+#else
+static uint32_t STDCALL fan_draw(void *surface, uint32_t kind, uint32_t format,
+    const uint32_t *vertices, uint32_t count, uint32_t flags)
+{
+    /* Native callers supply Linkage as the rejected-path result. */
+    return fan_draw_body(surface, kind, format, vertices, count, flags, LINKAGE_ADDRESS);
+}
+#endif

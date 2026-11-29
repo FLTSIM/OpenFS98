@@ -1,5 +1,6 @@
 /* Initialization probes and the callback registered with CHAIN +0x18. */
 static uint32_t init_architecture, init_processor, init_protect_result, init_callback[2];
+static uint32_t init_chain_list;
 
 static void WINAPI init_system_info(SYSTEM_INFO *information)
 {
@@ -24,7 +25,7 @@ static uint32_t STDCALL init_register(uint32_t list, uint32_t callback)
     if (!side) CHECK(callback == 0x20788238);
     init_callback[side] = callback;
     event(36); event(list);
-    return 0x55667788;
+    return scenario & 1 ? 0xffffffffu : 0;
 }
 
 static void init_imports(HMODULE module)
@@ -51,6 +52,19 @@ static void init_imports(HMODULE module)
         }
     }
     CHECK(found == 2);
+}
+
+static void haze_tick(void)
+{
+    uint16_t target = GLOBAL_HALF(0xcd2) && (int16_t)GLOBAL_HALF(0xe8a) < 0x12f3 ?
+                      GLOBAL_HALF(0xe8a) : 0x12f3;
+    uint16_t previous = HALF(images[side], 0xd50);
+    int still = !(global[0x365] & 8) && target == HALF(images[side], 0xd54);
+    uint32_t result = invoke(init_callback[side], 0, 0, 0, init_chain_list, 2);
+    scalar_counts[still ? HAZE_STILL : HAZE_MOVING][side]++;
+    if (still)
+        scalar_expect("no-movement haze AX", (uint16_t)result, previous);
+    compare(still ? (uint16_t)result : result);
 }
 
 static void run_initialization(void)
@@ -83,12 +97,8 @@ static void run_initialization(void)
         GLOBAL_HALF(0xe8a) = targets[(scenario + index) % 11];
         GLOBAL_HALF(0x2aa) = elapsed[(scenario * 3 + index) % 10];
         global[0x365] = index % 4 == 0 ? 8 : 0;
-        result = invoke(init_callback[side], 0, 0, 0, 0xaabbccdd, 2);
-        compare(result);
-        if (index % 9 == 0) {
-            result = invoke(init_callback[side], 0, 0, 0, 0xaabbccdd, 2);
-            compare(result);
-        }
+        haze_tick();
+        if (index % 9 == 0) haze_tick();
     }
     /* A cached protection result skips the probe on repeated initialization. */
     WORD(images[side], 0x5e00) = 0x12345678;

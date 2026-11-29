@@ -373,12 +373,11 @@ static uint32_t STDCALL draw_text(void *surface, uint32_t x, uint32_t y, uint32_
     return 0;
 }
 
-uint32_t STDCALL __attribute__((used)) draw_flush_body(uint32_t entry_eax)
+static uint32_t STDCALL draw_flush(void)
 {
-    return HALF(0x36c0) ? palette_realize() : entry_eax;
+    /* Both MAIN callers discard the clean result. */
+    return HALF(0x36c0) ? palette_realize() : 0;
 }
-void draw_flush(void);
-__asm__(".text\n_draw_flush:\n\tpushl %eax\n\tcall _draw_flush_body@4\n\tret\n");
 
 /* Retail restores incoming eax/ecx, and its line entries restore edx too. */
 #define DRAW_COLOUR_EDX "cmpl $0,_hg2d_draw_colour_used\n\tje 1f\n\t" \

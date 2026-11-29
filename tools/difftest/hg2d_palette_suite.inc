@@ -55,8 +55,11 @@ static void layout(uint16_t level)
     GLOBAL_HALF(0xcc0) = level;
     touched = NULL;
     check_carry = 0;
-    result = invoke(layout_entry[side], 0, 0, 0, 0xaabbccdd, 0);
-    compare(result);
+    /* The EXE calls Linkage +0x04 through eax, which init forwards to layout. */
+    result = invoke(layout_entry[side], 0, 0, 0, WORD(images[side], 0x38 + 0x04), 0);
+    scalar_counts[PALETTE_LAYOUT][side]++;
+    scalar_expect("layout AX", (uint16_t)result, HALF(images[side], 0x34c0));
+    compare((uint16_t)result);
     CHECK(HALF(images[side], 0x34c0) != HALF(images[side], 0x34c2));
 }
 
@@ -64,7 +67,7 @@ static void run_palette(void)
 {
     static const uint8_t brightnesses[] = {0, 1, 0x7f, 0x80, 0xfe, 0xff};
     static const uint16_t counts[] = {0, 1, 63, 64, 65, 0xffff};
-    uint32_t index, result, colour, pair, output = ADDRESS(images[side] + 0x28003);
+    uint32_t index, colour, pair, output = ADDRESS(images[side] + 0x28003);
     uint16_t level;
     palette_reset();
     level = (uint16_t)(scenario % 42);
@@ -84,10 +87,9 @@ static void run_palette(void)
         uint8_t brightness = brightnesses[index];
         GLOBAL_HALF(0xcba) = (uint16_t)((brightness << 8) | (random_word() & 0xff));
         global[0xb6a] = (uint8_t)(index % 3);
-        result = call(0x60, 0, 0, 0);
-        (void)result;
         call(0x60, 0, 0, 0);
-        CHECK(!(returned_flags & 1));
+        call(0x60, 0, 0, 0);
+        scalar_expect("refresh cache hit CF", returned_flags & 1, 0);
         CHECK(images[side][0x4004] == brightness);
         call(0x64, 0, 0, 0);
         CHECK(HALF(images[side], 0x36c0) == 1);
@@ -100,6 +102,22 @@ static void run_palette(void)
     call(0x7c, 0x12340000 | (scenario & 1), 0, 0);
     call(0x7c, 0xffff0000 | (scenario & 1), 0, 0);
     call(0x5c, 0, 0, 0);
+    /* Zero brightness hits the cache even after force invalidates it. */
+    GLOBAL_HALF(0xcba) = 0;
+    call(0x64, 0, 0, 0);
+    scalar_expect("force cache hit CF", returned_flags & 1, 0);
+    GLOBAL_HALF(0xcba) = 0x7f00;
+    call(0x64, 0, 0, 0);
+    scalar_expect("force cache miss CF", returned_flags & 1, 1);
+    call(0x60, 0, 0, 0);
+    scalar_expect("refresh cache hit CF", returned_flags & 1, 0);
+    GLOBAL_HALF(0xcba) = 0x8000;
+    call(0x60, 0, 0, 0);
+    scalar_expect("refresh cache miss CF", returned_flags & 1, 1);
+    call(0x7c, scenario & 1, 0, 0);
+    scalar_expect("select cache hit CF", returned_flags & 1, 0);
+    call(0x7c, (scenario & 1) ^ 1, 0, 0);
+    scalar_expect("select cache miss CF", returned_flags & 1, 1);
     /* Arbitrary colour words are legal in the conversion API; they also
      * prove +0x88 uses byte lookup rather than the whole palette word. */
     for (index = 0; index < 256; index++)
@@ -120,8 +138,7 @@ static void run_palette(void)
         colour = random_word();
         pair = random_word();
         call(0x70, colour, pair, output);
-        result = call(0x88, colour, output, 0);
-        CHECK((result & 0xffff0000u) == 0xaabb0000u);
+        call(0x88, colour, output, 0);
     }
 }
 
@@ -151,7 +168,8 @@ static void run_colour_vectors(void)
         CHECK(HALF(images[side], 0x28003) == 55);
         call(0x70, 0xf011, 0x1801, output);
         CHECK(HALF(images[side], 0x28003) == 251);
-        CHECK(call(0x88, 0x1234abcd, output, 0) == 0xaabbabcdu);
+        call(0x88, 0x1234abcd, output, 0);
+        scalar_expect("identity remap fixture", HALF(images[side], 0x28003), 0xabcd);
         /* Output aliasing the lookup tables must preserve read-before-write. */
         call(0x70, 0xf011, 0x8000, ADDRESS(images[side] + 0x3433));
         call(0x88, 0x1111, ADDRESS(images[side] + 0x34c0 + 0x11 * 2), 0);

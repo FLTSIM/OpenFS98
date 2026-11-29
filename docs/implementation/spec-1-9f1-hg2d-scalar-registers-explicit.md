@@ -118,6 +118,8 @@ Codex's plan (`~/openfs98-verify/p19f/plan.out`) traced every retail caller acro
 
 **Decided (2026-11-28, user):** `fan_draw`'s rejected-path eax echo stays a retail-ABI adapter under `FS98_RETAIL_ABI`, tested with distinct seeds, because its retail caller is unresolved. Native builds pass `L` explicitly.
 
+**Decided (2026-11-29, user):** `+0x60` (palette refresh carry) and `+0xa4` (`fan_draw`) are never called in the register tracer's flights on either tree. Their coverage is the directed `hg2ddiff` checks: carry 0 and 1, and rejected and accepted fans, with equal non-zero counters on both trees. No in-game call is added.
+
 </frozen-after-approval>
 
 ## Code Map
@@ -164,9 +166,25 @@ Codex's plan (`~/openfs98-verify/p19f/plan.out`) traced every retail caller acro
 
 - Started in parallel with 1.9e (user, 2026-11-28), from `7b76fef`, which lacks 1.9e. In this worktree the keep lint therefore reports 1 `thunk-in` (DYNAMIC's `dyn_frame`, which 1.9e removes), and `--prior` is `7b76fef`'s table. The 0 `thunk-in` check and the post-1.9e prior are rerun at integration, once 1.9e is in. Docs shared with 1.9e (`deferred-work.md`, `open-differences.md`, `retail-bugs.md`, `tools.md`, `keep_entries.txt`) are merged then too.
 
+- **Proof notes (2026-11-29):**
+  - The first `reg_contracts` runs ended as `NO-VERDICT` on both trees, because the queue's flight copies lacked `src/` and `fly_scripts.py` needs `src/controls/controls_table.inc`. After `src/` was copied in, the rerun (`p19f1/regs2-*.log`) has four valid flights per tree. Its findings equal the baseline's except `+0xb0` `BREAKS eax`, the deleted echo that PANELS' handle-passing sites discard.
+  - STKITTS showed `match` and `match, no sound` in opposite directions across the four flight runs. That is `frames_many.sh`'s documented retry without sound, so it is rerun with `HG2D_FRAMES_NOSOUND=1` in both modes on both trees.
+  - The revised model harness failed (12,452 of 20,000) only because the `k == 7` below-pool echo printed each side's own handle address. The original harness, in the main tree at `2167fa4`, whose HG2D and PANELS equal `7b76fef`'s, gave 20,000 scenarios, 0 differ.
+  - The acceptance grep finds no `EAX_ENTRY` or `entry_eax`, because `fan_draw`'s gated parameter is named `rejected_result`. Its `pushl %eax` is the approved adapter, inside `#if defined(FS98_RETAIL_ABI)` (`hg2d_fan.inc:95`).
+  - The Codex implementer's first queue rewrote `tools/hg2d_frames.sh` to drop its disposable-prefix `wineserver -k`. That line was removed from the queue before it ran, and the pristine script was restored in both flight copies.
+
 ## Spec Change Log
 
 ## Review Triage Log
+
+- **Code review (Codex, three layers, 2026-11-29, `p19f1/code-review.out`):** 7 findings, all handled in one fresh Codex fix round (`p19f1/fix-round.out`) and these notes.
+  - **1, high:** the model harness's raw echo. Fixed: a verified `=below`.
+  - **2, low:** 0/0 coverage was possible in short runs. Fixed: the probes run at N=1, positive counters are required, and `colours scripts` is rejected.
+  - **3, low:** HG2D-2's wording. Fixed in `retail-bugs.md` and `hg2d.md`.
+  - **4, medium:** `+0x60` and `+0xa4` are unsampled in flights. Decided by the user: directed difftest coverage.
+  - **5, medium:** STKITTS's sound setting. Rerun without sound.
+  - **6, low:** the grep criterion and the fan adapter. Recorded above.
+  - **7, low:** stale proof status in the docs. Updated.
 
 ## Verification
 

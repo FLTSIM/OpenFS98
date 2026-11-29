@@ -489,14 +489,15 @@ static LONG WINAPI draw_exception(EXCEPTION_POINTERS *exception)
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 
-static uint32_t drawing_arguments(uint32_t slot, const uint32_t *arguments, uint32_t count)
+static uint32_t drawing_seeded(uint32_t slot, const uint32_t *arguments, uint32_t count, uint32_t seed)
 {
     uint32_t result, reg;
+    int clean_flush = slot == 0x18 && !HALF(images[side], 0x36c0);
     draw_fault_code = draw_fault_address = draw_fault_access = 0;
     touched = canvas;
     check_carry = 0;
     draw_active = 1;
-    result = invoke_draw(WORD(images[side], 0x38 + slot), arguments, count, 0xaabbccdd);
+    result = invoke_draw(WORD(images[side], 0x38 + slot), arguments, count, seed);
     draw_active = 0;
     if (slot == 0xa4) {
         uint16_t control, status;
@@ -505,10 +506,19 @@ static uint32_t drawing_arguments(uint32_t slot, const uint32_t *arguments, uint
     }
     event(draw_fault_code); event(draw_fault_access); event(draw_fault_address);
     if (!draw_fault_code) {
+        if (slot == 0x18) scalar_counts[clean_flush ? FLUSH_CLEAN : FLUSH_DIRTY][side]++;
+        if (slot == 0xa4) {
+            if (arguments[1] != 6 || arguments[2] != 100)
+                scalar_counts[FAN_REJECTED][side]++;
+            else if (GLOBAL_HALF(0xcb6) && !GLOBAL_HALF(0xca0) && (int32_t)(arguments[4] - 1) > 1)
+                scalar_counts[FAN_ACCEPTED][side]++;
+        }
         if (side == 0)
             memcpy(register_states[step], draw_registers, sizeof draw_registers);
         else for (reg = 0; reg < 7; reg++) {
-            /* These three entries expose unspecified caller-saved leftovers. */
+            /* MAIN discards a clean flush's result. */
+            if (clean_flush && reg == 0) continue;
+            /* These entries expose unspecified caller-saved leftovers. */
             if ((slot == 0x18 || slot == 0x24 || slot == 0x28 || slot == 0xa4) && (reg == 2 || reg == 3)) continue;
             uint32_t expected = register_states[step][reg], actual = draw_registers[reg];
             if (draw_ecx_pointer && reg == 2) {
@@ -521,10 +531,15 @@ static uint32_t drawing_arguments(uint32_t slot, const uint32_t *arguments, uint
             }
         }
     }
-    compare(result);
+    compare(clean_flush ? 0 : result);
     if (slot >= 0x18) draw_calls[(slot - 0x18) / 4]++;
     if (draw_fault_code) draw_faults++;
     return result;
+}
+
+static uint32_t drawing_arguments(uint32_t slot, const uint32_t *arguments, uint32_t count)
+{
+    return drawing_seeded(slot, arguments, count, 0xaabbccdd);
 }
 
 static uint32_t drawing(uint32_t slot, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f)
@@ -687,11 +702,13 @@ static void run_drawing(void)
     drawing(0x28, draw_surface(), surface[1] - 9, surface[2] - 12, 0, ADDRESS(&text_pointer), 0);
     drawing(0x28, draw_surface(), surface[1] - 9, surface[2] - 13, 0, ADDRESS(&text_pointer), 0);
     drawing(0x28, draw_surface(), 0xffffffff, 0xffffffff, 0, ADDRESS(&text_pointer), 0);
-    /* Palette flush has both a preserved-eax no-op and a software realization. */
+    /* MAIN supplies Linkage or WINDOW +0x1c's zero, one, or list pointer. */
+    const uint32_t flush_seeds[] = {linkage_address(), 0, 1, ADDRESS(row_storage)};
+    uint32_t flush_seed = flush_seeds[scenario % 4];
     HALF(images[side], 0x36c0) = 0;
-    CHECK(drawing(0x18, 0, 0, 0, 0, 0, 0) == 0xaabbccdd);
+    drawing_seeded(0x18, NULL, 0, flush_seed);
     HALF(images[side], 0x36c0) = 1;
-    CHECK(drawing(0x18, 0, 0, 0, 0, 0, 0) == 0);
+    scalar_expect("dirty flush", drawing_seeded(0x18, NULL, 0, flush_seed), 0);
     /* Both short loops execute before decrementing a zero-length span. A
      * reversed nonnegative pair writes/maps until the canvas guard faults. */
     DRAW(0x2c, 5, 4, 1, 0);

@@ -2,7 +2,7 @@ LIBRARY HG2D.DLL
 EXPORTS
     Linkage DATA
     ImportTable DATA
-    hg2d_palette_layout
+    hg2d_palette_layout=hg2d_palette_layout@0
     hg2d_device_format=hg2d_device_format@4
     hg2d_device_convert=hg2d_device_convert@36
     hg2d_device_state=hg2d_device_state@8

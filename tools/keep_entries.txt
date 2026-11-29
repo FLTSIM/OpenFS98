@@ -13,7 +13,7 @@
 src/hg2d/hg2d.c|FS98_ENTRY|draw_depth_point_entry|"_draw_depth_point@16"|16, 0, "", "movl 12(%esp), %ecx\n\t"|draw_depth_point_entry->draw_depth_point|draw_depth_point|c|draw_depth_point||
 src/hg2d/hg2d.c|FS98_KEEP_EDX|colour_convert_entry|"_colour_convert@12"|12|colour_convert_entry->colour_convert|colour_convert|c|colour_convert||
 src/hg2d/hg2d.c|FS98_KEEP_ECX_EDX|palette_select_entry|"_palette_select"|4|palette_select_entry->palette_select|palette_select|thunk-out|palette_select_body||
-src/hg2d/hg2d.c|FS98_KEEP_EDX|colour_remap_entry|"_colour_remap"|8|colour_remap_entry->colour_remap|colour_remap|thunk-in:eax|colour_remap_body||
+src/hg2d/hg2d.c|FS98_KEEP_EDX|colour_remap_entry|"_colour_remap@8"|8|colour_remap_entry->colour_remap|colour_remap|c|colour_remap||
 src/hg2d/hg2d.c|FS98_KEEP_EDX|texture_create_entry|"_texture_create@8"|8|texture_create_entry->texture_create|texture_create|c|texture_create||
 src/hg2d/hg2d.c|FS98_KEEP_EDX|texture_pixels_entry|"_texture_pixels@4"|4|texture_pixels_entry->texture_pixels|texture_pixels|c|texture_pixels||
 src/atc/atc.c|FS98_KEEP_ALL|atc_atis_entry|"_atc_atis@4"|4|atc_atis_entry->atc_atis|atc_atis|c|atc_atis||
@@ -26,7 +26,6 @@ src/main/main.c|FS98_KEEP_ECX_EDX|nav_eye_entry|"_nav_eye@4"|4|nav_eye_entry->na
 src/weatherm/weatherm.c|FS98_KEEP_EDX|wx_reset_entry|"_wx_reset"|0|wx_reset_entry->wx_reset|wx_reset|c|wx_reset||
 src/dynamic/dynamic.c|FS98_KEEP_EDX|dyn_frame_entry|"_dyn_frame"|0|dyn_frame_entry->dyn_frame|dyn_frame|c|dyn_frame||
 thunk|_palette_select|pushl 4(%esp); call _palette_select_body@4; btl $0,_hg2d_palette_changed; ret $4
-thunk|_colour_remap|pushl %eax; pushl 12(%esp); pushl 12(%esp); call _colour_remap_body@12; ret $8
 src/util/util_math.c|FS98_KEEP_ECX_EDX|fs98_util_sqrt64_entry|"_fs98_util_sqrt64@4"|4|fs98_util_sqrt64_entry->fs98_util_sqrt64|fs98_util_sqrt64|c|fs98_util_sqrt64|src/util/util.c|0x18
 src/util/util_math.c|FS98_KEEP_ECX_EDX|fs98_util_sqrt32_entry|"_fs98_util_sqrt32@4"|4|fs98_util_sqrt32_entry->fs98_util_sqrt32|fs98_util_sqrt32|c-asm|fs98_util_sqrt32|src/util/util.c|0x1c
 src/util/util_math.c|FS98_KEEP_ECX_EDX|fs98_util_sqrt16_entry|"_fs98_util_sqrt16@4"|4|fs98_util_sqrt16_entry->fs98_util_sqrt16|fs98_util_sqrt16|c-asm|fs98_util_sqrt16|src/util/util.c|0x20

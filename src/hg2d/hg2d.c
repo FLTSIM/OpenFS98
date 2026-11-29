@@ -16,6 +16,7 @@ uint8_t hg2d_image[DATA_SIZE] __attribute__((aligned(4))) = {
 #define WORD(offset) (*(uint32_t *)(hg2d_image + (offset)))
 #define ADDRESS(pointer) ((uint32_t)(uintptr_t)(pointer))
 #define POINTER(value) ((void *)(uintptr_t)(value))
+#define LINKAGE_ADDRESS ADDRESS(hg2d_image + 0x38)
 typedef uint32_t (STDCALL *call_one)(uint32_t);
 typedef uint32_t (STDCALL *call_four)(uint32_t, uint32_t, uint32_t, uint32_t);
 #define HOST_FREE (*(call_one *)((uintptr_t)WORD(4) + 0x214))
@@ -110,12 +111,12 @@ static uint32_t texture_release(uint32_t *texture)
     return result;
 }
 
-uint32_t STDCALL __attribute__((used)) texture_destroy_body(uint32_t handle, uint32_t flags, uint32_t entry_eax)
+static uint32_t STDCALL texture_destroy(uint32_t handle, uint32_t flags)
 {
-    uint32_t *texture = POINTER(handle), result = entry_eax;
-    /* RETAIL BUG (kept): HG2D-2 -- an out-of-range handle returns the incoming eax, not a status. */
+    uint32_t *texture = POINTER(handle), result;
+    /* RETAIL BUG (kept): HG2D-2 -- G3D passes Linkage in eax and reads the result. */
     if (!texture_inside(handle))
-        return result;
+        return LINKAGE_ADDRESS;
     result = texture[3];
     if (result)
         result = texture_release(texture);
@@ -137,14 +138,15 @@ static __attribute__((used)) uint32_t STDCALL texture_pixels(uint32_t handle)
     return texture[0];
 }
 
-uint32_t STDCALL __attribute__((used)) texture_update_body(uint32_t handle, uint32_t flags, uint32_t entry_eax)
+static uint32_t STDCALL texture_update(uint32_t handle, uint32_t flags)
 {
-    uint32_t *texture = POINTER(handle), result = entry_eax;
-    /* RETAIL BUG (kept): HG2D-2 -- an out-of-range handle returns the incoming eax, not a status. */
+    uint32_t *texture = POINTER(handle), result;
+    /* RETAIL BUG (kept): HG2D-2 -- MAIN passes Linkage in eax. */
     if (!texture_inside(handle))
-        return result;
+        return LINKAGE_ADDRESS;
     texture[1] &= ~0x10000u;
-    result = (result & ~0xffu) | (flags & 0xff);
+    /* MAIN's Linkage address supplies the high three bytes. */
+    result = (LINKAGE_ADDRESS & ~0xffu) | (flags & 0xff);
     if (flags & 3) {
         if (flags & 2)
             result = texture_remap(POINTER(texture[0]));
@@ -153,16 +155,7 @@ uint32_t STDCALL __attribute__((used)) texture_update_body(uint32_t handle, uint
     return result;
 }
 
-/* The two services preserve incoming eax on their range-check early exit.
- * RETAIL BUG (kept): HG2D-2 -- this entry shim is how the incoming eax reaches the early exit. */
-#define EAX_ENTRY(name, body) \
-    void name(void); \
-    __asm__(".text\n_" #name ":\n\tpushl %eax\n\t" \
-            "pushl 12(%esp)\n\tpushl 12(%esp)\n\t" \
-            "call _" #body "@12\n\tret $8\n")
-EAX_ENTRY(texture_destroy, texture_destroy_body);
-EAX_ENTRY(texture_update, texture_update_body);
-
+#include "../../include/fs98/retail_abi.h"
 #include "hg2d_palette.inc"
 #include "hg2d_draw.inc"
 #include "hg2d_mip_build.inc"
@@ -210,18 +203,17 @@ EAX_ENTRY(texture_update, texture_update_body);
 /* What these slots leave is retail's: see include/fs98/keep.h.  +0x24 has its third argument
  * in ecx throughout. */
 #include "../../include/fs98/keep.h"
-#include "../../include/fs98/retail_abi.h"
 #if defined(FS98_RETAIL_ABI)
 FS98_ENTRY(draw_depth_point_entry, "_draw_depth_point@16", 16, 0, "", "movl 12(%esp), %ecx\n\t")
+FS98_KEEP_ECX_EDX(palette_select_entry, "_palette_select", 4)
+void palette_select_entry(void);
 #endif
 FS98_KEEP_EDX(colour_convert_entry, "_colour_convert@12", 12)
-FS98_KEEP_ECX_EDX(palette_select_entry, "_palette_select", 4)
-FS98_KEEP_EDX(colour_remap_entry, "_colour_remap", 8)
+FS98_KEEP_EDX(colour_remap_entry, "_colour_remap@8", 8)
 FS98_KEEP_EDX(texture_create_entry, "_texture_create@8", 8)
 FS98_KEEP_EDX(texture_pixels_entry, "_texture_pixels@4", 4)
 void draw_depth_point_entry(void);
 void colour_convert_entry(void);
-void palette_select_entry(void);
 void colour_remap_entry(void);
 void texture_create_entry(void);
 void texture_pixels_entry(void);
@@ -264,12 +256,18 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
         WORD(0x38 + 0x58) = ADDRESS(resource_palette_default);
         WORD(0x38 + 0x68) = ADDRESS(resource_palette_load);
         WORD(0x38 + 0x5c) = ADDRESS(palette_realize);
+#if defined(FS98_RETAIL_ABI)
         WORD(0x38 + 0x60) = ADDRESS(palette_refresh_entry);
         WORD(0x38 + 0x64) = ADDRESS(palette_force);
+        WORD(0x38 + 0x7c) = ADDRESS(FS98_KEPT(palette_select_entry, palette_select));
+#else
+        WORD(0x38 + 0x60) = ADDRESS(palette_refresh_body);
+        WORD(0x38 + 0x64) = ADDRESS(palette_force_body);
+        WORD(0x38 + 0x7c) = ADDRESS(palette_select_body);
+#endif
         WORD(0x38 + 0x70) = ADDRESS(FS98_KEPT(colour_convert_entry, colour_convert));
         WORD(0x38 + 0x74) = ADDRESS(gouraud_vertex);
         WORD(0x38 + 0x78) = ADDRESS(gouraud_close);
-        WORD(0x38 + 0x7c) = ADDRESS(FS98_KEPT(palette_select_entry, palette_select));
         WORD(0x38 + 0x80) = ADDRESS(blit_span);
         WORD(0x38 + 0x84) = ADDRESS(disc);
         WORD(0x38 + 0x88) = ADDRESS(FS98_KEPT(colour_remap_entry, colour_remap));

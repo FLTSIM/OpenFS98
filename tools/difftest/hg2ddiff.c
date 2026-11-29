@@ -1,9 +1,10 @@
 /* HG2D services against retail, independently of the PANELS model.
+ * Scalar returns are checked against each DLL's Linkage before normalization.
  * Compare eax, host/FE/COM calls, entire .data after each operation, and
  * pixel bytes whenever touched. Deterministic boundary cases precede scripts.
  * In-range unaligned handles are intentionally tested with zero pixels/hw;
  * arbitrary malformed COM pointers and out-of-range accounting indices are
- * outside this suite. Usage: hg2ddiff [scenario_count]. */
+ * outside this suite. Usage: hg2ddiff [scenario_count] [suite] [scripts]. */
 #include "argcount.h"
 #include <windows.h>
 #include <stdint.h>
@@ -20,6 +21,7 @@
 
 static uint8_t *images[2], initial[2][DATA_SIZE];
 #define STATE_CAPACITY 512
+#define DESTROY_WITH_HANDLE 1u
 static uint8_t states[STATE_CAPACITY][DATA_SIZE], normalized[DATA_SIZE];
 static uint32_t results[STATE_CAPACITY], events[STATE_CAPACITY], pixel_addresses[STATE_CAPACITY];
 static uint8_t pixel_states[STATE_CAPACITY][0x10000], saved_arena[220][0x10000], saved_supplied[0x10000];
@@ -38,6 +40,61 @@ static uint32_t layout_entry[2], util_linkage;
 uint32_t returned_flags;
 static const char *active_suite;
 static uint32_t host[0x320 / 4], fe[0x20 / 4], object[1], vtable[3];
+
+enum scalar_branch {
+    DESTROY_INVALID_LINKAGE, DESTROY_INVALID_HANDLE, UPDATE_INVALID,
+    UPDATE_BYTE, UPDATE_REMAP, COLOUR_REMAP, PALETTE_LAYOUT,
+    CARRY_REFRESH_CLEAR, CARRY_REFRESH_SET, CARRY_FORCE_CLEAR, CARRY_FORCE_SET,
+    CARRY_SELECT_CLEAR, CARRY_SELECT_SET, HAZE_STILL, HAZE_MOVING,
+    FLUSH_CLEAN, FLUSH_DIRTY, FAN_REJECTED, FAN_ACCEPTED, SCALAR_BRANCH_COUNT
+};
+static uint32_t scalar_counts[SCALAR_BRANCH_COUNT][2];
+
+static uint32_t linkage_address(void)
+{
+    return ADDRESS(images[side] + 0x38);
+}
+
+static void scalar_expect(const char *service, uint32_t actual, uint32_t expected)
+{
+    if (actual == expected) return;
+    if (!side) {
+        printf("fixture failed: %s scenario %u step %u, %s %08x expected %08x\n",
+               active_suite, scenario, step, service, actual, expected);
+        exit(2);
+    }
+    printf("%s scenario %u step %u differs: %s %08x expected %08x\n",
+           active_suite, scenario, step, service, actual, expected);
+    exit(1);
+}
+
+static void report_scalar_counts(const char *suite, int textures_and_colours)
+{
+    static const struct {
+        const char *suite, *branch;
+    } cases[SCALAR_BRANCH_COUNT] = {
+        {"textures", "destroy-invalid-linkage"}, {"textures", "destroy-invalid-handle"},
+        {"textures", "update-invalid"}, {"textures", "update-byte"}, {"textures", "update-remap"},
+        {"palette", "colour-remap"}, {"palette", "layout"},
+        {"palette", "carry-refresh-0"}, {"palette", "carry-refresh-1"},
+        {"palette", "carry-force-0"}, {"palette", "carry-force-1"},
+        {"palette", "carry-select-0"}, {"palette", "carry-select-1"},
+        {"initialization", "haze-still"}, {"initialization", "haze-moving"},
+        {"drawing", "flush-clean"}, {"drawing", "flush-dirty"},
+        {"fans", "fan-rejected"}, {"fans", "fan-accepted"}
+    };
+    for (uint32_t i = 0; i < SCALAR_BRANCH_COUNT; i++) {
+        uint32_t retail = scalar_counts[i][0], ours = scalar_counts[i][1];
+        if (strcmp(suite, "all") && strcmp(suite, cases[i].suite) &&
+            !(textures_and_colours && i <= UPDATE_REMAP) &&
+            !((textures_and_colours || !strcmp(suite, "colours")) &&
+              i >= COLOUR_REMAP && i <= PALETTE_LAYOUT))
+            continue;
+        printf("scalar coverage %s: %u/%u\n", cases[i].branch, retail, ours);
+        CHECK(retail == ours && retail > 0);
+    }
+}
+
 
 /* eax comes from a scripted caller. Three arguments allow +0xa8 too. */
 uint32_t invoke(uint32_t function, uint32_t first, uint32_t second,
@@ -223,23 +280,70 @@ static void compare(uint32_t result)
 
 static uint32_t call(uint32_t slot, uint32_t first, uint32_t second, uint32_t third)
 {
-    uint32_t result, count = 2;
+    uint32_t result, compared, count = 2, seed = 0xaabbccdd;
+    uint32_t linkage = linkage_address();
+    uint32_t valid_handle = first >= pool_handle(0) && first < pool_handle(0x28a0);
+    /* Two-argument destroy uses third to select the PANELS handle-seeded caller. */
+    uint32_t handle_seed = slot == 0xb0 && third == DESTROY_WITH_HANDLE;
+    uint16_t remapped_word = 0;
     check_carry = slot == 0x60 || slot == 0x64 || slot == 0x7c;
     if (slot == 0xa8 || slot == 0x70) count = 3;
     if (slot == 0xb4 || slot == 0x6c || slot == 0x7c) count = 1;
     if (slot == 0x04 || slot == 0x58 || slot == 0x5c || slot == 0x60 || slot == 0x64) count = 0;
+    if (slot == 0x88 || slot == 0xb8 || slot == 0xb0) seed = handle_seed ? first : linkage;
+    if (slot == 0x88)
+        remapped_word = (uint16_t)((first & 0xff) | (images[side][0x34c0 + ((first >> 8) & 0xff) * 2] << 8));
     touched = NULL;
     if (slot == 0x6c)
         touched = (uint8_t *)(uintptr_t)first;
-    else if (slot == 0xb8 && (second & 2) && first >= pool_handle(0) && first < pool_handle(0x28a0))
+    else if (slot == 0xb8 && (second & 2) && valid_handle)
         touched = (uint8_t *)(uintptr_t)*(uint32_t *)(uintptr_t)first;
-    result = invoke(WORD(images[side], 0x38 + slot), first, second, third,
-                             0xaabbccdd, count);
-    compare(slot == 0xa8 || slot == 0xac || slot == 0x7c ? normalize_result(result) : result);
+    result = invoke(WORD(images[side], 0x38 + slot), first, second, third, seed, count);
+    compared = result;
+    if (slot == 0xb0) {
+        if (!valid_handle) {
+            scalar_counts[handle_seed ? DESTROY_INVALID_HANDLE : DESTROY_INVALID_LINKAGE][side]++;
+            if (!handle_seed) scalar_expect("invalid destroy", result, linkage);
+        }
+        if (handle_seed || !valid_handle) compared = 0;
+    } else if (slot == 0xb8) {
+        if (!valid_handle) {
+            scalar_counts[UPDATE_INVALID][side]++;
+            scalar_expect("invalid update", result, linkage);
+            compared = 0;
+        } else if (second & 2) {
+            scalar_counts[UPDATE_REMAP][side]++;
+        } else {
+            scalar_counts[UPDATE_BYTE][side]++;
+            scalar_expect("update byte merge", result, (linkage & ~0xffu) | (second & 0xff));
+            compared = (uint8_t)result;
+        }
+    } else if (slot == 0x88) {
+        scalar_counts[COLOUR_REMAP][side]++;
+        scalar_expect("remap word merge", result, (linkage & 0xffff0000u) | remapped_word);
+        scalar_expect("stored remap word", *(uint16_t *)(uintptr_t)second, remapped_word);
+        compared = (uint16_t)result;
+    } else if (slot == 0xa8 || slot == 0xac || slot == 0x7c) {
+        compared = normalize_result(result);
+    }
+    if (check_carry) {
+        enum scalar_branch clear = slot == 0x60 ? CARRY_REFRESH_CLEAR :
+                                   slot == 0x64 ? CARRY_FORCE_CLEAR : CARRY_SELECT_CLEAR;
+        scalar_counts[clear + (returned_flags & 1)][side]++;
+    }
+    compare(compared);
     return result;
 }
 
-static void run_textures(void)
+static void texture_range_probes(void)
+{
+    call(0xb0, pool_handle(0xffffffff), 0, 0);
+    call(0xb0, pool_handle(0x28a0), 0, DESTROY_WITH_HANDLE);
+    call(0xb4, pool_handle(0x28a0), 0, 0);
+    call(0xb8, pool_handle(0x28a0), 3, 0);
+}
+
+static void run_textures(uint32_t count)
 {
     uint32_t index, descriptor[8] = {1, 0x100, 0, 0, 0, 0, 0, 0};
     uint32_t name, handle, choice;
@@ -267,16 +371,19 @@ static void run_textures(void)
         call(0xa8, ADDRESS(descriptor), 0, 0); /* Full pool before FE/alloc. */
         call(0xb0, pool_handle(199 * 0x34), 1, 0);
         CHECK(call(0xac, ADDRESS(descriptor), 0, 0) == pool_handle(199 * 0x34));
+        if (scenario == 0 && count < 64) {
+            /* Short runs need both update paths even if the scripts miss them. */
+            texture_range_probes();
+            call(0xb8, pool_handle(0), 1, 0);
+            CHECK(call(0xb8, pool_handle(0), 2, 0) == ADDRESS(supplied));
+        }
         return;
     }
     /* Range boundaries, empty/double-free, unaligned handle accepted. */
-    call(0xb0, pool_handle(0xffffffff), 0, 0);
-    call(0xb0, pool_handle(0x28a0), 0, 0);
-    call(0xb4, pool_handle(0x28a0), 0, 0);
-    call(0xb8, pool_handle(0x28a0), 3, 0);
+    texture_range_probes();
     call(0xb4, pool_handle(1), 0, 0);
     CHECK(WORD(images[side], POOL + 5) == 0x10000);
-    call(0xb0, pool_handle(1), 1, 0);
+    call(0xb0, pool_handle(1), 1, DESTROY_WITH_HANDLE);
     unaligned++;
     call(0x6c, ADDRESS(supplied), 0, 0);
     for (index = 0; index < sizeof supplied; index++)
@@ -385,7 +492,13 @@ int main(int argc, char **argv)
     uint32_t count = argc > 1 ? (uint32_t)arg_count(argv[1]) : 20000;
     HMODULE modules[2], util;
     const char *suite = argc > 2 ? argv[2] : "all";
-    CHECK(!strcmp(suite, "all") || !strcmp(suite, "textures") || !strcmp(suite, "palette") || !strcmp(suite, "colours") || !strcmp(suite, "drawing") || !strcmp(suite, "polygons") || !strcmp(suite, "fills") || !strcmp(suite, "textured") || !strcmp(suite, "affine") || !strcmp(suite, "gouraud") || !strcmp(suite, "blits") || !strcmp(suite, "lifecycle") || !strcmp(suite, "optimized") || !strcmp(suite, "perspective") || !strcmp(suite, "discs") || !strcmp(suite, "perspective_fill") || !strcmp(suite, "matrix_vertices") || !strcmp(suite, "matrix_fills") || !strcmp(suite, "projective") || !strcmp(suite, "projective_keyed") || !strcmp(suite, "projective_fog") || !strcmp(suite, "projective_key_fog") || !strcmp(suite, "projective_dither") || !strcmp(suite, "projective_dither_fog") || !strcmp(suite, "projective_dither_key") || !strcmp(suite, "projective_dither_key_fog") || !strcmp(suite, "projective_plane") || !strcmp(suite, "projective_mip") || !strcmp(suite, "projective_mip_fog") || !strcmp(suite, "projective_mip_dither") || !strcmp(suite, "projective_mip_dither_fog") || !strcmp(suite, "resources") || !strcmp(suite, "initialization") || !strcmp(suite, "projective_mip_build") || !strcmp(suite, "fans") || !strcmp(suite, "device_palettes") || !strcmp(suite, "device_pixels") || !strcmp(suite, "device_states") || !strcmp(suite, "device_shutdown") || !strcmp(suite, "device_config") || !strcmp(suite, "device_formats") || !strcmp(suite, "device_select_format") || !strcmp(suite, "device_flush") || !strcmp(suite, "device_colour") || !strcmp(suite, "device_create") || !strcmp(suite, "device_surfaces") || !strcmp(suite, "device_reduce") || !strcmp(suite, "device_upload") || !strcmp(suite, "device_prepare") || !strcmp(suite, "device_texture") || !strcmp(suite, "device_batch") || !strcmp(suite, "device_points") || !strcmp(suite, "device_commit") || !strcmp(suite, "device_lines") || !strcmp(suite, "device_vertices") || !strcmp(suite, "device_projected") || !strcmp(suite, "device_text") || !strcmp(suite, "device_disc") || !strcmp(suite, "device_scene") || !strcmp(suite, "device_selection"));
+    int textures_and_colours = !strcmp(suite, "textures,colours");
+    int scripts_only = argc >= 4 && !strcmp(argv[3], "scripts");
+    if (scripts_only && (textures_and_colours || !strcmp(suite, "colours"))) {
+        fprintf(stderr, "hg2ddiff: %s requires the colour vectors and cannot run in scripts mode\n", suite);
+        return 2;
+    }
+    CHECK(textures_and_colours || !strcmp(suite, "all") || !strcmp(suite, "textures") || !strcmp(suite, "palette") || !strcmp(suite, "colours") || !strcmp(suite, "drawing") || !strcmp(suite, "polygons") || !strcmp(suite, "fills") || !strcmp(suite, "textured") || !strcmp(suite, "affine") || !strcmp(suite, "gouraud") || !strcmp(suite, "blits") || !strcmp(suite, "lifecycle") || !strcmp(suite, "optimized") || !strcmp(suite, "perspective") || !strcmp(suite, "discs") || !strcmp(suite, "perspective_fill") || !strcmp(suite, "matrix_vertices") || !strcmp(suite, "matrix_fills") || !strcmp(suite, "projective") || !strcmp(suite, "projective_keyed") || !strcmp(suite, "projective_fog") || !strcmp(suite, "projective_key_fog") || !strcmp(suite, "projective_dither") || !strcmp(suite, "projective_dither_fog") || !strcmp(suite, "projective_dither_key") || !strcmp(suite, "projective_dither_key_fog") || !strcmp(suite, "projective_plane") || !strcmp(suite, "projective_mip") || !strcmp(suite, "projective_mip_fog") || !strcmp(suite, "projective_mip_dither") || !strcmp(suite, "projective_mip_dither_fog") || !strcmp(suite, "resources") || !strcmp(suite, "initialization") || !strcmp(suite, "projective_mip_build") || !strcmp(suite, "fans") || !strcmp(suite, "device_palettes") || !strcmp(suite, "device_pixels") || !strcmp(suite, "device_states") || !strcmp(suite, "device_shutdown") || !strcmp(suite, "device_config") || !strcmp(suite, "device_formats") || !strcmp(suite, "device_select_format") || !strcmp(suite, "device_flush") || !strcmp(suite, "device_colour") || !strcmp(suite, "device_create") || !strcmp(suite, "device_surfaces") || !strcmp(suite, "device_reduce") || !strcmp(suite, "device_upload") || !strcmp(suite, "device_prepare") || !strcmp(suite, "device_texture") || !strcmp(suite, "device_batch") || !strcmp(suite, "device_points") || !strcmp(suite, "device_commit") || !strcmp(suite, "device_lines") || !strcmp(suite, "device_vertices") || !strcmp(suite, "device_projected") || !strcmp(suite, "device_text") || !strcmp(suite, "device_disc") || !strcmp(suite, "device_scene") || !strcmp(suite, "device_selection"));
     SetUnhandledExceptionFilter(fault);
     CHECK(AddVectoredExceptionHandler(1, draw_exception));
     {
@@ -529,10 +642,10 @@ int main(int argc, char **argv)
     }
     printf("hg2ddiff lifecycle: register-preserving teardown, 0 differ\n");
     operations = 0;
-    if (!strcmp(suite, "all") || !strcmp(suite, "textures")) {
+    if (textures_and_colours || !strcmp(suite, "all") || !strcmp(suite, "textures")) {
         active_suite = "textures";
         for (scenario = 0; scenario < count; scenario++)
-            for (side = 0; side < 2; side++) run_textures();
+            for (side = 0; side < 2; side++) run_textures(count);
         printf("hg2ddiff textures: %u scenarios, %u operations, 0 differ\n", count, operations / 2);
         printf("per side: allocations %u, failures %u, FE loads %u, COM releases %u, full pools %u, unaligned %u\n",
                allocations / 2, failures / 2, loads / 2, releases / 2, full_pools / 2, unaligned / 2);
@@ -545,7 +658,9 @@ int main(int argc, char **argv)
         printf("hg2ddiff palette: %u scenarios, %u operations, 0 differ\n", count, operations / 2);
         printf("per side: %u realizations, %u CHAIN notifications\n", palette_calls / 2, notifications / 2);
     }
-    if ((!strcmp(suite, "all") || !strcmp(suite, "palette") || !strcmp(suite, "colours")) && (argc < 4 || strcmp(argv[3], "scripts"))) run_colour_vectors();
+    if (!scripts_only && (textures_and_colours || !strcmp(suite, "all") ||
+                          !strcmp(suite, "palette") || !strcmp(suite, "colours")))
+        run_colour_vectors();
     if (!strcmp(suite, "all") || !strcmp(suite, "resources")) {
         active_suite = "resources";
         operations = 0;
@@ -554,10 +669,13 @@ int main(int argc, char **argv)
         printf("hg2ddiff resources: %u scenarios, %u operations, 0 differ\n", count, operations / 2);
     }
     if (!strcmp(suite, "all") || !strcmp(suite, "initialization")) {
+        init_chain_list = ADDRESS(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 32));
+        CHECK(init_chain_list);
         active_suite = "initialization";
         operations = 0;
         for (scenario = 0; scenario < count; scenario++)
             for (side = 0; side < 2; side++) run_initialization();
+        HeapFree(GetProcessHeap(), 0, (void *)(uintptr_t)init_chain_list);
         printf("hg2ddiff initialization: %u scenarios, %u operations, 0 differ\n", count, operations / 2);
     }
     if (!strcmp(suite, "all") || !strcmp(suite, "device_palettes")) {
@@ -991,5 +1109,6 @@ int main(int argc, char **argv)
         printf("hg2ddiff optimized: %u scenarios, %u operations, %u faults, 0 differ\n",
                count, operations / 2, draw_faults / 2);
     }
+    report_scalar_counts(suite, textures_and_colours);
     return 0;
 }

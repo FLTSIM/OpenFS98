@@ -62,12 +62,16 @@ does not is a broken contract. On 2026-11-01 it found 18, now fixed with entries
 | MAIN | `+0x94`; `+0xc0` | edx; ecx, edx | c | |
 | HG2D | `+0x70`, `+0xac`, `+0xb4` | edx | c | |
 | HG2D | `+0x24` | ecx holds the third argument | c | |
-| HG2D | `+0x7c` | ecx, edx | thunk-out (`palette_select` reads no register and returns carry) | |
-| HG2D | `+0x88` | edx | thunk-in:eax (`colour_remap` reads eax: HG2D-2) | |
+| HG2D | `+0x7c` | ecx, edx | thunk-out (retail-only carry result) | |
+| HG2D | `+0x88` | edx | c (colour remap takes the upper word from Linkage) | |
 
 Class is pinned by `tools/keep_entries.txt` and `tools/check_keep_entries.py` (Story 1.9b): **c** means
 the entry only preserves registers (or, `+0x24`, leaves an argument in ecx) around a C body with no
-asm, so there is nothing to convert; `colour_remap`'s thunk-in slot reads eax and is Story 1.9f's (DYNAMIC's `dyn_frame` was converted by Story 1.9e: its entry ecx is now an explicit 0).
+asm. No thunk-in slot remains: Story 1.9e made DYNAMIC's `dyn_frame` entry ecx an explicit 0, and Story 1.9f1
+made `colour_remap` take its upper word from Linkage.
+HG2D's fan keeps its rejected-call eax echo in a retail-only adapter.
+Retail Linkage slots `+0x60`, `+0x64` and `+0x7c` expose the palette cache
+carry. Native slots call the C bodies directly.
 
 **ANALYSIS's CHAIN add (Story 1.9d, ANA-3).** After a CHAIN add, ANALYSIS's change test reads ecx's top half,
 which retail's add leaves as the list's new count. Ours sets ecx to 0 after the add. This is exact for a

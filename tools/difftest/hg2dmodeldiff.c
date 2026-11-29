@@ -98,7 +98,7 @@ static void no_put(const char *fmt, ...) { (void)fmt; }
 #define HG2D_PUT_PTR(v) ((void)(v))
 #include "hg2d_model.inc"
 
-/* +0xb0 is entered with eax the caller's (PANELS's link to HG2D) */
+/* PANELS enters +0xb0 with Linkage or the handle in eax. */
 uint32_t call_eax(void *fn, uint32_t a, uint32_t b, uint32_t eax) __asm__("_call_eax");
 __asm__(".text\n_call_eax:\n\t"
         "pushl %ebx\n\tpushl %esi\n\tpushl %edi\n\tpushl %ebp\n\t"
@@ -208,8 +208,17 @@ static void run(unsigned scenario)
             put("+b0(");
             put_handle(h);
             put(",%u)", flags);
-            r = call_eax(untexture, h, flags, 0x2222);
-            put("=%x", r);
+            r = call_eax(untexture, h, flags, k & 1 ? h : (uint32_t)(uintptr_t)retail_linkage);
+            if (k == 7) {
+                if (r != h) {
+                    printf("scenario %u operation %u differs: %s below-pool destroy returned %08x, expected %08x\n",
+                           scenario, i, side == 0 ? "retail" : "model", r, h);
+                    exit(1);
+                }
+                put("=below");
+            } else {
+                put("=%x", r);
+            }
         }
         put_pool();
         put("\n");

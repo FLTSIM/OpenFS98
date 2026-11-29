@@ -45,16 +45,16 @@ static __attribute__((used)) uint32_t STDCALL colour_convert(uint32_t colour, ui
 }
 
 /* +0x88, 0x2073263b. Upper eax survives the word load and byte remap. */
-uint32_t STDCALL __attribute__((used)) colour_remap_body(uint32_t colour, uint16_t *out, uint32_t entry_eax)
+static uint32_t STDCALL __attribute__((used)) colour_remap(uint32_t colour, uint16_t *out)
 {
     uint16_t result = (uint16_t)((colour & 0xff) | (BYTE(0x34c0 + ((colour >> 8) & 0xff) * 2) << 8));
     *out = result;
-    return (entry_eax & 0xffff0000u) | result;
+    /* MAIN and G3D pass Linkage in eax. */
+    return (LINKAGE_ADDRESS & 0xffff0000u) | result;
 }
-EAX_ENTRY(colour_remap, colour_remap_body);
 
 /* 0x20731c42. Build the 256 colour words; signed tests use 16-bit values. */
-uint32_t STDCALL __attribute__((used)) palette_layout_body(uint32_t entry_eax)
+uint32_t STDCALL hg2d_palette_layout(void)
 {
     uint16_t level = GLOBAL_HALF(0xcc0), count, position, stride;
     uint32_t index, group, run, output = 0;
@@ -108,12 +108,9 @@ uint32_t STDCALL __attribute__((used)) palette_layout_body(uint32_t entry_eax)
     }
     if (HALF(0x34c0) == HALF(0x34c2))
         HALF(0x34c2)++;
-    return (entry_eax & 0xffff0000u) | HALF(0x34c0);
+    /* The EXE passes its init pointer, and default palette loading overwrites eax. */
+    return HALF(0x34c0);
 }
-
-void hg2d_palette_layout(void);
-__asm__(".text\n.globl _hg2d_palette_layout\n_hg2d_palette_layout:\n\tpushl %eax\n\t"
-        "call _palette_layout_body@4\n\tret\n");
 
 /* 0x20731a02: pack duplicated colours and build the initial grey ramp.
  * Reads/writes remain sequential, including when source and destination alias. */
@@ -341,7 +338,8 @@ static uint32_t STDCALL palette_realize(void)
     return device_palette_realize();
 }
 
-/* The assembly cache API returns the changed bit in carry as well as eax. */
+#if defined(FS98_RETAIL_ABI)
+/* These retail entries return the cache's changed bit in carry. */
 void palette_refresh_entry(void);
 void palette_force(void);
 void palette_select(void);
@@ -351,3 +349,4 @@ __asm__(".text\n_palette_refresh_entry:\n\tcall _palette_refresh_body@0\n\t"
         "btl $0,_hg2d_palette_changed\n\tret\n"
         "_palette_select:\n\tpushl 4(%esp)\n\tcall _palette_select_body@4\n\t"
         "btl $0,_hg2d_palette_changed\n\tret $4\n");
+#endif

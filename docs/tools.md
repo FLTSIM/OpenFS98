@@ -184,6 +184,7 @@ others are only slow, and their line timeout comes from the documented time, so 
 | `controlsdiff-run` | 2 h line limit at 19,000 of 20,000 | PASS alone, 5869 s (~98 min; give it 2.5 h) |
 | `controls-breaks` | 1 h line limit | PASS alone, 2874 s (~48 min, just under 1 h: give it 1.5 h) |
 | `hg2ddiff-run` | 2 h line limit at 38 of 59 suites (also in 1.3's run) | all 59 suites, 0 differ, 19854 s alone (~5.5 h): its limit needs `HG2D_TIMEOUT` over 20000 and a line timeout of 8 h |
+| HG2D 1.9f1 | six focused suites and 59 full suites per side at N=20000 | Both full runs reported 0 differ with equal per-suite totals and 19 equal, non-zero paired counters. Breaks caught 173/174 on baseline and 173/173 on candidate. Baseline's `haze early eax upper` is equivalent because CHAIN reloads eax and init discards it. All four flight runs matched 74/74. The `reg_contracts` rerun (`~/openfs98-verify/p19f1/regs2-*.log`) findings agree except for `+0xb0 BREAKS eax`, the deleted echo that PANELS discards. The PANELS model result, register coverage for `+0x60` and `+0xa4`, the matched-setting STKITTS rerun and the post-1.9e keep lint are pending. |
 
 ```sh
 tools/ofs utildiff-run        # UTIL service by service   -> 6452880 comparisons, 0 mismatches
@@ -368,7 +369,7 @@ o=$(mktemp -d -u) && REFERENCES_OUT=$o tools/ofs references CASES="global/STGEOR
 tools/ofs smoke               # every module of tools/modules.txt installed (tools/ofs ofs_install) -> 27/27 modules (the 27 of Modules\; a leftover OFSTEST.DLL makes it 28/28), 95 gauges, PASS
 tools/ofs util-trace          # which UTIL services the game calls, counted in-game
 tools/check_module_flags.sh   # every gcc invocation takes OFS_MODULE_FLAGS (Story 1.3) -> PASS, prints "every site takes OFS_MODULE_FLAGS"
-python3 -B tools/check_keep_entries.py   # Story 1.9b (also on every cmake --build): `--self-test` -> keep lint self-test: pass; the tree -> keep lint: 46 entries (39 c, 4 c-asm, 1 thunk-out, 2 thunk-in), 3 thunks, all as tabled
+python3 -B tools/check_keep_entries.py   # Story 1.9b (also on every cmake --build): `--self-test` -> keep lint self-test: pass; the tree -> keep lint: 46 entries (40 c, 4 c-asm, 1 thunk-out, 1 thunk-in), 2 thunks, all as tabled
 python3 -B tools/check_div_asm.py   # Story 1.10 (also on every cmake --build): `--self-test` -> div lint self-test: pass; the tree -> div lint: 5 allowlisted sites, no other divide
 python3 -B tools/check_arena.py   # Story 1.8 (AD-15; also runs on every cmake --build): no (uint32_t)(uintptr_t) cast or #define of arena.h's names in src/ beyond tools/arena_lint_allowed.txt, whose rows may only shrink (also vs HEAD, or `--prior FILE`); `--inventory` prints the rows and the reverse-cast count, `--self-test` runs the matrix -> arena lint: 65 files allowlisted, 472 casts, 71 defines left (reverse casts: 52); self-test 30 cases
 python3 -B tools/check_abi_headers.py   # Story 1.7: one FS98_STDCALL (abi.h), no pointer/long/size_t/wchar_t/bitfield/long double in the four ABI headers, and the headers with their _Static_asserts compile on mingw i686, gcc -m32 and gcc; `--self-test` runs failing fixtures for each -> both PASS

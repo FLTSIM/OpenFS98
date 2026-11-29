@@ -59,7 +59,7 @@ colour_mutations = [
     ('gradient pair', 'pair = HALF(0x3400 + index);', 'pair = HALF(0x3401 + index);'),
     ('current colour', 'BYTE(0x90c) = value;', 'BYTE(0x90c) = 0;'),
     ('second output word', 'out[1] = mapped_pair;', 'out[1] = 0;'),
-    ('remap return width', 'return (entry_eax & 0xffff0000u) | result;', 'return result;'),
+    ('remap return width', 'return (LINKAGE_ADDRESS & 0xffff0000u) | result;', 'return result;'),
     ('remap high byte', '((colour >> 8) & 0xff) * 2)', '((colour >> 8) & 0xff) * 2 + 1)'),
     ('layout signed level', '(int16_t)level >= (int16_t)group', 'level >= group'),
     ('layout stride', '& 0xffff) / 32;', '& 0xffff) / 31;'),
@@ -85,7 +85,7 @@ palette_mutations = [
     ('night threshold', 'uint8_t night = brightness < 0x80;', 'uint8_t night = brightness < 0x7f;'),
     ('night override', 'if (!(GLOBAL_HALF(0xc46) & 0x20))', 'if (!(GLOBAL_HALF(0xc46) & 0x10))'),
     ('ramp disabled mode', 'if (flag == 1)', 'if (flag == 2)'),
-    ('palette cache carry', 'hg2d_palette_changed = 0;', 'hg2d_palette_changed = 1;'),
+    ('palette cache carry', 'hg2d_palette_changed = 0;\n        return result;', 'hg2d_palette_changed = 1;\n        return result;'),
     ('palette colour source', 'HALF(0x3fc2) ? 0x33d0 : 0x33a0', 'HALF(0x3fc2) ? 0x33a0 : 0x33d0'),
     ('palette scale divisor', 'BYTE(0x30a0 + index) * brightness) >> 8', 'BYTE(0x30a0 + index) * brightness) >> 7'),
     ('palette count clamp', 'count > 64) count = 64;', 'count > 64) count = 63;'),
@@ -139,7 +139,7 @@ draw_mutations = [
     ('text bitmap direction', 'bits & (0x80 >> column)', 'bits & (1 << column)'),
     ('text advance', 'WORD(0x29b0) += width + 1;', 'WORD(0x29b0) += width;'),
     ('text pointer', 'WORD(0x29cc)++;', 'WORD(0x29cc) += 2;'),
-    ('flush dirty flag', 'HALF(0x36c0) ? palette_realize() : entry_eax', 'HALF(0x36c0) ? entry_eax : entry_eax'),
+    ('flush dirty flag', 'HALF(0x36c0) ? palette_realize() : 0', 'HALF(0x36c0) ? 0 : 0'),
     ('span remap frame fault', '__asm__ volatile("movl 0, %%eax" ::: "eax", "memory");', '(void)map;'),
     ('span block load ordering', 'values[0] = map[values[0]];', 'values[0] = map[values[0]]; pixel[0] = values[0];'),
     ('draw edx leftover', 'movb 0xcc6(%eax),%dl', 'movb 0xcc5(%eax),%dl'),
@@ -1461,7 +1461,7 @@ fan_mutations = [
     ('fan format gate', 'format != 100', 'format != 99'),
     ('fan enable word', '!GLOBAL_HALF(0xcb6)', '!GLOBAL[0xcb6]'),
     ('fan key word', '|| GLOBAL_HALF(0xca0)', '|| GLOBAL[0xca0]'),
-    ('fan early eax', 'return entry_eax;', 'return 0;'),
+    ('fan early eax', 'if (kind != 6 || format != 100) return rejected_result;', 'if (kind != 6 || format != 100) return 0;'),
     ('fan global eax', 'return ADDRESS(GLOBAL);', 'return 0;'),
     ('fan short count', '(int32_t)(count - 1) <= 1', '(int32_t)(count - 1) <= 0'),
     ('fan last vertex return', 'return ADDRESS(vertices + (count - 1) * 5);', 'return ADDRESS(vertices + (count - 2) * 5);'),
@@ -1517,7 +1517,7 @@ init_mutations = [
     ('init shadow count', 'index < 33;', 'index < 32;'),
     ('init glyph base', 'resource_remap_rows(0x4e00);', 'resource_remap_rows(0x4f00);'),
     ('init colour count', 'index < 0x29a4;', 'index < 0x29a3;'),
-    ('init initial haze update', 'resource_haze_tick_body(0, 0, result);', 'result = result;'),
+    ('init initial haze update', 'resource_haze_tick(0, 0);', '(void)0;'),
     ('init architecture', '!information.wProcessorArchitecture && result >= 586', 'information.wProcessorArchitecture == 1 && result >= 586'),
     ('init processor equality', 'result >= 586', 'result > 586'),
     ('init cached protection', 'if (!result) {', 'if (1) {'),
@@ -1542,7 +1542,7 @@ init_mutations = [
     ('haze breakpoint last record', 'index == 0x1d6c', 'index == 0x1d70'),
     ('haze breakpoint accumulation', 'accumulated + (uint32_t)difference * HALF(index + 2)', 'accumulated + difference'),
     ('haze fog scale', 'GLOBAL_HALF(0xe88) = accumulated >> 1;', 'GLOBAL_HALF(0xe88) = accumulated >> 2;'),
-    ('haze early eax upper', '(entry_eax & 0xffff0000u) | previous', 'previous'),
+    # Equivalent after 1.9f1: CHAIN and init both discard the removed upper-word echo.
 ]
 mutations += [(*mutation, 'initialization') for mutation in init_mutations]
 resource_mutations = [

@@ -64,6 +64,11 @@ does not is a broken contract. On 2026-11-01 it found 18, now fixed with entries
 | HG2D | `+0x24` | ecx holds the third argument | c | |
 | HG2D | `+0x7c` | ecx, edx | thunk-out (retail-only carry result) | |
 | HG2D | `+0x88` | edx | c (colour remap takes the upper word from Linkage) | |
+| HG2D device | `+0x1c`, `+0x2c`–`+0x3c`, `+0x48`, `+0x50`, `+0x74` | path-dependent eax, ecx and edx | retail ABI output adapter | G3D and WINDOW can forward the outputs |
+| HG2D device | `+0x20` | all seven registers and status flags | retail ABI no-op | |
+| HG2D device | `+0x24` | path-dependent eax, ecx and edx, and HG2D-9's ebx | retail ABI output adapter | opcode `0x36` reads ebx at `206e3f6e` |
+| HG2D device | `+0x40`, `+0x4c`, `+0x54`, `+0x78` | cursor, vertex delta and remaining capacity in eax, ecx and edx | retail ABI output adapter | G3D forwards ecx and edx |
+| HG2D device | `+0x44` | path-dependent eax, ecx and edx | retail ABI output adapter | opcode `0x27` reads ecx's upper half at `206f1a10` |
 
 Class is pinned by `tools/keep_entries.txt` and `tools/check_keep_entries.py` (Story 1.9b): **c** means
 the entry only preserves registers (or, `+0x24`, leaves an argument in ecx) around a C body with no
@@ -71,7 +76,10 @@ asm. No thunk-in slot remains: Story 1.9e made DYNAMIC's `dyn_frame` entry ecx a
 made `colour_remap` take its upper word from Linkage.
 HG2D's fan keeps its rejected-call eax echo in a retail-only adapter.
 Retail Linkage slots `+0x60`, `+0x64` and `+0x7c` expose the palette cache
-carry. Native slots call the C bodies directly.
+carry. Native slots call the C bodies directly. The device rows are outside
+the keep table and apply while the device dispatch is active. Our G3D's
+bridge restores ebx at opcode `0x36`. Native builds give opcodes `0x27`
+and `0x36` no HG2D register outputs.
 
 **ANALYSIS's CHAIN add (Story 1.9d, ANA-3).** After a CHAIN add, ANALYSIS's change test reads ecx's top half,
 which retail's add leaves as the list's new count. Ours sets ecx to 0 after the add. This is exact for a

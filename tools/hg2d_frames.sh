@@ -60,7 +60,9 @@
 # comes from, and what one module expects of another's registers.
 #
 # HG2D_FRAMES_DEVICE and HG2D_FRAMES_MODE set [HARDWARE] Device= and Mode= in each
-# copy's FLTSIM98.CFG, for the Direct3D path.  Its frames do not pass through the
+# copy's FLTSIM98.CFG. Set HG2D_FRAMES_DEVICE='DirectDraw HAL (Direct3D)' and
+# HG2D_FRAMES_MODE=640x480x16 for Direct3D. The game's default 640x480x8
+# produces zero Direct3D scenes. Direct3D frames do not pass through the
 # logged blits, so HG2D_FRAMES_HOLD=n also takes a screenshot every n passes, and
 # compares those: identical pixels, or the count of those that differ.  HG2D only
 # makes a device for a DirectDraw surface, which means full screen: post command

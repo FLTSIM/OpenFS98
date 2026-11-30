@@ -20,16 +20,12 @@ static void device_project_vertex(uint32_t *vertex, const uint32_t *view, uint32
 #endif
 }
 
-static uint32_t device_distance(uint32_t depth, const uint32_t *view, uint32_t *registers)
+static uint32_t device_distance(uint32_t depth, uint32_t *registers)
 {
-    uint32_t result = WORD(0x2c), ecx = ADDRESS(view), edx = depth;
-#if defined(__i386__)
-    __asm__ volatile("pushl %%edx; call *0x44(%%eax)" : "+a"(result), "+c"(ecx), "+d"(edx) : : "memory", "cc");
-#else
-    result = (*(call_one *)((uintptr_t)WORD(0x2c) + 0x44))(depth);
-#endif
-    registers[1] = ecx; registers[0] = edx;
-    return result;
+    hg2d_scale_result scale = hg2d_scale(depth, GLOBAL_HALF(0xd42), GLOBAL_WORD(0x320));
+    uint32_t distance = (*(call_one *)((uintptr_t)WORD(0x2c) + 0x44))(depth);
+    registers[1] = scale.shift; registers[0] = scale.remainder;
+    return distance;
 }
 
 static uint32_t device_vertex_fog(uint32_t distance, uint32_t *registers)
@@ -88,16 +84,25 @@ void STDCALL __attribute__((used)) device_palette_vertex_body(uint32_t surface, 
                 (uint32_t)BYTE(0x39c3 + index * 3) << 8 | BYTE(0x39c4 + index * 3);
     vertex[6] = vertex[7] = 0;
     device_project_vertex(vertex, view, x, y, depth);
-    distance = device_distance(depth, view, registers);
+    distance = device_distance(depth, registers);
     vertex[5] = device_vertex_fog(distance, registers);
     WORD(0x8848) += 32; registers[2] = WORD(0x8848);
 }
 
+#if defined(FS98_RETAIL_ABI)
 void hg2d_device_palette_vertex(void);
 __asm__(".text\n.globl _hg2d_device_palette_vertex\n_hg2d_device_palette_vertex:\n\t"
     "pushl %eax\n\tpushl %ecx\n\tpushl %edx\n\tmovl %esp,%eax\n\tpushl %eax\n\t"
     ".rept 5\n\tpushl 36(%esp)\n\t.endr\n\tcall _device_palette_vertex_body@24\n\t"
     "popl %edx\n\tpopl %ecx\n\tpopl %eax\n\tret $20\n");
+#else
+void STDCALL hg2d_device_palette_vertex(uint32_t surface, uint32_t x, uint32_t y,
+    uint32_t depth, uint32_t colour)
+{
+    uint32_t registers[3] = {0};
+    device_palette_vertex_body(surface, x, y, depth, colour, registers);
+}
+#endif
 
 static void device_uv_float(uint32_t *destination, uint32_t value)
 {
@@ -146,7 +151,7 @@ void STDCALL __attribute__((used)) device_uv_vertex_body(uint32_t surface, uint3
     device_uv_float(vertex + 6, u); device_uv_float(vertex + 7, v);
     WORD(0x8858) |= u | v; vertex[2] = 0x3f800000;
     device_project_vertex(vertex, view, x, y, depth);
-    distance = device_distance(depth, view, registers);
+    distance = device_distance(depth, registers);
     vertex[5] = device_vertex_fog(distance, registers);
     if (shaded) {
         if (GLOBAL_HALF(0xdce) || GLOBAL_HALF(0xe88) >= 0x7d00 || !GLOBAL_WORD(0xd4c)) registers[0] = ADDRESS(vertex);
@@ -166,6 +171,7 @@ void STDCALL __attribute__((used)) device_uv_vertex_body(uint32_t surface, uint3
     if (!shaded) registers[2] = WORD(0x8848);
 }
 
+#if defined(FS98_RETAIL_ABI)
 #define DEVICE_UV_ENTRY(name, shaded, count, bytes, extra) \
     void name(void); \
     __asm__(".text\n.globl _" #name "\n_" #name ":\n\t" \
@@ -174,3 +180,18 @@ void STDCALL __attribute__((used)) device_uv_vertex_body(uint32_t surface, uint3
         "popl %edx\n\tpopl %ecx\n\tpopl %eax\n\tret $" #bytes "\n")
 DEVICE_UV_ENTRY(hg2d_device_uv_vertex, 0, 6, 24, "pushl $0\n\t");
 DEVICE_UV_ENTRY(hg2d_device_intensity_vertex, 1, 7, 28, "");
+#else
+void STDCALL hg2d_device_uv_vertex(uint32_t surface, uint32_t x, uint32_t y,
+    uint32_t depth, uint32_t u, uint32_t v)
+{
+    uint32_t registers[3] = {0};
+    device_uv_vertex_body(surface, x, y, depth, u, v, 0, 0, registers);
+}
+
+void STDCALL hg2d_device_intensity_vertex(uint32_t surface, uint32_t x, uint32_t y,
+    uint32_t depth, uint32_t u, uint32_t v, uint32_t intensity)
+{
+    uint32_t registers[3] = {0};
+    device_uv_vertex_body(surface, x, y, depth, u, v, intensity, 1, registers);
+}
+#endif

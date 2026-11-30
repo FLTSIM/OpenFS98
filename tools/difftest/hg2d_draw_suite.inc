@@ -9,6 +9,7 @@ static uint32_t draw_fault_code, draw_fault_address, draw_fault_access;
 static volatile uint32_t draw_active;
 static uint32_t draw_faults, draw_div_repairs, draw_calls[42];
 uint32_t draw_recover_sp, draw_entry_function;
+uint32_t draw_entry_flags, draw_return_sp;
 uint32_t draw_registers[7];
 static uint32_t register_states[STATE_CAPACITY][7];
 static uint32_t draw_ecx_pointer;
@@ -20,7 +21,9 @@ __asm__(".text\n_invoke_draw:\n\tpushl %ebp\n\tmovl %esp,%ebp\n\t"
         "movl %eax,_draw_entry_function\n\tmovl 12(%ebp),%esi\n\t"
         "movl 16(%ebp),%ecx\n\ttestl %ecx,%ecx\n\tjz 2f\n"
         "1:\n\tpushl -4(%esi,%ecx,4)\n\tloop 1b\n"
-        "2:\n\tmovl 20(%ebp),%eax\n\t"
+        "2:\n\tpushfl\n\tcmpl $0,_draw_entry_flags\n\tje 3f\n\t"
+        "movl _draw_entry_flags,%eax\n\tmovl %eax,(%esp)\n"
+        "3:\n\tpopfl\n\tmovl 20(%ebp),%eax\n\t"
         "movl $0xb0b0b0b0,%ebx\n\tmovl $0xc0c0c0c0,%ecx\n\t"
         "movl $0xd0d0d0d0,%edx\n\tmovl $0xe0e0e0e0,%esi\n\t"
         "movl $0xf0f0f0f0,%edi\n\tmovl $0xbebebebe,%ebp\n\t"
@@ -30,7 +33,9 @@ __asm__(".text\n_invoke_draw:\n\tpushl %ebp\n\tmovl %esp,%ebp\n\t"
         "movl %ecx,_draw_registers+8\n\tmovl %edx,_draw_registers+12\n\t"
         "movl %esi,_draw_registers+16\n\tmovl %edi,_draw_registers+20\n\t"
         "movl %ebp,_draw_registers+24\n\tpushfl\n\tpopl _returned_flags\n\t"
-        "popl %edi\n\tpopl %esi\n\tpopl %ebx\n\tpopl %ebp\n\tret\n");
+        "movl %esp,_draw_return_sp\n\tcmpl $0,_draw_entry_flags\n\tje 4f\n\t"
+        "movl _draw_recover_sp,%esp\n"
+        "4:\n\tpopl %edi\n\tpopl %esi\n\tpopl %ebx\n\tpopl %ebp\n\tret\n");
 
 static LONG WINAPI draw_exception(EXCEPTION_POINTERS *exception)
 {

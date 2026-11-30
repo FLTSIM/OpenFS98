@@ -36,11 +36,16 @@ static void run_device_points(void)
         event(draw_fault_code); event(after); event(status & 0x3f);
         for (index = 0; index < 7; index++) {
             uint32_t value = index == 0 ? normalize_result(draw_registers[index]) : draw_registers[index];
+            compare_device_register(index, value);
             event(value);
         }
         compare(normalize_result(result)); CHECK(!draw_fault_code);
         CHECK(draw_registers[4] == 0xe0e0e0e0 && draw_registers[5] == 0xf0f0f0f0 && draw_registers[6] == 0xbebebebe);
         if (!kind || !(variant & 2)) CHECK(draw_registers[1] == 0xb0b0b0b0);
+        if (kind && (variant & 2)) {
+            enum device_branch branch = draw_registers[1] != 0xb0b0b0b0 ? POINT_LOOKUP : POINT_NO_LOOKUP;
+            device_counts[branch][side]++;
+        }
         if (variant & 2) {
             uint32_t *vertex = (uint32_t *)(uintptr_t)(WORD(images[side], 0x5ee4) - 32);
             CHECK(vertex[2] == 0x3f800000 && vertex[3] == 0x3f800000 && vertex[5] == 0xff000000);

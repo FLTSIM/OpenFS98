@@ -2,8 +2,8 @@
 title: 'Story 1.9, slice f2: HG2D''s device dispatch registers become explicit'
 type: 'refactor'
 created: '2026-11-29'
-status: 'in-progress'
-baseline_commit: '2167fa436d914680a51442c6d6c0b6db4becf9e8'
+status: 'done'
+baseline_commit: '3f5fbb4d020670c64d304195e2615cced77fc4b0'
 route: 'dispatch'
 review_loop_iteration: 0
 context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/modules/hg2d.md', '{project-root}/OpenFS98/docs/implementation/spec-1-9f1-hg2d-scalar-registers-explicit.md']
@@ -103,6 +103,8 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/mod
 
 **Decided (2026-11-29, user):** f2 runs its own full `hg2ddiff`, not one shared with 1.9f3.
 
+**Decided (2026-11-30, user):** the Direct3D criterion is met by the rerun at `HG2D_FRAMES_MODE=640x480x16` on the same frozen trees (see the Spec Change Log); the full queue is not rerun.
+
 </frozen-after-approval>
 
 ## Code Map
@@ -142,16 +144,28 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/mod
 
 ## Implementation Notes
 
-- **Base (2026-11-29, user):** the user asked for f2 to start before committing 1.9f1. The worktree `~/source/OpenFS98-19f2` is `2167fa4` with 1.9f1's integrated changes applied uncommitted (`~/openfs98-verify/p19f2/base-f1.patch`, the main tree's diff). Diff and review against `2167fa4` plus that patch, not `2167fa4` alone. The keep lint's `--prior` is the integrated 1.9f1 table, saved as `~/openfs98-verify/p19f2/keep_prior.txt`.
+- **Base (2026-11-29, user):** the user asked for f2 to start before 1.9f1 was committed, so the worktree began as `2167fa4` with 1.9f1's integrated patch applied (`~/openfs98-verify/p19f2/base-f1.patch`). The user then committed that patch as `3f5fbb4`, and the worktree's tracked files equal it (checked), so `baseline_commit` is `3f5fbb4`. Diff and review against it. The keep lint's `--prior` is `3f5fbb4`'s table (`~/openfs98-verify/p19f2/keep_prior.txt`).
 - **Implementer:** Codex in `workspace-write`, which cannot run wine. Every wine step goes in `~/openfs98-verify/p19f2/queue.sh`, for review before it runs.
 
 ## Spec Change Log
+
+- **Proof recipe (2026-11-30):** the Direct3D recipe above omits `HG2D_FRAMES_MODE=640x480x16`. `game/FLTSIM98.CFG` has been `Mode=640x480x8` since 2026-11-01, and at 8 bits HG2D makes no Direct3D device, so every first-run Direct3D case drew 0 scenes on both trees and had no verdict. The four Direct3D steps were rerun on the same frozen trees with the mode added (`p19f2/d3d-rerun.sh`; the 8-bit results are kept in `run.XKQDsL/d3d-8bit`).
 
 ## Review Triage Log
 
 - **Spec review (Codex, 2026-11-29, `p19f2/spec-review.out`):** 14 findings.
   - **Folded in:** 1 (unsigned shift, and `INT64_MIN / -1` recorded for our G3D under 1.9g), 2 (the lane moves to `g3ddiff`, the helper is shared, and repair counts are asserted), 3, and 5 to 14.
   - **Not adopted: 4.** It asked for retail-G3D witnesses of opcodes `0x27` and `0x36`. Under the ABI the wrappers are byte-identical, and the exact register comparison of retail HG2D against ours already pins both outputs. The Direct3D flights exercise both opcodes in the game.
+- **Code review (Codex, 2026-11-30, `p19f2/code-review.out`):** 5 findings, no high.
+  - **Fixed in the fix round (`p19f2/fix-round.out`):** 1 (medium: the vertex fixture now has a divisor above `0xffff` with a non-zero shift, coverage counter `vertex-wide-divisor-remainder`, and the `vertex scale divisor width` mutation), 2 (ABI-off commit computes its delta locally; `hg2d_device_commit_count` is retail-ABI only), 3 (the 16-bit mode is in `tools/hg2d_frames.sh`, `docs/modules/hg2d.md` and `docs/tools.md`; the spec line is in the change log).
+  - **Fixed outside the repo:** 4 (`d3d-rerun.sh` now exits non-zero on failure).
+  - **Close-out:** 5 (pending notices replaced below and in the docs).
+
+## Final
+
+- **Main run (`~/openfs98-verify/p19f2/run.XKQDsL`):** build identity 535 objects, 0 unexpected; anchors 213 baseline and 215 candidate; seven focused device suites and all 59 full suites match on both trees at N=20000 with equal totals and 17 equal, non-zero device counters; `g3ddiff` with the directed lane (seven vectors, four repairs) passes; all 213 historical mutations and both new G3D scale mutations caught; flights 74/74 in all four batches; STKITTS matches; `reg_contracts` findings identical on both trees (exit 1 is the known `+0xb0 BREAKS eax`); ABI-off: all 16 typed calls balance; `compare_runs.py` passes (after a fix to skip summary `shot` lines).
+- **Direct3D (16-bit rerun):** all 28 cases match, four captures each, 0 pixels apart retail against retail and retail against ours, with the documented scene and draw counts.
+- **Fix round (`~/openfs98-verify/p19f2/run2.p4Dcfc`):** build identity 0 unexpected; `device_vertices` (7,700,000 operations) and `device_commit` (1,920,000) 0 differ on both trees; wide-divisor coverage 15000/15000 on both; all mutations caught, the new one included; ABI-off probe passes.
 
 ## Verification
 

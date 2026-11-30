@@ -50,6 +50,7 @@
  * Build: make g3ddiff     Run: make g3ddiff-run
  */
 #include "argcount.h"
+#include "../../src/hg2d/hg2d_scale.h"
 #include <windows.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -3442,6 +3443,59 @@ static void op_get(void)
     memcpy(cur->image + 0x12a, &keep, 4);
 }
 
+/* Isolate the retail boundary so an ordinary corpus repair cannot satisfy
+ * the per-vector check. The replacement G3D is exercised by the main corpus. */
+static int check_hg2d_scale(void)
+{
+    static const struct {
+        const char *name;
+        uint32_t depth;
+        uint16_t d42;
+        uint32_t divisor;
+        unsigned repairs;
+    } vectors[] = {
+        {"zero divisor", 37, 24, 0, 1},
+        {"signed remainder", (uint32_t)-9, 24, 7, 0},
+        {"positive saturation", INT32_MAX, 0, 1, 1},
+        {"negative saturation", INT32_MIN, 0, 1, 1},
+        {"minimum numerator / -1", INT32_MIN, 23, UINT32_MAX, 1},
+        {"shift wrap", 37, 25, 11, 0},
+        {"full shift count", 37, 0xfff8, 11, 0},
+    };
+    unsigned long initial_repairs = cover_divfix;
+
+    cur = &retail;
+    for (unsigned index = 0; index < sizeof vectors / sizeof vectors[0]; index++) {
+        const hg2d_scale_result expected = hg2d_scale(vectors[index].depth, vectors[index].d42,
+                                                       vectors[index].divisor);
+        const unsigned long before = cover_divfix;
+        memcpy(global + 0xd42, &vectors[index].d42, 2);
+        memcpy(global + 0x320, &vectors[index].divisor, 4);
+        call_target = *(uint32_t *)(retail.link + 0x44);
+        call_nargs = 1;
+        call_args[0] = vectors[index].depth;
+        faulted = 0;
+        counting = in_g3d = 1;
+        if (__builtin_setjmp(fault_jb) == 0)
+            call_regs();
+        counting = in_g3d = 0;
+        if (faulted || esp_after != saved_esp || cover_divfix - before != vectors[index].repairs ||
+            regs_out[0] != expected.quotient || regs_out[2] != expected.shift ||
+            regs_out[3] != expected.remainder) {
+            printf("G3D +0x44 %s differs: eax/ecx/edx %08x/%08x/%08x expected %08x/%08x/%08x, "
+                   "repairs %lu expected %u, fault %d, stack delta %u\n", vectors[index].name,
+                   regs_out[0], regs_out[2], regs_out[3], expected.quotient, expected.shift,
+                   expected.remainder, cover_divfix - before, vectors[index].repairs, faulted,
+                   esp_after - saved_esp);
+            return 0;
+        }
+    }
+    cover_divfix = initial_repairs;
+    printf("G3D +0x44 directed: %u vectors, 4 verified repairs, 0 differ\n",
+           (unsigned)(sizeof vectors / sizeof vectors[0]));
+    return 1;
+}
+
 static void op_scale(void)
 {
     uint32_t x = spread();
@@ -4144,6 +4198,7 @@ int main(int argc, char **argv)
     load_side(&ours, "G3D_ours.dll", "ours");
     find_variables();
     arm_breaks();
+    if (!check_hg2d_scale()) return 1;
 
     for (i = first; i < first + n; i++) {
         int bad;

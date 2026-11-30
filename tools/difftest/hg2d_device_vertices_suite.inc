@@ -1,22 +1,11 @@
 /* Projected palette vertices, including fan expansion and G3D distance import. */
 static uint32_t device_palette_vertex_entry[2], device_uv_vertex_entry[2], device_intensity_vertex_entry[2], device_vertex_texture[13], device_vertex_record[8], device_vertex_view[4], device_vertex_imports[20];
-uint32_t device_vertex_distance_result, device_vertex_ecx_result, device_vertex_edx_result;
-uint32_t STDCALL device_vertex_distance_body(uint32_t depth)
-{
-    event(0xd144); event(depth);
-    return device_vertex_distance_result;
-}
-void device_vertex_distance_stub(void);
-__asm__(".text\n_device_vertex_distance_stub:\n\tpushl 4(%esp)\n\tcall _device_vertex_distance_body@4\n\t"
-    "movl _device_vertex_ecx_result,%ecx\n\tmovl _device_vertex_edx_result,%edx\n\tret $4\n");
-
 static void run_device_vertices(void)
 {
     static const uint32_t positions[] = {0,1,0xffffffff,0x7fffffff,0x80000000,0x00010001,0xffff8000,16777217,0xfeffffff};
     static const uint32_t counts[] = {0xffffffff,0,1,2,3,0x7ffffffe,0x7fffffff,0xfffffffe};
     static const uint32_t capacities[] = {0,99,100,101,0xffffffff,0x80000000,0x1000};
     static const uint16_t thresholds[] = {0,1,100,0x1fff,0x7cff,0x7d00,0x8000,0xffff};
-    static const uint32_t distances[] = {0,1,255,256,25599,25600,25601,0x1fff00,0x1fff000,0x7fffffff,0x80000000,0xffffffff};
     static const uint32_t scales[] = {0,150,200,0x10000,0x80000000,0x7fffffff};
     uint32_t variant, index, result;
     uint16_t saved_control, control, after, status;
@@ -26,11 +15,12 @@ static void run_device_vertices(void)
     WORD(images[side], 0x289d0) = ADDRESS(device_objects[1]);
     device_state_result_offset = 0x5f34; device_render_result = 0x88760000; device_draw_result = 0x8876ffff;
     memset(device_vertex_record, 0, sizeof device_vertex_record); device_vertex_record[7] = ADDRESS(device_vertex_view);
-    memset(device_vertex_imports, 0, sizeof device_vertex_imports); device_vertex_imports[0x44 / 4] = ADDRESS(device_vertex_distance_stub);
+    memset(device_vertex_imports, 0, sizeof device_vertex_imports); device_vertex_imports[0x44 / 4] = ADDRESS(device_scale_stub);
     WORD(images[side], 0x2c) = ADDRESS(device_vertex_imports);
     __asm__ volatile("fnstcw %0" : "=m"(saved_control));
     for (variant = 0; variant < 384; variant++) {
         uint32_t kind = variant % 3;
+        int wide_divisor = variant == 381 || variant == 382;
         uint32_t arguments[7] = {ADDRESS(device_vertex_record),positions[(scenario + variant) % 9],positions[(scenario + variant * 3) % 9],positions[(scenario + variant * 5) % 9],random_word(),positions[(scenario + variant * 7) % 9],0};
         static const uint32_t intensities[] = {0,1,0x7effffff,0x7f000000,0x7f7fffff,0x7f800000,0x7fffffff,0x80000000,0xffffffff};
         arguments[6] = intensities[(scenario + variant / 3) % 9];
@@ -63,8 +53,13 @@ static void run_device_vertices(void)
         WORD(global, 0xd4c) = variant & 1 ? 0x12345678 : 0;
         WORD(global, 0x30c) = scales[(scenario + variant / 7) % 6];
         GLOBAL_HALF(0xcd4) = variant & 4 ? 0 : 150; GLOBAL_HALF(0xca0) = variant & 8 ? 0x98 : 0;
-        device_vertex_distance_result = distances[(scenario + variant / 5) % 12];
-        device_vertex_ecx_result = 0xabcd1234 ^ variant; device_vertex_edx_result = 0xdcba4321 ^ scenario;
+        /* Fog is disabled in these variants, so palette and UV return the
+         * full-width divisor's remainder in EDX. Keep the original x87
+         * depth pattern in the other final variants. */
+        if (wide_divisor) arguments[3] = device_scale_input(419436801, 25, 65537);
+        else if (variant >= 360) arguments[3] = device_scale_input(arguments[3], 24, 2);
+        else arguments[3] = device_scale_fixture(scenario + variant / 5);
+        device_scale_calls = device_scale_depth = 0;
         touched = NULL; check_carry = 0;
         control = (saved_control & ~0xf00u) | ((variant % 3 == 0 ? 0 : variant % 3 == 1 ? 0x200 : 0x300)) | ((variant % 4) << 10);
         __asm__ volatile("fldcw %0; fnclex" : : "m"(control));
@@ -79,10 +74,28 @@ static void run_device_vertices(void)
             if (index == 0 && kind != 2) value -= ADDRESS(images[side]);
             if (index == 3 && kind == 2 && (GLOBAL_HALF(0xdce) || GLOBAL_HALF(0xe88) >= 0x7d00 || !WORD(global, 0xd4c)) &&
                 !(WORD(images[side], 0x289e0) == 1 && (int32_t)arguments[6] >> 23 >= 254)) value -= ADDRESS(images[side]);
+            compare_device_register(index, value);
             event(value);
         }
         for (index = 0; index < 13; index++) event(device_vertex_texture[index]);
+        compare_device_scale_call();
         compare(kind == 2 ? result : result - ADDRESS(images[side])); CHECK(!draw_fault_code);
+        CHECK(device_scale_calls == 1);
+        if (wide_divisor && draw_registers[3] == 4)
+            device_counts[VERTEX_WIDE_DIVISOR_REMAINDER][side]++;
+        if (kind != 2) {
+            const uint32_t threshold = GLOBAL_HALF(0xe88);
+            const uint32_t quotient = hg2d_scale(arguments[3], GLOBAL_HALF(0xd42), WORD(global, 0x320)).quotient;
+            if (GLOBAL_HALF(0xdce)) device_counts[VERTEX_FOG_DISABLED][side]++;
+            else if (threshold >= 0x7d00) device_counts[VERTEX_HIGH_THRESHOLD][side]++;
+            else if (!WORD(global, 0xd4c)) device_counts[VERTEX_ZERO_SCENE][side]++;
+            else if ((int32_t)quotient >> 8 >= (int32_t)threshold)
+                device_counts[kind == 0 ? PALETTE_FOG_ARITHMETIC : UV_FOG_ARITHMETIC][side]++;
+            if (GLOBAL_HALF(0xd42) >= 0xfff8 && (GLOBAL_HALF(0xdce) || threshold >= 0x7d00 || !WORD(global, 0xd4c))) {
+                CHECK(draw_registers[2] >> 16 == 1);
+                device_counts[VERTEX_SHIFT_UPPER][side]++;
+            }
+        }
         CHECK(draw_registers[1] == 0xb0b0b0b0 && draw_registers[4] == 0xe0e0e0e0 && draw_registers[5] == 0xf0f0f0f0 && draw_registers[6] == 0xbebebebe);
     }
     device_points_compare = 0;

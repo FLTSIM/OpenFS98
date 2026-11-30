@@ -5,6 +5,7 @@
  * In-range unaligned handles are intentionally tested with zero pixels/hw;
  * arbitrary malformed COM pointers and out-of-range accounting indices are
  * outside this suite. Usage: hg2ddiff [scenario_count] [suite] [scripts]. */
+#include "../../src/hg2d/hg2d_scale.h"
 #include "argcount.h"
 #include <windows.h>
 #include <stdint.h>
@@ -455,6 +456,99 @@ static void run_textures(uint32_t count)
 #include "hg2d_device_reduce_suite.inc"
 #include "hg2d_device_upload_suite.inc"
 #include "hg2d_device_prepare_suite.inc"
+enum device_branch {
+    POINT_LOOKUP, POINT_NO_LOOKUP,
+    VERTEX_FOG_DISABLED, VERTEX_HIGH_THRESHOLD, VERTEX_ZERO_SCENE,
+    PALETTE_FOG_ARITHMETIC, UV_FOG_ARITHMETIC, VERTEX_SHIFT_UPPER, VERTEX_WIDE_DIVISOR_REMAINDER,
+    PROJECTED_FOG_DISABLED, PROJECTED_HIGH_THRESHOLD, PROJECTED_ZERO_SCENE,
+    PROJECTED_FOG_ARITHMETIC, PROJECTED_ECX_UV, PROJECTED_ECX_DIFFUSE,
+    PROJECTED_ECX_GLOBAL, PROJECTED_ECX_DISTANCE, PROJECTED_ECX_MAXIMUM,
+    DEVICE_BRANCH_COUNT
+};
+static uint32_t device_counts[DEVICE_BRANCH_COUNT][2];
+
+static void report_device_counts(enum device_branch first, enum device_branch end)
+{
+    static const char *const names[DEVICE_BRANCH_COUNT] = {
+        "depth-point-lookup", "depth-point-no-lookup",
+        "vertex-fog-disabled", "vertex-high-threshold", "vertex-zero-scene",
+        "palette-fog-arithmetic", "uv-fog-arithmetic", "vertex-shift-upper", "vertex-wide-divisor-remainder",
+        "projected-fog-disabled", "projected-high-threshold", "projected-zero-scene",
+        "projected-near-fog-arithmetic", "projected-ecx-uv", "projected-ecx-diffuse",
+        "projected-ecx-global", "projected-ecx-distance", "projected-ecx-maximum"
+    };
+
+    for (enum device_branch branch = first; branch < end; branch++) {
+        uint32_t retail = device_counts[branch][0], ours = device_counts[branch][1];
+        printf("device coverage %s: %u/%u\n", names[branch], retail, ours);
+        CHECK(retail == ours && retail > 0);
+    }
+}
+
+static void compare_device_register(uint32_t index, uint32_t value)
+{
+    if (!side) register_states[step][index] = value;
+    else scalar_expect("device register", value, register_states[step][index]);
+}
+
+static uint32_t device_scale_calls, device_scale_depth;
+uint32_t device_scale_ecx, device_scale_edx;
+
+uint32_t STDCALL device_scale_stub_body(uint32_t depth)
+{
+    hg2d_scale_result result = hg2d_scale(depth, GLOBAL_HALF(0xd42), WORD(global, 0x320));
+
+    device_scale_calls++;
+    device_scale_depth = depth;
+    event(0xd144); event(depth);
+    device_scale_ecx = result.shift;
+    device_scale_edx = result.remainder;
+    return result.quotient;
+}
+
+void device_scale_stub(void);
+__asm__(".text\n_device_scale_stub:\n\tpushl 4(%esp)\n\tcall _device_scale_stub_body@4\n\t"
+    "movl _device_scale_ecx,%ecx\n\tmovl _device_scale_edx,%edx\n\tret $4\n");
+
+static uint32_t device_scale_input(uint32_t depth, uint16_t d42, uint32_t divisor)
+{
+    GLOBAL_HALF(0xd42) = d42;
+    WORD(global, 0x320) = divisor;
+    return depth;
+}
+
+/* Preserve quotient boundaries with shift zero and a positive divisor.
+ * The divisor-six rows also leave a nonzero remainder. */
+static uint32_t device_scale_fixture(uint32_t index)
+{
+    static const struct {
+        uint32_t depth;
+        uint16_t d42;
+        uint32_t divisor;
+    } vectors[] = {
+        {0, 24, 2}, {4, 24, 6}, {766, 24, 6}, {769, 24, 6},
+        {76798, 24, 6}, {76801, 0xfff8, 6}, {76804, 24, 6},
+        {0x1fff00, 24, 2}, {0x1fff000, 24, 2}, {0xc34fff, 24, 2},
+        {0xc35000, 24, 2}, {0xc35001, 24, 2},
+        {INT32_MAX, 24, 2}, {0x80000000, 24, 2}, {0xffffffff, 0xfff8, 2}
+    };
+    const uint32_t count = sizeof vectors / sizeof vectors[0];
+    index %= count;
+    return device_scale_input(vectors[index].depth, vectors[index].d42, vectors[index].divisor);
+}
+
+static void compare_device_scale_call(void)
+{
+    static uint32_t calls[STATE_CAPACITY], depths[STATE_CAPACITY];
+    if (!side) {
+        calls[step] = device_scale_calls;
+        depths[step] = device_scale_depth;
+    } else {
+        scalar_expect("G3D +0x44 call count", device_scale_calls, calls[step]);
+        scalar_expect("G3D +0x44 depth", device_scale_depth, depths[step]);
+    }
+}
+
 #include "hg2d_device_points_suite.inc"
 #include "hg2d_device_commit_suite.inc"
 #include "hg2d_device_lines_suite.inc"
@@ -795,6 +889,7 @@ int main(int argc, char **argv)
         operations = 0;
         for (scenario = 0; scenario < count; scenario++)
             for (side = 0; side < 2; side++) run_device_points();
+        report_device_counts(POINT_LOOKUP, VERTEX_FOG_DISABLED);
         printf("hg2ddiff device_points: %u scenarios, %u operations, 0 differ\n", count, operations / 2);
     }
     if (!strcmp(suite, "all") || !strcmp(suite, "device_commit")) {
@@ -826,6 +921,7 @@ int main(int argc, char **argv)
         active_suite = "device_projected"; operations = draw_div_repairs = 0;
         for (scenario = 0; scenario < count; scenario++)
             for (side = 0; side < 2; side++) run_device_projected();
+        report_device_counts(PROJECTED_FOG_DISABLED, DEVICE_BRANCH_COUNT);
         printf("hg2ddiff device_projected: %u scenarios, %u operations, 0 differ\n", count, operations / 2);
         printf("retail projected vertex divide repairs: %u\n", draw_div_repairs);
     }
@@ -839,6 +935,7 @@ int main(int argc, char **argv)
         active_suite = "device_vertices"; operations = draw_div_repairs = 0;
         for (scenario = 0; scenario < count; scenario++)
             for (side = 0; side < 2; side++) run_device_vertices();
+        report_device_counts(VERTEX_FOG_DISABLED, PROJECTED_FOG_DISABLED);
         printf("hg2ddiff device_vertices: %u scenarios, %u operations, 0 differ\n", count, operations / 2);
         printf("retail device vertex signed DIV repairs: %u\n", draw_div_repairs);
     }

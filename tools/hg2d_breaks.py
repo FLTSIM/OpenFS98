@@ -20,6 +20,7 @@ for section in ('palette', 'draw', 'mip_build', 'mip', 'dither', 'projective', '
     if section == 'projective':
         sections[section] = sections[section].replace('#include "hg2d_dither.inc"', sections['dither'])
     source = source.replace('#include "hg2d_%s.inc"' % section, sections[section])
+source = source.replace('#include "hg2d_scale.h"', (root / 'src/hg2d/hg2d_scale.h').read_text())
 build = root / os.environ.get('HG2D_BREAKS_DIR', 'bin/hg2d-breaks')
 build.mkdir(parents=True, exist_ok=True)
 shutil.copyfile(root / os.environ.get('HG2D_BASELINE_DIR', 'bin/hg2d-diff') / 'hg2ddiff.exe', build / 'hg2ddiff.exe')
@@ -888,8 +889,8 @@ device_projected_mutations = [
     ('projected V mask', '*v &= 0xffffff', '*v &= 0xffff'),
     ('projected V mask gate', 'if (!((WORD(0x41e4)', 'if (((WORD(0x41e4)'),
     ('projected distance scaling', 'magnitude << 21', 'magnitude << 20'),
-    ('projected distance denominator', 'GLOBAL_WORD(0x320)', 'GLOBAL_HALF(0x320)'),
-    ('projected G3D argument', 'pushl %%ecx; call *0x44(%%edx)', 'pushl %%eax; call *0x44(%%edx)'),
+    ('projected distance denominator', 'magnitude << 21, GLOBAL_WORD(0x320)', 'magnitude << 21, GLOBAL_HALF(0x320)'),
+    ('projected G3D argument', 'uint32_t distance = (*(call_one *)((uintptr_t)WORD(0x2c) + 0x44))(depth);\n    registers[1] = ADDRESS(GLOBAL);', 'uint32_t distance = (*(call_one *)((uintptr_t)WORD(0x2c) + 0x44))(GLOBAL_WORD(0xd4c));\n    registers[1] = ADDRESS(GLOBAL);'),
     ('projected first colour helper', 'device_polygon_colour(); hg2d_device_colour();', 'draw_colour(); hg2d_device_colour();'),
     ('projected texture flag word', 'texture = GLOBAL_HALF(0xc90)', 'texture = GLOBAL[0xc90]'),
     ('projected key mode', 'GLOBAL_HALF(0xca0) ? 6 : 5', 'GLOBAL_HALF(0xca0) ? 5 : 6'),
@@ -942,8 +943,8 @@ device_vertices_mutations = [
     ('vertex projection RHW', 'one = 1.0f', 'one = 2.0f'),
     ('vertex projection premature single', 'fildl %[z]; fmuls %[scale]; fildl %[x]', 'fildl %[z]; fmuls %[scale]; fstps 12(%[vertex]); flds 12(%[vertex]); fildl %[x]'),
     ('vertex projection omit divide', 'fildl %[x]; fmuls %[scale]; fdiv %%st(1),%%st; ', 'fildl %[x]; fmuls %[scale]; fmul %%st(1),%%st; '),
-    ('vertex distance argument', 'pushl %%edx; call *0x44(%%eax)', 'pushl %%ecx; call *0x44(%%eax)'),
-    ('vertex distance returned ECX', 'registers[1] = ecx;', 'registers[1] = 0;'),
+    ('vertex distance argument', 'uint32_t distance = (*(call_one *)((uintptr_t)WORD(0x2c) + 0x44))(depth);\n    registers[1] = scale.shift;', 'uint32_t distance = (*(call_one *)((uintptr_t)WORD(0x2c) + 0x44))(depth ^ 1);\n    registers[1] = scale.shift;'),
+    ('vertex distance returned ECX', 'registers[1] = scale.shift;', 'registers[1] = 0;'),
     ('vertex fog depth word', 'if (GLOBAL_HALF(0xdce))', 'if (GLOBAL[0xdce])'),
     ('vertex fog threshold word', 'threshold = GLOBAL_HALF(0xe88);', 'threshold = GLOBAL[0xe88];'),
     ('vertex fog threshold gate', 'if (threshold >= 0x7d00)', 'if (threshold > 0x7d00)'),
@@ -993,6 +994,14 @@ device_vertices_mutations = [
     ('intensity vertex specular preserve', 'vertex[5] |=', 'vertex[5] ='),
     ('intensity vertex colour complement', 'registers[2] = 255 - shade', 'registers[2] = 256 - shade'),
     ('intensity vertex special ECX', 'registers[1] = 1;', 'registers[1] = 0;'),
+]
+device_vertices_mutations += [
+    ('vertex scale divisor width', 'hg2d_scale(depth, GLOBAL_HALF(0xd42), GLOBAL_WORD(0x320))',
+     'hg2d_scale(depth, GLOBAL_HALF(0xd42), GLOBAL_HALF(0x320))'),
+    ('G3D scale shift masks returned count', 'result.shift = (uint32_t)d42 + 8;',
+     'result.shift = ((uint32_t)d42 + 8) & 31;'),
+    ('G3D scale discards signed remainder', 'divisor, &result.remainder);',
+     'divisor, &result.remainder); result.remainder = 0;'),
 ]
 mutations += [(*mutation, 'device_vertices') for mutation in device_vertices_mutations]
 device_lines_mutations = [

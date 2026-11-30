@@ -79,6 +79,7 @@ void STDCALL __attribute__((used)) device_lines_body(uint32_t surface, uint32_t 
     device_fixed_line(first, second, third, fourth, registers);
 }
 
+#if defined(FS98_RETAIL_ABI)
 #define DEVICE_LINE_ENTRY(name, kind, count, bytes, extra) \
     void name(void); \
     __asm__(".text\n.globl _" #name "\n_" #name ":\n\t" \
@@ -90,3 +91,39 @@ DEVICE_LINE_ENTRY(hg2d_device_horizontal, 1, 4, 16, "pushl $0\n\t");
 DEVICE_LINE_ENTRY(hg2d_device_vertical, 2, 4, 16, "pushl $0\n\t");
 DEVICE_LINE_ENTRY(hg2d_device_line, 3, 5, 20, "");
 DEVICE_LINE_ENTRY(hg2d_device_frame, 4, 5, 20, "");
+#else
+void STDCALL hg2d_device_fixed_line(uint32_t surface, uint32_t first, uint32_t second,
+    uint32_t third, uint32_t fourth)
+{
+    uint32_t registers[3] = {0};
+    device_lines_body(surface, first, second, third, fourth, 0, registers);
+}
+
+void STDCALL hg2d_device_horizontal(uint32_t surface, uint32_t first, uint32_t second,
+    uint32_t third)
+{
+    uint32_t registers[3] = {0};
+    device_lines_body(surface, first, second, third, 0, 1, registers);
+}
+
+void STDCALL hg2d_device_vertical(uint32_t surface, uint32_t first, uint32_t second,
+    uint32_t third)
+{
+    uint32_t registers[3] = {0};
+    device_lines_body(surface, first, second, third, 0, 2, registers);
+}
+
+void STDCALL hg2d_device_line(uint32_t surface, uint32_t first, uint32_t second,
+    uint32_t third, uint32_t fourth)
+{
+    uint32_t registers[3] = {0};
+    device_lines_body(surface, first, second, third, fourth, 3, registers);
+}
+
+void STDCALL hg2d_device_frame(uint32_t surface, uint32_t first, uint32_t second,
+    uint32_t third, uint32_t fourth)
+{
+    uint32_t registers[3] = {0};
+    device_lines_body(surface, first, second, third, fourth, 4, registers);
+}
+#endif

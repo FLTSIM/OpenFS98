@@ -2,7 +2,7 @@
 title: 'Story 1.9, slice f1: HG2D''s scalar register boundaries become explicit'
 type: 'refactor'
 created: '2026-11-28'
-status: 'in-progress'
+status: 'done'
 baseline_commit: '7b76feff1fbbbfbdff48e3f5b92179f044eef6cc'
 route: 'dispatch'
 review_loop_iteration: 0
@@ -172,6 +172,8 @@ Codex's plan (`~/openfs98-verify/p19f/plan.out`) traced every retail caller acro
   - The revised model harness failed (12,452 of 20,000) only because the `k == 7` below-pool echo printed each side's own handle address. The original harness, in the main tree at `2167fa4`, whose HG2D and PANELS equal `7b76fef`'s, gave 20,000 scenarios, 0 differ.
   - The acceptance grep finds no `EAX_ENTRY` or `entry_eax`, because `fan_draw`'s gated parameter is named `rejected_result`. Its `pushl %eax` is the approved adapter, inside `#if defined(FS98_RETAIL_ABI)` (`hg2d_fan.inc:95`).
   - The Codex implementer's first queue rewrote `tools/hg2d_frames.sh` to drop its disposable-prefix `wineserver -k`. That line was removed from the queue before it ran, and the pristine script was restored in both flight copies.
+
+  - **Final (2026-11-29):** `queue2.sh` passed every step. The model harness gave 20000 scenarios, 0 differ. N=1 textures and N=64 textures with colours gave 0 differ with positive counters. STKITTS without sound matched in all four runs. Integrated onto `2167fa4` with the shared docs and `keep_entries.txt` merged by hand. The keep lint with the post-1.9e prior reports 46 entries, 0 `thunk-in`, and the arena, divide and retail-bug lints pass (`p19f1/integration-lints.log`). Committed by the user as `3f5fbb4`.
 
 ## Spec Change Log
 

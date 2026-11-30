@@ -16,7 +16,7 @@ static void run_device_projected(void)
     WORD(images[side], 0x289d0) = ADDRESS(device_objects[1]);
     device_state_result_offset = 0x5f34; device_render_result = 0x88760000; device_draw_result = 0x8876ffff;
     memset(device_vertex_record, 0, sizeof device_vertex_record); device_vertex_record[7] = ADDRESS(device_vertex_view);
-    memset(device_vertex_imports, 0, sizeof device_vertex_imports); device_vertex_imports[0x44 / 4] = ADDRESS(device_vertex_distance_stub);
+    memset(device_vertex_imports, 0, sizeof device_vertex_imports); device_vertex_imports[0x44 / 4] = ADDRESS(device_scale_stub);
     WORD(images[side], 0x2c) = ADDRESS(device_vertex_imports);
     __asm__ volatile("fnstcw %0" : "=m"(saved_control));
     for (variant = 0; variant < 240; variant++) {
@@ -64,8 +64,12 @@ static void run_device_projected(void)
         WORD(global, 0x320) = positions[(scenario + variant + 4) % 9];
         WORD(global, 0x30c) = scales[(scenario + variant / 7) % 6];
         GLOBAL_HALF(0xcd4) = variant & 4 ? 0 : 150; GLOBAL_HALF(0xca0) = variant & 8 ? 0x98 : 0;
-        device_vertex_distance_result = distances[(scenario + variant / 5) % 12];
-        device_vertex_ecx_result = 0xabcd1234 ^ variant; device_vertex_edx_result = 0xdcba4321 ^ scenario;
+        /* Keep the texture-plane operands for the first vertex and the
+         * textured path.  Seed exact distance boundaries on known near calls. */
+        if (WORD(global, 0x2f0) != UINT32_MAX && !WORD(images[side], 0x8840) &&
+            WORD(global, 0xd4c) < 0xc35000)
+            arguments[3] = device_scale_fixture(scenario + variant / 5);
+        device_scale_calls = device_scale_depth = 0;
         /* Exercise all 24 UV bits with a zero projection factor and
          * same-high-byte clip bounds, rather than relying on random clamps. */
         if (variant == 33) {
@@ -89,10 +93,47 @@ static void run_device_projected(void)
             if (index == 0 && kind != 2) value -= ADDRESS(images[side]);
             if (index == 3 && kind == 2 && (GLOBAL_HALF(0xdce) || GLOBAL_HALF(0xe88) >= 0x7d00 || !WORD(global, 0xd4c)) &&
                 !(WORD(images[side], 0x289e0) == 1 && (int32_t)arguments[6] >> 23 >= 254)) value -= ADDRESS(images[side]);
+            compare_device_register(index, value);
             event(value);
         }
         for (index = 0; index < 13; index++) event(device_vertex_texture[index]);
+        compare_device_scale_call();
         compare(kind == 2 ? result : result - ADDRESS(images[side])); CHECK(!draw_fault_code);
+        const uint32_t threshold = GLOBAL_HALF(0xe88);
+        const uint32_t cursor = WORD(images[side], 0x8848);
+        const uint32_t *vertex = (const uint32_t *)(uintptr_t)(cursor - 32);
+        enum device_branch ecx_path;
+        uint32_t expected_ecx;
+        if (WORD(images[side], 0x8840)) {
+            ecx_path = PROJECTED_ECX_UV;
+            expected_ecx = WORD(images[side], 0x8858);
+        } else if (!device_scale_calls) {
+            if (GLOBAL_HALF(0xdce) || threshold >= 0x7d00) {
+                ecx_path = PROJECTED_ECX_DIFFUSE;
+                expected_ecx = vertex[4];
+            } else {
+                ecx_path = PROJECTED_ECX_MAXIMUM;
+                expected_ecx = GLOBAL_HALF(0xcd4);
+            }
+        } else {
+            const uint32_t quotient = hg2d_scale(arguments[3], GLOBAL_HALF(0xd42), WORD(global, 0x320)).quotient;
+            const int32_t distance = (int32_t)quotient >> 8;
+            ecx_path = PROJECTED_ECX_GLOBAL;
+            expected_ecx = ADDRESS(global);
+            if (GLOBAL_HALF(0xdce)) device_counts[PROJECTED_FOG_DISABLED][side]++;
+            else if (threshold >= 0x7d00) device_counts[PROJECTED_HIGH_THRESHOLD][side]++;
+            else if (!WORD(global, 0xd4c)) device_counts[PROJECTED_ZERO_SCENE][side]++;
+            else if (distance < (int32_t)threshold) {
+                ecx_path = PROJECTED_ECX_DISTANCE;
+                expected_ecx = (uint32_t)distance;
+            } else {
+                device_counts[PROJECTED_FOG_ARITHMETIC][side]++;
+                ecx_path = PROJECTED_ECX_MAXIMUM;
+                expected_ecx = GLOBAL_HALF(0xcd4);
+            }
+        }
+        CHECK(draw_registers[2] == expected_ecx);
+        device_counts[ecx_path][side]++;
         CHECK(draw_registers[1] == 0xb0b0b0b0 && draw_registers[4] == 0xe0e0e0e0 && draw_registers[5] == 0xf0f0f0f0 && draw_registers[6] == 0xbebebebe);
     }
     device_points_compare = 0;

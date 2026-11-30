@@ -51,6 +51,7 @@ static void run_device_lines(void)
         event(draw_fault_code); event(after); event(status & 0x3f);
         for (index = 0; index < 7; index++) {
             uint32_t value = index == 2 && (variant & 1) ? draw_registers[index] - ADDRESS(images[side]) : draw_registers[index];
+            compare_device_register(index, value);
             event(value);
         }
         compare(result); CHECK(!draw_fault_code);

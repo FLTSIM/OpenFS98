@@ -117,6 +117,7 @@ ofs_step(difftests
 
 ofs_step(difftests
   OUTPUTS bin/difftest/g3ddiff.exe
+  DEPENDS_FILES src/hg2d/hg2d_scale.h
   COMMANDS
     [==[mkdir -p bin/difftest]==]
     [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O1 -Wall -Wextra -o bin/difftest/g3ddiff.exe tools/difftest/g3ddiff.c]==]

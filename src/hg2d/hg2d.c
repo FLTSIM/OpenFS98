@@ -194,8 +194,34 @@ static uint32_t STDCALL texture_update(uint32_t handle, uint32_t flags)
 #include "hg2d_device_points.inc"
 #include "hg2d_device_commit.inc"
 #include "hg2d_device_lines.inc"
+#include "hg2d_scale.h"
 #include "hg2d_device_vertices.inc"
 #include "hg2d_device_projected.inc"
+/* PE export names stay undecorated in both builds. With the ABI off,
+ * resolve each name directly to its stdcall C symbol on Win32. */
+#if defined(_WIN32)
+#if defined(__i386__) && !defined(FS98_RETAIL_ABI)
+#define DEVICE_EXPORT(name, bytes) " -export:hg2d_device_" #name "=hg2d_device_" #name "@" #bytes
+#else
+#define DEVICE_EXPORT(name, bytes) " -export:hg2d_device_" #name
+#endif
+__asm__(".section .drectve\n.ascii \""
+    DEVICE_EXPORT(point, 12)
+    DEVICE_EXPORT(depth_point, 16)
+    DEVICE_EXPORT(commit, 4)
+    DEVICE_EXPORT(nop, 12)
+    DEVICE_EXPORT(fixed_line, 20)
+    DEVICE_EXPORT(horizontal, 16)
+    DEVICE_EXPORT(vertical, 16)
+    DEVICE_EXPORT(line, 20)
+    DEVICE_EXPORT(frame, 20)
+    DEVICE_EXPORT(palette_vertex, 20)
+    DEVICE_EXPORT(uv_vertex, 24)
+    DEVICE_EXPORT(intensity_vertex, 28)
+    DEVICE_EXPORT(projected_vertex, 16)
+    " \"\n.text\n");
+#undef DEVICE_EXPORT
+#endif
 #include "hg2d_device_text.inc"
 #include "hg2d_device_disc.inc"
 #include "hg2d_device_scene.inc"

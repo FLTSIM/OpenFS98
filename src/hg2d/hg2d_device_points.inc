@@ -1,16 +1,24 @@
 /* Device +0x1c/+0x24, 0x2078ced0 / 0x2078cf90. Preserve the compiled
  * entries' observable EAX/ECX/EDX results with a small entry shim. */
+#if defined(FS98_RETAIL_ABI)
 uint32_t hg2d_device_point_active, hg2d_device_point_ebx_active, hg2d_device_point_ebx;
+#endif
 void STDCALL __attribute__((used)) device_point_body(uint32_t surface, uint32_t x, uint32_t y, uint32_t depth, uint32_t shaded)
 {
-    uint32_t *vertex, colour, previous, depth_active = 0, lookup = 0;
+    uint32_t *vertex, colour, previous;
+#if defined(FS98_RETAIL_ABI)
+    uint32_t depth_active = 0, lookup = 0;
+#endif
     (void)surface;
+#if defined(FS98_RETAIL_ABI)
     hg2d_device_point_active = hg2d_device_point_ebx_active = 0;
+#endif
     if (!(BYTE(0x28a04) & 0x20)) return;
     if (WORD(0x8850) != 1 || (int32_t)WORD(0x5ee8) < 1) hg2d_device_batch(1, 0);
     WORD(0x8848) = WORD(0x5ee4); WORD(0x5ee0) = WORD(0x5ee4);
     draw_colour();
     if (shaded) {
+#if defined(FS98_RETAIL_ABI)
         if (!GLOBAL_HALF(0xdce) && GLOBAL_WORD(0x390) >= 2 && (int16_t)depth >= (int16_t)GLOBAL_HALF(0xe88)) {
             uint16_t value = draw_divide_word((uint16_t)depth, GLOBAL_HALF(0xe88));
             if ((int16_t)GLOBAL_HALF(0x30c) > (int16_t)GLOBAL_HALF(0xcd4))
@@ -19,6 +27,7 @@ void STDCALL __attribute__((used)) device_point_body(uint32_t surface, uint32_t 
             /* RETAIL BUG (kept): HG2D-9 -- the depth helper leaves its lookup index in EBX (depth_active). */
             lookup = ((uint32_t)value << 8) | BYTE(0x90c); depth_active = 1;
         }
+#endif
         BYTE(0x90c) = draw_depth(BYTE(0x90c), (uint16_t)depth);
     }
     vertex = POINTER(WORD(0x8848));
@@ -36,9 +45,12 @@ void STDCALL __attribute__((used)) device_point_body(uint32_t surface, uint32_t 
     vertex[5] = 0xff000000;
     previous = WORD(0x5ee4); WORD(0x5ee4) = WORD(0x8848);
     WORD(0x5ee8) -= (uint32_t)((int32_t)(WORD(0x8848) - previous) >> 5);
+#if defined(FS98_RETAIL_ABI)
     hg2d_device_point_active = 1;
     hg2d_device_point_ebx_active = depth_active; hg2d_device_point_ebx = lookup;
+#endif
 }
+#if defined(FS98_RETAIL_ABI)
 /* RETAIL BUG (kept): HG2D-9 -- the compiled device point does not save EBX, so the shim loads it with the
  * helper's lookup index (hg2d_device_point_ebx) whenever depth shading took the lookup path. */
 #define DEVICE_POINT_RESULT \
@@ -53,3 +65,14 @@ __asm__(".text\n.globl _hg2d_device_point\n.globl _hg2d_device_depth_point\n_hg2
         "_hg2d_device_depth_point:\n\tpushl %eax\n\tpushl %ecx\n\tpushl %edx\n\t"
         "pushl $1\n\t.rept 4\n\tpushl 32(%esp)\n\t.endr\n\t"
         "call _device_point_body@20\n\t" DEVICE_POINT_RESULT "ret $16\n");
+#else
+void STDCALL hg2d_device_point(uint32_t surface, uint32_t x, uint32_t y)
+{
+    device_point_body(surface, x, y, 0, 0);
+}
+
+void STDCALL hg2d_device_depth_point(uint32_t surface, uint32_t x, uint32_t y, uint32_t depth)
+{
+    device_point_body(surface, x, y, depth, 1);
+}
+#endif

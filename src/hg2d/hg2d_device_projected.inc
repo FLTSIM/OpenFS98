@@ -33,14 +33,10 @@ static void device_projected_attributes(uint32_t x, uint32_t y, uint32_t depth, 
 
 static uint32_t device_projected_distance(uint32_t depth, uint32_t *registers)
 {
-    uint32_t result = GLOBAL_WORD(0xd4c), ecx = depth, edx = WORD(0x2c);
-#if defined(__i386__)
-    __asm__ volatile("pushl %%ecx; call *0x44(%%edx)" : "+a"(result), "+c"(ecx), "+d"(edx) : : "memory", "cc");
-#else
-    result = (*(call_one *)((uintptr_t)edx + 0x44))(depth);
-#endif
-    registers[1] = ADDRESS(GLOBAL); registers[0] = edx;
-    return result;
+    hg2d_scale_result scale = hg2d_scale(depth, GLOBAL_HALF(0xd42), GLOBAL_WORD(0x320));
+    uint32_t distance = (*(call_one *)((uintptr_t)WORD(0x2c) + 0x44))(depth);
+    registers[1] = ADDRESS(GLOBAL); registers[0] = scale.remainder;
+    return distance;
 }
 
 void STDCALL __attribute__((used)) device_projected_vertex_body(uint32_t surface, uint32_t x, uint32_t y,
@@ -85,8 +81,17 @@ void STDCALL __attribute__((used)) device_projected_vertex_body(uint32_t surface
     WORD(0x8848) += 32; registers[2] = WORD(0x8848);
 }
 
+#if defined(FS98_RETAIL_ABI)
 void hg2d_device_projected_vertex(void);
 __asm__(".text\n.globl _hg2d_device_projected_vertex\n_hg2d_device_projected_vertex:\n\t"
     "pushl %eax\n\tpushl %ecx\n\tpushl %edx\n\tmovl %esp,%eax\n\tpushl %eax\n\t"
     ".rept 4\n\tpushl 32(%esp)\n\t.endr\n\tcall _device_projected_vertex_body@20\n\t"
     "popl %edx\n\tpopl %ecx\n\tpopl %eax\n\tret $16\n");
+#else
+void STDCALL hg2d_device_projected_vertex(uint32_t surface, uint32_t x, uint32_t y,
+    uint32_t depth)
+{
+    uint32_t registers[3] = {0};
+    device_projected_vertex_body(surface, x, y, depth, registers);
+}
+#endif

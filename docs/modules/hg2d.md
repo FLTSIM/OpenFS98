@@ -1714,11 +1714,12 @@ cover little.
 
 ### Direct3D
 
-`Device=DirectDraw HAL (Direct3D)` alone changes nothing: HG2D makes a device only
-for a DirectDraw surface, which means full screen, so a run stays on the software
-renderer and compares it. The script posts command `0x1501` (Alt+Enter) from a
-FRAMELOCK script, on a 640x480 Xvfb since wine's mode change fails without that mode;
-wined3d draws through llvmpipe. These frames miss the logged blits, so FRAMELOCK holds
+Set `HG2D_FRAMES_DEVICE='DirectDraw HAL (Direct3D)'` and
+`HG2D_FRAMES_MODE=640x480x16`. The game's default `Mode=640x480x8` produces
+zero Direct3D scenes. HG2D needs a full-screen DirectDraw surface, so post command
+`0x1501` (Alt+Enter) from a FRAMELOCK script and set `HG2D_FRAMES_SCREEN=640x480`
+for Wine's mode change on Xvfb. WineD3D draws through llvmpipe.
+These frames miss the logged blits, so FRAMELOCK holds
 every 100 passes for a screenshot, and the run fails if a side drew no scenes.
 
 Everything retail but HG2D, 500 passes, four screenshots a flight (all 0 pixels apart,
@@ -2150,9 +2151,46 @@ the six break families, the baseline caught 173/174 and the candidate
 caught 173/173. The baseline's `haze early eax upper` mutation is equivalent
 because CHAIN reloads eax and init discards it.
 
-All four flight runs matched 74/74. The STKITTS rerun with sound explicitly
-disabled on both trees is pending. The `reg_contracts` rerun
+All four flight runs matched 74/74. STKITTS, rerun with sound explicitly
+disabled, matched on both trees in both modes. The `reg_contracts` rerun
 (`~/openfs98-verify/p19f1/regs2-*.log`) found the same register contracts
 except for `+0xb0 BREAKS eax`, the deleted handle echo that PANELS
-discards. Register coverage for `+0x60` and `+0xa4`, the PANELS model result
-and the post-1.9e keep lint remain pending.
+discards. The flights never call `+0x60` and `+0xa4`; the directed hg2ddiff
+checks cover them. The PANELS model harness gave 20000 scenarios, 0 differ,
+and the keep lint after 1.9e reports 0 `thunk-in`.
+
+### Device register boundaries (1.9f2)
+
+The palette, UV, intensity and near untextured projected writers call G3D
+`+0x44` through its one-argument stdcall type for the quotient. The shared
+`hg2d_scale.h` models the same signed divide, including host repair, to
+calculate the full shift count and the remainder. The projected writer
+loads the GLOBAL pointer into ecx after the call and can return the G3D
+remainder in edx when fog is disabled or the threshold is high. The UV and
+palette writers can return both G3D residues. Loading the fog threshold into
+cx preserves the upper half of the shift count. Intensity overwrites both
+residues before returning.
+
+G3D opcode `0x27` restores only cx and uses all of ecx at `206f1a10`. The
+projected writer can return the accumulated UVs, diffuse colour, GLOBAL
+pointer, shifted distance or fog maximum in ecx. Opcode `0x36` uses ebx
+at `206e3f6e` after the depth-point path. When shading takes the lookup,
+HG2D-9 leaves the lookup index in ebx. Our G3D's import bridge restores ebx
+around the call, so its opcode `0x36` receives the pre-call value.
+
+The retail ABI keeps all the device output adapters, including the
+three-argument no-op that preserves registers and flags. Other device
+results are either unread at traced call sites or forwarded without a
+resolved outer consumer. ABI-off builds bind the stdcall C entries to the
+same exports and dispatch cells. The commit still returns the cursor.
+The device ECX and EBX outputs consumed by the two G3D opcodes are retail-only.
+
+The device harness uses the shared scale helper in its G3D stand-in and
+compares the logged depth and all seven returned registers. It checks
+complementary status-flag seeds and stack cleanup at the no-op. Paired
+counters cover fog gates and arithmetic, the surviving upper shift word,
+projected ECX paths, and both active depth-point lookup outcomes. G3D's
+directed lane checks all three helper results against retail and counts
+repairs per vector. The 1.9f2 Wine verification (2026-11-30) matched on both
+trees: 0 differ in every suite, every mutation caught, flights 74/74, and the
+Direct3D flights identical at `Mode=640x480x16`.

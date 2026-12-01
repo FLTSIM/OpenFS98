@@ -161,6 +161,7 @@ void STDCALL __attribute__((used)) perspective_close_body(void *surface, uint32_
     perspective_walk(registers);
 }
 
+#if defined(FS98_RETAIL_ABI)
 void perspective_close(void);
 __asm__(".text\n_perspective_close:\n\tpushl %ebp\n\tmovl %esp,%ebp\n\t"
         "pushl %ebx\n\tpushl %esi\n\tpushl %edi\n\tpushl %ebp\n\t"
@@ -173,3 +174,15 @@ __asm__(".text\n_perspective_close:\n\tpushl %ebp\n\tmovl %esp,%ebp\n\t"
         "pushl %eax\n\tpushl 8(%ebp)\n\tcall _perspective_close_body@8\n\t"
         "popl %edx\n\tpopl %ecx\n\tpopl %eax\n\tpopl %ebp\n\t"
         "popl %edi\n\tpopl %esi\n\tpopl %ebx\n\tleave\n\tret $4\n");
+#else
+static void STDCALL perspective_close(void *surface)
+{
+    uint32_t registers[3] = {0};
+    WORD(0x8c4) = ADDRESS(surface);
+    if (!GLOBAL_HALF(0xcb6)) {
+        polygon_close(surface);
+        return;
+    }
+    perspective_close_body(surface, registers);
+}
+#endif

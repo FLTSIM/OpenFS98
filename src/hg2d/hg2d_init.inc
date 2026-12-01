@@ -59,7 +59,7 @@ static uint32_t STDCALL module_init(void)
         if (!result) {
             DWORD previous_protection;
             /* The native renderer has no patched instructions. Retain the
-             * retail capability probe and its observable result/selector. */
+             * retail capability probe on the bound +0x4c entry. */
             result = VirtualProtect(POINTER(ADDRESS(affine_close) & 0xfffff000u), 0x1000, PAGE_EXECUTE_READWRITE, &previous_protection);
             WORD(0x5e00) = result;
         }

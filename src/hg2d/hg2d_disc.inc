@@ -97,9 +97,18 @@ void STDCALL __attribute__((used)) disc_body(void *record, uint32_t radius, uint
     }
 }
 
+#if defined(FS98_RETAIL_ABI)
 void disc(void);
 __asm__(".text\n_disc:\n\tpushl %eax\n\tpushl %ecx\n\tpushl %edx\n\t"
         "movl %esp,%eax\n\tpushl %eax\n\t"
         ".rept 4\n\tpushl 32(%esp)\n\t.endr\n\t"
         "call _disc_body@20\n\t"
         "popl %edx\n\tpopl %ecx\n\tpopl %eax\n\tret $16\n");
+#else
+static void STDCALL disc(void *record, uint32_t radius, uint32_t x,
+                                            uint32_t y)
+{
+    uint32_t registers[3] = {0};
+    disc_body(record, radius, x, y, registers);
+}
+#endif

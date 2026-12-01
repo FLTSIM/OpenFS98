@@ -75,12 +75,17 @@ static uint32_t affine_optimized_index(uint32_t first, uint32_t second,
 /* The optimized backend uses true signed deltas and patches texture/map
  * bases into retail instructions. C reads those bases directly instead. */
 static void affine_optimized(uint32_t *left, uint32_t *right, uint32_t y,
-    uint32_t selector, int flat, uint32_t *registers)
+    uint32_t selector, int flat, uint32_t *registers, uint32_t entry_sp)
 {
     uint32_t count, first, second, step_first, step_second, index, remainder;
     uint8_t *pixel;
     int keyed = (selector & 2) != 0;
-    WORD(0x5e04) = ADDRESS(registers) + 32 - (flat ? 44 : 40);
+#if defined(FS98_RETAIL_ABI)
+    WORD(0x5e04) = entry_sp - (flat ? 44 : 40);
+#else
+    (void)flat;
+    (void)entry_sp;
+#endif
     if (left[2] > right[2]) { uint32_t *swap = left; left = right; right = swap; }
     count = (right[2] >> 16) - (left[2] >> 16) + 1;
     pixel = draw_address(POINTER(WORD(0x8c4)), left[2] >> 16, y);
@@ -150,7 +155,7 @@ static void affine_optimized(uint32_t *left, uint32_t *right, uint32_t y,
 }
 
 static void affine_span(uint32_t *left, uint32_t *right, uint32_t y, uint32_t selector,
-                        int flat, uint32_t *registers)
+                        int flat, uint32_t *registers, uint32_t entry_sp)
 {
     uint32_t first_x, last_x, count, first, second, pair;
     uint8_t *pixel;
@@ -174,7 +179,7 @@ static void affine_span(uint32_t *left, uint32_t *right, uint32_t y, uint32_t se
         return;
     }
     if (selector & 16) {
-        affine_optimized(left, right, y, selector, flat, registers);
+        affine_optimized(left, right, y, selector, flat, registers, entry_sp);
         return;
     }
     first_x = (uint16_t)(left[2] >> 16);
@@ -257,7 +262,8 @@ finished:
     registers[1] = first;
 }
 
-static uint32_t *affine_find(uint32_t y, uint32_t *other, uint32_t selector, uint32_t *registers)
+static uint32_t *affine_find(uint32_t y, uint32_t *other, uint32_t selector,
+                            uint32_t *registers, uint32_t entry_sp)
 {
     uint32_t *edge;
     for (;;) {
@@ -273,13 +279,13 @@ static uint32_t *affine_find(uint32_t y, uint32_t *other, uint32_t selector, uin
             WORD(0x4660) = edge[2] + edge[3];
             WORD(0x4668) = edge[4] + edge[6]; WORD(0x466c) = edge[5] + edge[7];
             registers[2] = WORD(0x4660); registers[1] = WORD(0x466c);
-            affine_span((uint32_t *)(hg2d_image + 0x4638), (uint32_t *)(hg2d_image + 0x4658), y, selector, 1, registers);
+            affine_span((uint32_t *)(hg2d_image + 0x4638), (uint32_t *)(hg2d_image + 0x4658), y, selector, 1, registers, entry_sp);
         }
         edge[0] = 0xffffffffu;
     }
 }
 
-static void affine_walk(uint32_t *registers)
+static void affine_walk(uint32_t *registers, uint32_t entry_sp)
 {
     uint32_t selector, y = WORD(0x8c8);
     uint32_t *left, *right;
@@ -300,20 +306,20 @@ static void affine_walk(uint32_t *registers)
         if (registers[1]) registers[2] = WORD(0x948);
         WORD(0x4634) = WORD(0x467c + selector * 4);
     }
-    left = affine_find(y, 0, selector, registers);
+    left = affine_find(y, 0, selector, registers, entry_sp);
     if (!left) return;
-    right = affine_find(y, left, selector, registers);
+    right = affine_find(y, left, selector, registers, entry_sp);
     if (!right) return;
     for (;;) {
         if ((int32_t)y >= (int32_t)left[1]) {
-            left[0] = 0xffffffffu; left = affine_find(y, right, selector, registers);
+            left[0] = 0xffffffffu; left = affine_find(y, right, selector, registers, entry_sp);
             if (!left) return;
         }
         if ((int32_t)y >= (int32_t)right[1]) {
-            right[0] = 0xffffffffu; right = affine_find(y, left, selector, registers);
+            right[0] = 0xffffffffu; right = affine_find(y, left, selector, registers, entry_sp);
             if (!right) return;
         }
-        affine_span(left, right, y, selector, 0, registers);
+        affine_span(left, right, y, selector, 0, registers, entry_sp);
         left[2] += left[3]; left[4] += left[6]; left[5] += left[7];
         right[2] += right[3]; right[4] += right[6]; right[5] += right[7];
         registers[2] = right[7];
@@ -321,7 +327,7 @@ static void affine_walk(uint32_t *registers)
     }
 }
 
-void STDCALL __attribute__((used)) affine_close_body(void *surface, uint32_t *registers)
+void STDCALL __attribute__((used)) affine_close_body(void *surface, uint32_t *registers, uint32_t entry_sp)
 {
     uint32_t high_x = WORD(0x8f8), high_y = WORD(0x8fc);
     uint32_t low_x = WORD(0x900), low_y = WORD(0x904), temporary;
@@ -337,9 +343,10 @@ void STDCALL __attribute__((used)) affine_close_body(void *surface, uint32_t *re
     textured_edge(low_x, low_y, high_x, high_y, registers);
     registers[1] = GLOBAL_WORD(0xc14);
     WORD(0x8c8) >>= 16; WORD(0x8cc) >>= 16;
-    affine_walk(registers);
+    affine_walk(registers, entry_sp);
 }
 
+#if defined(FS98_RETAIL_ABI)
 void affine_close(void);
 __asm__(".text\n_affine_close:\n\tpushl %ebp\n\tmovl %esp,%ebp\n\t"
         "pushl %ebx\n\tpushl %esi\n\tpushl %edi\n\tpushl %ebp\n\t"
@@ -347,7 +354,19 @@ __asm__(".text\n_affine_close:\n\tpushl %ebp\n\tmovl %esp,%ebp\n\t"
         "testw $0xffff,0xcb6(%edi)\n\tjnz 1f\n\t"
         "pushl 8(%ebp)\n\tcall _polygon_close\n\t"
         "popl %edi\n\tpopl %esi\n\tpopl %ebx\n\tleave\n\tret $4\n"
-        "1:\n\tpushl %eax\n\tpushl %ecx\n\tpushl %edx\n\tmovl %esp,%eax\n\t"
-        "pushl %eax\n\tpushl 8(%ebp)\n\tcall _affine_close_body@8\n\t"
+        "1:\n\tpushl %eax\n\tpushl %ecx\n\tpushl %edx\n\t"
+        "leal 4(%ebp),%eax\n\tpushl %eax\n\tleal 4(%esp),%eax\n\tpushl %eax\n\t"
+        "pushl 8(%ebp)\n\tcall _affine_close_body@12\n\t"
         "popl %edx\n\tpopl %ecx\n\tpopl %eax\n\tpopl %ebp\n\t"
         "popl %edi\n\tpopl %esi\n\tpopl %ebx\n\tleave\n\tret $4\n");
+#else
+static void STDCALL affine_close(void *surface)
+{
+    uint32_t registers[3] = {0};
+    if (!GLOBAL_HALF(0xcb6)) {
+        polygon_close(surface);
+        return;
+    }
+    affine_close_body(surface, registers, 0);
+}
+#endif

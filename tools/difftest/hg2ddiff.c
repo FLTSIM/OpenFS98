@@ -572,6 +572,7 @@ static void compare_device_scale_call(void)
 #include "hg2d_blit_suite.inc"
 #include "hg2d_disc_suite.inc"
 #include "hg2d_fan_suite.inc"
+#include "hg2d_software_contract_suite.inc"
 
 static LONG WINAPI fault(EXCEPTION_POINTERS *exception)
 {
@@ -735,6 +736,7 @@ int main(int argc, char **argv)
         CHECK(drawing(0x08,0,0,0,0,0,0) == 0xaabbccdd);
     }
     printf("hg2ddiff lifecycle: register-preserving teardown, 0 differ\n");
+    run_software_contracts(suite, modules[0]);
     operations = 0;
     if (textures_and_colours || !strcmp(suite, "all") || !strcmp(suite, "textures")) {
         active_suite = "textures";

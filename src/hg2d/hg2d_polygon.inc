@@ -77,4 +77,6 @@ void STDCALL __attribute__((used)) polygon_vertex_body(void *record, uint32_t x,
     }
     polygon_edge(previous_x, previous_y, x, y);
 }
+#if defined(FS98_RETAIL_ABI)
 DRAW_ENTRY(polygon_vertex, polygon_vertex_body, 4, 16, "");
+#endif

@@ -16,7 +16,7 @@ static void polygon_shadow_map(void)
     }
 }
 
-static void polygon_span(uint32_t first, uint32_t last, uint32_t y, uint32_t stack_depth)
+static void polygon_span(uint32_t first, uint32_t last, uint32_t y, uint32_t entry_sp, uint32_t stack_depth)
 {
     void *surface = POINTER(WORD(0x8c4));
     uint8_t *pixel, *map;
@@ -31,7 +31,7 @@ static void polygon_span(uint32_t first, uint32_t last, uint32_t y, uint32_t sta
         }
     }
     if (WORD(0x402c) == 0x20784d69) {
-        matrix_plane_span(first, last, y, stack_depth);
+        matrix_plane_span(first, last, y, entry_sp, stack_depth);
         return;
     }
     if (WORD(0x402c) == 0x20731134) {
@@ -87,18 +87,18 @@ shadow_tail:
     if ((int32_t)count > 0) *pixel = map[*pixel];
 }
 
-static void polygon_flat_span(uint32_t *edge, uint32_t y, int unsigned_order, uint32_t stack_depth)
+static void polygon_flat_span(uint32_t *edge, uint32_t y, int unsigned_order, uint32_t entry_sp, uint32_t stack_depth)
 {
     uint32_t first = edge[2], last = first + edge[3], temporary;
     if ((int32_t)last < 0) last = 0;
     if (unsigned_order ? first > last : (int32_t)first > (int32_t)last) {
         temporary = first; first = last; last = temporary;
     }
-    polygon_span(first >> 16, last >> 16, y, stack_depth);
+    polygon_span(first >> 16, last >> 16, y, entry_sp, stack_depth);
 }
 
 /* 0x20732be8: scan count+2 records, including the unused trailing record. */
-static void polygon_scan(uint32_t y)
+static void polygon_scan(uint32_t y, uint32_t entry_sp)
 {
     uint32_t index, used = 0, pairs, end;
     uint32_t *edge = (uint32_t *)(hg2d_image + 0x104);
@@ -112,7 +112,7 @@ static void polygon_scan(uint32_t y)
         } else if ((uint16_t)edge[0] == (uint16_t)edge[1]) {
             /* Publish inactivity before the span accesses surface memory. */
             edge[0] = 0xffffffffu;
-            polygon_flat_span(edge, y, 1, 72);
+            polygon_flat_span(edge, y, 1, entry_sp, 72);
         } else {
             edge[0] = 0xffffffffu;
         }
@@ -129,7 +129,7 @@ static void polygon_scan(uint32_t y)
                     temporary = values[index - 1]; values[index - 1] = values[index]; values[index] = temporary;
                 }
         for (index = 0; index < pairs; index++)
-            polygon_span((uint16_t)values[index * 2], (uint16_t)values[index * 2 + 1], y, pairs == 2 && !index ? 68 : 64);
+            polygon_span((uint16_t)values[index * 2], (uint16_t)values[index * 2 + 1], y, entry_sp, pairs == 2 && !index ? 68 : 64);
         return;
     }
     WORD(0x4030) = ADDRESS(intersections);
@@ -146,11 +146,11 @@ static void polygon_scan(uint32_t y)
     }
     for (index = 0; index < pairs; index++)
         polygon_span((uint32_t)(int32_t)(int16_t)intersections[index * 2],
-                     (uint32_t)(int32_t)(int16_t)intersections[index * 2 + 1], y, 64);
+                     (uint32_t)(int32_t)(int16_t)intersections[index * 2 + 1], y, entry_sp, 64);
 }
 
 /* 0x207328e2 / 0x2073295f: find an edge beginning exactly on this row. */
-static uint32_t *polygon_find_edge(uint32_t y, uint32_t *other)
+static uint32_t *polygon_find_edge(uint32_t y, uint32_t *other, uint32_t entry_sp)
 {
     uint32_t *edge;
     for (;;) {
@@ -161,36 +161,36 @@ static uint32_t *polygon_find_edge(uint32_t y, uint32_t *other)
             if (ADDRESS(edge) >= WORD(0x884)) return 0;
         }
         if (edge[1] != y) return edge;
-        if (y == WORD(0x8cc)) polygon_flat_span(edge, y, 0, 64);
+        if (y == WORD(0x8cc)) polygon_flat_span(edge, y, 0, entry_sp, 64);
         edge[0] = 0xffffffffu;
     }
 }
 
-static void polygon_walk(void)
+static void polygon_walk(uint32_t entry_sp)
 {
     uint32_t y = WORD(0x8c8), first, last, temporary;
     uint32_t *left, *right;
     WORD(0x884) = GLOBAL_WORD(0xc14);
-    left = polygon_find_edge(y, 0);
+    left = polygon_find_edge(y, 0, entry_sp);
     if (!left) return;
-    right = polygon_find_edge(y, left);
+    right = polygon_find_edge(y, left, entry_sp);
     if (!right) return;
     for (;;) {
         if ((int32_t)y >= (int32_t)left[1]) {
             left[0] = 0xffffffffu;
-            left = polygon_find_edge(y, right);
+            left = polygon_find_edge(y, right, entry_sp);
             if (!left) return;
         }
         if ((int32_t)y >= (int32_t)right[1]) {
             right[0] = 0xffffffffu;
-            right = polygon_find_edge(y, left);
+            right = polygon_find_edge(y, left, entry_sp);
             if (!right) return;
         }
         first = left[2] >> 16; last = right[2] >> 16;
         if ((int32_t)first > (int32_t)last) {
             temporary = first; first = last; last = temporary;
         }
-        polygon_span(first, last, y, 60);
+        polygon_span(first, last, y, entry_sp, 60);
         left[2] += left[3];
         if ((int32_t)left[2] < 0) left[2] = 0;
         right[2] += right[3];
@@ -199,7 +199,7 @@ static void polygon_walk(void)
     }
 }
 
-void STDCALL __attribute__((used)) polygon_close_body(void *surface)
+void STDCALL __attribute__((used)) polygon_close_body(void *surface, uint32_t entry_sp)
 {
     uint32_t first_x, first_y, last_x, last_y, temporary, mode, y;
     uint16_t colour, pair;
@@ -219,7 +219,7 @@ void STDCALL __attribute__((used)) polygon_close_body(void *surface)
         }
     }
     if (GLOBAL_HALF(0xc90) && GLOBAL_HALF(0x2f4)) {
-        matrix_close();
+        matrix_close(entry_sp);
         return;
     }
     colour = (uint16_t)GLOBAL_WORD(0x3c0);
@@ -248,21 +248,28 @@ void STDCALL __attribute__((used)) polygon_close_body(void *surface)
     WORD(0x8c8) = (uint32_t)((int32_t)WORD(0x8c8) >> 16);
     WORD(0x8cc) = (uint32_t)((int32_t)WORD(0x8cc) >> 16);
     if (GLOBAL_HALF(0x2f4) || (int32_t)GLOBAL_WORD(0x2f0) < 3) {
-        polygon_walk();
+        polygon_walk(entry_sp);
         return;
     }
     WORD(0x4020) = WORD(0x8cc);
     WORD(0x4028) = GLOBAL_WORD(0x2f0);
     y = WORD(0x8c8);
     do {
-        polygon_scan(y);
+        polygon_scan(y, entry_sp);
         y++;
     } while (WORD(0x4020) >= y);
 }
-/* Capture the public entry stack for projective spans' visible saved ESP.
- * Keep the ordinary DRAW_ENTRY register/argument contract unchanged. */
+#if defined(FS98_RETAIL_ABI)
+/* At this entry ESP points to the return address, including on a nested close. */
 void polygon_close(void);
-__asm__(".text\n_polygon_close:\n\tmovl %esp,_hg2d_polygon_entry_sp\n\t"
-        "pushl %eax\n\tpushl %ecx\n\tpushl %edx\n\t"
-        "movl $0,_hg2d_draw_colour_used\n\tpushl 16(%esp)\n\t"
-        "call _polygon_close_body@4\n\tpopl %edx\n\tpopl %ecx\n\tpopl %eax\n\tret $4\n");
+__asm__(".text\n_polygon_close:\n\tpushl %eax\n\tpushl %ecx\n\tpushl %edx\n\t"
+        "leal 12(%esp),%eax\n\tpushl %eax\n\t"
+        "movl $0,_hg2d_draw_colour_used\n\tpushl 20(%esp)\n\t"
+        "call _polygon_close_body@8\n\tpopl %edx\n\tpopl %ecx\n\tpopl %eax\n\tret $4\n");
+#else
+static void STDCALL polygon_close(void *surface)
+{
+    hg2d_draw_colour_used = 0;
+    polygon_close_body(surface, 0);
+}
+#endif

@@ -130,7 +130,8 @@ static void matrix_setup(void)
     WORD(0x948) = texture[0];
 }
 
-static void matrix_span(uint32_t *left, uint32_t *right, uint32_t y, int flat)
+static void matrix_span(uint32_t *left, uint32_t *right, uint32_t y,
+                        uint32_t entry_sp, uint32_t stack_depth)
 {
     if (WORD(0x4200) == 0x20733bbb || WORD(0x4200) == 0x2073751e ||
         WORD(0x4200) == 0x2073ae7b || WORD(0x4200) == 0x2073e1ec ||
@@ -144,7 +145,7 @@ static void matrix_span(uint32_t *left, uint32_t *right, uint32_t y, int flat)
         WORD(0x4200) == 0x207431a7 || WORD(0x4200) == 0x207475c4 ||
         WORD(0x4200) == 0x2076da6d || WORD(0x4200) == 0x207793d8 ||
         WORD(0x4200) == 0x20772c04 || WORD(0x4200) == 0x2077e569) {
-        projective_span(left, right, y, flat);
+        projective_span(left, right, y, entry_sp, stack_depth);
         return;
     }
     if (WORD(0x4200) != 0x20784d41) __builtin_trap(); /* Reject an unknown selector. */
@@ -173,7 +174,7 @@ static void matrix_far_span(uint32_t *left, uint32_t *right, uint32_t y)
     } else draw_horizontal_pixels(surface, first, last, y);
 }
 
-static uint32_t *matrix_find(uint32_t y, uint32_t *other)
+static uint32_t *matrix_find(uint32_t y, uint32_t *other, uint32_t entry_sp)
 {
     uint32_t *edge;
     for (;;) {
@@ -188,13 +189,14 @@ static uint32_t *matrix_find(uint32_t y, uint32_t *other)
             WORD(0x430c) = edge[2]; WORD(0x4314) = edge[4]; WORD(0x4318) = edge[5]; WORD(0x431c) = edge[6];
             WORD(0x4334) = edge[2] + edge[3]; WORD(0x433c) = edge[4] + edge[7];
             WORD(0x4340) = edge[5] + edge[8]; WORD(0x4344) = edge[6] + edge[9];
-            matrix_span((uint32_t *)(hg2d_image + 0x4304), (uint32_t *)(hg2d_image + 0x432c), y, 1);
+            matrix_span((uint32_t *)(hg2d_image + 0x4304), (uint32_t *)(hg2d_image + 0x432c),
+                        y, entry_sp, 68);
         }
         edge[0] = 0xffffffffu;
     }
 }
 
-static void matrix_close(void)
+static void matrix_close(uint32_t entry_sp)
 {
     uint32_t high_x = WORD(0x8f8), high_y = WORD(0x8fc), low_x = WORD(0x900), low_y = WORD(0x904), temporary;
     uint32_t y, component;
@@ -209,16 +211,16 @@ static void matrix_close(void)
     WORD(0x8cc) = (uint32_t)((int32_t)WORD(0x8cc) >> 16);
     WORD(0x884) = GLOBAL_WORD(0xc14);
     y = WORD(0x8c8);
-    left = matrix_find(y, 0); if (!left) return;
-    right = matrix_find(y, left); if (!right) return;
+    left = matrix_find(y, 0, entry_sp); if (!left) return;
+    right = matrix_find(y, left, entry_sp); if (!right) return;
     for (;;) {
         if ((int32_t)y >= (int32_t)left[1]) {
-            left[0] = 0xffffffffu; left = matrix_find(y, right); if (!left) return;
+            left[0] = 0xffffffffu; left = matrix_find(y, right, entry_sp); if (!left) return;
         }
         if ((int32_t)y >= (int32_t)right[1]) {
-            right[0] = 0xffffffffu; right = matrix_find(y, left); if (!right) return;
+            right[0] = 0xffffffffu; right = matrix_find(y, left, entry_sp); if (!right) return;
         }
-        matrix_span(left, right, y, 0);
+        matrix_span(left, right, y, entry_sp, 64);
         left[2] += left[3]; right[2] += right[3];
         for (component = 0; component < 3; component++) {
             left[4 + component] += left[7 + component]; right[4 + component] += right[7 + component];
@@ -229,9 +231,10 @@ static void matrix_close(void)
 
 /* 0x20784d69: ordinary polygon spans synthesize two matrix records.
  * The three stores replace only high words, retaining edge scratch fractions. */
-static void matrix_plane_span(uint32_t first, uint32_t last, uint32_t y, uint32_t stack_depth)
+static void matrix_plane_span(uint32_t first, uint32_t last, uint32_t y,
+                              uint32_t entry_sp, uint32_t stack_depth)
 {
-    uint32_t component, entry_sp = hg2d_polygon_entry_sp;
+    uint32_t component;
     HALF(0x8ea) = (uint16_t)first;
     HALF(0x8f2) = (uint16_t)last;
     HALF(0x8ee) = (uint16_t)y;
@@ -244,8 +247,6 @@ static void matrix_plane_span(uint32_t first, uint32_t last, uint32_t y, uint32_
         WORD(0x433c + component * 4) = matrix_attribute(WORD(0x4170), WORD(0x416c), component);
     WORD(0x430c) = WORD(0x8e8);
     WORD(0x4334) = WORD(0x8f0);
-    /* Callers have different saved words beneath the projective entry. */
-    hg2d_polygon_entry_sp = entry_sp + 64 - stack_depth;
-    matrix_span((uint32_t *)(hg2d_image + 0x4304), (uint32_t *)(hg2d_image + 0x432c), (uint16_t)y, 0);
-    hg2d_polygon_entry_sp = entry_sp;
+    matrix_span((uint32_t *)(hg2d_image + 0x4304), (uint32_t *)(hg2d_image + 0x432c),
+                (uint16_t)y, entry_sp, stack_depth);
 }

@@ -93,7 +93,17 @@ void STDCALL __attribute__((used)) blit_body(void *surface, uint32_t row_mode,
     registers[2] = 0;
 }
 
+#if defined(FS98_RETAIL_ABI)
 void blit_span(void);
 __asm__(".text\n_blit_span:\n\tpushl %eax\n\tpushl %ecx\n\tpushl %edx\n\t"
         "movl %esp,%eax\n\tpushl %eax\n\t.rept 9\n\tpushl 52(%esp)\n\t.endr\n\t"
         "call _blit_body@40\n\tpopl %edx\n\tpopl %ecx\n\tpopl %eax\n\tret $36\n");
+#else
+static void STDCALL blit_span(void *surface, uint32_t row_mode,
+    uint32_t first_x, uint32_t last_x, uint32_t first_u, uint32_t first_v,
+    uint32_t last_u, uint32_t last_v, const uint8_t *texture)
+{
+    uint32_t registers[3] = {0};
+    blit_body(surface, row_mode, first_x, last_x, first_u, first_v, last_u, last_v, texture, registers);
+}
+#endif

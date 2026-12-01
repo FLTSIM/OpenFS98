@@ -379,6 +379,7 @@ static uint32_t STDCALL draw_flush(void)
     return HALF(0x36c0) ? palette_realize() : 0;
 }
 
+#if defined(FS98_RETAIL_ABI)
 /* Retail restores incoming eax/ecx, and its line entries restore edx too. */
 #define DRAW_COLOUR_EDX "cmpl $0,_hg2d_draw_colour_used\n\tje 1f\n\t" \
                         "movl _hg2d_image+0xc,%eax\n\tmovb 0xcc6(%eax),%dl\n1:\n\t"
@@ -397,3 +398,11 @@ DRAW_ENTRY(draw_fixed_line, draw_fixed_line_body, 5, 20, "");
 DRAW_ENTRY(draw_frame, draw_frame_body, 5, 20, DRAW_COLOUR_EDX);
 void draw_nop(void);
 __asm__(".text\n_draw_nop:\n\tret $12\n");
+#else
+static void STDCALL draw_nop(void *surface, uint32_t x, uint32_t y)
+{
+    (void)surface;
+    (void)x;
+    (void)y;
+}
+#endif

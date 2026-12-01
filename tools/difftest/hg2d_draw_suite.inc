@@ -8,8 +8,12 @@ static const uint8_t *text_pointer;
 static uint32_t draw_fault_code, draw_fault_address, draw_fault_access;
 static volatile uint32_t draw_active;
 static uint32_t draw_faults, draw_div_repairs, draw_calls[42];
+enum { SOFTWARE_LINKAGE_SLOTS = 0xc0 / 4 };
+static int software_contract_active;
+static uint32_t software_calls[2][SOFTWARE_LINKAGE_SLOTS];
 uint32_t draw_recover_sp, draw_entry_function;
-uint32_t draw_entry_flags, draw_return_sp;
+uint32_t draw_entry_flags, draw_return_sp, draw_entry_sp;
+uint32_t draw_entry_ecx = 0xc0c0c0c0;
 uint32_t draw_registers[7];
 static uint32_t register_states[STATE_CAPACITY][7];
 static uint32_t draw_ecx_pointer;
@@ -21,10 +25,10 @@ __asm__(".text\n_invoke_draw:\n\tpushl %ebp\n\tmovl %esp,%ebp\n\t"
         "movl %eax,_draw_entry_function\n\tmovl 12(%ebp),%esi\n\t"
         "movl 16(%ebp),%ecx\n\ttestl %ecx,%ecx\n\tjz 2f\n"
         "1:\n\tpushl -4(%esi,%ecx,4)\n\tloop 1b\n"
-        "2:\n\tpushfl\n\tcmpl $0,_draw_entry_flags\n\tje 3f\n\t"
+        "2:\n\tleal -4(%esp),%eax\n\tmovl %eax,_draw_entry_sp\n\tpushfl\n\tcmpl $0,_draw_entry_flags\n\tje 3f\n\t"
         "movl _draw_entry_flags,%eax\n\tmovl %eax,(%esp)\n"
         "3:\n\tpopfl\n\tmovl 20(%ebp),%eax\n\t"
-        "movl $0xb0b0b0b0,%ebx\n\tmovl $0xc0c0c0c0,%ecx\n\t"
+        "movl $0xb0b0b0b0,%ebx\n\tmovl _draw_entry_ecx,%ecx\n\t"
         "movl $0xd0d0d0d0,%edx\n\tmovl $0xe0e0e0e0,%esi\n\t"
         "movl $0xf0f0f0f0,%edi\n\tmovl $0xbebebebe,%ebp\n\t"
         "call *_draw_entry_function\n"
@@ -494,6 +498,14 @@ static LONG WINAPI draw_exception(EXCEPTION_POINTERS *exception)
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 
+static void software_expect_slot(const char *check, uint32_t slot, uint32_t actual, uint32_t expected)
+{
+    char label[64];
+    if (actual == expected) return;
+    snprintf(label, sizeof label, "Linkage +0x%02x %s", slot, check);
+    scalar_expect(label, actual, expected);
+}
+
 static uint32_t drawing_seeded(uint32_t slot, const uint32_t *arguments, uint32_t count, uint32_t seed)
 {
     uint32_t result, reg;
@@ -504,10 +516,20 @@ static uint32_t drawing_seeded(uint32_t slot, const uint32_t *arguments, uint32_
     draw_active = 1;
     result = invoke_draw(WORD(images[side], 0x38 + slot), arguments, count, seed);
     draw_active = 0;
+    if (software_contract_active) {
+        software_expect_slot("fault", slot, draw_fault_code, 0);
+        software_calls[side][slot / 4]++;
+    }
     if (slot == 0xa4) {
         uint16_t control, status;
         __asm__ volatile("fnstcw %0; fnstsw %1" : "=m"(control), "=m"(status));
         event(control); event(status & 0x3f);
+    }
+    if (slot == 0x20 && draw_entry_flags) {
+        const uint32_t status_mask = 0x8d5;
+        scalar_expect("software no-op fault", draw_fault_code, 0);
+        scalar_expect("software no-op status flags", returned_flags & status_mask, draw_entry_flags & status_mask);
+        scalar_expect("software no-op stack cleanup", draw_return_sp, draw_recover_sp);
     }
     event(draw_fault_code); event(draw_fault_access); event(draw_fault_address);
     if (!draw_fault_code) {

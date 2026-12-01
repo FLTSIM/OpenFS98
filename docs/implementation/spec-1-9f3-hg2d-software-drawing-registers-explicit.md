@@ -2,8 +2,8 @@
 title: 'Story 1.9, slice f3: HG2D''s software drawing registers become explicit'
 type: 'refactor'
 created: '2026-11-29'
-status: 'ready-for-dev'
-baseline_commit: ''
+status: 'done'
+baseline_commit: '6ec6e2929d25a429e087f19efa4a27699b5046d6'
 route: 'dispatch'
 review_loop_iteration: 0
 context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/modules/hg2d.md', '{project-root}/OpenFS98/docs/implementation/spec-1-9f2-hg2d-device-registers-explicit.md']
@@ -188,9 +188,17 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/mod
 
 ## Implementation Notes
 
+- Implemented by Codex in `~/source/OpenFS98-19f3`; evidence `~/openfs98-verify/p19f3/run.nWi2T3` (2026-11-30 to 2026-12-01).
+- **Two queue-tool fixes after the run (2026-12-01):** the runtime ABI-off probe had never run and failed its first pixel check because it never filled the colour remap table at image `+0x34c0` that `colour_translate` reads; it now fills an identity table and passes all 17 typed entries (`abi_probe.c.bak-34c0`, first log `abi-off.log.first`). `compare_runs.py` allowed only STKITTS to differ by a no-sound retry; GINZA (HG2D-only) and EFIS2 and JERUSA (all-ours) also did, once each, with identical frames, so they are named exceptions whose summary rows must match apart from `, no sound` (`compare_runs.py.bak-ginza`). The code review judged neither weakens the proof.
+
 ## Spec Change Log
 
 ## Review Triage Log
+
+- **Code review (Codex gpt-6.2-sol, three layers, 2026-12-01, `p19f3/code-review-final.md`):** 3 findings, no production defect.
+  - **Fixed, 1 (medium):** directed coverage counted a fixture as passing whenever it returned, and checked faults only after its last primitive. The fix round (`p19f3/fix-round/`) checks for a fault after each primitive and requires exact per-slot call counts on both sides; 11 suites at N=2 gave 0 differ, and a fixture made to skip `+0x44` fails with `call count 00000000 expected 00000001`.
+  - **Fixed, 2 (medium):** the generalised no-sound allowance became the three named exceptions above.
+  - **Fixed, 3 (low):** these records now state the final results.
 
 - **Spec review (Codex, 2026-11-29, `p19f3/spec-review.out`):** 14 findings.
   - **Folded in:** 1 (HG2D-5, put to the user), 2 to 5, and 7 to 14.
@@ -202,3 +210,5 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/mod
 - `N=20000 SUITE=<software suite> tools/ofs hg2ddiff-run` -- expected: 0 differ, with the recorded baseline totals.
 - `python3 tools/hg2d_breaks.py 64 <family>` -- expected: the full manifest, with verdicts equal by name.
 - `HG2D_FRAMES_DEVICE='' HG2D_FRAMES_ONLY=HG2D tools/frames_many.sh -` and `HG2D_FRAMES_DEVICE='' tools/frames_many.sh -` -- expected: 74 named matches each.
+
+**Results (2026-12-01):** focused (26) and full (59) `hg2ddiff` suites 0 differ on both trees with equal totals and faults; breaks caught 775/775 (baseline) and 782/782 (candidate, the seven new mutations at their intended mismatches); 74 software flights matched per matrix; 28/28 Direct3D runs identical; `reg_contracts` findings identical on both trees (exit 1 for the existing `+0xb0 BREAKS eax`); ABI-off probe passes all 17 typed entries; keep lint 0 `thunk-in`.

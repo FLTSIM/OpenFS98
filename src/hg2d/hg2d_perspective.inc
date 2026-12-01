@@ -85,9 +85,18 @@ void STDCALL __attribute__((used)) perspective_vertex_body(void *record, uint32_
     perspective_edge(previous_x, previous_y, screen_x, screen_y, registers);
 }
 
+#if defined(FS98_RETAIL_ABI)
 void perspective_vertex(void);
 __asm__(".text\n_perspective_vertex:\n\tpushl %eax\n\tpushl %ecx\n\tpushl %edx\n\t"
         "movl %esp,%eax\n\tpushl %eax\n\t"
         ".rept 7\n\tpushl 44(%esp)\n\t.endr\n\t"
         "call _perspective_vertex_body@32\n\t"
         "popl %edx\n\tpopl %ecx\n\tpopl %eax\n\tret $28\n");
+#else
+static void STDCALL perspective_vertex(void *record, uint32_t x, uint32_t y,
+    uint32_t depth, uint32_t first_attribute, uint32_t second_attribute, uint32_t third_attribute)
+{
+    uint32_t registers[3] = {0};
+    perspective_vertex_body(record, x, y, depth, first_attribute, second_attribute, third_attribute, registers);
+}
+#endif

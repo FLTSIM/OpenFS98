@@ -264,17 +264,23 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
         WORD(0x38 + 0x04) = ADDRESS(module_init);
         WORD(0x38 + 0x08) = ADDRESS(module_deinit);
         WORD(0x38 + 0x18) = ADDRESS(draw_flush);
-        WORD(0x38 + 0x1c) = ADDRESS(draw_point);
+#if defined(FS98_RETAIL_ABI)
+#define SOFTWARE_ENTRY(name) name
+#else
+#define SOFTWARE_ENTRY(name) name##_body
+#endif
+        WORD(0x38 + 0x1c) = ADDRESS(SOFTWARE_ENTRY(draw_point));
         WORD(0x38 + 0x20) = ADDRESS(draw_nop);
         WORD(0x38 + 0x24) = ADDRESS(FS98_KEPT(draw_depth_point_entry, draw_depth_point));
         WORD(0x38 + 0x28) = ADDRESS(draw_text);
-        WORD(0x38 + 0x2c) = ADDRESS(draw_horizontal);
-        WORD(0x38 + 0x30) = ADDRESS(draw_vertical);
-        WORD(0x38 + 0x34) = ADDRESS(draw_line);
-        WORD(0x38 + 0x38) = ADDRESS(draw_fixed_line);
-        WORD(0x38 + 0x3c) = ADDRESS(draw_frame);
+        WORD(0x38 + 0x2c) = ADDRESS(SOFTWARE_ENTRY(draw_horizontal));
+        WORD(0x38 + 0x30) = ADDRESS(SOFTWARE_ENTRY(draw_vertical));
+        WORD(0x38 + 0x34) = ADDRESS(SOFTWARE_ENTRY(draw_line));
+        WORD(0x38 + 0x38) = ADDRESS(SOFTWARE_ENTRY(draw_fixed_line));
+        WORD(0x38 + 0x3c) = ADDRESS(SOFTWARE_ENTRY(draw_frame));
         WORD(0x38 + 0x40) = ADDRESS(polygon_close);
-        WORD(0x38 + 0x44) = ADDRESS(polygon_vertex);
+        WORD(0x38 + 0x44) = ADDRESS(SOFTWARE_ENTRY(polygon_vertex));
+#undef SOFTWARE_ENTRY
         WORD(0x38 + 0x48) = ADDRESS(textured_vertex);
         WORD(0x38 + 0x4c) = ADDRESS(affine_close);
         WORD(0x38 + 0x50) = ADDRESS(perspective_vertex);

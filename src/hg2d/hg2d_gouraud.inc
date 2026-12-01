@@ -197,6 +197,7 @@ void STDCALL __attribute__((used)) gouraud_close_body(void *surface, uint32_t *r
     }
 }
 
+#if defined(FS98_RETAIL_ABI)
 void gouraud_vertex(void);
 __asm__(".text\n_gouraud_vertex:\n\tpushl %eax\n\tpushl %ecx\n\tpushl %edx\n\t"
         "movl %esp,%eax\n\tpushl %eax\n\t.rept 5\n\tpushl 36(%esp)\n\t.endr\n\t"
@@ -205,3 +206,16 @@ void gouraud_close(void);
 __asm__(".text\n_gouraud_close:\n\tpushl %eax\n\tpushl %ecx\n\tpushl %edx\n\t"
         "movl %esp,%eax\n\tpushl %eax\n\tpushl 20(%esp)\n\tcall _gouraud_close_body@8\n\t"
         "popl %edx\n\tpopl %ecx\n\tpopl %eax\n\tret $4\n");
+#else
+static void STDCALL gouraud_vertex(void *record, uint32_t x, uint32_t y,
+    uint32_t depth, uint32_t colour)
+{
+    uint32_t registers[3] = {0};
+    gouraud_vertex_body(record, x, y, depth, colour, registers);
+}
+static void STDCALL gouraud_close(void *surface)
+{
+    uint32_t registers[3] = {0};
+    gouraud_close_body(surface, registers);
+}
+#endif

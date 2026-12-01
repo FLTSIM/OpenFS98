@@ -64,6 +64,12 @@ does not is a broken contract. On 2026-11-01 it found 18, now fixed with entries
 | HG2D | `+0x24` | ecx holds the third argument | c | |
 | HG2D | `+0x7c` | ecx, edx | thunk-out (retail-only carry result) | |
 | HG2D | `+0x88` | edx | c (colour remap takes the upper word from Linkage) | |
+| HG2D software | `+0x1c`, `+0x2c`, `+0x30`, `+0x3c` | eax and ecx, plus edx with the colour byte in dl when selected | retail ABI output adapter | MAIN and WINDOW can forward results |
+| HG2D software | `+0x34`, `+0x38`, `+0x40`, `+0x44` | eax, ecx and edx | retail ABI output adapter | G3D opcode `0x27` uses `+0x44`'s ecx high half |
+| HG2D software | `+0x20` | all seven registers and status flags | retail ABI no-op | |
+| HG2D software | `+0x48`, `+0x50`, `+0x74`, `+0x78`, `+0x80`, `+0x84` | path-dependent eax, ecx and edx | retail ABI output adapter | G3D can forward results |
+| HG2D software | active `+0x4c`, `+0x54` | path-dependent eax, ecx and edx, with ebx, esi and edi preserved | retail ABI output adapter | PANELS reads its own ebx after active `+0x4c` |
+| HG2D software | fallback `+0x4c`, `+0x54` | surface in eax, ecx and edx preserved, ebx/esi/edi rotated | retail ABI output adapter | Our G3D bridge restores ebx, esi and edi and cannot propagate the rotation |
 | HG2D device | `+0x1c`, `+0x2c`–`+0x3c`, `+0x48`, `+0x50`, `+0x74` | path-dependent eax, ecx and edx | retail ABI output adapter | G3D and WINDOW can forward the outputs |
 | HG2D device | `+0x20` | all seven registers and status flags | retail ABI no-op | |
 | HG2D device | `+0x24` | path-dependent eax, ecx and edx, and HG2D-9's ebx | retail ABI output adapter | opcode `0x36` reads ebx at `206e3f6e` |
@@ -80,6 +86,13 @@ carry. Native slots call the C bodies directly. The device rows are outside
 the keep table and apply while the device dispatch is active. Our G3D's
 bridge restores ebx at opcode `0x36`. Native builds give opcodes `0x27`
 and `0x36` no HG2D register outputs.
+
+The software entries in native builds also give G3D opcode `0x27` no
+HG2D ecx result. They skip the retail stack-derived writes at image
+`+0x4164` and `+0x5e04`. In the HG2D-5 optimized-affine → shaded
+sequence, the unchecked shade lookup may read row 16, bytes 4–7, from
+`+0x5e04`. A native shaded span samples the retained image bytes there
+and can produce different pixels.
 
 **ANALYSIS's CHAIN add (Story 1.9d, ANA-3).** After a CHAIN add, ANALYSIS's change test reads ecx's top half,
 which retail's add leaves as the list's new count. Ours sets ecx to 0 after the add. This is exact for a

@@ -452,7 +452,7 @@ projective_mutations = [
     ('projective strict correction threshold', 'ratio < 0x10000000', 'ratio <= 0x10000000'),
     ('projective block selection', 'shift = ratio < 0x10000000 ? 4 : 5;', 'shift = ratio < 0x10000000 ? 5 : 4;'),
     ('projective wide homogeneous step', '(int64_t)(int32_t)(WORD(0x4184 + component * 4) - WORD(0x4178 + component * 4)) * block', '(int64_t)(int32_t)((WORD(0x4184 + component * 4) - WORD(0x4178 + component * 4)) * block)'),
-    ('projective stack call depth', '(flat ? 68 : 64)', '(flat ? 64 : 68)'),
+    ('projective stack call depth', 'WORD(0x4164) = entry_sp - stack_depth;', 'WORD(0x4164) = entry_sp - (stack_depth == 64 ? 68 : 64);'),
     ('projective block homogeneous advance', 'WORD(0x4178 + component * 4) += WORD(0x41b0 + component * 4);', 'WORD(0x4178 + component * 4) -= WORD(0x41b0 + component * 4);'),
     ('projective block old u scratch', 'WORD(0x4198) = WORD(0x4190);', 'WORD(0x4198) = WORD(0x41a0);'),
     ('projective block u slope rounding', '(uint32_t)((int32_t)(WORD(0x4190) - WORD(0x4198)) >> shift)', '(uint32_t)((int32_t)(WORD(0x4190) - WORD(0x4198)) / (int32_t)(1u << shift))'),
@@ -1687,14 +1687,14 @@ plane_mutations = [
     ('plane component count', 'WORD(0x4314 + component * 4) = matrix_attribute(WORD(0x4168), WORD(0x416c), component);', 'WORD(0x4314 + component * 4) = matrix_attribute(WORD(0x4168), WORD(0x416c), component ^ 1);'),
     ('plane first endpoint', 'WORD(0x430c) = WORD(0x8e8);', 'WORD(0x430c) = WORD(0x8f0);'),
     ('plane last endpoint', 'WORD(0x4334) = WORD(0x8f0);', 'WORD(0x4334) = WORD(0x8e8);'),
-    ('plane stack depth', 'entry_sp + 64 - stack_depth;', 'entry_sp + 68 - stack_depth;'),
-    ('plane dispatch row', '(uint16_t)y, 0);', '(uint16_t)(y + 1), 0);'),
+    ('plane stack depth', '(uint16_t)y, entry_sp, stack_depth);', '(uint16_t)y, entry_sp + 4, stack_depth);'),
+    ('plane dispatch row', '(uint16_t)y, entry_sp, stack_depth);', '(uint16_t)(y + 1), entry_sp, stack_depth);'),
     ('plane span selector', 'if (WORD(0x402c) == 0x20784d69)', 'if (WORD(0x402c) == 0x20784d68)'),
     ('plane setup selector', 'WORD(0x402c) = 0x20784d69;', 'WORD(0x402c) = 0x20731134;'),
-    ('plane flat scan stack', 'polygon_flat_span(edge, y, 1, 72);', 'polygon_flat_span(edge, y, 1, 68);'),
-    ('plane flat walker stack', 'polygon_flat_span(edge, y, 0, 64);', 'polygon_flat_span(edge, y, 0, 60);'),
+    ('plane flat scan stack', 'polygon_flat_span(edge, y, 1, entry_sp, 72);', 'polygon_flat_span(edge, y, 1, entry_sp, 68);'),
+    ('plane flat walker stack', 'polygon_flat_span(edge, y, 0, entry_sp, 64);', 'polygon_flat_span(edge, y, 0, entry_sp, 60);'),
     ('plane pair stack', 'pairs == 2 && !index ? 68 : 64', 'pairs == 2 && !index ? 64 : 68'),
-    ('plane walker stack', 'polygon_span(first, last, y, 60);', 'polygon_span(first, last, y, 64);'),
+    ('plane walker stack', 'polygon_span(first, last, y, entry_sp, 60);', 'polygon_span(first, last, y, entry_sp, 64);'),
     ('plane full coordinate clamp', 'if (value > 0x7fff) value = 0x7fff;', 'if (value > 0x7ffe) value = 0x7ffe;'),
 ]
 mutations += [(*mutation, 'projective_plane') for mutation in plane_mutations]
@@ -1785,7 +1785,7 @@ optimized_mutations = [
     ('optimized column dither', '(address & 1 ? 0x800000 : 0)', '(address & 1 ? 0 : 0x800000)'),
     ('optimized coordinate mask', '((first + bias) & 0xff000000u)', '((first + bias) & 0xffff0000u)'),
     ('optimized second bias', 'second + (bias >> 8)', 'second + (bias >> 9)'),
-    ('optimized stack state', '32 - (flat ? 44 : 40)', '32 - (flat ? 40 : 44)'),
+    ('optimized stack state', 'entry_sp - (flat ? 44 : 40)', 'entry_sp - (flat ? 40 : 44)'),
     ('optimized x order', 'if (left[2] > right[2])', 'if (left[2] < right[2])'),
     ('optimized inclusive width', '(right[2] >> 16) - (left[2] >> 16) + 1', '(right[2] >> 16) - (left[2] >> 16) + 2'),
     ('optimized signed first delta', '(int64_t)(int32_t)(right[4] - left[4]) / count', '(int64_t)(uint32_t)(right[4] - left[4]) / count'),
@@ -1834,6 +1834,26 @@ lifecycle_mutations = [
     ('teardown ecx', r'_module_deinit:\n\tpushl %ebx', r'_module_deinit:\n\txorl %ecx,%ecx\n\tpushl %ebx'),
 ]
 mutations += [(*mutation, 'lifecycle') for mutation in lifecycle_mutations]
+# These seven ABI mutations supplement each family's historical manifest.
+software_abi_mutations = [
+    ('software vertex ECX upper', 'DRAW_ENTRY(polygon_vertex, polygon_vertex_body, 4, 16, "");',
+     r'DRAW_ENTRY(polygon_vertex, polygon_vertex_body, 4, 16, "andl $0xffff,%ecx\n\t");', 'polygons'),
+    ('software no-op flags', r'_draw_nop:\n\tret $12', r'_draw_nop:\n\tclc\n\tret $12', 'drawing'),
+    ('software no-op cleanup', r'_draw_nop:\n\tret $12', r'_draw_nop:\n\tret $8', 'drawing'),
+    ('software fallback pop order',
+     r'call _polygon_close\n\t"' '\n        "'
+     r'popl %edi\n\tpopl %esi\n\tpopl %ebx\n\tleave\n\tret $4',
+     r'call _polygon_close\n\t"' '\n        "'
+     r'popl %esi\n\tpopl %edi\n\tpopl %ebx\n\tleave\n\tret $4', 'affine'),
+    ('software direct entry stack', r'leal 12(%esp),%eax\n\tpushl %eax',
+     r'leal 16(%esp),%eax\n\tpushl %eax', 'projective'),
+    ('software affine entry stack', r'leal 4(%ebp),%eax\n\tpushl %eax',
+     r'leal 8(%ebp),%eax\n\tpushl %eax', 'optimized'),
+    ('software fallback entry stack', r'pushl 8(%ebp)\n\tcall _polygon_close\n\t',
+     r'pushl $0\n\tpushl 8(%ebp)\n\tcall _polygon_close\n\taddl $4,%esp\n\t', 'perspective_fill'),
+]
+mutations += software_abi_mutations
+software_abi_names = {name for name, _, _, _ in software_abi_mutations}
 if len(sys.argv) > 2 and sys.argv[2] not in {suite for _, _, _, suite in mutations}:
     raise SystemExit('Unknown mutation family: ' + sys.argv[2])
 missed = []
@@ -1887,8 +1907,9 @@ for name, old, new, suite in mutations:
     # harness crash must be investigated, not counted as a caught mutation.
     caught = result.returncode == 1 and ' differs:' in result_stdout
     print(('%s: ' % name) + ('caught' if caught else 'MISSED / ERROR'), flush=True)
+    if not caught or name in software_abi_names:
+        print(result_stdout + result_stderr, end='', flush=True)
     if not caught:
-        print(result_stdout + result_stderr, flush=True)
         missed.append(name)
 if os.environ.get('HG2D_AUDIT_ONLY'):
     print('%d mutation anchors verified; no mutants executed' % tested)

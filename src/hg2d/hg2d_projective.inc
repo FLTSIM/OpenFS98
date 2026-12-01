@@ -2,7 +2,6 @@
  * spans. Pixel helpers retain each retail variant's fetch/store ordering. */
 #include "hg2d_projective_tables.inc"
 
-uint32_t hg2d_polygon_entry_sp;
 
 static uint32_t projective_divide(int64_t dividend, uint32_t denominator)
 {
@@ -144,7 +143,8 @@ static void projective_fog_pixels(uint32_t address, uint32_t count, uint32_t sta
 
 static void projective_mip_dither_pixels(uint32_t address, uint32_t count, uint32_t start, uint32_t y, int direction, int tail, int fog, uint32_t shade);
 
-static void projective_span(uint32_t *left, uint32_t *right, uint32_t y, int flat)
+static void projective_span(uint32_t *left, uint32_t *right, uint32_t y,
+                            uint32_t entry_sp, uint32_t stack_depth)
 {
     uint32_t first_x = left[2] & 0xfffeffffu, last_x = right[2] & 0xfffeffffu;
     uint32_t component, count, right_factor, left_factor, minimum, maximum, ratio;
@@ -234,7 +234,12 @@ static void projective_span(uint32_t *left, uint32_t *right, uint32_t y, int fla
         WORD(0x41b0 + component * 4) = projective_divide(
             (int64_t)(int32_t)(WORD(0x4184 + component * 4) - WORD(0x4178 + component * 4)) * block, count);
     pixel_address = ADDRESS(draw_address(POINTER(WORD(0x8c4)), (uint16_t)(WORD(0x41f0) >> 16), (uint16_t)y));
-    WORD(0x4164) = hg2d_polygon_entry_sp - (flat ? 68 : 64);
+#if defined(FS98_RETAIL_ABI)
+    WORD(0x4164) = entry_sp - stack_depth;
+#else
+    (void)entry_sp;
+    (void)stack_depth;
+#endif
     remaining = count;
     while ((int32_t)remaining >= (int32_t)block) {
         for (component = 0; component < 3; component++) WORD(0x4178 + component * 4) += WORD(0x41b0 + component * 4);

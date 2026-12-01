@@ -2194,3 +2194,50 @@ directed lane checks all three helper results against retail and counts
 repairs per vector. The 1.9f2 Wine verification (2026-11-30) matched on both
 trees: 0 differ in every suite, every mutation caught, flights 74/74, and the
 Direct3D flights identical at `Mode=640x480x16`.
+
+### Software drawing register boundaries (1.9f3)
+
+The software drawing adapters bind 17 Linkage cells under `FS98_RETAIL_ABI`.
+Native builds bind stdcall C entries with the same argument counts. The
+vertex, closer, blit and disc entries seed their local register arrays with
+zero and discard the outputs. Frame drawing and the two textured-vertex
+fallbacks still call their C bodies directly.
+
+| Software slots | Retail adapter result |
+| --- | --- |
+| `+0x1c`, `+0x2c`, `+0x30`, `+0x3c` | Preserve eax and ecx. If colour selection ran, load dl from GLOBAL `+0xcc6`. |
+| `+0x34`, `+0x38`, `+0x40`, `+0x44` | Preserve eax, ecx and edx. |
+| `+0x20` | Preserve all seven registers and status flags with 12-byte cleanup. |
+| `+0x48`, `+0x50`, `+0x74`, `+0x78`, `+0x80`, `+0x84` | Return the path-dependent eax, ecx and edx. |
+| Active `+0x4c`, `+0x54` | Return the path-dependent eax, ecx and edx. Preserve ebx, esi and edi. |
+| Fallback `+0x4c`, `+0x54` | Return the surface in eax and preserve ecx, edx and ebp. Return incoming esi in ebx, incoming edi in esi and outer entry ESP minus four in edi. |
+
+G3D opcode `0x27` restores only cx before the `loop` at `206f1a10`.
+It consumes the preserved high half of the clipper's Y from software
+`+0x44`. PANELS `1000d150` consumes its own ebx value of 1 after active
+`+0x4c`. Other caller-saved results are unread at the traced caller or
+forwarded to an unresolved outer consumer.
+
+Let `S` be ESP at the public entry, with the return address at `[S]`.
+The retail adapter passes the close's stack address explicitly.
+
+| Path | `entry_sp` | Published scratch |
+| --- | --- | --- |
+| Direct `+0x40` | `S` | `+0x4164` = `S - 64` for an ordinary matrix span, `S - 68` for a flat one, or `S - depth` for a plane span |
+| Active `+0x4c` | `S` | `+0x5e04` = `S - 40` for an ordinary optimized span or `S - 44` for a flat one |
+| Fallback `+0x4c` or `+0x54` | `S - 28` at the nested `+0x40` | `+0x4164` as for direct `+0x40` |
+| Active `+0x54` | No stack argument | Reads the shade table, including `+0x5e04` if HG2D-5 selects it |
+
+The plane walker depths are 60 and 64. The scanner depths are 64, 68 and
+72. The row-15 fog shortcut leaves the old scratch word. Native closes
+skip both stack-derived stores. With HG2D-5, a shaded close can sample
+the saved stack address written by the preceding optimized affine close
+through row 16, bytes 4–7. The equivalent native sequence samples the
+retained image bytes.
+
+The differential harness checks both scratch words as literal image state.
+Directed vectors check both no-op flag seeds, the mixed-half vertex ecx,
+the active and fallback close registers, each scratch depth, the row-15
+shortcut and all four HG2D-5 bytes. Paired counters record scratch writes
+observed at close. Wine verification is queued in
+`~/openfs98-verify/p19f3/queue.sh`.

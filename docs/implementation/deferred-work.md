@@ -251,9 +251,18 @@
 - source_spec: none
   summary: Story 1.9g2: G3D's register globals (`g3d.c:81-82`, `g3d_eax`..`g3d_ebp`; about 880 `ecx`/`edx` uses in 15,568 lines) become explicit values; large enough to need its own slicing.
   evidence: split from 1.9g on 2026-11-30 (user chose "MAIN + repair together"); 1.9g keeps MAIN's ecx/edx and G3D's `scale_to_screen` repair.
+- source_spec: docs/implementation/spec-1-9h1-fe-registers-explicit.md
+  summary: RESOLVED (Story 1.9h1): FE's four register/stack cells (`+0x18`, `+0x40`, `+0x84`, `+0x88`) are retail-ABI adapters over C bodies that take their inputs explicitly; ABI-off builds bind plain C entries (no rotation, `+0x40`'s too-big read into `buf`, leftover word 1), and native DYNAMIC's `fe_probe` passes GLOBAL and the old block explicitly. The "natural carry-over unverified" note on FE-84/88-LEFTOVER is closed by Phase A's trace (`~/openfs98-verify/p19h1/phaseA-report.md`): the words are stack residue, not `+0x84`'s cursor. Original item: Story 1.9h, CONTROLS' entry macros and FE's register-shifting wrappers.
+  evidence: split from 1.9e on 2026-11-28 (user chose "Split, DYNAMIC first"); 1.9h split on 2026-12-01 (FE first).
 - source_spec: none
-  summary: Story 1.9h: CONTROLS' entry macros (`controls.c:81`) and FE's register-shifting wrappers (`fe.c:3373`, including the FE-40-CONVENTION path DYNAMIC's `fe_probe` depends on) become explicit.
-  evidence: split from 1.9e on 2026-11-28 (user chose "Split, DYNAMIC first").
+  summary: Story 1.9h2: CONTROLS' entry macros (`controls.c:81`), its `controls_xcall` bridge and the named native inputs/results (zoom fallback AX, CHAIN's EDX continuation, DEMO's GLOBAL edi and second-command ECX) become explicit; the internal command register model stays (plan: `~/openfs98-verify/p19h/plan-final.txt`, sections A, B, D).
+  evidence: split from 1.9h on 2026-12-01 (user chose FE first).
+- source_spec: docs/implementation/spec-1-9h1-fe-registers-explicit.md
+  summary: FRAMELOCK's register tracer (`tools/drive/framelock.c:373`) is blind to FE's service cells: it stops the Linkage walk at the first nonzero out-of-image dword, and FE's Linkage holds `0xd0000000` at `+0x10`, before the first service at `+0x18`, so `tools/reg_contracts.sh FE` records no FE slot. Teach it the same `+0x10` exception as `tools/dumplinkage.py`; until then FE's register contracts rest on fediff's directed vectors (Story 1.9h1 accepted that fallback), and FACIL-side provenance keeps using stack-neutral tracing (FRAMELOCK's wrapper disturbs the stack).
+  evidence: Story 1.9h1 code review, finding 7 (`~/openfs98-verify/p19h1/code-review-final.md`); not changed in 1.9h1 by the user's instruction.
+- source_spec: `docs/implementation/spec-1-9h1-fe-registers-explicit.md`
+  summary: FACIL does not compile with the retail ABI off: `facil.c` uses Story 1.7's retail-only `FS98_RETAIL_PTR` bridge. 1.9h1's evidence build (`~/openfs98-verify/p19h1/abi/build_abi.sh`) supplies that macro to FACIL alone with its own Win32 definition to prove native FACIL against native FE; give FACIL a real ABI-off `FS98_RETAIL_PTR` path before native ports.
+  evidence: user accepted the evidence-only bridge on 2026-12-02 (1.9h1 fix round).
 - source_spec: none
   summary: Story 1.9i: MULTIP's tick shims (`multip_tick.inc:113`) and the register asm across its `.inc` files (about 250 lines, `multip_dispatch_cases.inc` the largest) become explicit; may need its own split.
   evidence: split from 1.9e on 2026-11-28 (user chose "Split, DYNAMIC first").

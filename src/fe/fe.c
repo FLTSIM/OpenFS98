@@ -475,14 +475,16 @@ typedef uint32_t (FS98_STDCALL *fe_f8)(uint32_t, uint32_t, uint32_t, uint32_t,
  * for its caller, or reads one its caller set, does it through these. */
 static uint32_t eax, ebx, ecx, edx, esi, edi;
 
+#if defined(FS98_RETAIL_ABI)
 /* RETAIL BUG (kept): FE-18-PUSH -- retail leaves a saved-register push on the stack when +0x18 passes through
- * state 4.  The public entry shim uses these to reproduce the resulting
- * EBX/ESI/EDI rotation without corrupting the C implementation's frame. */
+ * state 4.  The retail-ABI entry adapter (after fe_scene) keeps the caller's registers here and passes
+ * fe_scene_rotation to the body, which records whether state 4 ran and the edi it leaves; the adapter then
+ * reproduces the EBX/ESI/EDI rotation without corrupting the C implementation's frame. */
 uint32_t fe_scene_in_ebx;
 uint32_t fe_scene_in_esi;
 uint32_t fe_scene_in_edi;
-uint32_t fe_scene_out_edi;
-uint32_t fe_scene_shifted;
+uint32_t fe_scene_rotation[2];      /* state 4 ran, the edi it leaves */
+#endif
 
 /* A slot's prologue and epilogue push and pop these three, so a slot called
  * from inside the module leaves its caller's. */
@@ -1741,10 +1743,9 @@ static uint32_t find_facil_section(uint32_t file, uint32_t kind,
 
 /* The facility reads return locals they never write on some paths, so what
  * they return there is whatever the caller's earlier calls left on the stack:
- * +0x84's at [entry esp - 0x120], +0x88's at [entry esp - 0x11c].  Their entry
- * shims (after +0x88) read those words before any C frame exists. */
-uint32_t fe_facil_read_word;
-uint32_t fe_facil_close_word;
+ * +0x84's at [entry esp - 0x120], +0x88's at [entry esp - 0x11c].  The bodies
+ * take that word as `word`: the retail-ABI entry adapters (after +0x88) read it
+ * before any C frame exists; native entries pass 1 (fe.md, "Leftover words"). */
 
 /* .text+0xb850 -- +0x84: collect every section of `kind` following a type-1
  * header.  A type-1 header with no matching sections leaves both outputs
@@ -1752,7 +1753,7 @@ uint32_t fe_facil_close_word;
  * the registry record through the size. */
 uint32_t FS98_STDCALL fe_facil_read(uint32_t id, uint32_t offset,
                                     uint32_t kind, uint32_t out,
-                                    uint32_t out_size)
+                                    uint32_t out_size, uint32_t word)
 {
     char path[0x104];
     uint32_t record = 0;
@@ -1788,12 +1789,12 @@ uint32_t FS98_STDCALL fe_facil_read(uint32_t id, uint32_t offset,
         M32(out_size) = total;
     } else {
         /* RETAIL BUG (kept): FE-84-LEFTOVER -- a non-type-1 container leaves the data null, exposes the internal
-         * file-record pointer through the size output, and returns the never-written local (the incoming
-         * stack word, taken by the entry shim below).  The seeded difftest shows both sides return the
-         * same leftover for a supplied word; the natural carry-over from earlier calls in the game is unverified. */
+         * file-record pointer through the size output, and returns the never-written local (`word`: the
+         * incoming stack word under the retail ABI, 1 in native builds).  Story 1.9h1's witness found that
+         * word is stack residue of the caller's earlier calls, which no native build can reproduce. */
         M32(out_size) = record;
         H_CLOSE_F(file);
-        return fe_facil_read_word;
+        return word;
     }
     H_CLOSE_F(file);
     return 1;
@@ -1806,7 +1807,7 @@ uint32_t FS98_STDCALL fe_facil_read(uint32_t id, uint32_t offset,
  * nonzero. */
 uint32_t FS98_STDCALL fe_facil_close(uint32_t id, uint32_t offset,
                                      uint32_t kind, uint32_t out,
-                                     uint32_t out_size)
+                                     uint32_t out_size, uint32_t word)
 {
     char path[0x104];
     uint32_t record = 0;
@@ -1815,11 +1816,10 @@ uint32_t FS98_STDCALL fe_facil_close(uint32_t id, uint32_t offset,
     uint32_t got;
     uint32_t size;
     /* RETAIL BUG (kept): FE-88-LEFTOVER -- the returned local is never written (zeroed only if the memmove
-     * fails): it is the incoming stack word, nonzero in the game, which FACIL's runway code takes as
-     * success (FACIL-8).  The seeded difftest shows both sides return the same
-     * leftover for a supplied word; the natural carry-over from +0x84's lookup in the game is unverified.
-     * Only a found record returns it. */
-    uint32_t result = fe_facil_close_word;
+     * fails): `word`, the incoming stack word under the retail ABI (residue of the caller's earlier calls,
+     * nonzero on every row Story 1.9h1 traced) and 1 in native builds; FACIL's runway code takes it as
+     * success (FACIL-8).  Only a found record returns it. */
+    uint32_t result = word;
 
     M32(out) = 0;
     M32(out_size) = 0;
@@ -1845,33 +1845,46 @@ uint32_t FS98_STDCALL fe_facil_close(uint32_t id, uint32_t offset,
     return result;
 }
 
-/* +0x84's and +0x88's public entries: keep the leftover word, then run the
- * body with the caller's five arguments. */
+#if defined(FS98_RETAIL_ABI)
+/* +0x84's and +0x88's retail-ABI entry adapters: pass the leftover word, then
+ * the caller's five arguments, to the body. */
 __asm__(".text\n"
         /* RETAIL BUG (kept): FE-84-LEFTOVER -- takes the word at [esp - 0x120] as the leftover local. */
         "_fe_facil_read_entry:\n\t"
-        "movl -0x120(%esp), %eax\n\t"
-        "movl %eax, _fe_facil_read_word\n\t"
-        "pushl 20(%esp)\n\t"
-        "pushl 20(%esp)\n\t"
-        "pushl 20(%esp)\n\t"
-        "pushl 20(%esp)\n\t"
-        "pushl 20(%esp)\n\t"
-        "call _fe_facil_read@20\n\t"
+        "pushl -0x120(%esp)\n\t"
+        "pushl 24(%esp)\n\t"
+        "pushl 24(%esp)\n\t"
+        "pushl 24(%esp)\n\t"
+        "pushl 24(%esp)\n\t"
+        "pushl 24(%esp)\n\t"
+        "call _fe_facil_read@24\n\t"
         "ret $20\n"
         /* RETAIL BUG (kept): FE-88-LEFTOVER -- takes the word at [esp - 0x11c] as the leftover local. */
         "_fe_facil_close_entry:\n\t"
-        "movl -0x11c(%esp), %eax\n\t"
-        "movl %eax, _fe_facil_close_word\n\t"
-        "pushl 20(%esp)\n\t"
-        "pushl 20(%esp)\n\t"
-        "pushl 20(%esp)\n\t"
-        "pushl 20(%esp)\n\t"
-        "pushl 20(%esp)\n\t"
-        "call _fe_facil_close@20\n\t"
+        "pushl -0x11c(%esp)\n\t"
+        "pushl 24(%esp)\n\t"
+        "pushl 24(%esp)\n\t"
+        "pushl 24(%esp)\n\t"
+        "pushl 24(%esp)\n\t"
+        "pushl 24(%esp)\n\t"
+        "call _fe_facil_close@24\n\t"
         "ret $20\n");
 void fe_facil_read_entry(void);
 void fe_facil_close_entry(void);
+#else
+/* Native +0x84 and +0x88 (the user's decision after Story 1.9h1's witness): the leftover word is 1. */
+static uint32_t FS98_STDCALL facil_read_entry(uint32_t id, uint32_t offset, uint32_t kind,
+                                              uint32_t out, uint32_t out_size)
+{
+    return fe_facil_read(id, offset, kind, out, out_size, 1);
+}
+
+static uint32_t FS98_STDCALL facil_close_entry(uint32_t id, uint32_t offset, uint32_t kind,
+                                               uint32_t out, uint32_t out_size)
+{
+    return fe_facil_close(id, offset, kind, out, out_size, 1);
+}
+#endif
 
 /* ---- records ------------------------------------------------------------------------ */
 
@@ -3089,7 +3102,8 @@ static uint32_t resume(void)
  *         ones at or below the scene's level
  *   9     their rows offered to the grid; then the next section (8)
  * Any other state ends the stream (0x63). */
-uint32_t FS98_STDCALL fe_scene(uint32_t buf, int32_t room, uint32_t len, uint32_t area)
+uint32_t FS98_STDCALL fe_scene(uint32_t buf, int32_t room, uint32_t len, uint32_t area,
+                               uint32_t *rotation)
 {
     uint8_t al;
     int r;
@@ -3131,8 +3145,8 @@ uint32_t FS98_STDCALL fe_scene(uint32_t buf, int32_t room, uint32_t len, uint32_
             cell();
             M32(G + 0x418) = M32(ebx);
             /* RETAIL BUG (kept): FE-18-PUSH -- the edi pushed after the south edge read is never popped. */
-            fe_scene_out_edi = edi;
-            fe_scene_shifted = 1;
+            rotation[1] = edi;
+            rotation[0] = 1;
             esi = M32(S_ROWS) - 1;
             cell();
             M32(G + 0x414) = M32(ebx);
@@ -3363,27 +3377,38 @@ done:
     return eax;
 }
 
-/* +0x18's public entry.  RETAIL BUG (kept): FE-18-PUSH -- in state 4 retail fails to pop its second saved EDI,
- * so its epilogue returns EBX=old ESI, ESI=old EDI and EDI=columns/2. */
+#if defined(FS98_RETAIL_ABI)
+/* +0x18's retail-ABI entry adapter.  RETAIL BUG (kept): FE-18-PUSH -- in state 4 retail fails to pop its second
+ * saved EDI, so its epilogue returns EBX=old ESI, ESI=old EDI and EDI=columns/2. */
 __asm__(".text\n"
         "_fe_scene_entry:\n\t"
         "movl %ebx, _fe_scene_in_ebx\n\t"
         "movl %esi, _fe_scene_in_esi\n\t"
         "movl %edi, _fe_scene_in_edi\n\t"
-        "movl $0, _fe_scene_shifted\n\t"
-        "pushl 16(%esp)\n\t"
-        "pushl 16(%esp)\n\t"
-        "pushl 16(%esp)\n\t"
-        "pushl 16(%esp)\n\t"
-        "call _fe_scene@16\n\t"
-        "cmpl $0, _fe_scene_shifted\n\t"
+        "movl $0, _fe_scene_rotation\n\t"
+        "pushl $_fe_scene_rotation\n\t"
+        "pushl 20(%esp)\n\t"
+        "pushl 20(%esp)\n\t"
+        "pushl 20(%esp)\n\t"
+        "pushl 20(%esp)\n\t"
+        "call _fe_scene@20\n\t"
+        "cmpl $0, _fe_scene_rotation\n\t"
         "je 1f\n\t"
         "movl _fe_scene_in_esi, %ebx\n\t"
         "movl _fe_scene_in_edi, %esi\n\t"
-        "movl _fe_scene_out_edi, %edi\n"
+        "movl _fe_scene_rotation+4, %edi\n"
         "1:\n\t"
         "ret $16\n");
 void fe_scene_entry(void);
+#else
+/* Native +0x18: the status alone; the state-4 rotation is a retail-ABI output only. */
+static uint32_t FS98_STDCALL scene_entry(uint32_t buf, int32_t room, uint32_t len, uint32_t area)
+{
+    uint32_t rotation[2] = { 0, 0 };
+
+    return fe_scene(buf, room, len, area, rotation);
+}
+#endif
 
 /* ---- lookups: the shared machinery ---------------------------------------------- */
 
@@ -4528,9 +4553,11 @@ static void read_block(uint32_t buf)
     READ_FILE(buf, ecx);
 }
 
-/* The caller's registers at +0x40's entry, kept by fe_dynamic_entry (below):
- * the block-too-big path needs them.  RETAIL BUG (kept): FE-40-CONVENTION -- see fe_dynamic. */
-uint32_t fe_in_ebx, fe_in_esi, fe_in_edi, fe_in_ebp, fe_shifted;
+#if defined(FS98_RETAIL_ABI)
+/* The caller's registers at +0x40's entry, kept by fe_dynamic_entry (below) for the rotation after the
+ * block-too-big path.  RETAIL BUG (kept): FE-40-CONVENTION -- see fe_dynamic. */
+uint32_t fe_in_ebx, fe_in_esi, fe_in_ebp;
+#endif
 
 /* .text+0x4b24 -- +0x40: the next dynamic-scenery block in the box from each
  * file's +0x150 section -- of type 4 for kinds 0 and 1, else 5 (kind 0 starts
@@ -4541,8 +4568,11 @@ uint32_t fe_in_ebx, fe_in_esi, fe_in_edi, fe_in_ebp, fe_shifted;
  * `ret 4` that pops the missing argument leaves the slot's epilogue a dword
  * off -- it returns with the caller's esi in edi, ebx in esi and ebp in ebx.
  * DYNAMIC probes with a 1-byte buffer first, so it meets this on every load.
- * fe_dynamic_entry reproduces the registers; the read is done here. */
-uint32_t FS98_STDCALL fe_dynamic(uint16_t kind, uint32_t buf, uint32_t size, uint32_t out)
+ * The read is done here, to `oversize`: the retail-ABI entry adapter passes the
+ * caller's edi and reproduces the registers when the status is -1 (only this
+ * path returns it); the native entry passes buf. */
+uint32_t FS98_STDCALL fe_dynamic(uint16_t kind, uint32_t buf, uint32_t size, uint32_t out,
+                                 uint32_t oversize)
 {
     SAVE_REGS;
 
@@ -4597,10 +4627,10 @@ uint32_t FS98_STDCALL fe_dynamic(uint16_t kind, uint32_t buf, uint32_t size, uin
                 ecx = eax;
                 if (eax < ebx) {
                     /* RETAIL BUG (kept): FE-40-CONVENTION -- the read helper gets no buffer: it writes through the
-                     * caller's edi, and its length is the caller's byte count (ecx = size), not the block's, so
-                     * DYNAMIC's probe reads one byte; the block's full length goes out through *out. */
-                    read_block(fe_in_edi);
-                    fe_shifted = 1;
+                     * caller's edi (`oversize`; buf in native builds), and its length is the caller's byte count
+                     * (ecx = size), not the block's, so DYNAMIC's probe reads one byte; the block's full length
+                     * goes out through *out. */
+                    read_block(oversize);
                     edi = G;
                     if (!(M16(edi + 0x3e0) & 1))
                         skip_block();
@@ -4631,30 +4661,41 @@ done:
     return eax;
 }
 
-/* +0x40's entry: keeps the caller's ebx, esi, edi and ebp for fe_dynamic,
- * and when fe_dynamic took the too-big path, returns with them shifted as
- * retail's misaligned epilogue leaves them (RETAIL BUG (kept): FE-40-CONVENTION: edi = old esi,
- * esi = old ebx, ebx = old ebp). */
+#if defined(FS98_RETAIL_ABI)
+/* +0x40's retail-ABI entry adapter: passes the caller's edi as the too-big
+ * path's destination and keeps its ebx, esi and ebp; when fe_dynamic took that
+ * path (status -1), returns with them shifted as retail's misaligned epilogue
+ * leaves them (RETAIL BUG (kept): FE-40-CONVENTION: edi = old esi, esi = old ebx, ebx = old ebp). */
 __asm__(".text\n"
         "_fe_dynamic_entry:\n\t"
         "movl %ebx, _fe_in_ebx\n\t"
         "movl %esi, _fe_in_esi\n\t"
-        "movl %edi, _fe_in_edi\n\t"
         "movl %ebp, _fe_in_ebp\n\t"
-        "movl $0, _fe_shifted\n\t"
-        "pushl 16(%esp)\n\t"
-        "pushl 16(%esp)\n\t"
-        "pushl 16(%esp)\n\t"
-        "pushl 16(%esp)\n\t"
-        "call _fe_dynamic@16\n\t"
-        "cmpl $0, _fe_shifted\n\t"
+        "pushl %edi\n\t"
+        "pushl 20(%esp)\n\t"
+        "pushl 20(%esp)\n\t"
+        "pushl 20(%esp)\n\t"
+        "pushl 20(%esp)\n\t"
+        "call _fe_dynamic@20\n\t"
+        "cmpl $-1, %eax\n\t"
         "je 1f\n\t"
+        /* the flags the old `cmpl $0, fe_shifted` left (CF clear, as retail's epilogue): 0 - 0 here, 1 - 0 below */
+        "cmpl %eax, %eax\n\t"
+        "ret $16\n"
+        "1:\n\t"
         "movl _fe_in_esi, %edi\n\t"
         "movl _fe_in_ebx, %esi\n\t"
-        "movl _fe_in_ebp, %ebx\n"
-        "1:\n\t"
+        "movl _fe_in_ebp, %ebx\n\t"
+        "cmpl $-2, %eax\n\t"
         "ret $16\n");
 void fe_dynamic_entry(void);
+#else
+/* Native +0x40: a block too big for buf has its first `size` bytes read into buf (fe.md); no rotation. */
+static uint32_t FS98_STDCALL dynamic_entry(uint16_t kind, uint32_t buf, uint32_t size, uint32_t out)
+{
+    return fe_dynamic(kind, buf, size, out, buf);
+}
+#endif
 
 /* ---- the entries ------------------------------------------------------------------ */
 
@@ -4714,6 +4755,12 @@ static void fe_deinit(void)
 /* ---- the image ------------------------------------------------------------------- */
 
 #define SLOT(fn) ((fe_fn)(fn))
+/* The four cells with register or stack inputs bind their retail-ABI adapters there, their C entries elsewhere. */
+#if defined(FS98_RETAIL_ABI)
+#  define FE_ENTRY(retail, native) SLOT(retail)
+#else
+#  define FE_ENTRY(retail, native) SLOT(native)
+#endif
 
 /* Linkage +0x78, the Scenery Library: fe_library.c. */
 static uint32_t FS98_STDCALL fe_library(void);
@@ -4733,14 +4780,15 @@ struct fe_image fe_image = {
     {
         FS98_MOD_FE, fe_init, fe_deinit, 0, 0xd0000000u, 0,
         {
-            /* +0x18 */ SLOT(fe_scene_entry), SLOT(fe_texture), SLOT(fe_next), SLOT(fe_vor),
+            /* +0x18 */ FE_ENTRY(fe_scene_entry, scene_entry), SLOT(fe_texture), SLOT(fe_next), SLOT(fe_vor),
             /* +0x28 */ SLOT(fe_ils), SLOT(fe_beacon), SLOT(fe_ground), SLOT(fe_list_next),
-            /* +0x38 */ SLOT(fe_list_read), SLOT(fe_object), SLOT(fe_dynamic_entry), SLOT(fe_reset),
+            /* +0x38 */ SLOT(fe_list_read), SLOT(fe_object), FE_ENTRY(fe_dynamic_entry, dynamic_entry), SLOT(fe_reset),
             /* +0x48 */ SLOT(fe_level), SLOT(fe_list_begin), SLOT(fe_list_at), SLOT(fe_search),
             /* +0x58 */ SLOT(fe_overlap), SLOT(fe_in_box), SLOT(fe_lat_band), SLOT(fe_band_lat),
             /* +0x68 */ SLOT(fe_lon_band), SLOT(fe_band_lon), SLOT(fe_register), SLOT(fe_unregister),
             /* +0x78 */ SLOT(fe_library), SLOT(fe_facil_list), SLOT(fe_facil_open),
-            /* +0x84 */ SLOT(fe_facil_read_entry), SLOT(fe_facil_close_entry),
+            /* +0x84 */ FE_ENTRY(fe_facil_read_entry, facil_read_entry),
+                        FE_ENTRY(fe_facil_close_entry, facil_close_entry),
         }
     },
     {

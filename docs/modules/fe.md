@@ -32,12 +32,62 @@ The scenery algorithms are C, including all of part 3, but the current DLL is
 still an i386 retail-compatibility build. Its remaining assembly is confined
 to one x87 bearing calculation (its three divides go through
 `include/fs98/divide.h` since Story 1.10b1, returning the host's repaired value
-where retail traps), the two entry
-shims that reproduce retail's `+0x18`/`+0x40` register corruption, and the
+where retail traps), the four retail-ABI entry adapters below, and the
 assembler aliases that place `ImportTable` and `Linkage` exactly. The larger
 portability constraint is the retail image itself: pointers are stored as
 32-bit values at fixed, sometimes unaligned `.data` offsets, and the boundary
 uses Win32 `stdcall`, critical sections and DLL startup.
+
+### Native entries (Story 1.9h1)
+
+Four cells have inputs or outputs outside their stack arguments and return
+value. Under `FS98_RETAIL_ABI` each binds an assembly adapter, the only code in
+FE that reads hardware registers or `%esp`. With it off, each binds a plain C
+entry with retail's arity, and the C body takes the input as an explicit value:
+
+| Cell | Retail-ABI adapter | Input it reads, output it forwards | ABI-off C entry (arity) | Native value |
+| --- | --- | --- | --- | --- |
+| `+0x18` scene | `fe_scene_entry` | ebx/esi/edi kept; after state 4 returns ebx = old esi, esi = old edi, edi = columns / 2 (FE-18-PUSH) | `scene_entry` (4) | status only; the body's rotation record is discarded |
+| `+0x40` dynamic | `fe_dynamic_entry` | the caller's edi as the too-big block's destination; on status -1 returns edi = old esi, esi = old ebx, ebx = old ebp (FE-40-CONVENTION) | `dynamic_entry` (4) | the destination is `buf`; no rotation |
+| `+0x84` read | `fe_facil_read_entry` | the word at entry `esp - 0x120` (FE-84-LEFTOVER) | `facil_read_entry` (5) | 1 |
+| `+0x88` close | `fe_facil_close_entry` | the word at entry `esp - 0x11c` (FE-88-LEFTOVER) | `facil_close_entry` (5) | 1 |
+
+`fe_scene` takes a pointer to a two-word rotation record (state 4 ran, the edi
+it leaves). `fe_dynamic` takes the oversize destination; only its too-big path
+returns -1, so the adapter rotates on that status and needs no flag. It
+leaves the outgoing flags as the old flag test did: CF and SF clear on every
+return (as retail's epilogue leaves them), ZF clear after the rotation and set
+otherwise (retail leaves ZF clear there too; no caller reads it, and fediff
+compares CF and SF on every return and ZF on the rotating one).
+`fe_facil_read` and `fe_facil_close` take the leftover word. The register
+globals (`fe_in_*`, `fe_scene_in_*`, `fe_scene_rotation`) exist only under the
+retail ABI, and the leftover globals are gone.
+
+**Where native differs from retail, by decision:**
+- **`+0x40` on the too-big path:** reads the caller's byte count into `buf`
+  instead of the caller's edi. It does everything else retail does: FE
+  `+0xa3b`, `S_GOT`, the GLOBAL `+0x3e0` skip test, the close, -1, and the
+  size. DYNAMIC's native probe passes GLOBAL as `buf`, which is where retail's
+  edi points, so the byte lands in the same place (see dynamic.md).
+- **`+0x84` and `+0x88`'s leftover word is 1.** Story 1.9h1's Phase A traced
+  the retail word (`~/openfs98-verify/p19h1/phaseA-report.md`):
+  - It is stack residue that no native build can reproduce. On FACIL's runway
+    path, 12 of 14 traced rows held residue of the HOST free call FACIL makes
+    first, and 2 held FE's own return address `0x206cc9b1`.
+  - The lookup helper's file cursor never survives there.
+  - On the Airport dialog's runway list, every one of 3,791 `+0x84` calls was
+    type 1, so the word was never returned.
+- **What still matches and what does not:** FACIL only tests the result for
+  nonzero (FACIL-8), so it behaves as retail on every traced row. The raw eax,
+  and `+0x88`'s size on a header mismatch (1 here, the word in retail), differ.
+
+The Win32 ABI-off boundary build is proven by the story's probe
+(`~/openfs98-verify/p19h1/abi/`):
+- Exports are retail's.
+- The four cells resolve to the C entries, with no adapter, register global or
+  stack read.
+- Typed calls keep the stack pointer and caller sentinels.
+- The transcript equals retail's apart from the three leftover results above.
 
 A portable FE is therefore possible, but should be split rather than making
 the retail image pretend to be native: keep this i386 façade as the
@@ -156,11 +206,13 @@ All of `.text+0x20`..`+0x5792` is in `src/fe/fe.c`. The structure:
   then measured the rotation directly. `fe_scene_entry` reproduces it.
 - **`+0x40` does break the calling convention on the block-too-big path.**
   This is now confirmed, not inferred. Retail calls the read helper
-  (`.text+0x4a81`) without pushing its buffer, writes the whole block through
-  the caller's edi, returns `-1` with the required size, and leaves edi = old
+  (`.text+0x4a81`) without pushing its buffer, so it reads the caller's
+  requested byte count (the size argument, not the block's length) through
+  the caller's edi, returns `-1` with the block's size, and leaves edi = old
   esi, esi = old ebx and ebx = old ebp. The harness sets edi to a safe output
   buffer, asks with one byte as DYNAMIC does, and compares the bytes, size and
-  registers. All 2,222 oversized probes in the 20,000-scenario run matched.
+  registers. All 2,222 oversized probes of the 20,000-scenario run of that
+  time matched (historical; the current run makes 1,818, below).
   A deliberate wrong esi rotation was caught at the first such probe.
 
 ### Dead code omitted
@@ -207,10 +259,41 @@ every run reaches `CHICAGO5.BGL` and its one-byte oversized-block probe. Part
 synthetic BGL with exact, fallback, repeated, absent and legacy section cases.
 The raw, palette and haze paths use the installed `Texture` tree.
 
+Since Story 1.9h1 the run ends with directed vectors for the four
+register/stack cells. Each is compared like a scenario and also asserted on
+each side, with every callee-saved register seeded (ebp included) and the
+registers, flags and stack delta taken before the boundary restores esp and
+ebp from absolute storage (the five-argument wrapper too).
+- **`+0x18`:** a call that runs state 4, known from its writes of the grid's
+  four edge cells to GLOBAL `+0x414..+0x420` (seeded with sentinels) rather
+  than from the rotation, must rotate with edi = the
+  grid's columns (`.data+0xa55`) / 2 exactly and leave the area output
+  unwritten; every other rotating call keeps the stack and ebp, and every
+  other call all registers.
+- **`+0x40`, per GLOBAL `+0x3e0` bit-0 value:** a reference pass first reads
+  every block in full. Then, each on a stream started over, block 0 is probed
+  at sizes 0, 1 and 3 into a canaried destination distinct from `buf`: -1,
+  the same size each time, exactly the block's first 0/1/3 bytes in the
+  destination, `buf` untouched, the rotation, and CF/ZF/SF clear. Block 0 is
+  then read in full as DYNAMIC does (kind 0, its size) and the stream read on:
+  each fit's whole buffer must equal the reference pass's, with every
+  register and CF/SF kept. Over the open Pacific the stream is exhausted at
+  once (0, nothing written).
+- **`+0x84`/`+0x88`:** `+0x84` type 1 and not type 1, `+0x88` match and header
+  mismatch, with ebx/esi/edi/ebp and the stack checked. The stack words either
+  side of the two leftover slots carry distinct values, so a read four bytes
+  off shows.
+- **Pass rule:** every row (17) hit on both sides, no failure, and no call
+  whose transcript differs between the sides; the table counts failures per
+  side and differing calls per row, so a break is attributed to its slot and
+  branch.
+
 `tools/ofs fediff-run` → **20,000 scenarios, 0 differences**: 1,819 scene and
-next-record scenarios, 1,818 of each of the other nine operations, 1,818
-confirmed `+0x40` oversized probes, 7,272 successful texture loads, and 3,636
-successful FACIL section reads. A deliberate wrong register rotation was
+next-record scenarios, 1,818 of each of the other nine operations, 479,919
+files opened, 666,706 records returned, 1,818 confirmed `+0x40` oversized
+probes, 9,090 successful texture loads, and 3,636 successful FACIL section
+reads (Story 1.9h1's run, 2026-12-01; the 7,272 texture loads of earlier
+notes are historical). A deliberate wrong register rotation was
 caught at the first dynamic probe. The part-3 fixture also asserts its expected
 decompressed bytes, selected ids, sizes and null results independently of the
 differential comparison.
@@ -257,15 +340,19 @@ offset at `+0x190` is nonzero:
   which it never writes except to zero it when the `memmove` fails -- which
   cannot happen, since host `+0x21c` always returns 0. On a header that does
   not match, it also stores that word as the output size. FACIL's runway
-  lists test the word; in the game it is nonzero (in that path it overlaps a
-  local of `+0x84`'s lookup helper that starts as -1), so they are built.
+  lists test the word; in the game it is nonzero, so they are built. It is
+  stack residue: Story 1.9h1's trace found the HOST free call FACIL makes
+  before it (12 of 14 rows) or FE `+0x84`'s own close-call return address
+  (2 rows) there. The lookup helper's cursor, once thought to be the
+  producer, never survives.
 - `+0x84` has the same kind of leftover: for a record that is not type 1 it
   returns its never-written local at `[entry esp - 0x120]` (type-1 records
   return 1).
 
-  Both are reproduced exactly. The public entries are asm shims that read
-  the word at that offset from the entry `esp` -- before any C frame exists
-  -- and the bodies return it on those paths. `fediff` calls both through an
+  Both are reproduced exactly under the retail ABI. The retail-ABI entry
+  adapters read the word at that offset from the entry `esp` -- before any C
+  frame exists -- and pass it to the bodies, which return it on those paths.
+  Native entries pass 1 (above). `fediff` calls both through an
   invoker that paints the two slots with different words (0, 1, -1 or random,
   a quarter each) before the call, and the fixture self-checks expect the
   painted word: retail passes them, and reading the wrong slot, storing 0 as

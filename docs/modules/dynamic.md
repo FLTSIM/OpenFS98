@@ -251,6 +251,27 @@ as FE does. The DYNAMIC from before the fix differs at scenario 0 against it. De
 now see retail's edi, which is how the three `andw`/`orw` on `edi + 0x24` came to fault
 as reads rather than writes; they are now one instruction each.
 
+Since Story 1.9h1, `fe_probe`'s register-passing asm builds only under the retail ABI.
+
+**The native path** calls FE `+0x40` as an ordinary C entry with `buf` = GLOBAL, the address retail's edi holds there.
+FE's native entry reads a too-big block's first byte into `buf`, so the byte still lands on GLOBAL's first byte. On
+that path (status -1) the probe applies the rotation's two live effects itself:
+- edi = the old block (the esi `load_block` set; zero on a first load), which the declarations then run on;
+- esi = 0, the ebx it passes.
+
+The one-byte write, the GLOBAL `+0x3e0` bit-0 skip and the second read are unchanged.
+
+**The proof.** Story 1.9h1's ABI-off probe (`~/openfs98-verify/p19h1/abi/`) runs OpenFS98 DYNAMIC on OpenFS98 FE,
+both built ABI-off, against retail's pair over the same fixture:
+- both bit-0 values;
+- a first load and a reload onto the old block;
+- the declarations' base, read at the full read before any declaration runs (retail's hardware edi, OpenFS98's
+  modeled `edi`): zero on every first load, the old block on every reload;
+- the destination byte;
+- the block, objects, GLOBAL and arena.
+
+Everything is equal.
+
 ## The harness
 
 `tools/ofs dynamicdiff-run` (`tools/difftest/dynamicdiff.c`): both builds in one

@@ -471,7 +471,9 @@ static void FS98_STDCALL dyn_players(uint32_t a, uint32_t b)
  * broken path (fe.c, fe_dynamic): its first byte is read to the address in the
  * caller's edi, whatever the buffer argument says, and the call returns with
  * esi in edi and ebx in esi.  So the real registers go in and come back, and
- * the declarations that run next see that edi. */
+ * the declarations that run next see that edi.  Here edi is always GLOBAL and
+ * esi the old block (zero on a first load). */
+#if defined(FS98_RETAIL_ABI)
 static int32_t fe_probe(uint8_t *probe, int32_t *size)
 {
     int32_t result;
@@ -483,6 +485,23 @@ static int32_t fe_probe(uint8_t *probe, int32_t *size)
     (void)ebx; (void)ecx; (void)edx;
     return result;
 }
+#else
+/* Native: FE +0x40 is a plain C entry that reads a too-big block's first byte
+ * into buf, so pass GLOBAL, where retail's edi points; on that path (-1) carry
+ * the rotation's live effects explicitly: the declarations run on the old block
+ * (old esi) and esi takes the zero passed in ebx. */
+static int32_t fe_probe(uint8_t *probe, int32_t *size)
+{
+    int32_t result = FE_READ(0, G, 1, size);
+
+    (void)probe;
+    if (result == -1) {
+        edi = esi;
+        esi = 0;
+    }
+    return result;
+}
+#endif
 
 /* .text+0x3b2e -- the block: kept while the aircraft is inside its bounds;
  * otherwise, and when the aircraft leaves the box about the last search,

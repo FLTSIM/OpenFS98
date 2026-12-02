@@ -29,7 +29,16 @@
 
 #include <stdint.h>
 
+/* An ABI-off probe (Story 1.9h1) builds these stubs with the platform default
+ * convention, as its FE is built, by defining STDCALL empty. */
+#ifndef STDCALL
 #define STDCALL __attribute__((stdcall))
+#define STDCALL_CLEANUP12 ""            /* an asm stub's caller cleanup and return, 3 args */
+#define STDCALL_RET12 "ret $12"
+#else
+#define STDCALL_CLEANUP12 "addl $12, %esp\n\t"
+#define STDCALL_RET12 "ret"
+#endif
 
 #define FE_IMAGE_SIZE       0x62e0u
 #define FE_DATA_START       0x00d4u
@@ -402,11 +411,23 @@ static int32_t STDCALL host_memset(void *dst, int32_t byte, uint32_t size)
     return 0;
 }
 
-static int32_t STDCALL host_memmove(void *dst, const void *src, uint32_t size)
+int32_t STDCALL host_memmove_c(void *dst, const void *src, uint32_t size)
+    __asm__("_host_memmove_c");
+int32_t STDCALL host_memmove_c(void *dst, const void *src, uint32_t size)
 {
     memmove(dst, src, size);
     return 0;
 }
+
+/* The CD's MSVCRT memmove leaves 7 in ecx (AGENTS.md; analysisdiff.c's h_memmove). */
+void host_memmove(void);
+__asm__(".text\n"
+        "_host_memmove:\n\t"
+        "pushl 12(%esp)\n\tpushl 12(%esp)\n\tpushl 12(%esp)\n\t"
+        "call _host_memmove_c\n\t"
+        STDCALL_CLEANUP12
+        "movl $7, %ecx\n\t"
+        STDCALL_RET12);
 
 static int32_t STDCALL host_memcmp(const void *left, const void *right,
                                    uint32_t size)
@@ -1618,7 +1639,11 @@ static void fe_run_facil(struct fe_side *side, const struct fe_scenario *scenari
 
     result = FACIL_READ(ids, 0x200, 0x10003, fe_ptr(&data), fe_ptr(&size));
     fe_put(" FACIL_READ=%#x,size=%#x,data=", result, size);
-    fe_put_blob((const void *)(uintptr_t)data, size);
+    /* bounded: a wrong size must show as a difference, not fault the harness */
+    if (data != 0 && size <= 0x10000)
+        fe_put_blob((const void *)(uintptr_t)data, size);
+    else
+        fe_put("-");
     if (counting) {
         if (result == 1 && data != 0 && size == 0x15)
             facil_reads++;
@@ -1649,7 +1674,11 @@ static void fe_run_facil(struct fe_side *side, const struct fe_scenario *scenari
     /* A found record returns the never-written local, not a status. */
     result = FACIL_CLOSE(ids, 0x300, 0x20001, fe_ptr(&data), fe_ptr(&size));
     fe_put(" FACIL_CLOSE=%#x,size=%#x,data=", result, size);
-    fe_put_blob((const void *)(uintptr_t)data, size);
+    /* bounded: a wrong size must show as a difference, not fault the harness */
+    if (data != 0 && size <= 0x10000)
+        fe_put_blob((const void *)(uintptr_t)data, size);
+    else
+        fe_put("-");
     if (counting) {
         if (result == facil_garbage && data != 0 && size == 0x15)
             facil_reads++;
@@ -1766,6 +1795,475 @@ static void fe_run_side(struct fe_side *side, const struct fe_scenario *scenario
     if (frame != NULL) {
         fe_put(" FRAME");
         frame(0x11223344u, 0x55667788u);
+    }
+    memcpy(image_out, side->image, FE_IMAGE_SIZE);
+    memcpy(global_out, global, GLOBAL_SIZE);
+    memcpy(arena_out, arena, arena_used);
+    *arena_used_out = arena_used;
+    side->link->deinit();
+    fe_reset_handles();
+}
+
+/* ---- directed vectors for the four register/stack cells (Story 1.9h1) ----
+ *
+ * Each vector runs on both sides, is compared like a scenario (transcript,
+ * image, GLOBAL, arena), and is also asserted per side: every register, the
+ * outgoing CF/ZF/SF of +0x40, the stack delta (taken before the boundary
+ * restores esp from absolute storage), status, size and the exact bytes
+ * written, with canaries round every destination.  Hits and failures are
+ * counted per cell, branch, GLOBAL +0x3e0 bit 0 (+0x40) and side; every
+ * branch must be hit on both sides and none may fail.  A fault ends the run
+ * (fe_unhandled). */
+enum {
+    DV_SCENE_PINNED, DV_SCENE_STATE4, DV_SCENE_PLAIN,
+    DV_DYN_OVER0, DV_DYN_OVER1 = DV_DYN_OVER0 + 2, DV_DYN_OVER3 = DV_DYN_OVER1 + 2,
+    DV_DYN_FIT = DV_DYN_OVER3 + 2, DV_DYN_EXHAUSTED = DV_DYN_FIT + 2,
+    DV_READ_TYPE1 = DV_DYN_EXHAUSTED + 2, DV_READ_OTHER, DV_CLOSE_MATCH,
+    DV_CLOSE_MISMATCH, DV_COUNT
+};
+static const char *const directed_names[DV_COUNT] = {
+    "+0x18 state 4 (edge writes)", "+0x18 state-4 rotation", "+0x18 no rotation",
+    "+0x40 oversize size 0 bit0=0", "+0x40 oversize size 0 bit0=1",
+    "+0x40 oversize size 1 bit0=0", "+0x40 oversize size 1 bit0=1",
+    "+0x40 oversize size 3 bit0=0", "+0x40 oversize size 3 bit0=1",
+    "+0x40 fit bit0=0", "+0x40 fit bit0=1",
+    "+0x40 exhausted bit0=0", "+0x40 exhausted bit0=1",
+    "+0x84 type 1", "+0x84 not type 1", "+0x88 match", "+0x88 header mismatch"
+};
+static uint32_t directed_hits[DV_COUNT][2];
+static uint32_t directed_fails[DV_COUNT][2];
+static uint32_t directed_differ[DV_COUNT];   /* calls whose transcripts differ */
+static uint32_t directed_other_differ;       /* differences outside a vector's calls */
+static int directed_side;
+
+/* Attribute a directed run's transcript differences to its vectors: each call
+ * ends with its " DV<n>=ok|FAIL" marker, so the text up to a marker is that
+ * call's (with whatever preceded it since the last marker). */
+static void fe_directed_attribute(const char *a, const char *b)
+{
+    for (;;) {
+        const char *ma = a, *mb = b;
+        unsigned va = DV_COUNT, vb = DV_COUNT;
+
+        while ((ma = strstr(ma, " DV")) != NULL && !(ma[3] >= '0' && ma[3] <= '9'))
+            ma++;
+        while ((mb = strstr(mb, " DV")) != NULL && !(mb[3] >= '0' && mb[3] <= '9'))
+            mb++;
+        if (ma == NULL || mb == NULL) {
+            if (ma != mb || strcmp(a, b) != 0)
+                directed_other_differ++;
+            return;
+        }
+        sscanf(ma, " DV%u", &va);
+        sscanf(mb, " DV%u", &vb);
+        ma += strcspn(ma + 1, " ") + 1;
+        mb += strcspn(mb + 1, " ") + 1;
+        if (va != vb || ma - a != mb - b || memcmp(a, b, (size_t)(ma - a)) != 0) {
+            if (va < DV_COUNT)
+                directed_differ[va]++;
+            if (vb != va && vb < DV_COUNT)
+                directed_differ[vb]++;
+        }
+        a = ma;
+        b = mb;
+    }
+}
+
+static void fe_directed(uint32_t vector, int ok)
+{
+    if (ok)
+        directed_hits[vector][directed_side]++;
+    else
+        directed_fails[vector][directed_side]++;
+    fe_put(" DV%u=%s", vector, ok ? "ok" : "FAIL");
+}
+
+/* Every callee-saved register seeded, ebp included; the flags, registers and
+ * stack delta taken before the boundary restores esp and ebp. */
+uint32_t guard_in_ebp;
+uint32_t guard_out_ebp;
+uint32_t guard_flags;
+void fe_guard_full4_asm(void);
+__asm__(
+    ".text\n"
+    ".globl _fe_guard_full4_asm\n"
+    "_fe_guard_full4_asm:\n"
+    "pushl %ebp\n"
+    "movl %esp, %ebp\n"
+    "pushl %ebx\n"
+    "pushl %esi\n"
+    "pushl %edi\n"
+    "movl %esp, _guard_stack\n"
+    "movl %ebp, _guard_ebp\n"
+    "pushl _guard_args+12\n"
+    "pushl _guard_args+8\n"
+    "pushl _guard_args+4\n"
+    "pushl _guard_args\n"
+    "movl _guard_in_ebx, %ebx\n"
+    "movl _guard_in_esi, %esi\n"
+    "movl _guard_in_edi, %edi\n"
+    "movl _guard_in_ebp, %ebp\n"
+    "call *_guard_call\n"
+    "pushfl\n"
+    "popl _guard_flags\n"
+    "movl %eax, _guard_result\n"
+    "movl %ebx, _guard_ebx\n"
+    "movl %esi, _guard_esi\n"
+    "movl %edi, _guard_edi\n"
+    "movl %ebp, _guard_out_ebp\n"
+    "movl %esp, %eax\n"
+    "subl _guard_stack, %eax\n"
+    "movl %eax, _guard_stack_delta\n"
+    "movl _guard_stack, %esp\n"
+    "movl _guard_ebp, %ebp\n"
+    "popl %edi\n"
+    "popl %esi\n"
+    "popl %ebx\n"
+    "leave\n"
+    "ret\n"
+);
+
+#define DV_EBX 0x11223344u
+#define DV_ESI 0x55667788u
+#define DV_EDI 0x99aabbccu
+#define DV_EBP 0x6789abcdu
+#define DV_CF  0x001u
+#define DV_ZF  0x040u
+#define DV_SF  0x080u
+
+static uint32_t fe_call4_full(void *call, uint32_t a0, uint32_t a1, uint32_t a2,
+                              uint32_t a3, uint32_t edi)
+{
+    guard_call = call;
+    guard_args[0] = a0;
+    guard_args[1] = a1;
+    guard_args[2] = a2;
+    guard_args[3] = a3;
+    guard_in_ebx = DV_EBX;
+    guard_in_esi = DV_ESI;
+    guard_in_edi = edi;
+    guard_in_ebp = DV_EBP;
+    fe_guard_full4_asm();
+    fe_put(",regs=%08x/%08x/%08x/%08x,delta=%d", guard_ebx, guard_esi,
+           guard_edi, guard_out_ebp, guard_stack_delta);
+    return guard_result;
+}
+
+static int fe_regs_kept(uint32_t edi)
+{
+    return guard_stack_delta == 0 && guard_out_ebp == DV_EBP &&
+           guard_ebx == DV_EBX && guard_esi == DV_ESI && guard_edi == edi;
+}
+
+/* A call that runs state 4 is known from what state 4 writes, not from the
+ * rotation under test: the grid's four edge cells into GLOBAL +0x414..+0x420
+ * (write-only in FE; seeded with sentinels before each call).  It must leave
+ * edi = the grid's columns (.data +0xa55) / 2 and the area output unwritten. */
+#define DV_SCENE_COLS   0xa55u
+
+static void fe_directed_scene(struct fe_side *side, uint8_t *position,
+                              const struct fe_scenario *scenario)
+{
+    void *scene = fe_slot(side, 0x18);
+    uint32_t step;
+
+    fe_set_search(side, position, scenario);
+    fe_put(" LEVEL=%#x", ((fe_fn1)fe_slot(side, 0x48))(scenario->level));
+    for (step = 0; step < MAX_STEPS; step++) {
+        uint32_t length = 0xccccccccu;
+        uint32_t area = 0xddddddddu;
+        uint32_t result;
+        int rotated;
+        int state4;
+        uint32_t edge;
+
+        for (edge = 0; edge < 4; edge++)
+            *(uint32_t *)(global + 0x414 + 4 * edge) = 0x5e0e0000u + edge;
+        memset(output, 0x5a, 0x1000);
+        fe_put(" DSCENE[%u]", step);
+        result = fe_call4_full(scene, fe_ptr(output), 0x1000, fe_ptr(&length),
+                               fe_ptr(&area), DV_EDI);
+        for (edge = 0, state4 = 1; edge < 4; edge++)
+            state4 &= *(uint32_t *)(global + 0x414 + 4 * edge) != 0x5e0e0000u + edge;
+        fe_put("=%#x,len=%#x,area=%#x", result, length, area);
+        if (result == 1 && length <= 0x1000)
+            fe_put_blob(output, length);
+        /* State 4 leaves ebx = old esi, esi = old edi, edi = the columns / 2. */
+        rotated = guard_ebx == DV_ESI && guard_esi == DV_EDI;
+        if (state4)
+            fe_directed(DV_SCENE_PINNED, rotated &&
+                        guard_edi == *(uint32_t *)(side->image + DV_SCENE_COLS) >> 1 &&
+                        area == 0xddddddddu && guard_stack_delta == 0 &&
+                        guard_out_ebp == DV_EBP);
+        if (rotated)
+            fe_directed(DV_SCENE_STATE4, guard_stack_delta == 0 &&
+                        guard_out_ebp == DV_EBP && guard_edi != DV_EDI &&
+                        guard_edi < 0x10000u);
+        else
+            fe_directed(DV_SCENE_PLAIN, fe_regs_kept(DV_EDI));
+        if (result == 0 || result == 0xffffffffu)
+            break;
+    }
+    fe_put(" RESET=%#x", ((fe_fn1)fe_slot(side, 0x44))(0));
+}
+
+/* A destination distinct from buf, with canaries before and after. */
+static uint8_t dv_dest[64];
+
+static int fe_untouched(const uint8_t *data, uint32_t size, uint8_t value)
+{
+    uint32_t index;
+
+    for (index = 0; index < size; index++)
+        if (data[index] != value)
+            return 0;
+    return 1;
+}
+
+/* +0x40's outgoing flags as the baseline adapter left them: CF and SF clear
+ * on every return (retail's epilogue too), ZF clear on the rotating -1
+ * return.  (Retail leaves ZF clear on the others as well; ours sets it, which
+ * no caller reads: fe.md.) */
+static int fe_dyn_flags(int oversize)
+{
+    return (guard_flags & (DV_CF | DV_SF)) == 0 &&
+           (!oversize || (guard_flags & DV_ZF) == 0);
+}
+
+#define DV_BLOCKS 64
+static uint8_t dv_ref_head[DV_BLOCKS][4];
+static uint32_t dv_ref_digest[DV_BLOCKS];
+
+static void fe_directed_dynamic(struct fe_side *side, uint8_t *position,
+                                const struct fe_scenario *scenario)
+{
+    static const uint32_t sizes[] = { 0, 1, 3 };
+    void *dynamic = fe_slot(side, 0x40);
+    uint32_t flag = scenario->flags & 1;
+    uint32_t needed;
+    uint32_t result;
+    uint32_t step;
+    uint32_t size;
+    uint32_t blocks;
+    uint32_t block = 0;
+    uint32_t probed = 0;
+    uint32_t first_needed = 0;
+
+    fe_set_search(side, position, scenario);
+    /* The reference pass: every block in full, kind 0 starting over; its
+     * first bytes and whole-buffer digest are what the stepping pass's
+     * oversize spans and fits must show. */
+    for (blocks = 0; blocks < DV_BLOCKS; blocks++) {
+        memset(output, 0x5a, OUTPUT_SIZE);
+        needed = 0xccccccccu;
+        result = fe_call4_full(dynamic, blocks == 0 ? 0 : 1, fe_ptr(output),
+                               OUTPUT_SIZE, fe_ptr(&needed), fe_ptr(dv_dest + 16));
+        if (result != 1)
+            break;
+        memcpy(dv_ref_head[blocks], output, 4);
+        dv_ref_digest[blocks] = fe_digest(output, OUTPUT_SIZE);
+    }
+    fe_put(" DREF=%u,last=%#x", blocks, result);
+    /* The stepping pass: each of sizes 0, 1 and 3 probes block 0 on a stream
+     * started over (kind 0); then, as DYNAMIC does, block 0 is read in full
+     * on a stream started over again (kind 0, its size), and the stream read
+     * on in full (kind 1). */
+    for (step = 0; step < DV_BLOCKS; step++) {
+        size = step < 3 ? sizes[step] : step == 3 && probed ? first_needed : OUTPUT_SIZE;
+        if (step <= 3)
+            block = 0;
+        needed = 0xccccccccu;
+        memset(output, 0x5a, OUTPUT_SIZE);
+        memset(dv_dest, 0xa5, sizeof(dv_dest));
+        fe_put(" DDYN[%u,size=%u]", step, size);
+        result = fe_call4_full(dynamic, step <= 3 ? 0 : 1, fe_ptr(output), size,
+                               fe_ptr(&needed), fe_ptr(dv_dest + 16));
+        /* ZF only where retail's and the baseline's agree: fe_dyn_flags */
+        fe_put("=%#x,need=%#x,flags=%#x,dest=", result, needed,
+               guard_flags & (DV_CF | DV_SF | (result == 0xffffffffu ? DV_ZF : 0)));
+        fe_put_blob(dv_dest + 16, 4);
+        if (result == 0xffffffffu) {
+            /* The caller's byte count of the block goes to the caller's edi;
+             * buf is left alone; edi = old esi, esi = old ebx, ebx = old ebp. */
+            int ok = step < 3 && blocks > 0 && needed > size &&
+                     needed != 0xccccccccu &&
+                     (probed == 0 || needed == first_needed) &&
+                     memcmp(dv_dest + 16, dv_ref_head[0], size) == 0 &&
+                     fe_untouched(output, OUTPUT_SIZE, 0x5a) &&
+                     fe_untouched(dv_dest, 16, 0xa5) &&
+                     fe_untouched(dv_dest + 16 + size, sizeof(dv_dest) - 16 - size, 0xa5) &&
+                     guard_stack_delta == 0 && guard_out_ebp == DV_EBP &&
+                     guard_edi == DV_ESI && guard_esi == DV_EBX &&
+                     guard_ebx == DV_EBP && fe_dyn_flags(1);
+            fe_directed((size == 0 ? DV_DYN_OVER0 : size == 1 ? DV_DYN_OVER1 :
+                         DV_DYN_OVER3) + flag, ok);   /* past size 3: a failure */
+            if (probed++ == 0)
+                first_needed = needed;
+        } else if (result == 1) {
+            uint32_t digest = fe_digest(output, OUTPUT_SIZE);
+            fe_put(",data=%08x", digest);
+            fe_directed(DV_DYN_FIT + flag, needed == 0xccccccccu &&
+                        block < blocks && digest == dv_ref_digest[block] &&
+                        fe_untouched(dv_dest, sizeof(dv_dest), 0xa5) &&
+                        fe_regs_kept(fe_ptr(dv_dest + 16)) && fe_dyn_flags(0));
+            block++;
+        } else {
+            fe_directed(DV_DYN_EXHAUSTED + flag, result == 0 && block == blocks &&
+                        needed == 0xccccccccu &&
+                        fe_untouched(output, OUTPUT_SIZE, 0x5a) &&
+                        fe_untouched(dv_dest, sizeof(dv_dest), 0xa5) &&
+                        fe_regs_kept(fe_ptr(dv_dest + 16)) && fe_dyn_flags(0));
+            break;
+        }
+    }
+}
+
+/* fe_call5_directed(fn, word, a1..a5): like fe_call5_painted, and also paints
+ * the words either side of the two leftover slots with distinct values, so a
+ * read four bytes off shows.  ebx, esi, edi and ebp go in seeded; they and
+ * the stack delta are taken before esp and ebp are restored from absolute
+ * storage, so a callee that moves either cannot hide it.  Relative to the
+ * callee's entry esp: -0x118 word^0x3c3c3c3c, -0x11c word (+0x88), -0x120
+ * word^0x5a5a5a5a (+0x84), -0x124 word^0x96969696. */
+int32_t dv_call5_delta;
+uint32_t dv5_fn, dv5_stack, dv5_ebp;
+uint32_t dv5_ebx, dv5_esi, dv5_edi, dv5_out_ebp;
+uint32_t fe_call5_directed(void *fn, uint32_t word, uint32_t a1, uint32_t a2,
+                           uint32_t a3, uint32_t a4, uint32_t a5);
+__asm__(".text\n"
+        ".globl _fe_call5_directed\n"
+        "_fe_call5_directed:\n\t"
+        "pushl %ebp\n\t"
+        "movl %esp, %ebp\n\t"
+        "pushl %ebx\n\t"
+        "pushl %esi\n\t"
+        "pushl %edi\n\t"
+        "movl %esp, _dv5_stack\n\t"
+        "movl %ebp, _dv5_ebp\n\t"
+        "movl 8(%ebp), %eax\n\t"
+        "movl %eax, _dv5_fn\n\t"
+        "pushl 32(%ebp)\n\t"
+        "pushl 28(%ebp)\n\t"
+        "pushl 24(%ebp)\n\t"
+        "pushl 20(%ebp)\n\t"
+        "pushl 16(%ebp)\n\t"
+        "movl 12(%ebp), %eax\n\t"
+        "movl %eax, -0x120(%esp)\n\t"
+        "xorl $0x3c3c3c3c, %eax\n\t"
+        "movl %eax, -0x11c(%esp)\n\t"
+        "xorl $0x3c3c3c3c, %eax\n\t"
+        "xorl $0x5a5a5a5a, %eax\n\t"
+        "movl %eax, -0x124(%esp)\n\t"
+        "xorl $0x5a5a5a5a, %eax\n\t"
+        "xorl $0x96969696, %eax\n\t"
+        "movl %eax, -0x128(%esp)\n\t"
+        "movl $0x11223344, %ebx\n\t"
+        "movl $0x55667788, %esi\n\t"
+        "movl $0x99aabbcc, %edi\n\t"
+        "movl $0x6789abcd, %ebp\n\t"
+        "call *_dv5_fn\n\t"
+        "movl %ebx, _dv5_ebx\n\t"
+        "movl %esi, _dv5_esi\n\t"
+        "movl %edi, _dv5_edi\n\t"
+        "movl %ebp, _dv5_out_ebp\n\t"
+        "movl %esp, %ecx\n\t"
+        "subl _dv5_stack, %ecx\n\t"
+        "movl %ecx, _dv_call5_delta\n\t"
+        "movl _dv5_stack, %esp\n\t"
+        "movl _dv5_ebp, %ebp\n\t"
+        "popl %edi\n\t"
+        "popl %esi\n\t"
+        "popl %ebx\n\t"
+        "popl %ebp\n\t"
+        "ret\n");
+
+/* The five-argument cells' cleanup and callee-saved registers. */
+static int fe_call5_kept(void)
+{
+    fe_put(",regs5=%08x/%08x/%08x/%08x,delta=%d", dv5_ebx, dv5_esi, dv5_edi,
+           dv5_out_ebp, dv_call5_delta);
+    return dv_call5_delta == 0 && dv5_ebx == DV_EBX && dv5_esi == DV_ESI &&
+           dv5_edi == DV_EDI && dv5_out_ebp == DV_EBP;
+}
+
+static void fe_directed_facil(struct fe_side *side, uint32_t word)
+{
+    void *read = fe_slot(side, 0x84);
+    void *close = fe_slot(side, 0x88);
+    fe_fn2 list = (fe_fn2)fe_slot(side, 0x7c);
+    uint32_t ids = 0, count = 0, data, size, result;
+    int kept;
+
+    fe_setup_facil_state(side);
+    list(fe_ptr(&ids), fe_ptr(&count));
+    if (ids == 0 || count == 0) {
+        fe_put(" DFACIL no ids");
+        fe_directed(DV_READ_TYPE1, 0);
+        return;
+    }
+    fe_put(" DFACIL word=%#x", word);
+    data = size = 0xcccccccc;
+    result = fe_call5_directed(read, word, ids, 0x200, 0x10003, fe_ptr(&data), fe_ptr(&size));
+    kept = fe_call5_kept();
+    fe_put(" READ=%#x,size=%#x,data=", result, size);
+    /* bounded: a wrong size must show as a difference, not fault the harness */
+    if (data != 0 && size <= 0x10000)
+        fe_put_blob((const void *)(uintptr_t)data, size);
+    else
+        fe_put("-");
+    fe_directed(DV_READ_TYPE1, result == 1 && data != 0 && size == 0x15 && kept);
+    if (data != 0)
+        host_free((void **)&data);
+
+    data = size = 0xcccccccc;
+    result = fe_call5_directed(read, word, ids, 0x380, 0x10003, fe_ptr(&data), fe_ptr(&size));
+    kept = fe_call5_kept();
+    fe_put(" LEGACY=%#x,size=", result);
+    fe_put_pointer(size);
+    fe_put(",ptr=%#x", data);
+    fe_directed(DV_READ_OTHER, result == (word ^ 0x5a5a5a5au) && data == 0 &&
+                (uint8_t *)(uintptr_t)size >= arena &&
+                (uint8_t *)(uintptr_t)size < arena + ARENA_SIZE && kept);
+
+    data = size = 0xcccccccc;
+    result = fe_call5_directed(close, word, ids, 0x300, 0x20001, fe_ptr(&data), fe_ptr(&size));
+    kept = fe_call5_kept();
+    fe_put(" CLOSE=%#x,size=%#x,data=", result, size);
+    /* bounded: a wrong size must show as a difference, not fault the harness */
+    if (data != 0 && size <= 0x10000)
+        fe_put_blob((const void *)(uintptr_t)data, size);
+    else
+        fe_put("-");
+    fe_directed(DV_CLOSE_MATCH, result == word && data != 0 && size == 0x15 && kept);
+    if (data != 0)
+        host_free((void **)&data);
+
+    data = size = 0xcccccccc;
+    result = fe_call5_directed(close, word, ids, 0x300, 0x20002, fe_ptr(&data), fe_ptr(&size));
+    kept = fe_call5_kept();
+    fe_put(" CLOSE_KIND=%#x,size=%#x,ptr=%#x", result, size, data);
+    fe_directed(DV_CLOSE_MISMATCH, result == word && size == word && data == 0 && kept);
+    host_free((void **)&ids);
+}
+
+/* Run one directed vector on a side, as fe_run_side runs a scenario. */
+static void fe_run_directed_side(struct fe_side *side, const struct fe_scenario *scenario,
+                                 uint32_t which, uint8_t *image_out,
+                                 uint8_t *global_out, uint8_t *arena_out,
+                                 uint32_t *arena_used_out)
+{
+    uint8_t position[0x18];
+
+    directed_side = side == &retail ? 0 : 1;
+    fe_prepare_run(side, scenario, position);
+    fe_put("directed=%u scenario=%u flags=%u", which, scenario->number,
+           scenario->flags);
+    side->link->init();
+    switch (which) {
+    case 0: fe_directed_scene(side, position, scenario); break;
+    case 1: fe_directed_dynamic(side, position, scenario); break;
+    case 2: fe_directed_facil(side, 0x13572468u); break;
+    case 3: fe_directed_facil(side, 0xfedcba98u); break;
     }
     memcpy(image_out, side->image, FE_IMAGE_SIZE);
     memcpy(global_out, global, GLOBAL_SIZE);
@@ -2120,6 +2618,87 @@ int main(int argc, char **argv)
         coverage[scenario_data.operation]++;
         if ((scenario + 1) % 25 == 0)
             printf("%u/%u\r", scenario + 1, scenarios);
+    }
+
+    /* The directed vectors: the scene and dynamic ones over the first scenario
+     * numbers of their operation (both GLOBAL +0x3e0 bit-0 values for the
+     * dynamic one), the FACIL ones over the part 3 fixture with two words. */
+    {
+        /* remote: over the open Pacific, where the dynamic stream is empty at once */
+        static const struct { uint32_t which, op, flags, remote; } runs[] = {
+            { 0, FE_OP_SCENE, 0, 0 }, { 1, FE_OP_DYNAMIC, 0, 0 },
+            { 1, FE_OP_DYNAMIC, 1, 0 }, { 2, FE_OP_FACIL, 0, 0 }, { 3, FE_OP_FACIL, 0, 0 },
+            { 1, FE_OP_DYNAMIC, 0, 1 }, { 1, FE_OP_DYNAMIC, 1, 1 }
+        };
+        uint32_t run;
+        uint32_t vector;
+
+        for (run = 0; run < sizeof(runs) / sizeof(runs[0]); run++) {
+            uint32_t tries;
+            for (tries = 0; tries < 64; tries++) {
+                uint32_t before[DV_COUNT];
+                for (vector = 0; vector < DV_COUNT; vector++)
+                    before[vector] = directed_hits[vector][0];
+                fe_make_scenario(&scenario_data, runs[run].op + tries * FE_OP_COUNT);
+                scenario_data.flags = (uint16_t)runs[run].flags;
+                if (runs[run].remote) {
+                    scenario_data.latitude = 0;
+                    scenario_data.longitude = 0x80000000u;
+                    scenario_data.radius = 5000;
+                }
+                fe_run_directed_side(&retail, &scenario_data, runs[run].which,
+                                     retail_image, retail_global, retail_arena,
+                                     &retail_arena_used);
+                strncpy(retail_transcript, transcript, sizeof(retail_transcript) - 1);
+                retail_transcript[sizeof(retail_transcript) - 1] = 0;
+                fe_run_directed_side(&ours, &scenario_data, runs[run].which,
+                                     ours_image, ours_global, ours_arena,
+                                     &ours_arena_used);
+                image_difference = fe_compare_image(retail_image, ours_image);
+                if (strcmp(retail_transcript, transcript) != 0 ||
+                    image_difference >= 0 ||
+                    memcmp(retail_global, ours_global, GLOBAL_SIZE) != 0 ||
+                    retail_arena_used != ours_arena_used ||
+                    (retail_arena_used != 0 &&
+                     memcmp(retail_arena, ours_arena, retail_arena_used) != 0)) {
+                    printf("directed run %u (scenario %u) differs\n", run,
+                           scenario_data.number);
+                    fe_directed_attribute(retail_transcript, transcript);
+                    if (strcmp(retail_transcript, transcript) != 0)
+                        fe_dump_transcript_difference(retail_transcript, transcript);
+                    if (image_difference >= 0)
+                        printf("  image+%#x: retail %02x ours %02x\n",
+                               (uint32_t)image_difference,
+                               retail_image[image_difference],
+                               ours_image[image_difference]);
+                    bad++;
+                }
+                /* the scene and dynamic runs move on until the retail side
+                 * reached their rotating branch */
+                vector = runs[run].which == 0 ? DV_SCENE_STATE4 : DV_DYN_OVER1 + runs[run].flags;
+                if (runs[run].which >= 2 || runs[run].remote ||
+                    directed_hits[vector][0] != before[vector])
+                    break;
+            }
+        }
+        printf("\ndirected vectors (hits retail/ours, failures retail/ours, calls differing):\n");
+        for (vector = 0; vector < DV_COUNT; vector++) {
+            int missing = directed_hits[vector][0] == 0 ||
+                          directed_hits[vector][1] == 0;
+            int failed = directed_fails[vector][0] != 0 ||
+                         directed_fails[vector][1] != 0 || directed_differ[vector] != 0;
+            printf("  %-30s %u/%u %u/%u %u%s\n", directed_names[vector],
+                   directed_hits[vector][0], directed_hits[vector][1],
+                   directed_fails[vector][0], directed_fails[vector][1],
+                   directed_differ[vector],
+                   failed ? "  FAILED" : missing ? "  NOT HIT" : "");
+            if (failed || missing) {
+                printf("directed vector %s %s\n", directed_names[vector],
+                       failed ? "failed" : "not hit");
+                bad++;
+            }
+        }
+        printf("  %-30s %u\n", "differing outside a vector", directed_other_differ);
     }
 
     printf("\noperations:");

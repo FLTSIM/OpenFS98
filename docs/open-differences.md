@@ -75,6 +75,9 @@ does not is a broken contract. On 2026-11-01 it found 18, now fixed with entries
 | HG2D device | `+0x24` | path-dependent eax, ecx and edx, and HG2D-9's ebx | retail ABI output adapter | opcode `0x36` reads ebx at `206e3f6e` |
 | HG2D device | `+0x40`, `+0x4c`, `+0x54`, `+0x78` | cursor, vertex delta and remaining capacity in eax, ecx and edx | retail ABI output adapter | G3D forwards ecx and edx |
 | HG2D device | `+0x44` | path-dependent eax, ecx and edx | retail ABI output adapter | opcode `0x27` reads ecx's upper half at `206f1a10` |
+| FE | `+0x18` | ebx, esi, edi rotated after scene state 4 (FE-18-PUSH) | retail ABI output adapter | G3D forwards the rotation |
+| FE | `+0x40` | the caller's edi as the too-big block's destination (input); ebx, esi, edi rotated on status -1 (FE-40-CONVENTION) | retail ABI adapter; native reads into `buf` | DYNAMIC's probe |
+| FE | `+0x84`, `+0x88` | the stack words at entry `esp - 0x120`, `- 0x11c` (input: FE-84/88-LEFTOVER) | retail ABI adapter; native word 1 | FACIL's runway rows (FACIL-8) |
 
 Class is pinned by `tools/keep_entries.txt` and `tools/check_keep_entries.py` (Story 1.9b): **c** means
 the entry only preserves registers (or, `+0x24`, leaves an argument in ecx) around a C body with no
@@ -86,6 +89,13 @@ carry. Native slots call the C bodies directly. The device rows are outside
 the keep table and apply while the device dispatch is active. Our G3D's
 bridge restores ebx at opcode `0x36`. Native builds give opcodes `0x27`
 and `0x36` no HG2D register outputs.
+
+FE's four rows (Story 1.9h1) are retail-ABI adapters outside the keep table. ABI-off builds bind plain C entries
+with retail's arity: no rotation from `+0x18` or `+0x40`. `+0x40`'s too-big path reads the caller's byte count into
+`buf` rather than the caller's edi; native DYNAMIC passes GLOBAL, where retail's edi points, and gives the
+declarations the old block explicitly. `+0x84` (not type 1) and `+0x88` return 1 where retail returns stack residue,
+and `+0x88` stores 1 as the size on a header mismatch. FACIL, which only tests for nonzero, behaves as retail on
+every row Story 1.9h1 traced; the raw eax and that size differ.
 
 The software entries in native builds also give G3D opcode `0x27` no
 HG2D ecx result. They skip the retail stack-derived writes at image

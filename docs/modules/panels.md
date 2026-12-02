@@ -125,10 +125,16 @@ constants are typed C in `panels.c` (packed structs, with the gauge variables as
 installed at load by `panels_install()`. The floating point is retail's,
 operation for operation, on the x87: `long double` where retail keeps a value
 on the FPU stack, `double` or `float` where it stores one, `pn_ftol` for
-MSVCRT's `_ftol`, `fsin`, `fcos` and `fpatan` inline. Integer divides that a
-zero divisor can reach are inline `div`/`idiv`, because retail's fault into
-the host's divide repair, and a compiler told it cannot happen turns the path
-into `ud2` (it did).
+MSVCRT's `_ftol`, `fsin`, `fcos` and `fpatan` inline. Retail's 42 integer
+divides (36 behind the wrappers `pn_idiv64`, `pn_div`, `pn_idiv` and `pn_imod`,
+six in `edges_24`) fault into the host's divide repair on a zero divisor or an
+overflow; ours compute the repaired value through `include/fs98/divide.h` and do
+not fault (Story 1.10b2; a divide the compiler is told cannot be by zero must
+not be plain C, which once compiled to `ud2`). The one exception, on purpose:
+the shrinkers' reciprocals `2^32 / d` at `0x1000419d`, `0x100044bc` and
+`0x100048cd`, where the host's filter takes the sign from the wrong stack dword
+(DIVIDE-DISP8-UNSIGNED), saturate by the true divisor's sign
+(PANEL-DIVIDE-DISP8, fixed, not kept; `docs/open-differences.md`).
 
 What it is made of, by retail address:
 
@@ -242,7 +248,13 @@ data. Memory is a bump arena, so the two sides see the same addresses; a
 pointer into a module image compares as an offset (and a constant that equals
 an address of the other side's image is the same word on both). GDI is
 virtualised: PANELS's imports are hooked, its handles are numbered, its
-DIBs are regions. The host's integer-divide repair is modelled. Retail faults
+DIBs are regions. The host's integer-divide repair is modelled: a divide fault
+in retail PANELS goes through our verified filter (`host_rt_divide.c`), every
+read it makes guarded, with the fixed rule at the three DISP8 reciprocals and
+the raw-against-fixed delta counted; a divide fault in ours fails the run with
+exit 6 (`PANELS_DIVMODE` selects the legacy, raw and repaired-old controls;
+`panelsdiff directed` drives each of the 42 retail divides with a fixture;
+`docs/tools.md`). The gauges' divides keep the harness's old repair. Retail faults
 (an unchecked `NULL`) are compared as outcomes: the two must agree up to
 retail's fault, and what follows is not compared.
 
@@ -274,7 +286,8 @@ scalers' weights are the coordinates.
 - `v_8070` (the view's zoom) scales its *first* argument's slot, not the op:
   found by a text buffer.
 - A division by a zero that is constant on a path (`nbk / n` with `n` never
-  incremented) was compiled to `ud2`; divides are inline `div`/`idiv` now.
+  incremented) was compiled to `ud2`; divides were inline `div`/`idiv`, and are
+  `divide.h`'s helpers since Story 1.10b2.
 - The variables table has 383 entries; the first sampling reached 171.
 - Everything the harness itself got wrong: a DIB's address reused, a colour
   cache's `0xf5f5f5f5` that equals a module's address, `DrawText` leaving

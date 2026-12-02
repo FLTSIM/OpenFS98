@@ -31,6 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "fs98/divide.h"
 #include "fs98/linkage.h"
 #include "panels.h"
 
@@ -68,44 +69,36 @@ static long double pn_fpatan(long double y, long double x)
     return r;
 }
 
-/* idiv of edx:eax by d, as retail does it (a quotient that overflows faults
- * into the host's divide repair, as retail's does) */
+/* Retail's integer divides, as the host's divide repair (0x4119a0) leaves them: in range the
+ * x86 quotient or remainder, and where retail's instruction faults the saturated value the
+ * filter writes (include/fs98/divide.h), with no fault.  Typed functions, so each operand is
+ * evaluated once.  sx() is cdq's high half. */
+#define PN_SX(a) (0u - ((uint32_t)(a) >> 31))
+
+/* idiv of edx:eax (hi:lo) by d */
 static int32_t pn_idiv64(int32_t hi, uint32_t lo, int32_t d)
 {
-    int32_t q, r;
-    __asm__ volatile ("idivl %4" : "=a" (q), "=d" (r) : "a" (lo), "d" (hi), "rm" (d));
-    (void)r;
-    return q;
+    return (int32_t)fs98_idiv32((uint32_t)hi, lo, (uint32_t)d, NULL);
 }
 
-/* div and idiv of a 32-bit by a 32-bit as retail does them: a divisor that
- * is zero faults into the host's divide repair, so the compiler must not
- * be told it cannot happen */
+/* xor edx,edx; div */
 static uint32_t pn_div(uint32_t a, uint32_t b)
 {
-    uint32_t q, r;
-
-    __asm__ volatile ("divl %4" : "=a" (q), "=d" (r) : "a" (a), "d" (0), "rm" (b));
-    (void)r;
-    return q;
+    return fs98_div32(0, a, b, NULL);
 }
 
+/* cdq; idiv: the quotient and the remainder */
 static int32_t pn_idiv(int32_t a, int32_t b)
 {
-    int32_t q, r;
-
-    __asm__ volatile ("cltd; idivl %3" : "=a" (q), "=&d" (r) : "a" (a), "rm" (b));
-    (void)r;
-    return q;
+    return (int32_t)fs98_idiv32(PN_SX(a), (uint32_t)a, (uint32_t)b, NULL);
 }
 
 static int32_t pn_imod(int32_t a, int32_t b)
 {
-    int32_t q, r;
+    uint32_t r;
 
-    __asm__ volatile ("cltd; idivl %3" : "=a" (q), "=&d" (r) : "a" (a), "rm" (b));
-    (void)q;
-    return r;
+    fs98_idiv32(PN_SX(a), (uint32_t)a, (uint32_t)b, &r);
+    return (int32_t)r;
 }
 
 /* imul's 64-bit product shifted down 16 (shrd), its low half */
@@ -1622,8 +1615,8 @@ static void smooth_8(uint32_t info, uint32_t bits, uint32_t dst)
         ystep = 0x20000;
         x0 = 0x8000;
     } else {
-        xstep = pn_idiv((sw << 16) - 0x10000, dw - 1);
-        ystep = pn_idiv((sh << 16) - 0x10000, dh - 1);
+        xstep = pn_idiv((int32_t)(((uint32_t)sw << 16) - 0x10000u), dw - 1);
+        ystep = pn_idiv((int32_t)(((uint32_t)sh << 16) - 0x10000u), dh - 1);
         x0 = 0;
     }
     ypos = x0;
@@ -1695,8 +1688,8 @@ static void smooth_24(uint32_t info, uint32_t bits, uint32_t dst)
         ystep = 0x20000;
         x0 = 0x8000;
     } else {
-        xstep = pn_idiv((sw << 16) - 0x10000, dw - 1);
-        ystep = pn_idiv((sh << 16) - 0x10000, dh - 1);
+        xstep = pn_idiv((int32_t)(((uint32_t)sw << 16) - 0x10000u), dw - 1);
+        ystep = pn_idiv((int32_t)(((uint32_t)sh << 16) - 0x10000u), dh - 1);
         x0 = 0;
     }
     ypos = x0;
@@ -1766,9 +1759,10 @@ static void shrink_24(uint32_t info, uint32_t bits, uint32_t dst)
     uint32_t r, c;
 
     h_palette_copy(palette);
-    xs = pn_idiv((int32_t)R32(info, 4) << 16, (int32_t)dw);
-    ys = pn_idiv((int32_t)R32(info, 8) << 16, (int32_t)dh);
+    xs = pn_idiv((int32_t)(R32(info, 4) << 16), (int32_t)dw);
+    ys = pn_idiv((int32_t)(R32(info, 8) << 16), (int32_t)dh);
     inv = MUL16(xs, ys);
+    /* RETAIL BUG (fixed, not kept): PANEL-DIVIDE-DISP8 -- 2^32 / inv saturates by inv's own sign. */
     inv = pn_idiv64(1, 0, inv);
     stride = ((R32(info, 4) + 1) * 3) & ~3u;
     for (r = 0; (uint16_t)r < dh; r++) {
@@ -1850,9 +1844,10 @@ static void shrink_8(uint32_t info, uint32_t bits, uint32_t dst)
     int32_t xs, ys, inv;
     uint32_t r, c;
 
-    xs = pn_idiv((int32_t)R32(info, 4) << 16, (int32_t)dw);
-    ys = pn_idiv((int32_t)R32(info, 8) << 16, (int32_t)dh);
+    xs = pn_idiv((int32_t)(R32(info, 4) << 16), (int32_t)dw);
+    ys = pn_idiv((int32_t)(R32(info, 8) << 16), (int32_t)dh);
     inv = MUL16(xs, ys);
+    /* RETAIL BUG (fixed, not kept): PANEL-DIVIDE-DISP8 -- 2^32 / inv saturates by inv's own sign. */
     inv = pn_idiv64(1, 0, inv);
     stride = (R32(info, 4) + 3) & ~3u;
     for (r = 0; (uint16_t)r < dh; r++) {
@@ -2004,10 +1999,11 @@ static void shrink_8_to_8(uint32_t info, uint32_t bits, uint32_t dst, uint32_t b
     }
     dw = R16(dst, 4);
     dh = R16(dst, 8);
-    xs = pn_idiv((int32_t)R32(info, 4) << 16, (int32_t)dw);
-    ys = pn_idiv((int32_t)R32(info, 8) << 16, (int32_t)dh);
+    xs = pn_idiv((int32_t)(R32(info, 4) << 16), (int32_t)dw);
+    ys = pn_idiv((int32_t)(R32(info, 8) << 16), (int32_t)dh);
     if (xs == 0 || ys == 0)
         return;
+    /* RETAIL BUG (fixed, not kept): PANEL-DIVIDE-DISP8 -- 2^32 / inv saturates by inv's own sign. */
     inv = pn_idiv64(1, 0, MUL16(xs, ys));
     stride = (R32(info, 4) + 3) & ~3u;
     for (r = 0; (uint16_t)r < dh; r++) {
@@ -2159,8 +2155,8 @@ static void shrink_8_to_8_plain(uint32_t info, uint32_t bits, uint32_t dst, uint
     }
     dw = R16(dst, 4);
     dh = R16(dst, 8);
-    xs = pn_idiv((int32_t)R32(info, 4) << 16, (int32_t)dw);
-    ys = pn_idiv((int32_t)R32(info, 8) << 16, (int32_t)dh);
+    xs = pn_idiv((int32_t)(R32(info, 4) << 16), (int32_t)dw);
+    ys = pn_idiv((int32_t)(R32(info, 8) << 16), (int32_t)dh);
     if (xs == 0 || ys == 0)
         return;
     inv = pn_idiv64(1, 0, MUL16(xs, ys));
@@ -2592,8 +2588,10 @@ static uint32_t FS98_STDCALL clip(uint32_t psx, uint32_t psy, uint32_t pdx, uint
  * Kept from retail: the up-left neighbour is taken when the column and row
  * share a bit (i & j), not when both are nonzero; the background is read
  * round the pixel one left of and one row before the gauge's, the row
- * index going to -1 for the first; and a pixel with no background inside
- * the surface's memory divides by zero, into the host's repair.
+ * index going to -1 for the first; and a pixel with no coloured neighbour
+ * counted (nn 0) or no background inside the surface's memory (nb 0) divides
+ * by zero: ours gives the host's repaired quotient (0x7fffffff) without a
+ * fault (pn_idiv).
  * RETAIL BUG (kept): PANEL-EDGES-AND -- the up-left test `(i & j) != 0` where both nonzero is meant. */
 static void FS98_STDCALL edges_24(uint32_t s, uint32_t back, uint32_t at)
 {
@@ -2681,15 +2679,15 @@ static void FS98_STDCALL edges_24(uint32_t s, uint32_t back, uint32_t at)
                     sbb += M8(bk[k]);
                 }
             }
-            snr /= (int32_t)nn;
-            snb /= (int32_t)nn;
-            sng /= (int32_t)nn;
+            snr = pn_idiv(snr, (int32_t)nn);
+            snb = pn_idiv(snb, (int32_t)nn);
+            sng = pn_idiv(sng, (int32_t)nn);
             f = factor[nn];
-            R = (uint8_t)FTOL(FI(sbr / (int32_t)nb - snr) * f) + (uint8_t)snr;
+            R = (uint8_t)FTOL(FI(pn_idiv(sbr, (int32_t)nb) - snr) * f) + (uint8_t)snr;
             M8(out + 2) = R;
-            B = (uint8_t)FTOL(FI(sbb / (int32_t)nb - snb) * f) + (uint8_t)snb;
+            B = (uint8_t)FTOL(FI(pn_idiv(sbb, (int32_t)nb) - snb) * f) + (uint8_t)snb;
             M8(out) = B;
-            G = (uint8_t)FTOL(FI(sbg / (int32_t)nb - sng) * f) + (uint8_t)sng;
+            G = (uint8_t)FTOL(FI(pn_idiv(sbg, (int32_t)nb) - sng) * f) + (uint8_t)sng;
             M8(out + 1) = G;
             if ((R == 0 && G == 0 && M8(out) == 0) ||
                 (M8(out + 2) == 1 && M8(out + 1) == 1 && M8(out) == 1)) {
@@ -6542,5 +6540,7 @@ void *const panels_unit[] = {
     shrink_8_to_8_plain, surface_from_bitmap, to_8, to_8_host, to_555, to_565, light_24,
     light_32, mask_make, copy_8, surface_convert, clip, edges_24, blit, compose, dib_new,
     surface_over, surface_over_free, bitmap_size, bitmap_load, bounds_build,
+    panel_rebuild, e_ae40,      /* 28, 29: the directed divide fixtures' entries (Story 1.10b2) */
 };
+const uint32_t panels_unit_n = sizeof panels_unit / sizeof panels_unit[0];
 #endif

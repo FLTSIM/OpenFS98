@@ -139,6 +139,82 @@ static int divrepair_filter_read_ok(EXCEPTION_POINTERS *e)
     return divrepair_readable((const uint8_t *)(uintptr_t)at, 4);
 }
 
+/* Opt-in, for a harness that wants every read of the filter guarded (PANELS, Story 1.10b2; the b1 harnesses keep
+ * divrepair_handle's staged checks): the filter's whole instruction fetch, then, for a signed divide through
+ * memory, the full dword it reads, at the address it computes (disp8 zero-extended, its own SIB decode).
+ * 1: safe to call the filter (*read_at the dword's address, 0 if none); 0: a span is not readable;
+ * -1: a signed memory form the guard does not support (0x66 or a byte operand). */
+uint32_t __attribute__((stdcall)) fs98_host_rt_sib_address(uint32_t mod, uint32_t scale, uint32_t index, uint32_t base,
+                                                           void **pointers);
+/* readable by a whitelist of protections, across every region of the span; a span that wraps the address space is not */
+static int divrepair_readable_strict(const uint8_t *p, unsigned n)
+{
+    MEMORY_BASIC_INFORMATION m;
+    uintptr_t at = (uintptr_t)p, last, base;
+    DWORD prot;
+
+    if (n == 0)
+        return 1;
+    if (at > UINTPTR_MAX - (n - 1))
+        return 0;
+    last = at + (n - 1);
+    for (;;) {
+        if (!VirtualQuery((const void *)at, &m, sizeof m) || m.State != MEM_COMMIT || (m.Protect & PAGE_GUARD))
+            return 0;
+        prot = m.Protect & 0xff;
+        if (prot != PAGE_READONLY && prot != PAGE_READWRITE && prot != PAGE_WRITECOPY && prot != PAGE_EXECUTE_READ &&
+            prot != PAGE_EXECUTE_READWRITE && prot != PAGE_EXECUTE_WRITECOPY)
+            return 0;
+        base = (uintptr_t)m.BaseAddress;
+        if (base > at || m.RegionSize == 0)
+            return 0;
+        if (m.RegionSize > UINTPTR_MAX - base || base + m.RegionSize > last)
+            return 1;                   /* the region holds the rest of the span */
+        if (base + m.RegionSize <= at)
+            return 0;
+        at = base + m.RegionSize;
+    }
+}
+
+static int divrepair_guard_full(EXCEPTION_POINTERS *e, uint32_t *read_at)
+{
+    const uint8_t *ip = (const uint8_t *)(uintptr_t)e->ContextRecord->Eip, *c;
+    CONTEXT *x = e->ContextRecord;
+    const DWORD *reg[8];
+    uint8_t mod, rm;
+    uint32_t at;
+
+    *read_at = 0;
+    if (!divrepair_readable_strict(ip, 1) || !divrepair_readable_strict(ip + (ip[0] == 0x66), 2))
+        return 0;
+    c = ip + (ip[0] == 0x66);
+    if (!divrepair_readable_strict(c, (c[1] & 7) == 4 ? 7 : 6))
+        return 0;
+    if ((c[0] & 0xfe) != 0xf6 || ((c[1] >> 3) & 7) != 7 || (c[1] >> 6) == 3)
+        return 1;                       /* no divisor read from memory */
+    if (ip[0] == 0x66 || c[0] == 0xf6)
+        return -1;
+    reg[0] = &x->Eax; reg[1] = &x->Ecx; reg[2] = &x->Edx; reg[3] = &x->Ebx;
+    reg[4] = &x->Esp; reg[5] = &x->Ebp; reg[6] = &x->Esi; reg[7] = &x->Edi;
+    mod = c[1] >> 6;
+    rm = c[1] & 7;
+    if (rm == 4) {
+        uint8_t sib = c[2];
+
+        at = fs98_host_rt_sib_address(mod, sib >> 6, (sib >> 3) & 7, sib & 7, (void **)e);
+        if (mod == 0)
+            at += (sib & 7) == 5 ? *(const uint32_t *)(c + 3) : 0;
+        else
+            at += mod == 1 ? c[3] : *(const uint32_t *)(c + 3);
+    } else if (mod == 0) {
+        at = rm == 5 ? *(const uint32_t *)(c + 2) : *reg[rm];
+    } else {
+        at = *reg[rm] + (mod == 1 ? c[2] : *(const uint32_t *)(c + 2));
+    }
+    *read_at = at;
+    return divrepair_readable_strict((const uint8_t *)(uintptr_t)at, 4);
+}
+
 static void divrepair_count(struct divrepair_side *s, uint8_t *ip)
 {
     uint32_t va = s->image_base + (uint32_t)(ip - s->module), i;

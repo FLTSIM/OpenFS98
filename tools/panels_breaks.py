@@ -10,7 +10,18 @@ sample.  Each mutant is built as the harness's ours and run: first the unit
 mode for the routine it is in, if it is one of the image routines (fast),
 then the whole-module mode for N scenarios.  A mutant that neither run
 tells from retail is MISSED: dead code, an equivalence, or a gap in the
-harness, and docs/modules/panels.md says which.
+harness, and docs/modules/panels.md says which.  Strict (Story 1.10b2): a mutant is caught only
+when a run exits 1 with a positive `N differ`; a hang (the watchdog's exit
+4), a timeout, a crash or a divide-repair failure (6) is a miss, and a unit
+mode that times out still leaves the whole-module mode its chance.  Every
+PANELS_*, DIVREPAIR* and GAUGES_* variable is cleared before a run (--divmode then
+pins PANELS_DIVMODE: legacy for a tree before 1.10b2, whose ours still divides
+in asm).  The verdict reads the lane's own summary, anchored: `N scenarios, K
+differ` and `lane module: ... compared N, skipped 0`, or the routine's `400
+cases, K differ`, its lane line and `1 routines differ`.  Only the two
+EXPECTED_UNBUILT cases may fail to build.  Exit: 0 none missed, 1 some missed,
+2 the frozen sample does not fit the source, or a build error other than the
+expected two (or one of them built).
 
 The mutants of a run are independent, so they run in parallel, each in a
 directory of its own (bin/difftest_brk<k>, beside bin/difftest so that the
@@ -25,6 +36,7 @@ Usage: tools/panels_breaks.py [N] [COUNT] [SEED] [name...] [--freeze FILE | --ca
   --freeze FILE      write the sampled cases (function, line, operation and which match on the line)
   --cases FILE       use a frozen sample: each case is the same operation at the same site of this
                      source, under the frozen name; the frozen line's text must match (as converted)
+  --divmode MODE     run every mutant with PANELS_DIVMODE=MODE (default: the harness's own, converted)
   --build-only DIR   build every case's mutant DLLs, one at a time, as DIR/<case>-module and
                      DIR/<case>-unit (mutant.dll and meta.json), and run nothing.  A case that does
                      not build keeps only its meta.json ("unbuilt": true); a name matching nothing
@@ -50,6 +62,7 @@ def _flag(name):
 BUILD_ONLY = _flag("--build-only")
 FREEZE = _flag("--freeze")
 CASES = _flag("--cases")
+DIVMODE = _flag("--divmode")
 args = [a for a in sys.argv[1:]]
 nums = [int(a) for a in args if a.isdigit()]
 N = nums[0] if len(nums) > 0 else 150
@@ -58,6 +71,7 @@ SEED = nums[2] if len(nums) > 2 else 1
 ONLY = [a for a in args if not a.isdigit()]
 SRC = "src/panels/panels.c"
 WORKERS = 8
+UNIT_N = 400            # cases of the unit mode per mutant (pinned: printed in the header)
 UNIT_FUNCS = {
     "scale_24", "scale_8", "smooth_8", "smooth_24", "shrink_24", "shrink_8", "shrink_8_to_8",
     "shrink_8_to_8_plain", "surface_from_bitmap", "to_8", "to_8_host", "to_555", "to_565",
@@ -66,8 +80,9 @@ UNIT_FUNCS = {
     "bounds_build", "colour_8",
 }
 # helpers the unit routines call, tried under the routine that matters most
-# the only cases whose build may fail: the duplicate `case` values these two edits make in var_lookup
-EXPECTED_UNBUILT = {"var_lookup:3508:const9", "var_lookup:3508:const31"}
+# the only cases whose build may fail: the duplicate `case` values these two edits make in var_lookup (named as in
+# the seed-1 sample of the old source, line 3509, and so in the frozen inventory)
+EXPECTED_UNBUILT = {"var_lookup:3509:const9", "var_lookup:3509:const31"}
 # how the slice-2 conversion rewrote a source line, so a frozen line can be matched against the converted source
 RENAMES = [(r"\bRF\(", "PN_RF("), (r"\bRD\(", "PN_RD("), (r"\bRFL\(", "RF("), (r"\bADDR\(", "fs98_handle("),
            (r"\bP\(", "fs98_handle("), (r"\(uint32_t\)\(uintptr_t\)([A-Za-z_0-9]+);", r"fs98_handle(\1);")]
@@ -147,6 +162,28 @@ def candidates(lines):
     return out
 
 
+def clean_env():
+    """the environment a mutant runs in: no harness selector, comparator or divide control inherited"""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PANELS_", "DIVREPAIR", "GAUGES_"))}
+    env["WINEDEBUG"] = "-all"
+    if DIVMODE:
+        env["PANELS_DIVMODE"] = DIVMODE
+    return env
+
+
+def differs(flavour, unit_name, n, out):
+    """the positive difference count from the lane's anchored summary, or 0 when the summary is not complete"""
+    if flavour == "unit":
+        m = re.search(r"^%s +%d cases, ([1-9]\d*) differ\b" % (re.escape(unit_name), n), out, re.M)
+        lane = r"^lane %s: selected %d, executed %d, compared %d, skipped 0$" % (re.escape(unit_name), n, n, n)
+        tail = re.search(r"^1 routines differ$", out, re.M)
+    else:
+        m = re.search(r"^%d scenarios, ([1-9]\d*) differ(?::|$)" % n, out, re.M)
+        lane = r"^lane module: selected %d, executed %d, compared %d, skipped 0$" % (n, n, n)
+        tail = True
+    return int(m.group(1)) if m and tail and re.search(lane, out, re.M) else 0
+
+
 def run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, errors="replace", **kw)
 
@@ -187,20 +224,26 @@ def attempt(item, k, source_lines):
             outs.append((flavour, 0))
             continue
         if build.returncode != 0:
-            return name, "unbuilt", build.stderr[-300:]
-        env = dict(os.environ, WINEDEBUG="-all")
-        if flavour == "unit":
-            env["PANELS_UNIT"] = unit_name
-            r = run(["wine", "panelsdiff.exe", "unit", "400"], cwd=d, env=env, timeout=900)
-        else:
-            r = run(["wine", "panelsdiff.exe", str(N)], cwd=d, env=env, timeout=1800)
+            return name, "unbuilt" if name in EXPECTED_UNBUILT else "BUILD-ERROR", build.stderr[-300:]
+        if not os.path.exists(out):
+            return name, "BUILD-ERROR", "the build succeeded but left no %s" % out
+        env = clean_env()
+        try:
+            if flavour == "unit":
+                env["PANELS_UNIT"] = unit_name
+                r = run(["wine", "panelsdiff.exe", "unit", str(UNIT_N)], cwd=d, env=env, timeout=900)
+            else:
+                r = run(["wine", "panelsdiff.exe", str(N)], cwd=d, env=env, timeout=1800)
+        except subprocess.TimeoutExpired:     # a miss for this flavour; the whole-module mode still gets its chance
+            outs.append((flavour, "timeout"))
+            crashed = crashed or "%s: TIMEOUT" % flavour
+            continue
         outs.append((flavour, r.returncode))
         if r.returncode != 0:
-            last = [l for l in r.stdout.splitlines() if "differ" in l or "HANG" in l or "fault" in l]
-            # caught only by a reported difference or a hang (the watchdog's exit 4); a crash, a
-            # `cannot load` or a guard (exit 2) is a miss, as in the other break runners
-            if (r.returncode == 1 and re.search(r"\b[1-9]\d* differ", r.stdout)) or \
-                    (r.returncode == 4 and "HANG" in r.stdout):
+            last = [l for l in r.stdout.splitlines() if "differ" in l or "HANG" in l or "fault" in l or "FAIL" in l]
+            # caught only by exit 1 with a positive `N differ`; a hang (the watchdog's exit 4), a timeout, a crash,
+            # a `cannot load` or guard (2), a harness fault (5) or a divide-repair failure (6) is a miss
+            if r.returncode == 1 and differs(flavour, unit_name, UNIT_N if flavour == "unit" else N, r.stdout):
                 return name, "caught", "%s: %s" % (flavour, (last[-1] if last else "exit %d" % r.returncode)[:100])
             crashed = crashed or "%s: exit %d %s" % (flavour, r.returncode, (last[-1] if last else "")[:80])
     if BUILD_ONLY:
@@ -220,10 +263,10 @@ def main():
         for f in json.load(open(CASES)):
             c = by_key.get((f["func"], f["ln"], f["what"], f["nth"]))
             if c is None:
-                print("frozen case %s has no site in this source" % f["name"]); return 1
+                print("frozen case %s has no site in this source" % f["name"]); return 2
             if lines[c[1]].strip() not in (f["text"].strip(), converted(f["text"]).strip()):
                 print("frozen case %s: the site's text differs\n  frozen: %s\n  now:    %s" % (f["name"], f["text"].strip(), lines[c[1]].strip()))
-                return 1
+                return 2
             picked.append((f["name"],) + c[1:])
     elif ONLY:
         picked = [c for c in cands if c[0] in ONLY]
@@ -238,7 +281,9 @@ def main():
     if FREEZE:
         json.dump([{"name": c[0], "func": c[4][0], "ln": c[4][1], "what": c[4][2], "nth": c[4][3], "text": lines[c[1]]} for c in picked],
                   open(FREEZE, "w"), indent=0)
-    print("%d candidate mutants, %d tried" % (len(cands), len(picked)))
+    print("%d candidate mutants, %d tried; unit mode %d cases, whole-module mode %d scenarios; strict: caught only by exit 1 "
+          "with a positive `N differ`, harness controls cleared; divide mode %s" % (len(cands), len(picked), UNIT_N, N,
+                                                                              DIVMODE or "the harness default"))
     sys.stdout.flush()
     workers = 1 if BUILD_ONLY else WORKERS      # builds only, one case at a time
     slots = queue.Queue()
@@ -248,10 +293,7 @@ def main():
     def task(item):
         k = slots.get()
         try:
-            try:
-                return attempt(item, k, lines) + (item,)
-            except subprocess.TimeoutExpired:
-                return item[0], "caught", "hang (timeout)", item
+            return attempt(item, k, lines) + (item,)
         finally:
             slots.put(k)
 
@@ -267,10 +309,15 @@ def main():
         return 1 if bad else 0
     missed = [(n, i) for n, v, i in results if v in ("MISSED", "CRASHED")]
     unbuilt = [n for n, v, i in results if v == "unbuilt"]
+    errors = [n for n, v, i in results if v == "BUILD-ERROR"]
+    built_anyway = sorted(n for n, v, i in results if n in EXPECTED_UNBUILT and v != "unbuilt")
     print("%d mutants, %d caught, %d missed, %d did not build" %
           (len(results), sum(v == "caught" for _, v, _ in results), len(missed), len(unbuilt)))
     for n, i in missed:
         print("  MISSED %-30s %s" % (n, lines[i[1]].strip()[:100]))  # CRASHED ones included
+    if errors or built_anyway:
+        print("BUILD ERRORS: %s; expected unbuilt but built: %s" % (" ".join(errors) or "none", " ".join(built_anyway) or "none"))
+        return 2
     return 1 if missed else 0
 
 

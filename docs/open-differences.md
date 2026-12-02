@@ -183,6 +183,19 @@ The `radios` suite's stand-in now logs edi, and catches the old call.
   quotient; ours resumes inside the void `fault_div`, discarding it (a zero interval goes on to another
   divide by zero, an overflow stores the truncated quotient). `demodiff` stops at the fault, so the
   repair is never compared.
+- **PANELS's shrink reciprocals** (PANEL-DIVIDE-DISP8, fixed, not kept; the user's decision of
+  2026-11-25). At `0x1000419d` (`shrink_24`, `idiv [ebp-0x3c]`), `0x100044bc` (`shrink_8`,
+  `[ebp-0x14]`) and `0x100048cd` (`shrink_8_to_8`, `[ebp-0x6c]`) retail's `2^32 / d` faults for
+  exactly the signed divisors `d` = -1, 0, 1 and 2 (`d` = -2 gives `0x80000000`, in range), where `d` is the
+  product of the source-to-destination steps: a 1x1 source to a 256x256 destination gives 1, to 512x512 gives 0,
+  a 2x1 source to 256x256 gives 2, and a source width of -1 gives -1,
+  and the host's filter, adding the 8-bit displacement unsigned, takes the divisor's sign from
+  the dword at `ebp+0xc4`, `+0xec` or `+0x94`, 256 bytes above it, in a caller's frame: the
+  quotient is `0x80000001` where that dword is negative and `0x7fffffff` where not. Ours saturates
+  by the true divisor's sign, so where the caller's dword and the divisor differ in sign the
+  shrunk bitmap's weights (`* inv >> 16`) differ in sign from retail's. `panelsdiff` counts the
+  live and controlled deltas at each VA (`docs/tools.md`); `shrink_8_to_8_plain`'s
+  `0x100050a7` (disp32) is read right and matches.
 - **WEATHERM's divide faults and the host's repair** (WXM-1, WXM-2). Ours raises the same faults as
   retail's `idiv` (an even band at its top, a zero band) and unsigned `div` (a fade width of 1 at an edge distance of 0), but through `wx_fault`, a
   non-continuable software exception, while the host's filter resumes only a faulting `div`/`idiv`

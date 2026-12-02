@@ -312,6 +312,425 @@ static uint64_t hash_words(const uint8_t *p, uint32_t n, int normalise)
 
 #include "divfix.h"
 
+/* ---- PANELS's divides (Story 1.10b2) ----------------------------------------------
+ *
+ * Retail PANELS divides without testing and relies on the host's repair (0x4119a0, ours in
+ * src/host/runtime/host_rt_divide.c, linked); OpenFS98's PANELS computes the repaired value
+ * itself (include/fs98/divide.h).  PANELS_DIVMODE picks how a divide fault in either PANELS
+ * image is handled (the gauges' and every other divide keep div_fixup, as before):
+ *   legacy        div_fixup on both sides (the harness before 1.10b2);
+ *   raw           recorded (code, RVA) and unwound as a FAULT, on both sides (a control);
+ *   repaired-old  retail through the host's filter, plus the fixed rule at the three DISP8
+ *                 reciprocals (below); ours (the old asm) by div_fixup at its own IPs;
+ *   converted     retail as in repaired-old; any divide fault in ours fails the run (default).
+ * The gauge modes (GAUGES_DIFF: rebuilt PANELS on both sides) take legacy or converted only;
+ * converted fails on any divide fault in either PANELS image.  A repair failure (an unknown
+ * retail VA, unexpected bytes, an unreadable span, an unsupported form, an unrepaired fault, a
+ * divide fault in a converted PANELS) exits 6 (PD_FAIL_EXIT), ahead of any transcript verdict.
+ *
+ * The three reciprocals idiv [ebp-0x3c] / [ebp-0x14] / [ebp-0x6c] (0x1000419d, 0x100044bc,
+ * 0x100048cd) meet DIVIDE-DISP8-UNSIGNED: the filter takes the sign from the dword 256 bytes
+ * above the divisor.  Ours uses the true divisor's sign (PANEL-DIVIDE-DISP8, fixed, not kept), so
+ * for retail the harness runs the filter on a copy of the context (the raw result), computes the
+ * fixed result from the true divisor, counts where they differ (the live delta), runs the filter
+ * again on copies whose EBP points into a buffer seeded with each sign (the controlled deltas),
+ * and commits the fixed result.  0x100050a7 (idiv [ebp-0x88], disp32) is probed the same way as
+ * a control: the filter reads the right dword there, so it must never differ. */
+#include "divrepair.h"
+
+#define PD_FAIL_EXIT 6
+enum { DM_LEGACY, DM_RAW, DM_REPAIRED_OLD, DM_CONVERTED };
+static const char *const pd_mode_name[] = { "legacy", "raw", "repaired-old", "converted" };
+static int pd_mode = DM_CONVERTED;
+
+/* retail's 42 integer divides (objdump of orig/Modules/PANELS.DLL's .text), each instruction's bytes */
+struct pd_site {
+    uint32_t va;
+    uint8_t len, bytes[6];
+    int32_t disp;               /* probe: the true divisor's displacement from EBP */
+    int probe;                  /* 1 a DISP8 reciprocal (fixed); 2 the disp32 control */
+};
+static const struct pd_site pd_sites[] = {
+    { 0x1000205b, 3, { 0xf7, 0x71, 0x04 }, 0, 0 },
+    { 0x10003762, 2, { 0xf7, 0xfe }, 0, 0 }, { 0x10003773, 2, { 0xf7, 0xfb }, 0, 0 },
+    { 0x1000377c, 2, { 0xf7, 0xfb }, 0, 0 }, { 0x10003785, 2, { 0xf7, 0xfe }, 0, 0 },
+    { 0x10003865, 2, { 0xf7, 0xfd }, 0, 0 }, { 0x10003879, 4, { 0xf7, 0x7c, 0x24, 0x30 }, 0, 0 },
+    { 0x10003882, 4, { 0xf7, 0x7c, 0x24, 0x30 }, 0, 0 }, { 0x10003897, 2, { 0xf7, 0xfd }, 0, 0 },
+    { 0x100039d6, 2, { 0xf7, 0xfd }, 0, 0 }, { 0x100039ec, 2, { 0xf7, 0xfd }, 0, 0 },
+    { 0x10003daf, 2, { 0xf7, 0xfd }, 0, 0 }, { 0x10003dc3, 2, { 0xf7, 0xfd }, 0, 0 },
+    { 0x10004170, 2, { 0xf7, 0xff }, 0, 0 }, { 0x1000417c, 2, { 0xf7, 0xf9 }, 0, 0 },
+    { 0x1000419d, 3, { 0xf7, 0x7d, 0xc4 }, -0x3c, 1 },
+    { 0x10004374, 2, { 0xf7, 0xf9 }, 0, 0 }, { 0x1000437c, 2, { 0xf7, 0xf9 }, 0, 0 },
+    { 0x10004385, 2, { 0xf7, 0xf9 }, 0, 0 },
+    { 0x10004491, 2, { 0xf7, 0xfb }, 0, 0 }, { 0x1000449d, 2, { 0xf7, 0xfe }, 0, 0 },
+    { 0x100044bc, 3, { 0xf7, 0x7d, 0xec }, -0x14, 1 },
+    { 0x1000469b, 2, { 0xf7, 0xfe }, 0, 0 }, { 0x100046a3, 2, { 0xf7, 0xfe }, 0, 0 },
+    { 0x100046ab, 2, { 0xf7, 0xfe }, 0, 0 },
+    { 0x10004884, 2, { 0xf7, 0xff }, 0, 0 }, { 0x1000489b, 2, { 0xf7, 0xf9 }, 0, 0 },
+    { 0x100048cd, 3, { 0xf7, 0x7d, 0x94 }, -0x6c, 1 },
+    { 0x10004c9e, 2, { 0xf7, 0xf1 }, 0, 0 }, { 0x10004cc0, 2, { 0xf7, 0xf1 }, 0, 0 },
+    { 0x10005059, 2, { 0xf7, 0xf9 }, 0, 0 }, { 0x10005070, 2, { 0xf7, 0xff }, 0, 0 },
+    { 0x100050a7, 6, { 0xf7, 0xbd, 0x78, 0xff, 0xff, 0xff }, -0x88, 2 },
+    { 0x10005446, 2, { 0xf7, 0xf7 }, 0, 0 }, { 0x10005465, 2, { 0xf7, 0xf7 }, 0, 0 },
+    { 0x10006c1e, 2, { 0xf7, 0xfe }, 0, 0 }, { 0x10006c27, 2, { 0xf7, 0xfe }, 0, 0 },
+    { 0x10006c36, 2, { 0xf7, 0xfe }, 0, 0 }, { 0x10006c46, 2, { 0xf7, 0xff }, 0, 0 },
+    { 0x10006c66, 2, { 0xf7, 0xff }, 0, 0 }, { 0x10006c90, 2, { 0xf7, 0xff }, 0, 0 },
+    { 0x1000b0f7, 2, { 0xf7, 0xf9 }, 0, 0 },
+};
+#define PD_NSITES (sizeof pd_sites / sizeof pd_sites[0])
+
+static uint32_t pd_lo[2], pd_hi[2], pd_base[2];     /* each PANELS image's .text and base: 0 retail, 1 ours */
+static int pd_diag;                                 /* a diagnostic rerun: counted nowhere */
+static unsigned long pd_tag;                        /* the scenario or seed now running */
+static unsigned long pd_fail_n;
+
+/* repairs (or raw exceptions) per side and RVA */
+struct pd_tally {
+    unsigned n;
+    uint32_t rva[128];
+    unsigned long count[128], first[128];
+};
+static struct pd_tally pd_rep[2], pd_raw[2];
+/* the probes, by pd_sites index: [0] raw 0x80000001 where fixed 0x7fffffff, [1] the reverse, [2] the same */
+static unsigned long pd_live[PD_NSITES][3], pd_ctl[PD_NSITES][3];
+
+/* per side-run: what the record says.  faults counts every guarded fault (divides, repaired or not, and the faults
+ * the FAULT path unwinds); the first is kept with its image (0 retail, 1 ours, -1 elsewhere: rva is then the address) */
+struct pd_run {
+    unsigned faults, repairs, unwound;
+    uint32_t code, rva;
+    int side;
+    char phase[16];
+};
+static struct pd_run pd_runs[2], *pd_cur;
+static char pd_phase[16] = "-";
+
+/* the directed fixtures: retail's divides in the call, per VA, with the registers after the first */
+struct pd_seen {
+    uint32_t va;
+    unsigned long count, varied;
+    uint32_t eax, edx;
+};
+static volatile DWORD last_progress;
+static int pd_dir_on;
+static struct pd_seen pd_dir[64];
+static unsigned pd_ndir;
+static unsigned long pd_dir_ours;
+
+static void pd_fail(const char *fmt, ...)
+{
+    va_list ap;
+
+    pd_fail_n++;
+    if (pd_fail_n > 20)
+        return;
+    printf("DIVIDE FAIL (scenario %lu): ", pd_tag);
+    va_start(ap, fmt);
+    vprintf(fmt, ap);
+    va_end(ap);
+    printf("\n");
+    fflush(stdout);
+}
+
+static void pd_tally_add(struct pd_tally *t, uint32_t rva)
+{
+    unsigned i;
+
+    if (pd_diag)
+        return;
+    if (pd_cur)
+        pd_cur->repairs += t == &pd_rep[0] || t == &pd_rep[1];
+    for (i = 0; i < t->n; i++)
+        if (t->rva[i] == rva) {
+            t->count[i]++;
+            return;
+        }
+    if (t->n < 128) {
+        t->rva[t->n] = rva;
+        t->first[t->n] = pd_tag;
+        t->count[t->n++] = 1;
+    }
+}
+
+static void pd_dir_note(int side, uint32_t rva, const CONTEXT *c)
+{
+    unsigned i;
+
+    if (!pd_dir_on || pd_diag)
+        return;
+    if (side) {
+        pd_dir_ours++;
+        return;
+    }
+    for (i = 0; i < pd_ndir; i++)
+        if (pd_dir[i].va == 0x10000000u + rva) {
+            pd_dir[i].count++;
+            pd_dir[i].varied += pd_dir[i].eax != c->Eax || pd_dir[i].edx != c->Edx;
+            if ((pd_dir[i].count & 0xfff) == 0)
+                last_progress = GetTickCount();     /* a fixture of 262144 faults is progress */
+            return;
+        }
+    if (pd_ndir < 64) {
+        pd_dir[pd_ndir].va = 0x10000000u + rva;
+        pd_dir[pd_ndir].count = 1;
+        pd_dir[pd_ndir].varied = 0;
+        pd_dir[pd_ndir].eax = c->Eax;
+        pd_dir[pd_ndir++].edx = c->Edx;
+    }
+}
+
+static const struct pd_site *pd_site_of(uint32_t va)
+{
+    unsigned i;
+
+    for (i = 0; i < PD_NSITES; i++)
+        if (pd_sites[i].va == va)
+            return &pd_sites[i];
+    return NULL;
+}
+
+static uint32_t pd_ctl_buf[0x100];      /* the controlled stack the probe's copied EBP points into */
+
+/* the filter's 32-bit idiv result for a divisor dword w and the context's EDX */
+static uint32_t pd_sat(uint32_t w, uint32_t edx)
+{
+    return ((int32_t)w < 0) != ((int32_t)edx < 0) ? 0x80000001u : 0x7fffffffu;
+}
+
+/* a probe site in retail: the filter's raw result on copies, the fixed result committed.  read_at is the dword the
+ * guard found the filter reads (checked readable).  Every filter result is asserted exactly (EAX from the dword it
+ * read, EDX 0x7fffffff, EIP past the instruction) before it is tallied */
+static int pd_probe(EXCEPTION_POINTERS *e, const struct pd_site *t, uint32_t read_at)
+{
+    CONTEXT *c = e->ContextRecord, raw = *c;
+    EXCEPTION_POINTERS p = { e->ExceptionRecord, &raw };
+    uint32_t true_at = c->Ebp + (uint32_t)t->disp, fixed, want_at, want;
+    unsigned k = (unsigned)(t - pd_sites), seed;
+
+    /* where the filter reads: DISP8 zero-extended at the reciprocals, the true divisor at the disp32 control */
+    want_at = t->probe == 1 ? c->Ebp + (uint8_t)t->disp : true_at;
+    if (read_at != want_at || !divrepair_readable_strict((const uint8_t *)(uintptr_t)true_at, 4)) {
+        pd_fail("retail %08x: the filter reads %#x, expected %#x; the true divisor at %#x %s", t->va, read_at, want_at, true_at,
+                divrepair_readable_strict((const uint8_t *)(uintptr_t)true_at, 4) ? "readable" : "NOT readable");
+        return 0;
+    }
+    fixed = pd_sat(*(const uint32_t *)(uintptr_t)true_at, c->Edx);
+    want = pd_sat(*(const uint32_t *)(uintptr_t)read_at, c->Edx);
+    if (fs98_host_rt_divide_filter((void **)&p) != -1 || raw.Eip != c->Eip + t->len || raw.Edx != 0x7fffffffu || raw.Eax != want) {
+        pd_fail("retail %08x: the filter's copy has eax %08lx edx %08lx eip %08lx, expected %08x 7fffffff %08lx", t->va, raw.Eax,
+                raw.Edx, raw.Eip, want, c->Eip + t->len);
+        return 0;
+    }
+    if (!pd_diag) {
+        if (t->probe == 1)
+            for (seed = 0; seed < 2; seed++) {
+                CONTEXT ctl = *c;
+                EXCEPTION_POINTERS q = { e->ExceptionRecord, &ctl };
+                uint32_t wrong = seed ? 0 : 0x80000000u;
+
+                ctl.Ebp = (uint32_t)(uintptr_t)pd_ctl_buf + 0x100;
+                *(uint32_t *)(uintptr_t)(ctl.Ebp + (uint8_t)t->disp) = wrong;   /* where the filter reads */
+                if (fs98_host_rt_divide_filter((void **)&q) != -1 || ctl.Eip != c->Eip + t->len || ctl.Edx != 0x7fffffffu ||
+                    ctl.Eax != pd_sat(wrong, c->Edx)) {
+                    pd_fail("retail %08x: the controlled copy (seed %08x) has eax %08lx edx %08lx eip %08lx, expected %08x 7fffffff %08lx",
+                            t->va, wrong, ctl.Eax, ctl.Edx, ctl.Eip, pd_sat(wrong, c->Edx), c->Eip + t->len);
+                    return 0;
+                }
+                pd_ctl[k][ctl.Eax == fixed ? 2 : fixed == 0x7fffffffu ? 0 : 1]++;
+            }
+        pd_live[k][raw.Eax == fixed ? 2 : fixed == 0x7fffffffu ? 0 : 1]++;
+    }
+    if (t->probe == 2 && raw.Eax != fixed)
+        pd_fail("retail %08x (the disp32 control): the filter's %#lx is not the true divisor's %#x", t->va, raw.Eax, fixed);
+    c->Eax = fixed;
+    c->Edx = 0x7fffffffu;
+    c->Eip += t->len;
+    return 1;
+}
+
+/* retail's divide through the host's filter, every read guarded; the probes */
+static int pd_retail(EXCEPTION_POINTERS *e, uint32_t rva)
+{
+    const struct pd_site *t = pd_site_of(0x10000000u + rva);
+    uint32_t at;
+    int g, r;
+
+    if (t == NULL) {
+        pd_fail("a retail divide fault at %08x, not one of the %u", 0x10000000u + rva, (unsigned)PD_NSITES);
+        return 0;
+    }
+    if (!divrepair_readable_strict((const uint8_t *)(uintptr_t)e->ContextRecord->Eip, t->len)) {
+        pd_fail("retail %08x: the instruction is not readable", t->va);
+        return 0;
+    }
+    if (memcmp((const void *)(uintptr_t)e->ContextRecord->Eip, t->bytes, t->len) != 0) {
+        pd_fail("retail %08x: unexpected instruction bytes", t->va);
+        return 0;
+    }
+    g = divrepair_guard_full(e, &at);
+    if (g <= 0) {
+        pd_fail(g < 0 ? "retail %08x: an unsupported signed memory form" : "retail %08x: a span the filter reads (%#x) is not readable",
+                t->va, at);
+        return 0;
+    }
+    if (t->probe) {
+        r = pd_probe(e, t, at);
+    } else {
+        r = fs98_host_rt_divide_filter((void **)e) == -1;
+        if (!r)
+            pd_fail("retail %08x: the filter did not repair it", t->va);
+    }
+    if (r) {
+        pd_tally_add(&pd_rep[0], rva);
+        pd_dir_note(0, rva, e->ContextRecord);
+    }
+    return r;
+}
+
+static int pd_side_of(uint32_t ip)
+{
+    return ip >= pd_lo[0] && ip < pd_hi[0] ? 0 : ip >= pd_lo[1] && ip < pd_hi[1] ? 1 : -1;
+}
+
+/* a guarded fault, for the record */
+static void pd_note(uint32_t code, uint32_t ip)
+{
+    int s = pd_side_of(ip);
+
+    if (pd_cur && !pd_diag && pd_cur->faults++ == 0) {
+        pd_cur->code = code;
+        pd_cur->rva = s < 0 ? ip : ip - pd_base[s];
+        pd_cur->side = s;
+        memcpy(pd_cur->phase, pd_phase, sizeof pd_phase);
+    }
+}
+
+/* a divide fault while a module runs: 1 resume, 0 unwind (the FAULT path) */
+static int pd_divide(EXCEPTION_POINTERS *e)
+{
+    CONTEXT *c = e->ContextRecord;
+    uint32_t ip = c->Eip, code = e->ExceptionRecord->ExceptionCode, rva;
+    int s = pd_side_of(ip), r;
+
+    pd_note(code, ip);
+    if (s < 0)
+        return div_fixup(c);            /* the gauges' and every other divide, as before */
+    rva = ip - pd_base[s];
+    if (pd_mode == DM_RAW) {
+        if (!pd_diag)
+            pd_tally_add(&pd_raw[s], rva);
+        pd_dir_note(s, rva, c);
+        return 0;
+    }
+#ifdef GAUGES_DIFF
+    if (pd_mode == DM_CONVERTED) {
+        pd_fail("a divide fault in a converted PANELS (%s, RVA %#x)", s ? "ours" : "the first side", rva);
+        return 0;
+    }
+#else
+    if (s == 0 && pd_mode != DM_LEGACY)
+        return pd_retail(e, rva);
+    if (s == 1 && pd_mode == DM_CONVERTED) {
+        pd_fail("a divide fault in ours (code %#x, RVA %#x)", code, rva);
+        return 0;
+    }
+#endif
+    r = div_fixup(c);
+    if (r) {
+        pd_tally_add(&pd_rep[s], rva);
+        pd_dir_note(s, rva, c);
+    } else if (pd_mode == DM_REPAIRED_OLD) {    /* s == 1: retail went to pd_retail */
+        pd_fail("ours: div_fixup could not repair the fault (code %#x, RVA %#x)", code, rva);
+    }
+    return r;
+}
+
+static void pd_run_begin(int side)
+{
+    pd_cur = &pd_runs[side];
+    memset(pd_cur, 0, sizeof *pd_cur);
+    pd_cur->side = -1;
+}
+
+/* a CRC-32 by table: transcripts run to megabytes a scenario */
+static uint32_t pd_crc(const char *p, size_t n)
+{
+    static uint32_t t[256];
+    uint32_t c = 0xffffffffu, i, k;
+
+    if (!t[1])
+        for (i = 0; i < 256; i++) {
+            for (c = i, k = 0; k < 8; k++)
+                c = c & 1 ? (c >> 1) ^ 0xedb88320u : c >> 1;
+            t[i] = c;
+        }
+    for (c = 0xffffffffu; n--; p++)
+        c = t[(c ^ (uint8_t)*p) & 0xff] ^ (c >> 8);
+    return ~c;
+}
+
+/* PANELS_RECORDS=file: one line per mode, lane, seed and side.  status is compared, skipped:<the allowed reason>
+ * or setup-fail; cmp and compared are the comparator's mode and extent (prefix: up to retail's first FAULT, as
+ * logs_differ; whole: the whole transcript, as the directed mode and PANELS_STRICT), cdigest the digest of that
+ * extent of this side's transcript, differ what the comparator said; first is the first guarded fault */
+static FILE *pd_records;
+static void pd_record(const char *lane, unsigned long seed, const char *status, const char *rlog, const char *olog, int whole,
+                      int differ)
+{
+    const char *f = strstr(rlog, " FAULT(");
+    size_t extent;
+    int s, prefix = !whole && f && !getenv("PANELS_STRICT");
+
+    if (pd_diag)
+        return;
+    if (!pd_records) {
+        const char *name = getenv("PANELS_RECORDS");
+
+        if (!name || !(pd_records = fopen(name, "w")))
+            return;
+    }
+    extent = prefix ? (size_t)(f - rlog) : strlen(rlog);
+    for (s = 0; s < 2; s++) {
+        const struct pd_run *r = &pd_runs[s];
+        const char *log = s ? olog : rlog;
+        size_t len = strlen(log);
+
+        fprintf(pd_records, "mode=%s lane=%s seed=%lu side=%s status=%s phase=%s faults=%u first=%#x@%s+%x unwound=%u repairs=%u "
+                "cmp=%s compared=%lu len=%lu cdigest=%08x digest=%08x differ=%d\n",
+                pd_mode_name[pd_mode], lane, seed, s ? "ours" : "retail", status, r->faults ? r->phase : "-", r->faults,
+                (unsigned)r->code, !r->faults ? "-" : r->side == 0 ? "retail" : r->side == 1 ? "ours" : "other", (unsigned)r->rva,
+                r->unwound, r->repairs, prefix ? "prefix" : "whole", (unsigned long)extent, (unsigned long)len,
+                (unsigned)pd_crc(log, extent < len ? extent : len), (unsigned)pd_crc(log, len), differ);
+    }
+    fflush(pd_records);
+}
+
+static void pd_report(void)
+{
+    unsigned s, i;
+
+    printf("divide: mode %s\n", pd_mode_name[pd_mode]);
+    for (s = 0; s < 2; s++) {
+        const struct pd_tally *t = pd_mode == DM_RAW ? &pd_raw[s] : &pd_rep[s];
+        unsigned long total = 0;
+
+        for (i = 0; i < t->n; i++)
+            total += t->count[i];
+        printf("divide: %s %s %lu", s ? "ours" : "retail", pd_mode == DM_RAW ? "exceptions" : "repairs", total);
+        for (i = 0; i < t->n; i++)
+            printf(" %s%x:%lu@%lu", s ? "+" : "", s ? t->rva[i] : 0x10000000u + t->rva[i], t->count[i], t->first[i]);
+        printf("\n");
+    }
+    for (i = 0; i < PD_NSITES; i++)
+        if (pd_sites[i].probe)
+            printf("divide: probe %08x%s live: raw80000001/fixed7fffffff %lu, raw7fffffff/fixed80000001 %lu, same %lu; "
+                   "controlled: %lu, %lu, same %lu\n", pd_sites[i].va,
+                   pd_sites[i].probe == 2 ? " (disp32 control)" : "", pd_live[i][0], pd_live[i][1], pd_live[i][2],
+                   pd_ctl[i][0], pd_ctl[i][1], pd_ctl[i][2]);
+    printf("divide: failures %lu%s\n", pd_fail_n, pd_fail_n ? "  DIVIDE FAIL" : "");
+    fflush(stdout);
+}
+
 static const char *cur_name = "?";
 static uint32_t cur_text_lo;
 static void *fault_jb[5];
@@ -406,14 +825,17 @@ static LONG WINAPI on_vectored(EXCEPTION_POINTERS *e)
     }
     if (!in_module)
         return EXCEPTION_CONTINUE_SEARCH;
-    if ((code == EXCEPTION_INT_DIVIDE_BY_ZERO || code == EXCEPTION_INT_OVERFLOW) &&
-        div_fixup(e->ContextRecord))
+    if ((code == EXCEPTION_INT_DIVIDE_BY_ZERO || code == EXCEPTION_INT_OVERFLOW) && pd_divide(e))
         return EXCEPTION_CONTINUE_EXECUTION;
     if (code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_ILLEGAL_INSTRUCTION ||
         code == EXCEPTION_PRIV_INSTRUCTION || code == EXCEPTION_INT_DIVIDE_BY_ZERO ||
         code == EXCEPTION_INT_OVERFLOW || code == EXCEPTION_STACK_OVERFLOW ||
         code == EXCEPTION_FLT_DIVIDE_BY_ZERO || code == EXCEPTION_FLT_INVALID_OPERATION) {
         /* where it faulted differs between the builds; that it did does not */
+        if (code != EXCEPTION_INT_DIVIDE_BY_ZERO && code != EXCEPTION_INT_OVERFLOW)
+            pd_note(code, (uint32_t)(uintptr_t)e->ExceptionRecord->ExceptionAddress);   /* a divide was noted by pd_divide */
+        if (pd_cur && !pd_diag)
+            pd_cur->unwound++;
         put(" FAULT(%#lx)", (unsigned long)code);
         if (getenv("PANELS_VERBOSE")) {
             CONTEXT *c = e->ContextRecord;
@@ -2555,6 +2977,7 @@ static void run_side(struct side *s, const struct scenario *sc)
     int i;
 
     select_side(s);
+    pd_run_begin(s == &sides[0] ? 0 : 1);
     memcpy(s->imports, s->pristine, IMAGE_SIZE);
     free_gauges();
     gdi_reset();
@@ -2573,9 +2996,11 @@ static void run_side(struct side *s, const struct scenario *sc)
     put("\nINIT");
     arm_watch();
     arm_break();
+    snprintf(pd_phase, sizeof pd_phase, "init");
     call_init_guarded(0);
     put_state();
     for (i = 0; i < sc->nops && !faulted && !arena_full && !toverflow; i++) {
+        snprintf(pd_phase, sizeof pd_phase, "op%d", i);
         call_op_guarded(&sc->op[i]);
         put_state();
     }
@@ -2583,6 +3008,7 @@ static void run_side(struct side *s, const struct scenario *sc)
         put("\nARENA FULL");
     if (!faulted) {
         put("\nDEINIT");
+        snprintf(pd_phase, sizeof pd_phase, "deinit");
         call_init_guarded(1);
         put_state();
     }
@@ -2650,7 +3076,10 @@ static const struct ufn ufns[U_N] = {
 };
 
 static void **ours_unit;
+static uint32_t ours_unit_n = 28;       /* the table's length: panels_unit_n, or the 28 of a build before it */
+static int ours_old_table = 1;          /* ours exports no panels_unit_n: a build before 1.10b2 */
 static uint32_t unit_ret;
+static int unit_setup[2];
 
 /* the CD's own bitmaps: every RT_BITMAP of every gauge, found once */
 struct res {
@@ -3127,8 +3556,10 @@ static int u_setup(int fn, uint32_t *a)
 
         if (!f)
             return 0;
-        if (fread(hdr, 4, 16, f) != 16)
+        if (fread(hdr, 4, 16, f) != 16) {
+            fclose(f);
             return 0;
+        }
         total = hdr[0];
         info = (uint8_t *)(uintptr_t)u_block_kind(total, K_PIXELS);
         fread(info, 1, total, f);
@@ -3183,6 +3614,9 @@ static void run_unit(struct side *s, int fn, unsigned seed)
     int ok;
 
     select_side(s);
+    pd_run_begin(s == &sides[0] ? 0 : 1);
+    snprintf(pd_phase, sizeof pd_phase, "unit");
+    unit_setup[s != &sides[0]] = 0;
     memcpy(s->imports, s->pristine, IMAGE_SIZE);
     free_gauges();
     gdi_reset();
@@ -3203,6 +3637,7 @@ static void run_unit(struct side *s, int fn, unsigned seed)
         put(" (no setup)");
         return;
     }
+    unit_setup[s != &sides[0]] = 1;
     if (fn == U_VAR_LOOKUP) {
         uint32_t *v = (uint32_t *)(uintptr_t)args[0];
 
@@ -3244,6 +3679,457 @@ static void run_unit(struct side *s, int fn, unsigned seed)
     }
     free_gauges();
     gdi_reset();
+}
+
+/* ---- directed fixtures: each of retail's 42 divides reached on purpose (Story 1.10b2) ---
+ *
+ * `panelsdiff directed` (ours is PANELS_unit.dll; PANELS_FIXTURE=name runs one) calls a routine
+ * of each side directly on made-up records, as the unit mode does, and asserts on retail's side
+ * every divide fault it takes: the VA, how many times, and EAX:EDX after the repair (in raw mode:
+ * that the first VA faulted once and was unwound).  Each also checks its continuation: the two
+ * sides' transcripts after the call (the state hashes, and what the fixture reads back) must be
+ * equal.  The call runs with 0x400 bytes of stack above its arguments filled with the fixture's
+ * seed, so the dword the host's filter wrongly reads at a DISP8 reciprocal (ebp + 0xc4, 0xec, 0x94)
+ * holds a known sign: each reciprocal fixture's seed is the sign that differs from the true
+ * divisor's, so it shows the live delta.  Dimensions are patched into valid records after they
+ * are made; rows 1 puts the surface's row table at the start of a page whose page before is not
+ * mapped (a render through row -2 then faults on both sides, where the probe stops); rows 2
+ * biases the table by one row so that rows[-1] is mapped. */
+#define FX_P 0x7fffffffu
+#define FX_N 0x80000001u
+#define FX_F 0xffffffffu
+#define FX_MIN ((int32_t)0x80000000u)
+enum { FX_SCALE, FX_SMOOTH, FX_SHRINK, FX_SHRINK_BACK, FX_SHRINK_PLAIN, FX_EDGES_NN, FX_EDGES_NB, FX_REBUILD, FX_DIGITS };
+enum { PSW = 1, PSH = 2, PDW = 4, PDH = 8 };
+struct fx_hit {
+    uint32_t va;
+    unsigned long count;
+    uint32_t eax, edx;
+};
+struct fixture {
+    const char *name;
+    int fn, kind, bpp, sw, sh, dw, dh;
+    unsigned patch;
+    int32_t psw, psh, pdw, pdh;
+    int rows;
+    uint32_t seed;
+    struct fx_hit hit[6];
+};
+
+/* the shrinkers' seven: each destination axis zero; the reciprocal at d = 1, 0, 2, -1 (the seed of
+ * the other sign); the averages over no samples alone (1x1 to 1x256) */
+#define FX_SHRINKS(nm, fn, kind, bpp, ax, ay, rc, r, a1, a2, a3)                                                      \
+    { nm ":x0", fn, kind, bpp, 1, 1, 1, 1, PDW, 0, 0, 0, 0, 0, 0, { { ax, 1, FX_P, FX_P } } },                       \
+    { nm ":y0", fn, kind, bpp, 1, 1, 1, 1, PDH, 0, 0, 0, 0, 0, 0, { { ay, 1, FX_P, FX_P } } },                       \
+    { nm ":d1", fn, kind, bpp, 1, 1, 256, 256, 0, 0, 0, 0, 0, 0, 0x80000000u,                                          \
+      { { rc, 1, FX_P, FX_P }, { a1, 65536, r, r }, { a2, 65536, r, r }, { a3, a3 ? 65536 : 0, r, r } } },             \
+    { nm ":d0", fn, kind, bpp, 1, 1, 512, 512, 0, 0, 0, 0, 0, 0, 0x80000000u,                                          \
+      { { rc, 1, FX_P, FX_P }, { a1, 262144, r, r }, { a2, 262144, r, r }, { a3, a3 ? 262144 : 0, r, r } } },          \
+    { nm ":d2", fn, kind, bpp, 2, 1, 256, 256, 0, 0, 0, 0, 0, 0, 0x80000000u,                                          \
+      { { rc, 1, FX_P, FX_P }, { a1, 65536, r, r }, { a2, 65536, r, r }, { a3, a3 ? 65536 : 0, r, r } } },             \
+    { nm ":d-1", fn, kind, bpp, 1, 1, 256, 256, PSW, -1, 0, 0, 0, 0, 0,                                                \
+      { { rc, 1, FX_N, FX_P }, { a1, 65536, r, r }, { a2, 65536, r, r }, { a3, a3 ? 65536 : 0, r, r } } },             \
+    { nm ":avg", fn, kind, bpp, 1, 1, 1, 256, 0, 0, 0, 0, 0, 0, 0,                                                     \
+      { { a1, 256, r, r }, { a2, 256, r, r }, { a3, a3 ? 256 : 0, r, r } } }
+
+/* the scalers' four: x zero (a negative dividend), y zero (negative), x INT_MIN/-1 with y zero, y INT_MIN/-1 (stops
+ * at the row read) */
+#define FX_SCALES(nm, fn, bpp, x, y, yr, xr)                                                                           \
+    { nm ":x0", fn, FX_SCALE, bpp, 1, 1, 1, 1, PSW | PDW, -5, 0, 0, 0, 0, 0,                                          \
+      { { x, 1, FX_N, FX_P }, { xr, 1, FX_N, FX_P } } },                                                               \
+    { nm ":y0", fn, FX_SCALE, bpp, 1, 1, 1, 1, PSH | PDH, 0, -5, 0, 0, 0, 0,                                          \
+      { { y, 1, FX_N, FX_P }, { yr, 1, FX_N, FX_P } } },                                                               \
+    { nm ":xmin", fn, FX_SCALE, bpp, 1, 1, 1, 1, PSW | PDW | PDH, FX_MIN, 0, -1, 0, 0, 0,                             \
+      { { x, 1, FX_P, FX_P }, { y, 1, FX_P, FX_P }, { yr, 1, FX_P, FX_P }, { xr, 1, FX_P, FX_P } } },                  \
+    { nm ":ymin", fn, FX_SCALE, bpp, 1, 1, 1, 1, PSH | PDH, 0, FX_MIN, 0, -1, 1, 0,                                   \
+      { { y, 1, FX_P, FX_P }, { yr, 1, FX_P, FX_P } } }
+
+/* the smoothers' two: both destination axes 1 (zero divisors); both 0 with the source's low words 0x8001 (INT_MIN/-1),
+ * rows[-1] mapped */
+#define FX_SMOOTHS(nm, fn, bpp, xs, ys)                                                                                \
+    { nm ":one", fn, FX_SMOOTH, bpp, 3, 3, 1, 1, 0, 0, 0, 0, 0, 0, 0, { { xs, 1, FX_P, FX_P }, { ys, 1, FX_P, FX_P } } }, \
+    { nm ":min", fn, FX_SMOOTH, bpp, 3, 3, 1, 1, PSW | PSH | PDW | PDH, 0x8001, 0x8001, 0, 0, 2, 0,                  \
+      { { xs, 1, FX_P, FX_P }, { ys, 1, FX_P, FX_P } } }
+
+static const struct fixture fixtures[] = {
+    FX_SCALES("scale_24", U_SCALE_24, 24, 0x10003762, 0x10003773, 0x1000377c, 0x10003785),
+    FX_SCALES("scale_8", U_SCALE_8, 8, 0x10003865, 0x10003879, 0x10003882, 0x10003897),
+    FX_SMOOTHS("smooth_8", U_SMOOTH_8, 8, 0x100039d6, 0x100039ec),
+    FX_SMOOTHS("smooth_24", U_SMOOTH_24, 24, 0x10003daf, 0x10003dc3),
+    FX_SHRINKS("shrink_24", U_SHRINK_24, FX_SHRINK, 24, 0x10004170, 0x1000417c, 0x1000419d, FX_P, 0x10004374, 0x1000437c,
+               0x10004385),
+    FX_SHRINKS("shrink_8", U_SHRINK_8, FX_SHRINK, 8, 0x10004491, 0x1000449d, 0x100044bc, FX_P, 0x1000469b, 0x100046a3,
+               0x100046ab),
+    FX_SHRINKS("shrink_8_to_8", U_SHRINK_8_TO_8, FX_SHRINK_BACK, 8, 0x10004884, 0x1000489b, 0x100048cd, FX_F, 0x10004c9e,
+               0x10004cc0, 0),
+    FX_SHRINKS("shrink_8_to_8_plain", U_SHRINK_8_TO_8_PLAIN, FX_SHRINK_PLAIN, 8, 0x10005059, 0x10005070, 0x100050a7, FX_F,
+               0x10005446, 0x10005465, 0),
+    /* edges_24: a black pixel beside (1,1,1) (nn 0, nb 7); a black centre of eight coloured (nn 8, nb 0). The
+     * background 10x10 at (3,3), every neighbour's background inside it */
+    { "edges_24:nn0", U_EDGES_24, FX_EDGES_NN, 24, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      { { 0x10006c1e, 1, FX_P, FX_P }, { 0x10006c27, 1, FX_P, FX_P }, { 0x10006c36, 1, FX_P, FX_P } } },
+    { "edges_24:nb0", U_EDGES_24, FX_EDGES_NB, 24, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      { { 0x10006c46, 1, FX_P, FX_P }, { 0x10006c66, 1, FX_P, FX_P }, { 0x10006c90, 1, FX_P, FX_P } } },
+    /* panel_rebuild: a window walk over a panel whose bitmap is 0 wide (pd_fx_w0.bmp, written here) */
+    { "panel_rebuild:w0", -1, FX_REBUILD, 24, 0, 4, 8, 8, 0, 0, 0, 0, 0, 0, 0, { { 0x1000205b, 1, FX_F, FX_F } } },
+    /* e_ae40: a digits element of 0 digits, 20x10, its window's DIB 24-bit; the cell's width (+0x126) read back */
+    { "e_ae40:n0", -2, FX_DIGITS, 24, 0, 0, 20, 10, 0, 0, 0, 0, 0, 0, 0, { { 0x1000b0f7, 1, FX_P, FX_P } } },
+};
+#define NFIXTURES (sizeof fixtures / sizeof fixtures[0])
+
+static uint32_t *fx_guard;     /* a page whose page before is not mapped */
+
+static uint32_t fx_retail(const struct fixture *f)
+{
+    return f->fn == -1 ? 0x10001fa0u : f->fn == -2 ? 0x1000ae40u : ufns[f->fn].retail;
+}
+
+static uint32_t fx_ours(const struct fixture *f)
+{
+    return f->fn == -1 ? 28 : f->fn == -2 ? 29 : (uint32_t)f->fn;     /* panels_unit[]'s order */
+}
+
+static int fx_nargs(const struct fixture *f)
+{
+    return f->fn < 0 ? 2 : ufns[f->fn].nargs;
+}
+
+/* call_args with 0x400 bytes of stack above the arguments filled with `seed` */
+static uint32_t call_args_seeded(uint32_t fn, int n, const uint32_t *a, uint32_t seed)
+{
+    uint32_t ret;
+
+    __asm__ volatile(
+        "movl %%esp, %%ebx\n\t"
+        "subl $0x400, %%esp\n\t"
+        "movl %%esp, %%ecx\n\t"
+        "1:\n\t"
+        "movl %%eax, (%%ecx)\n\t"
+        "addl $4, %%ecx\n\t"
+        "cmpl %%ebx, %%ecx\n\t"
+        "jb 1b\n\t"
+        "movl %%edx, %%ecx\n\t"
+        "2:\n\t"
+        "testl %%ecx, %%ecx\n\t"
+        "jz 3f\n\t"
+        "pushl -4(%%esi,%%ecx,4)\n\t"
+        "decl %%ecx\n\t"
+        "jmp 2b\n\t"
+        "3:\n\t"
+        "call *%%edi\n\t"
+        "movl %%ebx, %%esp\n\t"
+        : "=a"(ret)
+        : "D"(fn), "S"(a), "d"(n), "a"(seed)
+        : "ebx", "ecx", "memory", "cc");
+    return ret;
+}
+
+static void fx_bmp_w0(void)
+{
+    static const uint8_t bmp[54] = { 'B', 'M', 54, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0,
+                                     1, 0, 24, 0 };
+    FILE *f = fopen("pd_fx_w0.bmp", "wb");
+
+    if (f) {
+        fwrite(bmp, 1, sizeof bmp, f);
+        fclose(f);
+    }
+}
+
+static int fx_setup(const struct fixture *f, uint32_t *a)
+{
+    uint32_t bits = 0, info, dst, *r, x, y;
+
+    switch (f->kind) {
+    case FX_SCALE: case FX_SMOOTH: case FX_SHRINK: case FX_SHRINK_BACK: case FX_SHRINK_PLAIN:
+        info = u_bitmap(f->bpp, f->sw, f->sh, &bits);
+        dst = u_surface(f->kind == FX_SHRINK_BACK || f->kind == FX_SHRINK_PLAIN ? 1 : 4, f->dw, f->dh, 0);
+        if (!info || !dst)
+            return 0;
+        if (f->patch & PSW)
+            ((int32_t *)(uintptr_t)info)[1] = f->psw;
+        if (f->patch & PSH)
+            ((int32_t *)(uintptr_t)info)[2] = f->psh;
+        r = (uint32_t *)(uintptr_t)dst;
+        if (f->patch & PDW)
+            r[1] = (uint32_t)f->pdw;
+        if (f->patch & PDH)
+            r[2] = (uint32_t)f->pdh;
+        if (f->rows == 1) {
+            fx_guard[0] = ((uint32_t *)(uintptr_t)r[4])[0];
+            r[4] = (uint32_t)(uintptr_t)fx_guard;
+        } else if (f->rows == 2) {
+            r[4] += 4;
+        }
+        a[0] = info;
+        a[1] = bits;
+        a[2] = dst;
+        if (f->kind == FX_SHRINK_BACK) {
+            a[3] = 0;
+            a[4] = u_point();
+            a[5] = 0;
+        } else if (f->kind == FX_SHRINK_PLAIN) {
+            a[3] = 0;
+        }
+        return 1;
+    case FX_EDGES_NN: case FX_EDGES_NB: {
+        uint32_t s = u_surface(4, f->sw, f->sh, 0), back = u_surface(4, 10, 10, 1), at = u_block(8);
+
+        if (!s || !back || !at)
+            return 0;
+        r = (uint32_t *)(uintptr_t)s;
+        for (y = 0; y < (uint32_t)f->sh; y++)
+            for (x = 0; x < (uint32_t)f->sw; x++) {
+                uint8_t *px = (uint8_t *)(uintptr_t)((uint32_t *)(uintptr_t)r[4])[y] + 3 * x;
+
+                if (f->kind == FX_EDGES_NN)
+                    px[0] = px[1] = px[2] = x == 1;
+                else if (x == 1 && y == 1)
+                    px[0] = px[1] = px[2] = 0;
+                else
+                    px[0] = 0x40, px[1] = 0x50, px[2] = 0x60;
+            }
+        ((int32_t *)(uintptr_t)at)[0] = 3;
+        ((int32_t *)(uintptr_t)at)[1] = 3;
+        a[0] = s;
+        a[1] = back;
+        a[2] = at;
+        return 1;
+    }
+    case FX_REBUILD: {
+        uint32_t e = u_block(0x60), w = u_block(0xa4), path = u_block(32);
+
+        if (!e || !w || !path)
+            return 0;
+        fx_bmp_w0();
+        strcpy((char *)(uintptr_t)path, "pd_fx_w0.bmp");
+        ((uint32_t *)(uintptr_t)e)[1] = w;
+        ((uint32_t *)(uintptr_t)e)[0x4c / 4] = path;
+        ((uint32_t *)(uintptr_t)e)[0x18 / 4] = 10;
+        ((uint32_t *)(uintptr_t)w)[0x84 / 4] = (uint32_t)f->dw;
+        ((uint32_t *)(uintptr_t)w)[0x88 / 4] = (uint32_t)f->dh;
+        *(uint32_t *)((uint8_t *)cur->imports + 0x16568) = 0;     /* IMAGE_QUALITY: the plain scalers */
+        a[0] = e;
+        a[1] = w;
+        return 1;
+    }
+    case FX_DIGITS: {
+        uint32_t e = u_block(0x140), g = u_block(0x60), win = u_block(0xa4);
+        float one = 1.0f;
+
+        if (!e || !g || !win)
+            return 0;
+        ((uint32_t *)(uintptr_t)e)[0x20 / 4] = g;
+        memcpy((uint8_t *)(uintptr_t)g + 0x34, &one, 4);
+        memcpy((uint8_t *)(uintptr_t)g + 0x38, &one, 4);
+        ((uint32_t *)(uintptr_t)g)[0x3c / 4] = win;
+        ((uint32_t *)(uintptr_t)win)[0x80 / 4] = 4;
+        ((uint32_t *)(uintptr_t)e)[0xc0 / 4] = (uint32_t)f->dw;
+        ((uint32_t *)(uintptr_t)e)[0xc4 / 4] = (uint32_t)f->dh;
+        a[0] = e;
+        a[1] = 0;
+        return 1;
+    }
+    }
+    return 0;
+}
+
+/* one side's call: 1 run; 0 not run because ours' table has no entry (an old build); -1 the setup failed */
+static int fx_run(struct side *s, const struct fixture *f, unsigned idx)
+{
+    uint32_t a[10], target;
+    static struct scenario sc;
+    int side = s != &sides[0], ok;
+
+    select_side(s);
+    pd_run_begin(side);
+    snprintf(pd_phase, sizeof pd_phase, "directed");
+    memcpy(s->imports, s->pristine, IMAGE_SIZE);
+    free_gauges();
+    gdi_reset();
+    nregions = 4;
+    tlen = 0;
+    if (tlog)
+        tlog[0] = 0;
+    toverflow = 0;
+    faulted = 0;
+    make_scenario(&sc, 1000 + idx);
+    sc.fail_alloc = sc.fail_surface = 0;
+    world_reset(&sc);
+    rstate = ((1000 + idx) * 2654435761u) | 1;
+    memset(a, 0, sizeof a);
+    ok = fx_setup(f, a);
+    put("DIRECTED %s", f->name);
+    if (!ok) {
+        put(" (no setup)");
+        return -1;
+    }
+    if (side && fx_ours(f) >= ours_unit_n) {
+        put(" (no entry in ours' table)");
+        return 0;
+    }
+    target = side ? (uint32_t)(uintptr_t)ours_unit[fx_ours(f)] : (uint32_t)(uintptr_t)s->h + (fx_retail(f) - 0x10000000u);
+    pd_dir_on = 1;
+    __asm__ volatile("movl %%esp, %0" : "=m"(saved_esp));
+    if (__builtin_setjmp(fault_jb) == 0) {
+        in_module = 1;
+        unit_ret = call_args_seeded(target, fx_nargs(f), a, f->seed);
+    }
+    in_module = 0;
+    pd_dir_on = 0;
+    if (f->kind == FX_DIGITS)
+        put(" width=%x", *(uint16_t *)(uintptr_t)(a[0] + 0x126));
+    if (f->kind == FX_REBUILD)
+        put(" height=%x", *(uint32_t *)(uintptr_t)(a[0] + 0x1c));
+    put_state();
+    free_gauges();
+    gdi_reset();
+    return 1;
+}
+
+/* retail's divides in the call against the fixture's; prints why not, returns the failures */
+static unsigned fx_check(const struct fixture *f)
+{
+    unsigned bad = 0, i, j, nexp = 0;
+
+    if (pd_mode == DM_RAW) {
+        if (pd_ndir != 1 || pd_dir[0].va != f->hit[0].va || pd_dir[0].count != 1) {
+            printf("  %s: raw: expected one exception at %08x, saw %u VAs (first %08x x%lu)\n", f->name, f->hit[0].va, pd_ndir,
+                   pd_ndir ? pd_dir[0].va : 0, pd_ndir ? pd_dir[0].count : 0);
+            bad++;
+        }
+        return bad;
+    }
+    for (i = 0; i < 6 && f->hit[i].va; i++) {
+        if (!f->hit[i].count)
+            continue;
+        nexp++;
+        for (j = 0; j < pd_ndir && pd_dir[j].va != f->hit[i].va; j++)
+            ;
+        if (j == pd_ndir) {
+            printf("  %s: %08x not reached (expected x%lu)\n", f->name, f->hit[i].va, f->hit[i].count);
+            bad++;
+        } else if (pd_dir[j].count != f->hit[i].count || pd_dir[j].eax != f->hit[i].eax || pd_dir[j].edx != f->hit[i].edx ||
+                   pd_dir[j].varied) {
+            printf("  %s: %08x x%lu eax %08x edx %08x (varied %lu), expected x%lu eax %08x edx %08x\n", f->name, pd_dir[j].va,
+                   pd_dir[j].count, pd_dir[j].eax, pd_dir[j].edx, pd_dir[j].varied, f->hit[i].count, f->hit[i].eax,
+                   f->hit[i].edx);
+            bad++;
+        }
+    }
+    if (pd_ndir != nexp) {
+        printf("  %s: %u VAs faulted, %u expected:", f->name, pd_ndir, nexp);
+        for (j = 0; j < pd_ndir; j++)
+            printf(" %08x x%lu", pd_dir[j].va, pd_dir[j].count);
+        printf("\n");
+        bad++;
+    }
+    return bad;
+}
+
+static void report_diff(const char *a, const char *b, unsigned v);
+
+static int run_directed(void)
+{
+    const char *only = getenv("PANELS_FIXTURE");
+    unsigned i, j, k, selected = 0, executed = 0, compared = 0, skipped = 0, differ = 0, failures = 0, covered = 0, hit = 0;
+    uint8_t seen[PD_NSITES], cover[PD_NSITES];
+    char *rlog = NULL;
+
+    memset(seen, 0, sizeof seen);
+    memset(cover, 0, sizeof cover);
+    for (i = 0; i < NFIXTURES; i++)
+        for (j = 0; j < 6 && fixtures[i].hit[j].va; j++)
+            for (k = 0; k < PD_NSITES; k++)
+                if (pd_sites[k].va == fixtures[i].hit[j].va && fixtures[i].hit[j].count)
+                    cover[k] = 1;
+    for (k = 0; k < PD_NSITES; k++)
+        covered += cover[k];
+    printf("directed: %u fixtures cover %u of %u retail divides\n", (unsigned)NFIXTURES, covered, (unsigned)PD_NSITES);
+    if (only) {
+        for (i = 0; i < NFIXTURES && strcmp(only, fixtures[i].name); i++)
+            ;
+        if (i == NFIXTURES) {
+            printf("PANELS_FIXTURE=%s: no such fixture\n", only);
+            return 2;
+        }
+    }
+    {
+        DWORD old;
+
+        fx_guard = VirtualAlloc(NULL, 0x2000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!fx_guard || !VirtualProtect(fx_guard, 0x1000, PAGE_NOACCESS, &old)) {
+            printf("cannot map the guard page\n");
+            return 2;
+        }
+        fx_guard += 0x1000 / 4;
+    }
+    for (i = 0; i < NFIXTURES; i++) {
+        const struct fixture *f = &fixtures[i];
+        int ran_r, ran_o;
+        unsigned bad;
+
+        if (only && strcmp(only, f->name))
+            continue;
+        selected++;
+        last_progress = GetTickCount();
+        pd_tag = i;
+        pd_ndir = 0;
+        ran_r = fx_run(&sides[0], f, i);
+        free(rlog);
+        rlog = strdup(tlog);
+        bad = ran_r > 0 ? fx_check(f) : 1;
+        if (ran_r <= 0)
+            printf("  %s: retail's setup failed\n", f->name);
+        for (j = 0; j < pd_ndir; j++)
+            for (k = 0; k < PD_NSITES; k++)
+                if (pd_sites[k].va == pd_dir[j].va)
+                    seen[k] = 1;
+        pd_dir_ours = 0;
+        ran_o = fx_run(&sides[1], f, i);
+        if (ran_r > 0)
+            executed++;
+        if (ran_r > 0 && ran_o > 0) {
+            int d = strcmp(rlog, tlog) != 0;
+
+            compared++;
+            if (d) {
+                differ++;
+                report_diff(rlog, tlog, i);
+            }
+            pd_record("directed", i, "compared", rlog, tlog, 1, d);
+        } else if (ran_r > 0 && ran_o == 0 && ours_old_table && f->fn < 0) {
+            skipped++;          /* the only allowed skip: panel_rebuild or e_ae40, missing from an old build's table */
+            pd_record("directed", i, "skipped:old-table", rlog, tlog, 1, 0);
+        } else {
+            if (ran_o < 0)
+                printf("  %s: ours' setup failed\n", f->name);
+            else if (ran_o == 0)
+                printf("  %s: ours has no entry %u in a table that should have it\n", f->name, fx_ours(f));
+            bad += ran_r > 0;   /* a retail setup failure is already counted */
+            pd_record("directed", i, "setup-fail", rlog, tlog, 1, 0);
+        }
+        failures += bad;
+        printf("fixture %-28s %s, ours divide faults %lu%s\n", f->name, bad ? "FIXTURE FAIL" : "ok", pd_dir_ours,
+               ran_o == 0 ? " (ours not run: an old unit table)" : ran_o < 0 ? " (ours' setup failed)" : "");
+        fflush(stdout);
+    }
+    for (k = 0; k < PD_NSITES; k++)
+        hit += seen[k];
+    printf("directed: %u selected, %u executed, %u compared, %u skipped (allowed: ours' table before panel_rebuild and e_ae40)\n",
+           selected, executed, compared, skipped);
+    printf("directed: %u differ, %u fixture failures, %u of %u retail divides hit\n", differ, failures, hit, (unsigned)PD_NSITES);
+    pd_report();
+    if (pd_fail_n)
+        return PD_FAIL_EXIT;
+    /* a full run: every fixture executed, compared but for an old table's two, and (repaired) all 42 divides hit */
+    if (!only && (executed != NFIXTURES || compared + skipped != NFIXTURES || skipped != (ours_old_table ? 2u : 0u) ||
+                  (pd_mode != DM_RAW && hit != PD_NSITES))) {
+        printf("directed: INCOMPLETE (%u executed, %u compared, %u skipped, %u of %u hit; %s table)\n", executed, compared, skipped,
+               hit, (unsigned)PD_NSITES, ours_old_table ? "an old" : "a current");
+        return 1;
+    }
+    return differ || failures || covered != PD_NSITES;
 }
 
 /* ---- a watchdog, and main -------------------------------------------------------------- */
@@ -3326,20 +4212,77 @@ static void report_diff(const char *a, const char *b, unsigned v)
     printf("  ours   ...%.600s\n", p);
 }
 
+/* DEP on for good (Story 1.10b2).  Loading a DLL without NX_COMPAT (retail's) makes wine map every page executable,
+ * so a mutant's bad function pointer into the arena ran on through data until the stack ran out, and the process died
+ * before the handler could unwind.  With DEP permanent, a jump into data faults where it lands and takes the ordinary
+ * FAULT path, stack intact.  dep_check proves it: a call into a read-write page must fault as an execute violation. */
+static uint8_t *dep_page;
+static volatile int dep_hit;
+
+static LONG WINAPI dep_veh(EXCEPTION_POINTERS *e)
+{
+    CONTEXT *c = e->ContextRecord;
+
+    if (e->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || e->ExceptionRecord->NumberParameters < 2 ||
+        e->ExceptionRecord->ExceptionInformation[0] != 8 || c->Eip != (DWORD)(uintptr_t)dep_page)
+        return EXCEPTION_CONTINUE_SEARCH;
+    dep_hit = 1;
+    c->Eip = *(DWORD *)(uintptr_t)c->Esp;       /* back to the caller, as the ret would have */
+    c->Esp += 4;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static int dep_check(void)
+{
+    void *h;
+
+    if (!dep_page && !(dep_page = VirtualAlloc(NULL, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)))
+        return 0;
+    dep_page[0] = 0xc3;     /* ret: without DEP the call just returns */
+    dep_hit = 0;
+    h = AddVectoredExceptionHandler(1, dep_veh);
+    if (!h)
+        return 0;
+    ((void (*)(void))dep_page)();
+    RemoveVectoredExceptionHandler(h);
+    return dep_hit;
+}
+
 int main(int argc, char **argv)
 {
     char *rlog = NULL;
     static struct scenario sc;
-    unsigned n = argc > 1 && strcmp(argv[1], "unit") ? (unsigned)arg_count(argv[1]) : 200, start = argc > 2 ? (unsigned)atoi(argv[2]) : 0;
+    unsigned n = argc > 1 && strcmp(argv[1], "unit") && strcmp(argv[1], "directed") ? (unsigned)arg_count(argv[1]) : 200, start = argc > 2 ? (unsigned)atoi(argv[2]) : 0;
     unsigned v, bad = 0, i, failed[64];
 #ifdef GAUGES_DIFF
     unsigned missing_gauges = 0;
 #endif
     const char *only = getenv("PANELS_SCENARIO");
-    int unit_mode;
-    const char *only_fn = getenv("PANELS_UNIT");
+    int unit_mode, directed_mode, rc, d;
+    const char *only_fn = getenv("PANELS_UNIT"), *dm = getenv("PANELS_DIVMODE");
 
     _controlfp(_PC_53, _MCW_PC);
+    if (dm) {
+        for (i = 0; i < 4 && strcmp(dm, pd_mode_name[i]); i++)
+            ;
+        if (i == 4) {
+            printf("PANELS_DIVMODE=%s: not legacy, raw, repaired-old or converted\n", dm);
+            return 2;
+        }
+        pd_mode = (int)i;
+    }
+#ifdef GAUGES_DIFF
+    if (pd_mode != DM_LEGACY && pd_mode != DM_CONVERTED) {
+        printf("PANELS_DIVMODE=%s: the gauge modes take legacy or converted\n", pd_mode_name[pd_mode]);
+        return 2;
+    }
+#endif
+    printf("divide: mode %s%s; comparator %s\n", pd_mode_name[pd_mode], pd_mode == DM_RAW ? " (RAW CONTROL: divide faults unwound)" : "",
+           getenv("PANELS_STRICT") ? "strict (whole transcripts)" : "to retail's first fault");
+    if (!SetProcessDEPPolicy(PROCESS_DEP_ENABLE) || !dep_check()) {
+        printf("cannot turn DEP on: a jump into data would not fault\n");
+        return 2;
+    }
     arena = VirtualAlloc(NULL, ARENA_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     blks = malloc(MAXBLKS * sizeof *blks);
     dib_page = calloc(1 << 20, sizeof *dib_page);
@@ -3358,7 +4301,8 @@ int main(int argc, char **argv)
 
     sides[0].name = "retail";
     sides[1].name = "ours";
-    unit_mode = argc > 1 && strcmp(argv[1], "unit") == 0;
+    directed_mode = argc > 1 && strcmp(argv[1], "directed") == 0;
+    unit_mode = directed_mode || (argc > 1 && strcmp(argv[1], "unit") == 0);
     if (unit_mode) {
         argc--;
         argv++;
@@ -3368,6 +4312,23 @@ int main(int argc, char **argv)
     if (!load_side(&sides[0], "PANELS_retail.dll") ||
         !load_side(&sides[1], unit_mode ? "PANELS_unit.dll" : "PANELS_ours.dll"))
         return 2;
+    if (!dep_check()) {
+        printf("DEP is off after loading the modules: a jump into data would not fault\n");
+        return 2;
+    }
+    for (i = 0; i < 2; i++) {
+        pd_lo[i] = sides[i].text_lo;
+        pd_hi[i] = sides[i].text_hi;
+        pd_base[i] = (uint32_t)(uintptr_t)sides[i].h;
+    }
+#ifndef GAUGES_DIFF
+    /* retail's divides, where the table says: the genuine module */
+    for (i = 0; i < PD_NSITES; i++)
+        if (memcmp((const uint8_t *)sides[0].h + (pd_sites[i].va - 0x10000000u), pd_sites[i].bytes, pd_sites[i].len) != 0) {
+            printf("PANELS_retail.dll: no divide at %08x (not the CD's PANELS.DLL)\n", pd_sites[i].va);
+            return 2;
+        }
+#endif
     if (unit_mode) {
         load_resources();
         printf("%u bitmaps of the gauges\n", nures);
@@ -3375,6 +4336,10 @@ int main(int argc, char **argv)
         if (!ours_unit) {
             printf("PANELS_unit.dll has no panels_unit table\n");
             return 2;
+        }
+        if (GetProcAddress(sides[1].h, "panels_unit_n")) {
+            ours_unit_n = *(const uint32_t *)GetProcAddress(sides[1].h, "panels_unit_n");
+            ours_old_table = 0;
         }
     }
     arm_cover();
@@ -3392,37 +4357,67 @@ int main(int argc, char **argv)
         start = (unsigned)atoi(only);
         n = 1;
     }
+    if (directed_mode) {
+        rc = run_directed();
+        fflush(stdout);
+        return rc;
+    }
     if (unit_mode) {
         int fn;
-        unsigned seeds = n;
+        unsigned seeds = n, setup_bad = 0;
+        /* the only allowed skip: the replay lane with no replay.bin at all (a short or bad one is a setup failure) */
+        int no_replay = GetFileAttributesA("replay.bin") == INVALID_FILE_ATTRIBUTES;
 
+        if (only_fn) {
+            for (fn = 0; fn < U_N && strcmp(only_fn, ufns[fn].name); fn++)
+                ;
+            if (fn == U_N) {
+                printf("PANELS_UNIT=%s: no such routine\n", only_fn);
+                return 2;
+            }
+        }
         for (fn = 0; fn < U_N; fn++) {
-            unsigned nbad = 0, first = 0;
+            unsigned nbad = 0, first = 0, skipped = 0, failed_setup = 0;
 
             if (only_fn && strcmp(only_fn, ufns[fn].name) != 0)
                 continue;
             for (v = start; v < start + seeds; v++) {
                 last_progress = GetTickCount();
                 scenario_no = v;
+                pd_tag = v;
                 detail = 0;
                 run_unit(&sides[0], fn, v);
                 free(rlog);
                 rlog = strdup(tlog);
                 run_unit(&sides[1], fn, v);
-                if (logs_differ(rlog, tlog)) {
+                d = logs_differ(rlog, tlog);
+                if (d) {
                     if (nbad++ == 0)
                         first = v;
+                }
+                if (unit_setup[0] && unit_setup[1]) {
+                    pd_record(ufns[fn].name, v, "compared", rlog, tlog, 0, d);
+                } else if (!unit_setup[0] && !unit_setup[1] && fn == U_REPLAY && no_replay) {
+                    skipped++;
+                    pd_record(ufns[fn].name, v, "skipped:no-replay.bin", rlog, tlog, 0, d);
+                } else {
+                    if (failed_setup++ == 0)
+                        printf("UNIT SETUP FAIL %s seed %u: retail %s, ours %s\n", ufns[fn].name, v,
+                               unit_setup[0] ? "set up" : "no setup", unit_setup[1] ? "set up" : "no setup");
+                    pd_record(ufns[fn].name, v, "setup-fail", rlog, tlog, 0, d);
                 }
             }
             printf("%-22s %u cases, %u differ%s", ufns[fn].name, seeds, nbad, nbad ? "" : "\n");
             if (nbad) {
                 printf(" (first: seed %u)\n", first);
                 if (only_fn) {
+                    pd_diag = 1;
                     detail = 1;
                     run_unit(&sides[0], fn, first);
                     free(rlog);
                     rlog = strdup(tlog);
                     run_unit(&sides[1], fn, first);
+                    pd_diag = 0;
                     report_diff(rlog, tlog, first);
                     if (getenv("PANELS_DUMP")) {
                         FILE *f = fopen("panels_ours_transcript.txt", "w");
@@ -3439,9 +4434,19 @@ int main(int argc, char **argv)
                     }
                 }
             }
+            printf("lane %s: selected %u, executed %u, compared %u, skipped %u%s\n", ufns[fn].name, seeds, seeds - skipped - failed_setup,
+                   seeds - skipped - failed_setup, skipped, skipped ? " (allowed: no replay.bin)" : "");
+            if (failed_setup)
+                printf("lane %s: %u SETUP FAILURES\n", ufns[fn].name, failed_setup);
+            setup_bad += failed_setup;
             bad += nbad > 0;
         }
         printf("%u routines differ\n", bad);
+        pd_report();
+        if (pd_fail_n)
+            return PD_FAIL_EXIT;
+        if (setup_bad)
+            return 2;
         return bad != 0;
     }
     for (v = start; v < start + n; v++) {
@@ -3459,6 +4464,7 @@ int main(int argc, char **argv)
         }
 #endif
         scenario_no = v;
+        pd_tag = v;
         last_progress = GetTickCount();
         if (getenv("PANELS_PROGRESS")) {
             printf("scenario %u\n", v);
@@ -3470,17 +4476,21 @@ int main(int argc, char **argv)
         free(rlog);
         rlog = strdup(tlog);
         run_side(&sides[1], &sc);
-        if (logs_differ(rlog, tlog)) {
+        d = logs_differ(rlog, tlog);
+        pd_record("module", v, "compared", rlog, tlog, 0, d);
+        if (d) {
             if (bad < 64)
                 failed[bad] = v;
             bad++;
             if (bad <= 3) {
                 report_diff(rlog, tlog, v);
                 detail = 1;
+                pd_diag = 1;
                 run_side(&sides[0], &sc);
                 free(rlog);
                 rlog = strdup(tlog);
                 run_side(&sides[1], &sc);
+                pd_diag = 0;
                 if (logs_differ(rlog, tlog)) {
                     printf("-- in detail:\n");
                     report_diff(rlog, tlog, v);
@@ -3517,6 +4527,8 @@ int main(int argc, char **argv)
     printf("\n");
     if (!bad)
         printf("IDENTICAL\n");
+    printf("lane module: selected %u, executed %u, compared %u, skipped 0\n", n, n, n);
+    pd_report();
 #ifdef GAUGES_DIFF
 #ifdef GAUGES_ALL_DIFF
     printf("verified/canonicalized address-derived zoom results: %u/%u\n", canonical_zoom_calls[0], canonical_zoom_calls[1]);
@@ -3533,7 +4545,11 @@ int main(int argc, char **argv)
         )
             missing_gauges++;
     }
+    if (pd_fail_n)
+        return PD_FAIL_EXIT;
     if (missing_gauges) return 2;
 #endif
+    if (pd_fail_n)
+        return PD_FAIL_EXIT;
     return bad != 0;
 }

@@ -185,7 +185,7 @@ ofs_step(difftests
   OUTPUTS bin/difftest/panelsdiff.exe
   COMMANDS
     [==[mkdir -p bin/difftest]==]
-    [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=gnu99 -O1 -Wall -Wextra -DGAME_DIR='"..\\..\\game"' -o bin/difftest/panelsdiff.exe tools/difftest/panelsdiff.c -lgdi32 -luser32]==]
+    [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=gnu99 -O1 -Wall -Wextra -Iinclude -Isrc/host/runtime -DGAME_DIR='"..\\..\\game"' -o bin/difftest/panelsdiff.exe tools/difftest/panelsdiff.c src/host/runtime/host_rt_divide.c -lgdi32 -luser32]==]
   )
 
 ofs_step(difftests
@@ -268,7 +268,7 @@ ofs_step(difftests
   OUTPUTS bin/gauges-all/allpaneldiff.exe
   DEPENDS_FILES bin/gauges-all/all_panels.inc
   COMMANDS
-    [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=gnu99 -O1 -Wall -Wextra -DGAUGES_DIFF -DGAUGES_ALL_DIFF -DGAME_DIR='"..\\..\\game"' -Ibin/gauges-all -o bin/gauges-all/allpaneldiff.exe tools/difftest/panelsdiff.c -lgdi32 -luser32]==]
+    [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=gnu99 -O1 -Wall -Wextra -Iinclude -Isrc/host/runtime -DGAUGES_DIFF -DGAUGES_ALL_DIFF -DGAME_DIR='"..\\..\\game"' -Ibin/gauges-all -o bin/gauges-all/allpaneldiff.exe tools/difftest/panelsdiff.c src/host/runtime/host_rt_divide.c -lgdi32 -luser32]==]
   )
 
 ofs_step(difftests
@@ -282,7 +282,7 @@ ofs_step(difftests
   OUTPUTS bin/gauges-diff/gaugespanelsdiff.exe
   COMMANDS
     [==[mkdir -p bin/gauges-diff]==]
-    [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=gnu99 -O1 -Wall -Wextra -DGAUGES_DIFF -DGAME_DIR='"..\\..\\game"' -o bin/gauges-diff/gaugespanelsdiff.exe tools/difftest/panelsdiff.c -lgdi32 -luser32]==]
+    [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=gnu99 -O1 -Wall -Wextra -Iinclude -Isrc/host/runtime -DGAUGES_DIFF -DGAME_DIR='"..\\..\\game"' -o bin/gauges-diff/gaugespanelsdiff.exe tools/difftest/panelsdiff.c src/host/runtime/host_rt_divide.c -lgdi32 -luser32]==]
   )
 
 ofs_step(difftests

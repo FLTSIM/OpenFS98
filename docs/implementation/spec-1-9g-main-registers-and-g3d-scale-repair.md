@@ -2,10 +2,10 @@
 title: 'Story 1.9, slice g: MAIN''s ecx/edx become explicit, and G3D''s +0x44 takes the host repair'
 type: 'refactor'
 created: '2026-11-30'
-status: 'ready-for-dev'
-baseline_commit: ''
+status: 'done'
+baseline_commit: '7a139937ffda42abfbdff2bb93c25a6e4424b305'
 route: 'dispatch'
-review_loop_iteration: 0
+review_loop_iteration: 1
 context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/modules/main.md', '{project-root}/OpenFS98/docs/implementation/spec-1-9f2-hg2d-device-registers-explicit.md']
 ---
 
@@ -50,7 +50,7 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/mod
   - **Edi and stack:** assert the ESP delta, both dword writes at `edi+0xc94`/`edi+0xc9c` with distinct seeds, and sentinels at the destination left alone, with edi set to GLOBAL and to an alternate buffer.
   - **Linkage probes:** seeded `+0x94` and `+0xc0` calls on guarded and drawing paths, and a named `+0x98` observation, on both trees.
   - The revised harness runs on the baseline first.
-- **Harness, G3D (`tools/difftest/g3ddiff.c`):** the 1.9f2 lane runs its seven vectors on retail and ours: retail with four repairs at `206e371e`, ours with zero, equal eax/ecx/edx, stack balance, and a mismatch counted in the final `g3ddiff: ... N differ` line rather than an early exit.
+- **Harness, G3D (`tools/difftest/g3ddiff.c`):** the expanded 1.9f2 lane runs nine vectors on retail and ours with five expected retail repairs at `206e371e`, zero repairs on ours, equal eax/ecx/edx, stack balance, and any mismatch counted in the final `g3ddiff: ... N differ` line.
 - **Breaks** (frozen copies, both trees; a break counts only with exit 1 and a positive final `N differ`, judged from the logs whatever a runner prints):
   - `tools/ofs main-breaks` families `natives` (98), `radios` (120), `clouds` (53) and `spot` (50) at N=2000: each anchor matches once; mutations whose target moved are re-expressed by effect (`mask-rnd` still discards the RNG return, `9d57-keep` still corrupts the draw's coordinates); a mutation whose old behaviour no longer exists is recorded as a named equivalence.
   - `tools/g3d_breaks.py`: `scale-shift`, plus a new candidate-only mutation of the minimum-numerator repair result, both caught with exit 1 (a timeout is a miss).
@@ -73,6 +73,10 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/mod
 - Edit `AGENTS.md`, stage or commit.
 
 **Decided (2026-11-30, user):** 1.9g is MAIN's ecx/edx plus G3D's `+0x44` repair; G3D's register globals are deferred as 1.9g2.
+
+**Decided (2026-12-02, user):** cross-tree totals may move by memory layout where code walks off into harness memory. G3D needs 0 differ and its directed lane on each tree, not equal totals (its scenario stream diverges from scenario 14967; retail and ours agree within each tree). MAIN `create` may differ only in its fault categories (6,174 vs 6,173: walk-offs 3,766/3,769, access violations 2,228/2,224); its summary, command coverage and other counts must match. The other 43 MAIN suites stay exactly equal. Evidence `~/openfs98-verify/p19g/run.5eFsg0`, trace `g3d-coverage.FzGYOo`.
+
+**Decided (2026-12-03, user):** the dialog check requires 47 commands and identical normalized controls on both buttons and both trees, and at least 39 of 47 identical pictures, not 41. Over three runs each tree scored 39-41: the same six timing-driven pictures always move and a seventh (c1403, c1407 or c1104) sometimes moves by about 12 pixels, on the baseline too. The time-of-day combo box (id 6877) is normalized with the clock fields it follows. Evidence `~/openfs98-verify/p19g/run.xcDZzN`.
 
 </frozen-after-approval>
 
@@ -106,17 +110,32 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/mod
 
 ## Spec Change Log
 
+- **Fix round.** The G3D `+0x44` lane grows from seven to nine vectors and from four to five expected retail repairs. With `d42 = 24`, ECX is 32 and the effective shift is zero. The doubled negative depth `-74` divided by zero repairs to `0x80000001` / `0x7fffffff`. The doubled positive depth `0x80000000` divided by `-1` gives `INT32_MIN` / `0` without repair.
+
 ## Review Triage Log
 
 - **Spec review (Codex, 2026-11-30, `p19g/spec-review.out`):** 11 findings, all folded in.
   - **High:** 1 (a concrete dispatch witness through retail G3D's interpreter, with a control), 2 (the callback ABI narrowed: the five-register wrapper stays under the ABI; eax high half kept; edi the only memory-affecting input; typed ABI-off table).
   - **Medium:** 3 (edi and stack assertions), 4 (the bridge ledger with arities and live results), 5 (`+0xc0`'s conditional residues recorded, Linkage path probes), 6 (two-sided lane, repairs counted, no early exit), 7 (catch rule judged from logs; mutations re-expressed by effect), 8 (every suite named; evidence that fails when missing), 9 (order, base, budget).
   - **Low:** 10 (grep AC fixed; dead helpers and NAV divides named), 11 (code map and MAIN-19).
+- **Code review (Codex, 2026-12-02, `p19g/review-codex.md`):** three passes; no arithmetic defect in the changed C. One fix round (`p19g/fix-codex.md`) took every finding.
+  - **Medium:** the `+0x94` texture probe's unlock stub returned the seeded EDX (made distinct, which exposed retail's dead EDX residue on the rebuild path; see Verification); the dispatch probe checked one cell per target (now all 53 against exact targets); the ECX control reads after retail's reload (limitation documented); dialog, flight and `mk-next` evidence (resolved by the fix-round run and the decisions above).
+  - **Low:** the `+0x8d47` adapter's stack cleanup changed flags (now `lea`; three adapters whose retail paths keep flags save them); `g3d_breaks.py` accepted a missing summary as equivalent; two scale boundaries added; the ABI-off G3D thunk gap went to 1.9g2 in `deferred-work.md`; doc corrections.
 
 ## Verification
+
+The dispatch control sees ECX after retail reloads it at `206e25fa`. The instruction trace at `206e25f0` (`popa`) is the evidence for ECX restoration.
+
+The `+0x94` probe checks incoming EDX (`0x33333333`) on the guard and submit-only cases on both sides. The guard skips both texture calls, and the G3D `+0x24` stub preserves EDX for the submit-only case. On a successful rebuild, retail returns the HG2D unlock stub's EDX (`0x22220008`) from the call at `207e8bb5`. OpenFS98's adapter restores the incoming seed. The retail ImportTable audit found only WEATHERM calling the slot. It forwards EDX, which ATC restores from its stack and MAIN overwrites before using it. MAIN's direct init call also discards the residue at `207e1048`.
+
+**Results (fix-round run `~/openfs98-verify/p19g/run.xcDZzN`, MAIN break verdicts from the pre-fix run `run.5eFsg0`):**
+- G3D at N=20000: 0 differ on both trees, directed lane 9 vectors (retail 5 repairs, ours 0). All 44 MAIN suites at N=20000: 0 differ, paired totals equal except `create`'s layout-moved fault categories (decided 2026-12-02).
+- Breaks: MAIN natives 94/98, radios 114/120, clouds 51/53, spot 47/50, the rest equivalent, identical by name on both trees. `mk-next` crashed under the break shim's 12-minute per-call cap on both trees; with 90 minutes it is caught on both (1292 of 2000 differ). G3D: `scale-shift` caught on both; `scale-min-repair` caught on the candidate.
+- Dialogs: 47 commands, identical controls; baseline 40/40, candidate 40/41 after one retry (the first candidate run's time-of-day combo flaked).
+- Flights: 74 valid verdicts per mode and tree. One-sided no-sound retries (MAIN-only EFIS6) matched in no-sound controls on both trees; STKITTS and ANTILLES controls matched. Direct3D: eight flights match on both trees. `reg_contracts` findings and per-slot coverage equal. ABI-off: 53 cells and Linkage `+0x94`, `+0x98`, `+0xc0` balance the stack.
 
 **Commands:**
 - `N=20000 tools/ofs g3ddiff-run` -- expected: 0 differ, the directed lane passing on both DLLs.
 - `N=20000 SUITE=<each of the 44> tools/ofs maindiff-run` -- expected: 0 differ, totals equal to the baseline's.
-- `tools/ofs main-dialogs` -- expected: 47 steps, identical controls, 41 identical pictures.
+- `tools/ofs main-dialogs` -- expected: 47 steps, identical controls, at least 39 identical pictures (decided 2026-12-03).
 - `python3 tools/main_breaks.py <family>` and `python3 tools/g3d_breaks.py <case>` -- expected: verdicts equal by name.

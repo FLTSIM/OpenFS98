@@ -4584,7 +4584,9 @@ static void op_prefs(void)
         if (counting) cover_prefs_ops[3]++;
         if (ncfg != 0 && rnd_n(2)) {
             struct cfg_entry *e = &cfg[rnd_n(ncfg)];
-            char t[0x120];
+            /* prefs_string can replace its terminator with a space. Give
+             * that path a defined suffix before copying the value to CFG. */
+            char t[0x120] = {0};
             switch (rnd_n(5)) {
             case 0: snprintf(t, sizeof t, "%d", (int32_t)rnd()); break;
             case 1: snprintf(t, sizeof t, "%d", (int32_t)rnd_n(0x20000) - 0x10000); break;
@@ -6478,13 +6480,17 @@ static void setup_records(void) { short_write_odds = 60; gentle = 0; }
 
 /* ---- suite: natives (the routines MAIN's G3D programs call, slice 28) ----------- */
 
-/* G3D's opcode 0x8c calls them with its registers and keeps what they leave, so
- * every register goes in random and comes out compared.  The stubs' ecx and edx
- * are whatever C left, so these thunks fix them; G3D +0x40 leaves both alone. */
+/* Direct calls preserve the comparison for five registers. The interpreter
+ * restores ecx and edx before the next opcode, checked by the dispatch witness.
+ * The stubs still model the residues that retail MAIN reads inside its callbacks. */
 uint32_t clean_ret, clean_target, native_quad, native_quads;
 void clean_g3d_1c(void); void clean_g3d_24(void); void clean_hg2d_b4(void);
 void clean_hg2d_b8(void); void clean_util_44(void); void clean_util_48(void);
 void native_g3d_40(void);
+void clean_eye_1c(void); void clean_eye_34(void);
+void clean_texture_b8(void);
+void *clean_t_eye_1c = (void *)hg2d_1c, *clean_t_eye_34 = (void *)hg2d_34;
+void *clean_t_texture_b8 = (void *)hg2d_b8;
 void *clean_t_g3d_1c, *clean_t_g3d_24, *clean_t_hg2d_b4, *clean_t_hg2d_b8, *clean_t_util_44, *clean_t_util_48;
 #define CLEAN(name, ecx_value, edx_value)                                      \
     __asm__(".text\n_clean_" #name ":\n\t"                                     \
@@ -6497,27 +6503,32 @@ CLEAN(hg2d_b4, 0x11110003, 0x22220003);
 CLEAN(hg2d_b8, 0x11110004, 0x22220004);
 CLEAN(util_44, 0x11110005, 0x22220005);
 CLEAN(util_48, 0x11110006, 0x22220006);
+CLEAN(eye_1c, 0x11110007, 0x22220007);
+CLEAN(eye_34, 0x11110007, 0x22220007);
+CLEAN(texture_b8, 0x11110008, 0x22220008);
 __asm__(".text\n_native_g3d_40:\n\tpushal\n\tcall _native_steer\n\tpopal\n\tmovl _native_quad, %eax\n\tret\n");
 void native_steer(void);
 
-/* regs: eax ebx ecx edx esi edi ebp, in and out. */
-void native_call(uint32_t fn, uint32_t *regs);
-__asm__(".text\n_native_call:\n\t"
+/* regs: eax ebx ecx edx esi edi ebp. Optional single stdcall argument. */
+uint32_t native_eax, native_target, native_saved_sp, native_stack_delta;
+void seeded_call(uint32_t fn, uint32_t *regs, const uint32_t *argument);
+__asm__(".text\n_seeded_call:\n\t"
         "pushl %ebp\n\tpushl %ebx\n\tpushl %esi\n\tpushl %edi\n\t"
-        "movl 24(%esp), %eax\n\tpushl %eax\n\t"           /* regs, for afterwards */
-        "movl 24(%esp), %edx\n\tpushl %edx\n\t"           /* fn */
-        "movl 0(%eax), %edx\n\tmovl %edx, _native_eax\n\t"
+        "movl 20(%esp), %eax\n\tmovl %eax, _native_target\n\t"
+        "pushl 24(%esp)\n\t"
+        "movl %esp, _native_saved_sp\n\t"
+        "movl 32(%esp), %eax\n\ttestl %eax, %eax\n\tjz 1f\n\tpushl (%eax)\n\t1:\n\t"
+        "movl (_native_saved_sp), %eax\n\tmovl (%eax), %eax\n\t"
+        "movl (%eax), %edx\n\tmovl %edx, _native_eax\n\t"
         "movl 4(%eax), %ebx\n\tmovl 8(%eax), %ecx\n\tmovl 12(%eax), %edx\n\t"
         "movl 16(%eax), %esi\n\tmovl 20(%eax), %edi\n\tmovl 24(%eax), %ebp\n\t"
-        "movl _native_eax, %eax\n\t"
-        "call *(%esp)\n\t"
-        "addl $4, %esp\n\t"
-        "xchgl %eax, (%esp)\n\t"                          /* eax kept, regs in eax */
+        "movl _native_eax, %eax\n\tcall *_native_target\n\t"
+        "movl %eax, _native_eax\n\tmovl %esp, %eax\n\tsubl _native_saved_sp, %eax\n\t"
+        "movl %eax, _native_stack_delta\n\tmovl _native_saved_sp, %esp\n\tpopl %eax\n\t"
         "movl %ebx, 4(%eax)\n\tmovl %ecx, 8(%eax)\n\tmovl %edx, 12(%eax)\n\t"
         "movl %esi, 16(%eax)\n\tmovl %edi, 20(%eax)\n\tmovl %ebp, 24(%eax)\n\t"
-        "popl %edx\n\tmovl %edx, 0(%eax)\n\t"
+        "movl _native_eax, %edx\n\tmovl %edx, (%eax)\n\t"
         "popl %edi\n\tpopl %esi\n\tpopl %ebx\n\tpopl %ebp\n\tret\n");
-uint32_t native_eax;
 
 static uint32_t STDCALL natives_util_44(uint32_t a, uint32_t b, uint32_t out)
 {
@@ -6580,19 +6591,22 @@ static void setup_natives(void)
     SET_SLOT(util, 0x48, clean_util_48);
 }
 
+/* The random suite still samples the first four slots of each row. */
+static const uint16_t native_cells[15][16] = {
+    { 0x2386, 0x23aa, 0x2466, 0x2716 }, { 0x23ce, 0x23f2, 0x2822, 0x290a },
+    { 0x313a, 0x3186, 0x3244, 0x3374, 0x3160, 0x31ac, 0x31d2, 0x31f8,
+      0x321e, 0x326a, 0x3290, 0x32b6, 0x32dc, 0x3302, 0x3328, 0x334e },
+    { 0x262c, 0x262c, 0x262c, 0x262c },
+    { 0x282e, 0x2916, 0x282e, 0x2916 }, { 0x243c, 0x2674, 0x26e4, 0x278e },
+    { 0x27f4, 0x2876, 0x28e8, 0x295e }, { 0x2692, 0x2702, 0x2894, 0x297c },
+    { 0x2812, 0x2812, 0x2812, 0x2812 }, { 0x24a8, 0x24a8, 0x24a8, 0x24a8 },
+    { 0x2990, 0x2990, 0x2990, 0x2990 }, { 0x24ce, 0x29ca, 0x29ea, 0x24ce },
+    { 0x307c, 0x307c, 0x307c, 0x307c }, { 0x269c, 0x270c, 0x3088, 0x2986, 0x281c, 0x289e },
+    { 0x34fa, 0x34fa, 0x34fa, 0x34fa },
+};
+
 static void op_natives(void)
 {
-    /* one of each's offsets in the image, and any other block's now and then */
-    static const uint16_t at[15][4] = {
-        { 0x2386, 0x23aa, 0x2466, 0x2716 }, { 0x23ce, 0x23f2, 0x2822, 0x290a },
-        { 0x313a, 0x3186, 0x3244, 0x3374 }, { 0x262c, 0x262c, 0x262c, 0x262c },
-        { 0x282e, 0x2916, 0x282e, 0x2916 }, { 0x243c, 0x2674, 0x26e4, 0x278e },
-        { 0x27f4, 0x2876, 0x28e8, 0x295e }, { 0x2692, 0x2702, 0x2894, 0x297c },
-        { 0x2812, 0x2812, 0x2812, 0x2812 }, { 0x24a8, 0x24a8, 0x24a8, 0x24a8 },
-        { 0x2990, 0x2990, 0x2990, 0x2990 }, { 0x24ce, 0x29ca, 0x29ea, 0x24ce },
-        { 0x307c, 0x307c, 0x307c, 0x307c }, { 0x269c, 0x270c, 0x3088, 0x2986 },
-        { 0x34fa, 0x34fa, 0x34fa, 0x34fa },
-    };
     uint32_t which = rnd_n(3) == 0 ? rnd_n(2) : rnd_n(15), regs[7], i, fn;
     uint8_t *quad = fixtures + 0x20000;
 
@@ -6656,7 +6670,7 @@ static void op_natives(void)
     native_quad = (uint32_t)(uintptr_t)quad;
     native_quads = 0;
 
-    fn = *(uint32_t *)(cur->image + at[which][rnd_n(4)]);
+    fn = *(uint32_t *)(cur->image + native_cells[which][rnd_n(4)]);
     regs[0] = rnd();
     regs[1] = rnd();
     regs[2] = rnd();
@@ -6668,10 +6682,15 @@ static void op_natives(void)
         cover_native[which]++;
     put("\n#native(%u) dce=%#x cb6=%#x own=%d", which, *(uint16_t *)(global + 0xdce), *(uint16_t *)(global + 0xcb6),
         (uint8_t *)(uintptr_t)fn >= cur->lo && (uint8_t *)(uintptr_t)fn < cur->hi);
-    native_call(fn, regs);
+    seeded_call(fn, regs, NULL);
     put(" ->");
     for (i = 0; i < 7; i++)
-        put(" %08x", regs[i]);
+        if (i != 2 && i != 3)
+            put(" %08x", regs[i]);
+    if (getenv("MAIN_NATIVE_REGS"))
+        printf("%s scenario %u op %u native %u: ecx/edx %08x/%08x\n",
+               cur->name, scenario, op_number, which, regs[2], regs[3]);
+    put(" stack=%08x", native_stack_delta);
     put(" c94=%08x c9c=%08x e88=%#x d4c=%08x", *(uint32_t *)(global + 0xc94), *(uint32_t *)(global + 0xc9c),
         *(uint16_t *)(global + 0xe88), *(uint32_t *)(global + 0xd4c));
     put(" quad=%08x", digest(quad, 0x6d0, 0x811c9dc5u));
@@ -8089,6 +8108,419 @@ static void show_difference(void)
     }
 }
 
+/* Directed witnesses run outside the random corpus, once for each side. */
+#define DISPATCH_IMAGE_SIZE 0x18450u
+static uint8_t *dispatch_image, *dispatch_link;
+static uint8_t dispatch_pristine[DISPATCH_IMAGE_SIZE];
+uint32_t dispatch_registers[7], dispatch_target, dispatch_seen, dispatch_controls;
+static uint8_t dispatch_program[20];
+static unsigned dispatch_calls[2][15], control_calls[2][15];
+enum { LINKAGE_PROBES = 9 };
+static unsigned edi_calls[2][2], linkage_calls[2][LINKAGE_PROBES];
+
+void dispatch_control(void);
+void dispatch_observe(void);
+void preserve_g3d_24(void);
+static uint32_t STDCALL dispatch_g3d_24(uint32_t cmd) __attribute__((used, noinline));
+static uint32_t STDCALL dispatch_g3d_24(uint32_t cmd)
+{
+    g3d_24(cmd);
+    return 0x5a5a0024u;
+}
+
+__asm__(".text\n_dispatch_control:\n\t"
+        "movl _dispatch_target, %eax\n\tcall *%eax\n\t"
+        "pushfl\n\tincl _dispatch_controls\n\t"
+        "xorl $0x4a4a4a4a, %ecx\n\txorl $0xb5b5b5b5, %edx\n\tpopfl\n\tret\n\t"
+        "_dispatch_observe:\n\t"
+        "movl %eax, _dispatch_registers\n\tmovl %ebx, _dispatch_registers+4\n\t"
+        "movl %ecx, _dispatch_registers+8\n\tmovl %edx, _dispatch_registers+12\n\t"
+        "movl %esi, _dispatch_registers+16\n\tmovl %edi, _dispatch_registers+20\n\t"
+        "movl %ebp, _dispatch_registers+24\n\t"
+        "pushfl\n\tincl _dispatch_seen\n\tpopfl\n\tret\n\t"
+        "_preserve_g3d_24:\n\t"
+        "pushl %ecx\n\tpushl %edx\n\tpushl 12(%esp)\n\t"
+        "call _dispatch_g3d_24@4\n\tpopl %edx\n\tpopl %ecx\n\tret $4\n");
+
+static void load_dispatch_g3d(void)
+{
+    HMODULE module = LoadLibraryA("G3D_retail.dll");
+    struct import *im;
+
+    if (module == NULL)
+        module = LoadLibraryA("..\\..\\orig\\Modules\\G3D.DLL");
+    if ((uintptr_t)module != 0x206e0000u) {
+        printf("dispatch G3D did not load at its retail base (%p)\n", (void *)module);
+        exit(2);
+    }
+    dispatch_image = (uint8_t *)GetProcAddress(module, "ImportTable");
+    dispatch_link = (uint8_t *)GetProcAddress(module, "Linkage");
+    if (dispatch_image == NULL || dispatch_link != dispatch_image + 0x58 ||
+        *(uint32_t *)dispatch_link != 14 ||
+        *(uint32_t *)(dispatch_link + 0x1c) != 0x206e2550u ||
+        *(uint32_t *)(dispatch_image + 0x4680) != 0x206e3797u ||
+        *(uint32_t *)(dispatch_image + 0x4688) != 0x206e5ce2u) {
+        puts("dispatch G3D has the wrong Linkage or opcode table");
+        exit(2);
+    }
+    for (im = (struct import *)dispatch_image; im->id; im++) {
+        switch (im->id) {
+        case 1: im->link = host; break;
+        case 2: im->link = global; break;
+        case 4: im->link = chain; break;
+        case 13: im->link = hg2d; break;
+        case 18: im->link = fe; break;
+        case 20: im->link = util; break;
+        case 27: im->link = weatherm; break;
+        default: im->link = module_stub[im->id]; break;
+        }
+    }
+    memcpy(dispatch_pristine, dispatch_image, sizeof dispatch_pristine);
+}
+
+static void reset_probe(void)
+{
+    memcpy(cur->image, cur->pristine, IMAGE_SIZE);
+    memset(global, 0, sizeof global);
+    memset(fixtures, 0, sizeof fixtures);
+    arena_used = 0;
+    rng = 0x88667755;
+    native_quad = (uint32_t)(uintptr_t)(fixtures + 0x20000);
+    native_quads = 0;
+}
+
+static void probe_regs(uint32_t regs[7], uint8_t *dest)
+{
+    static const uint32_t seeds[7] = {
+        0xa1a15555, 0xb2b26666, 0x22222222, 0x33333333, 0x51517777, 0, 0xb5b58888
+    };
+    memcpy(regs, seeds, sizeof seeds);
+    regs[5] = (uint32_t)(uintptr_t)dest;
+}
+
+static int probe_call(uint32_t fn, uint32_t regs[7], const uint32_t *argument)
+{
+    native_stack_delta = UINT32_MAX;
+    faulted = hung = 0;
+    call_start = GetTickCount();
+    in_main = 1;
+    if (__builtin_setjmp(fault_jb) == 0)
+        seeded_call(fn, regs, argument);
+    in_main = 0;
+    if (faulted || hung || native_stack_delta != 0) {
+        printf("%s directed call %08x: fault %d, hang %d, stack delta %08x\n",
+               cur->name, fn, faulted, hung, native_stack_delta);
+        return 0;
+    }
+    return 1;
+}
+
+static const uint16_t native_retail_rva[15] = {
+    0x83d7, 0x83fb, 0x8bc2, 0x989c, 0x98e2, 0x9d47, 0x9d5e, 0x9f34,
+    0x9f51, 0x9f6e, 0x9f85, 0x9f89, 0x9f90, 0x9fb8, 0xb04a
+};
+static uint32_t native_ours[15];
+
+/* The built DLL keeps its COFF symbols, including the unexported native entries. */
+static void load_native_targets(void)
+{
+    const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(ours.lo + ((IMAGE_DOS_HEADER *)ours.lo)->e_lfanew);
+    const IMAGE_SECTION_HEADER *sections = IMAGE_FIRST_SECTION(nt);
+    const long offset = nt->FileHeader.PointerToSymbolTable;
+    const uint32_t count = nt->FileHeader.NumberOfSymbols;
+    const size_t symbol_bytes = (size_t)count * IMAGE_SIZEOF_SYMBOL;
+    FILE *file = fopen("MAIN_ours.dll", "rb");
+    long end;
+    uint8_t *table;
+    size_t size;
+
+    if (!file || offset <= 0 || fseek(file, 0, SEEK_END) || (end = ftell(file)) <= offset ||
+        count > (uint32_t)(end - offset) / IMAGE_SIZEOF_SYMBOL || fseek(file, offset, SEEK_SET)) {
+        puts("cannot locate MAIN_ours.dll's COFF symbols");
+        exit(2);
+    }
+    size = (size_t)(end - offset);
+    table = malloc(size);
+    if (!table || fread(table, 1, size, file) != size) {
+        puts("cannot read MAIN_ours.dll's COFF symbols");
+        exit(2);
+    }
+    fclose(file);
+    for (unsigned i = 0; i < count; ) {
+        const IMAGE_SYMBOL *symbol = (const IMAGE_SYMBOL *)(table + i * IMAGE_SIZEOF_SYMBOL);
+        const uint32_t name_offset = symbol->N.Name.Long;
+        const int section = symbol->SectionNumber;
+
+        i += 1 + symbol->NumberOfAuxSymbols;
+        if (symbol->N.Name.Short || name_offset < 4 || name_offset >= size - symbol_bytes ||
+            section <= 0 || section > nt->FileHeader.NumberOfSections)
+            continue;
+        for (unsigned which = 0; which < 15; which++) {
+            char name[sizeof "_native_73d7"];
+            snprintf(name, sizeof name, "_native_%04x", (unsigned)native_retail_rva[which] - 0x1000);
+            if (size - symbol_bytes - name_offset >= sizeof name &&
+                !memcmp(table + symbol_bytes + name_offset, name, sizeof name))
+                native_ours[which] = (uint32_t)(uintptr_t)ours.lo + sections[section - 1].VirtualAddress + symbol->Value;
+        }
+    }
+    free(table);
+}
+
+static int installed_native(unsigned which, uint32_t fn)
+{
+    const uint32_t expected = cur == &retail
+        ? (uint32_t)(uintptr_t)(cur->lo + native_retail_rva[which]) : native_ours[which];
+    return expected != 0 && fn == expected;
+}
+
+static int probe_dispatch(unsigned which, int control)
+{
+    const uint32_t marker = 0xfacade8d;
+    const uint32_t arg = (uint32_t)(uintptr_t)dispatch_program;
+    uint32_t regs[7];
+    unsigned side = cur == &ours;
+
+    reset_probe();
+    memcpy(dispatch_image, dispatch_pristine, sizeof dispatch_pristine);
+    memset((void *)(uintptr_t)native_quad, 0x5a, 0x6d0);
+    /* The layer callbacks submit a block with the texel guard clear. The
+     * tiles submit one block each. Di for layer two is the low half of GLOBAL,
+     * so MAIN-19's folded address names the seeded GLOBAL angle. */
+    *(uint16_t *)(cur->image + 0x1ff5) = 1;
+    *(uint16_t *)(cur->image + 0x1ff7) = 1;
+    *(uint16_t *)(cur->image + 0x1aae) = (uint16_t)(uintptr_t)global;
+    *(uint16_t *)(global + 0xe6e) = 0xe001;
+    *(uint16_t *)(global + 0xe76) = 0xe001;
+    *(uint16_t *)(global + 0xe88) = 0x4567;
+    *(uint32_t *)(global + 0xd4c) = 0x23456789;
+    *(uint32_t *)(cur->image + 0x1ebe) = 0x1234abcd;
+    *(uint32_t *)(cur->image + 0x1ec2) = 0x5678ef90;
+    probe_regs(regs, global);
+    for (unsigned i = 0; i < 16 && native_cells[which][i]; i++) {
+        const uint16_t cell = native_cells[which][i];
+        const uint32_t target = IMG32(cell);
+        if (!installed_native(which, target)) {
+            printf("%s native %u cell +%04x has wrong installed target %08x\n", cur->name, which, cell, target);
+            return 0;
+        }
+    }
+    dispatch_target = IMG32(native_cells[which][0]);
+    dispatch_seen = dispatch_controls = 0;
+    memset(dispatch_registers, 0, sizeof dispatch_registers);
+    /* Native, native observer, real 0x8d dword store, terminator. */
+    /* The observer sees ECX after retail reloads it at 206e25fa, so this control cannot test its restoration. */
+    *(uint16_t *)dispatch_program = 0x8c;
+    *(uint32_t *)(dispatch_program + 2) = control
+        ? (uint32_t)(uintptr_t)dispatch_control : dispatch_target;
+    *(uint16_t *)(dispatch_program + 6) = 0x8c;
+    *(uint32_t *)(dispatch_program + 8) = (uint32_t)(uintptr_t)dispatch_observe;
+    *(uint16_t *)(dispatch_program + 12) = 0x8d;
+    *(uint32_t *)(dispatch_program + 14) = marker;
+    *(uint16_t *)(dispatch_program + 18) = 0xffff;
+    if (!probe_call(*(uint32_t *)(dispatch_link + 0x1c), regs, &arg))
+        return 0;
+    if (dispatch_seen != 1 || dispatch_controls != (unsigned)control ||
+        *(uint32_t *)(dispatch_image + 0x19c) != marker ||
+        *(uint32_t *)(dispatch_image + 0x126) != arg + 18) {
+        printf("%s native %u control %d: dispatch did not reach both witnesses\n",
+               cur->name, which, control);
+        return 0;
+    }
+    (control ? control_calls : dispatch_calls)[side][which]++;
+    put(" dispatch %u", which);
+    for (unsigned i = 0; i < 7; i++)
+        put(" %08x/%08x", dispatch_registers[i], regs[i]);
+    put(" G3D=%08x quad=%08x", digest(dispatch_image, DISPATCH_IMAGE_SIZE, 0x811c9dc5u),
+        digest((void *)(uintptr_t)native_quad, 0x6d0, 0x811c9dc5u));
+    put_state();
+    put("\n");
+    return 1;
+}
+
+static int probe_edi(unsigned alternate)
+{
+    uint8_t *dest = alternate ? fixtures + 0x30000 : global;
+    uint8_t expected[sizeof global];
+    uint8_t *untouched = alternate ? global : fixtures + 0x30000;
+    uint32_t regs[7], fn;
+    const uint32_t colour1 = 0x1234abcd, colour2 = 0x5678ef90;
+
+    reset_probe();
+    memset(dest, 0x17, sizeof global);
+    memset(expected, 0x17, sizeof expected);
+    memcpy(expected + 0xc94, &colour1, 4);
+    memcpy(expected + 0xc9c, &colour2, 4);
+    IMG32(0x1ebe) = colour1;
+    IMG32(0x1ec2) = colour2;
+    probe_regs(regs, dest);
+    fn = IMG32(native_cells[5][alternate]);
+    if (!installed_native(5, fn) || !probe_call(fn, regs, NULL))
+        return 0;
+    if (memcmp(dest, expected, sizeof expected) ||
+        memcmp(untouched, fixtures + 0x50000, sizeof global) ||
+        regs[0] != colour2 || regs[5] != (uint32_t)(uintptr_t)dest) {
+        printf("%s native 8d47: wrong destination, colour or sentinel (alternate %u)\n",
+               cur->name, alternate);
+        return 0;
+    }
+    edi_calls[cur == &ours][alternate]++;
+    return 1;
+}
+
+static int probe_linkage(unsigned index)
+{
+    static const uint8_t slots[LINKAGE_PROBES] = { 0x94, 0x94, 0x94, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0, 0x98 };
+    static const char *const names[LINKAGE_PROBES] = {
+        "94-guard", "94-submit", "94-texture", "c0-done", "c0-guard14",
+        "c0-guard18", "c0-frame", "c0-cross", "98-window-forward"
+    };
+    uint32_t regs[7], arg = 1;
+    const uint32_t *argument = &arg;
+    const unsigned slot = slots[index];
+    uint8_t *box = fixtures + 0x6c400;
+
+    reset_probe();
+    probe_regs(regs, global);
+    if (slot == 0x94) {
+        argument = NULL;
+        *(uint16_t *)(global + 0xe70) = 1;
+        *(uint16_t *)(global + 0xe6a) = 0x345;
+        *(uint16_t *)(global + 0xe8a) = 0x7d00;
+        if (index != 0) {
+            *(uint32_t *)(global + 0x398) = 1;
+            *(uint16_t *)(global + 0xe6e) = 0x5500;
+            *(uint16_t *)(cur->image + 0x1eda) = 0x3300;
+        }
+        if (index == 2) {
+            struct vfile *f;
+
+            memset(files, 0, sizeof files);
+            file_cap = FILE_BYTES;
+            short_write_odds = UINT32_MAX;
+            f = make_file("TEXTURE\\clouds");
+            memset(f->bytes, 0xff, sizeof f->bytes);
+            f->size = FILE_BYTES;
+            make_file("TEXTURE\\cloud1");
+            *(uint16_t *)(global + 0xcb6) = 1;
+        }
+    } else if (slot == 0xc0) {
+        arg = (uint32_t)(uintptr_t)(fixtures + 0x6c000);
+        *(uint32_t *)(fixtures + 0x6c01c) = (uint32_t)(uintptr_t)box;
+        *(uint32_t *)box = 640;
+        *(uint32_t *)(box + 4) = 53;
+        *(uint32_t *)(box + 0xc) = 87;
+        *(uint32_t *)(box + 0x10) = index == 3;
+        *(uint32_t *)(box + 0x14) = index == 4;
+        *(uint32_t *)(box + 0x18) = index == 5;
+        *(uint16_t *)(global + 0x600) = index == 7 ? 2 : 1;
+    } else {
+        *(uint32_t *)(global + 0x5b4) = 0x87654321;
+    }
+
+    put(" linkage %s", names[index]);
+    if (!probe_call((uint32_t)(uintptr_t)SVC(slot), regs, argument))
+        return 0;
+    if (slot == 0x98)
+        printf("%s +0x98 WINDOW forwarding observation: ecx/edx %08x/%08x\n",
+               cur->name, regs[2], regs[3]);
+    if (slot == 0x94) {
+        const int residues = index == 2 && cur == &retail;
+        if (regs[3] != (residues ? 0x22220008u : 0x33333333u) ||
+            *(uint16_t *)(global + 0xcd4) != 0x2bc ||
+            (index != 0 && IMG32(0x1a72) != (uint32_t)(uintptr_t)(cur->image + 0x22f8)))
+            return 0;
+    }
+    if (index == 2) {
+        if (*(uint16_t *)(cur->image + 0x1eda) != 0x5500 || fixtures[0] == 0xff)
+            return 0;
+        put(" map=%08x", digest(fixtures, FILE_BYTES, 0x811c9dc5u));
+    }
+    if (slot == 0xc0) {
+        const int draw = index >= 6;
+        const int residues = draw && cur == &retail;
+        if (regs[2] != (residues ? 0x11110007u : 0x22222222u) ||
+            regs[3] != (residues ? 0x22220007u : 0x33333333u) ||
+            *(uint32_t *)(global + 0x2ec) != (draw ? 0xf00fu : 0))
+            return 0;
+    }
+    if (slot == 0x98 && IMG32(0x1acc) != 0x87654321)
+        return 0;
+    linkage_calls[cur == &ours][index]++;
+    put_state();
+    put("\n");
+    return 1;
+}
+
+static unsigned probe_main_side(struct side *side)
+{
+    static char normal[TRANSCRIPT_SIZE];
+    unsigned differ = 0;
+
+    cur = side;
+    side->length = 0;
+    setup_natives();
+    SET_SLOT(g3d, 0x24, preserve_g3d_24);
+    for (unsigned which = 0; which < 15; which++) {
+        const uint32_t start = side->length;
+        int ok = probe_dispatch(which, 0);
+        const uint32_t length = side->length - start;
+
+        memcpy(normal, side->transcript + start, length);
+        side->length = start;
+        if (!probe_dispatch(which, 1) || !ok || side->length - start != length ||
+            memcmp(side->transcript + start, normal, length)) {
+            printf("%s native %u: dispatch/control differs\n", side->name, which);
+            differ++;
+        }
+    }
+    for (unsigned i = 0; i < 2; i++)
+        differ += !probe_edi(i);
+    SET_SLOT(hg2d, 0x1c, clean_eye_1c);
+    SET_SLOT(hg2d, 0x34, clean_eye_34);
+    SET_SLOT(hg2d, 0xb8, clean_texture_b8);
+    for (unsigned i = 0; i < LINKAGE_PROBES; i++) {
+        if (!probe_linkage(i)) {
+            printf("%s linkage probe %u differs\n", side->name, i);
+            differ++;
+        }
+    }
+    SET_SLOT(hg2d, 0x1c, hg2d_1c);
+    SET_SLOT(hg2d, 0x34, hg2d_34);
+    return differ;
+}
+
+static void report_probe_counts(const char *side, const char *label, const unsigned *calls, unsigned count)
+{
+    printf("  directed %s %s:", side, label);
+    for (unsigned i = 0; i < count; i++)
+        printf(" %u", calls[i]);
+    putchar('\n');
+}
+
+static unsigned probe_main(void)
+{
+    unsigned differ;
+
+    load_dispatch_g3d();
+    load_native_targets();
+    differ = probe_main_side(&retail);
+    differ += probe_main_side(&ours);
+    if (retail.length != ours.length || memcmp(retail.transcript, ours.transcript, retail.length)) {
+        puts("directed MAIN dispatch/linkage transcript differs");
+        show_difference();
+        differ++;
+    }
+    for (unsigned side = 0; side < 2; side++) {
+        const char *name = side ? "ours" : "retail";
+        report_probe_counts(name, "dispatch", dispatch_calls[side], 15);
+        report_probe_counts(name, "control", control_calls[side], 15);
+        report_probe_counts(name, "edi", edi_calls[side], 2);
+        report_probe_counts(name, "linkage", linkage_calls[side], LINKAGE_PROBES);
+    }
+    cur = NULL;
+    return differ;
+}
+
 static LONG WINAPI on_fault(EXCEPTION_POINTERS *e)
 {
     uint8_t *at = (uint8_t *)e->ExceptionRecord->ExceptionAddress;
@@ -8137,6 +8569,8 @@ int main(int argc, char **argv)
     seams(&retail);
     seams(&ours);
     memcpy(ours.pristine, ours.image, IMAGE_SIZE);
+    if (!strcmp(which, "natives"))
+        differ += probe_main();
     for (i = first; i < first + n; i++) {
         scenario = i;
         rng = 0x9e3779b9u ^ (i * 0x85ebca6bu);

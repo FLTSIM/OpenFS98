@@ -46,6 +46,12 @@ BREAKS = [
     ("sat-sign", "((int32_t)d < 0) != ((int32_t)edx < 0) ? 0x80000001u",
      "((int32_t)d < 0) == ((int32_t)edx < 0) ? 0x80000001u"),
     ("scale-shift", "    ecx += 8;\n    n = CL & 31;", "    ecx += 7;\n    n = CL & 31;"),
+    ("scale-min-repair", "    eax = fs98_idiv32(edx, eax, ebx, &edx);",
+     "    if (edx == 0x80000000u && eax == 0 && ebx == UINT32_MAX) {\n"
+     "        eax = edx = 0x80000001u;\n"
+     "    } else {\n"
+     "        eax = fs98_idiv32(edx, eax, ebx, &edx);\n"
+     "    }"),
     ("length-round", "            ebx &= 0xfffffffeu;\n", "\n"),
     ("length-0x15", "        if (SI == 0x15) {", "        if (SI == 0x16) {"),
     ("length-top", "    if (SI <= 0x93) {", "    if (SI < 0x93) {"),
@@ -430,8 +436,7 @@ def one(entry, w):
     rec["build_exit"] = build.returncode
     if build.returncode != 0 or not os.path.exists(ours):
         return (name, "unbuilt"), "%-20s does not build:\n%s\n" % (name, build.stderr[-2000:])
-    # A break can make ours loop where retail does not (a jump that
-    # lands backwards): that is caught, and the run is cut at the limit.
+    # A timed out mutation has no comparison verdict.
     try:
         run = subprocess.run(["wine", "g3ddiff_break.exe", str(N)], cwd=os.path.join(w.root, "bin/difftest"),
                              capture_output=True, text=True, errors="replace", timeout=LIMIT,
@@ -444,15 +449,14 @@ def one(entry, w):
     except subprocess.TimeoutExpired:
         if w.pooled:
             w.kill_hang()
-        else:
-            subprocess.run(["pkill", "-f", "g3ddiff_brea[k].exe"])
-        run = subprocess.CompletedProcess([], 1, "hung past %d s" % LIMIT, "")
-        caught = True
+        run = subprocess.CompletedProcess([], 124, "hung past %d s" % LIMIT, "")
+        caught = False
         last = ["hung past %d s" % LIMIT]
-        rec.update(summary=last[0])
+        rec.update(exit=124, summary=last[0])
     crashed = not caught and run.returncode != 0
+    same = last and re.fullmatch(r"g3ddiff: [0-9]+ scenarios, 0 differ", last[-1])
     verdict = ("caught" if caught else "CRASHED (exit %d)" % run.returncode if crashed
-               else "equivalent" if len(entry) > 3 else "MISSED")
+               else "equivalent" if len(entry) > 3 and same else "MISSED")
     return (name, verdict.lower()), "%-20s %s  %s%s\n" % (name, verdict, last[0] if last else run.stdout.strip()[-200:],
                                                           "  (" + entry[3] + ")" if len(entry) > 3 and not caught else "")
 

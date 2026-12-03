@@ -62,8 +62,8 @@ static void spot_eye(void)
 /* .text+0x6740: the aircraft the spot view follows, by GLOBAL +0xe64 (4, or 2
  * with +0xe66 choosing the second of GLOBAL +0x384's pair).  Answers 1
  * (carry) when there is none; otherwise *eax the height term shifted up a
- * word, *ecx the count, *ebx its position. */
-static int spot_target(uint32_t *eax, uint32_t *ecx, uint32_t *ebx)
+ * word, *count the count, *ebx its position. */
+static int spot_target(uint32_t *eax, uint32_t *count, uint32_t *ebx)
 {
     uint32_t gp = G, list = M32(gp + 0x384), a, d, b;
     uint64_t p;
@@ -97,7 +97,7 @@ static int spot_target(uint32_t *eax, uint32_t *ecx, uint32_t *ebx)
     } else if (M8(b + 0x1c) & 0x80) {
         return 1;
     }
-    *ecx = d;
+    *count = d;
     *eax = a << 16;
     *ebx = b;
     return 0;
@@ -106,12 +106,12 @@ static int spot_target(uint32_t *eax, uint32_t *ecx, uint32_t *ebx)
 /* .text+0x66db */
 static int spot_follow(void)
 {
-    uint32_t eax, ecx, ebx;
+    uint32_t eax, count, ebx;
 
-    if (spot_target(&eax, &ecx, &ebx))
+    if (spot_target(&eax, &count, &ebx))
         return 1;
     /* RETAIL BUG (kept): MAIN-15 (docs/retail-bugs.md). The height term in mode 2 is an unsigned 32x32 product whose high dword becomes the count kept in .data+0x1924. */
-    M16(V(0x20801924)) = (uint16_t)ecx;
+    M16(V(0x20801924)) = (uint16_t)count;
     M32(V(0x20801888)) = eax;
     COPY24(V(0x208018a4), ebx);
     COPY24(V(0x208018bc), ebx);
@@ -238,12 +238,12 @@ static int spot_place(void)
  * height term changed)?  If so, or there is none, flag GLOBAL +0xe62 bit 0. */
 static void spot_check(void)
 {
-    uint32_t eax, ecx, ebx;
+    uint32_t eax, count, ebx;
 
-    if (spot_target(&eax, &ecx, &ebx) == 0 &&
+    if (spot_target(&eax, &count, &ebx) == 0 &&
         V48_EQUAL(ebx, V(0x208018a4)) == 1 &&
         eax == M32(V(0x20801888)) &&
-        (uint16_t)ecx == M16(V(0x20801924)))
+        (uint16_t)count == M16(V(0x20801924)))
         return;
     M16(G + 0xe62) = (uint16_t)(M16(G + 0xe62) | 1);
 }

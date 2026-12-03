@@ -51,8 +51,17 @@
 
 /* .text+0x2e10: list 0x14's listener does nothing, leaving every register as
  * CHAIN entered it with. */
+#if defined(FS98_RETAIL_ABI)
 uint32_t FS98_STDCALL main_record_listener(uint32_t a, uint32_t b);
 __asm__(".text\n\t.p2align 4\n\t.globl _main_record_listener@8\n_main_record_listener@8:\n\tret $8\n");
+#else
+static uint32_t main_record_listener(uint32_t a, uint32_t b)
+{
+    (void)a;
+    (void)b;
+    return 0;
+}
+#endif
 #define RECORD_LISTENER fs98_handle(main_record_listener)
 
 /* ---- the wind ------------------------------------------------------------- */

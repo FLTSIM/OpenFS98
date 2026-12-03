@@ -202,8 +202,7 @@ static void radio_mask_step(uint32_t a8, uint32_t ac, uint32_t b0, uint32_t b4, 
     if (span == 0)
         return;
     w = (uint16_t)(top / span);
-    main_xcall0(SLOT_OF(UTIL, 0x6c));
-    ax = (uint16_t)(AX >> 8);
+    ax = (uint8_t)(CALL(UTIL, 0x6c, f0)() >> 8);
     dx = (uint16_t)(w >> 4);
     ax = (uint16_t)(ax - dx);
     if ((int16_t)ax < 0 || (int16_t)ax <= (int16_t)w)
@@ -516,7 +515,7 @@ static void radio_dme(const struct radio_dme *r)
 {
     uint32_t gp = G, q, q1, q2;
     uint8_t al, dl, old_al, old_dl, cl;
-    uint16_t word;
+    uint16_t word, remainder;
 
     if (M8(gp + 0xb70) != 0 || M16(r->freq) == 0 || !(M8(r->flags) & 1)) {
         if (M16(r->mode) != 1) {
@@ -539,15 +538,10 @@ static void radio_dme(const struct radio_dme *r)
     M16(r->mode) = (uint16_t)(M16(r->mode) >> 1);
     q = M32(V(0x208072e0));
     M32(r->whole) = q;
-    SET_AX(q);
-    SET_DX(q >> 16);
     /* RETAIL BUG (kept): MAIN-10 (docs/retail-bugs.md). The word divide relies on the host's divide repair when it overflows. */
-    div16(0x73c);
-    q1 = AX;
-    SET_AX(0);
+    q1 = fs98_div16(q >> 16, q, 0x73c, &remainder);
     /* RETAIL BUG (kept): MAIN-10 (docs/retail-bugs.md). The second word divide relies on the host's divide repair when it overflows. */
-    div16(0x73c);
-    q2 = AX;
+    q2 = fs98_div16(remainder, 0, 0x73c, NULL);
     M32(r->whole) = (uint16_t)(q1 * M16(V(0x20807474)));
     M32(r->whole) += ((uint32_t)q2 * M16(V(0x20807474))) >> 16;
     dl = (uint8_t)(q1 >= 0x64 ? 0x63 : q1);
@@ -575,11 +569,9 @@ static void radio_dme(const struct radio_dme *r)
         q = was - M32(V(0x208072e0));
         if ((int32_t)q < 0)
             q = 0u - q;
-        eax = q;
-        mul32(0x100);
+        uint64_t dividend = (uint64_t)q * 0x100;
         /* RETAIL BUG (kept): MAIN-10 (docs/retail-bugs.md). The dword divide relies on the host's divide repair when it overflows. */
-        div32(M16(gp + 0xc1a));
-        q = eax;
+        q = fs98_div32(dividend >> 32, dividend, M16(gp + 0xc1a), NULL);
         q = (uint32_t)(((uint64_t)q * 0x1f1a0u)) >> 0x13;
         M32(r->rate) = q;
         radio_digits((uint16_t)q >= 0x3e7 ? 0x3e7 : (uint16_t)q, gp + r->speed);
@@ -602,13 +594,12 @@ static void radio_nav1_needle(void)
         M8(V(0x2080735d)) &= 0xf7;
         M8(gp + 0xc4a) |= 0x80;
         radio_fix(V(0x20807341), gp + 0x560, ADDR(&bearing), ADDR(&range));
-        SET_CX(bearing);
         if (M8(V(0x2080735d)) & 0x80) {
             M8(gp + 0xc4a) |= 2;
             if (!(M8(V(0x2080735d)) & 0x20))
                 M8(gp + 0xc4a) |= 1;
             if (M32(gp + 0x84c) != 1) {
-                main_xcall2(SLOT_OF(UTIL, 0x60), V(0x20807382), gp + 0x858);
+                CALL(UTIL, 0x60, f2)(V(0x20807382), gp + 0x858);
                 M16(gp + 0x870) = (uint16_t)(M16(V(0x2080735f)) + 0x8000);
                 M16(gp + 0x872) = 0;
             }
@@ -623,12 +614,9 @@ static void radio_nav1_needle(void)
             M8(V(0x2080786e)) = (uint8_t)(M8(V(0x2080786e)) + 1);
             if (M8(V(0x2080786e)) == 0x40)
                 M8(V(0x2080786e)) = 0;
-            SET_CX(CX + M16(V(0x2080735b)));
-            SET_DX(M16(gp + 0xc4e));
-            SET_AX(0);
+            bearing = (uint16_t)(bearing + M16(V(0x2080735b)));
             /* RETAIL BUG (kept): MAIN-10 (docs/retail-bugs.md). The word divide relies on the host's divide repair when it overflows. */
-            div16(M16(V(0x2080746c)));
-            ax = AX;
+            ax = fs98_div16(M16(gp + 0xc4e), 0, M16(V(0x2080746c)), NULL);
             if (M32(gp + 0x84c) != 1) {
                 M16(gp + 0x870) = (uint16_t)(ax + 0x8000);
                 M32(gp + 0x85c) = M32(V(0x20807345));
@@ -637,8 +625,8 @@ static void radio_nav1_needle(void)
                 M16(gp + 0x862) = M16(V(0x2080734b));
             }
         }
-        M16(gp + 0xc50) = CX;
-        radio_quadrant((uint16_t)(CX - ax), &out, &flag);
+        M16(gp + 0xc50) = bearing;
+        radio_quadrant((uint16_t)(bearing - ax), &out, &flag);
         bx = out;
         al = flag;
         M8(V(0x20807469)) = al;
@@ -695,7 +683,6 @@ static void radio_nav2_needle(void)
         M8(V(0x208073b5)) &= 0xf7;
         M8(gp + 0xc5a) |= 0x80;
         radio_fix(V(0x20807399), gp + 0x560, ADDR(&bearing), ADDR(&range));
-        SET_CX(bearing);
         if (M8(V(0x208073b5)) & 0x80) {
             M8(gp + 0xc5a) |= 2;
             if (!(M8(V(0x208073b5)) & 0x20))
@@ -711,15 +698,12 @@ static void radio_nav2_needle(void)
             M8(V(0x2080786f)) = (uint8_t)(M8(V(0x2080786f)) + 1);
             if (M8(V(0x2080786f)) == 0x40)
                 M8(V(0x2080786f)) = 0;
-            SET_CX(CX + M16(V(0x208073b3)));
-            SET_DX(M16(gp + 0xc5e));
-            SET_AX(0);
+            bearing = (uint16_t)(bearing + M16(V(0x208073b3)));
             /* RETAIL BUG (kept): MAIN-10 (docs/retail-bugs.md). The word divide relies on the host's divide repair when it overflows. */
-            div16(M16(V(0x2080746c)));
-            ax = AX;
+            ax = fs98_div16(M16(gp + 0xc5e), 0, M16(V(0x2080746c)), NULL);
         }
-        M16(gp + 0xc60) = CX;
-        radio_quadrant((uint16_t)(CX - ax), &out, &flag);
+        M16(gp + 0xc60) = bearing;
+        radio_quadrant((uint16_t)(bearing - ax), &out, &flag);
         bx = out;
         al = flag;
         M8(V(0x2080746a)) = al;

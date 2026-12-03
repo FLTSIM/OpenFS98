@@ -1230,8 +1230,16 @@ tiles, `+0x8935`, `+0x8c75`), `+0x8d47` and `+0x8d5e` (two colours), `+0x8f34`..
 bare `ret`). `main_install` writes ours over the 53 words; `retail_byte_at` still
 answers a wild read there with retail's address.
 
-**G3D keeps what they leave in every register**, so they are entered through
-`NATIVE`, which loads and stores all seven. Retail details kept:
+Retail dispatches each callback with its address in eax at `206e37a0`. The `0x8c` handler returns at `206e37af` and the interpreter
+restores the saved registers with `popa` at `206e25f0` before the next opcode.
+OpenFS98's interpreter restores its saved registers too. MAIN's retail
+`NATIVE` adapter still captures and publishes eax, ebx, esi, edi and ebp for
+the direct-call contract. Its eax seed matters for the AX-only callbacks.
+The edi input at `207e9d47` becomes an explicit destination. With the ABI
+off, the 53 cells bind 14 `void (void)` entries and one
+`void (uint8_t *destination)` entry.
+
+Retail details kept:
 
 - `+0x88e2` loads `di` before reading GLOBAL `+0xe76` through `edi`, so that read
   lands at G's upper half, that `di`, plus `0xe76`.
@@ -1241,15 +1249,15 @@ answers a wild read there with retail's address.
 
 ### Verifying the natives
 
-`tools/ofs maindiff-run SUITE=natives`. No other suite could see this, because they
-stub G3D. Each call reads its address out of the image, enters it with random
-registers (`edi` on GLOBAL, as a rule) and compares all seven on the way out, the
-quad buffer G3D `+0x40` hands back (at every `+0x1c`) and the state. Stubs of
-routines whose `ecx` and `edx` retail goes on to read are wrapped in `CLEAN`
-thunks that fix them, since a C stub leaves pointers to each side's own
-transcript there. The log says whether the address lies in the side's own image,
-because an uninstalled pointer in ours would otherwise call retail's mapped copy
-and agree: break `t-a04a` was missed until it did.
+`tools/ofs maindiff-run SUITE=natives` compares the five retained registers,
+the quad buffer G3D `+0x40` hands back (at every `+0x1c`), and state after
+direct calls. Set `MAIN_NATIVE_REGS=1` to print direct ecx/edx returns.
+The directed lane enters retail G3D `+0x1c` with all 15 targets in turn and
+observes the next dispatch's registers and a following `0x8d` store. A control
+alters only the first callback's return ecx/edx. The control compares the quad
+buffer, module state and call transcript against the normal run. The lane also
+calls the colour writer with GLOBAL and a separate destination, checks both
+writes and the surrounding sentinels, and checks stack balance.
 
 ## Slice 29: what `+0x28` sets going
 
@@ -1285,9 +1293,9 @@ pointers into `.data`, so ours builds them.
 - **The course is in cx across UTIL.** `cx` crosses UTIL `+0x6c` on the terrain
   mask, which keeps ecx and edx, though `+0x19704` around it does not save ecx. It also
   crosses UTIL `+0x60` on a localiser, which saves eax, ecx and edx, so there GLOBAL
-  `+0xc50` holds the bearing. Ours keeps both through `xcall`, which passes its
-  register variables in as well as taking them back. Until that was so, and while
-  the harness's stub stamped a constant over ecx, the localiser's needle was wrong
+  `+0xc50` holds the bearing. Ours keeps that bearing in a local across both
+  typed UTIL calls. When the earlier register bridge lost it and the harness
+  stamped a constant over ecx, the localiser's needle was wrong
   in the game (found by `tools/hg2d_frames.sh` on `CVINSON`, with 20,000 clean
   `radios` scenarios behind it).
 - `+0x197b1` compares a record's address with `0x12160` and `0xb4dc`, where it
@@ -1414,4 +1422,25 @@ back what follows the image.
 
 ## Registers
 
-`+0x94` leaves edx alone and `+0xc0` ecx and edx, as retail's do, through `include/fs98/keep.h`; and the COM tuning calls ATC `+0x20` with GLOBAL in edi (`main_call_edi1`), which retail ATC reads. See [open-differences.md](../open-differences.md#our-modules-alone-in-a-retail-game).
+The `+0x94` adapter restores incoming edx. Retail keeps it on the guarded
+path and passes through the last callee's edx on the submit-only path
+(G3D `+0x24` at `207e8844`) and on a successful rebuild (HG2D `+0xb8` at
+`207e8bb5`). WEATHERM is the sole retail Linkage caller (`208f111b`) and
+forwards that edx at `208f1127`. Its two callers discard it. ATC restores its
+saved edx at `206415d5`. MAIN overwrites it at `207ed2aa` or in the helper
+at `207ed455`. MAIN's direct init call at `207e7d45` carries edx back
+through UTIL's RNG to the overwrite at `207e1048` without reading it.
+
+The `+0xc0` adapter restores incoming ecx and edx. Retail
+preserves those on guarded paths and can return HG2D residues from
+`207e17ce` or `207e18b8` after drawing. WINDOW overwrites ecx at
+`209029fe` and can forward edx to HG2D `+0xa0`. The typed `+0x98`
+binding is retained. WINDOW forwards its residues on some paths
+(`20906d3f`, `20906e14`). See [open differences](../open-differences.md#our-modules-alone-in-a-retail-game).
+
+The COM path still sets edi to GLOBAL for ATC `+0x20` through
+`main_call_edi1`. The remaining G3D, HG2D and UTIL calls use the callee's
+stack arity. Cloud texel coordinates and the map index are returned together,
+face columns carry an explicit position across G3D `+0x40`, and tile
+submissions take the coordinate high words explicitly. DME and both NAV
+needles use the shared divide repair for MAIN-10.

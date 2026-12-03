@@ -78,7 +78,7 @@ that chose it.
 | `+0x38` | `0x206e5d60` | MAIN ×4, MULTIP ×2, ACONTAIN, DYNAMIC | queue a `'v'` model `(model, key)`, sorted, 0x2c-byte entries |
 | `+0x3c` | `0x206e1536` | WINDOW | normalise a vector `(v)` in place (three dwords) |
 | `+0x40` | `0x206e36e7` | MAIN ×2 | the dword at `.data+0x12a` |
-| `+0x44` | `0x206e36f3` | HG2D ×4 | `(x * 2 << (GLOBAL[0xd42] + 8)) / GLOBAL[0x320]`, a 64-bit `idiv` |
+| `+0x44` | `0x206e36f3` | HG2D ×4 | `(x * 2 << ((GLOBAL[0xd42] + 8) & 31)) / GLOBAL[0x320]`, a 64-bit numerator divided with the host repair. ecx retains the full count (32 for `d42 = 24`, which shifts by zero) and edx the repaired or normal remainder. |
 | `+0x48` | `0x206f38b0` | none | 0x72's approach lights, the record at `esi + 2`, the view turned to its heading |
 | `+0x4c` | `0x206f38db` | none | the same without the turn (the runways' ends call it) |
 | `+0x50` | `0x206f2220` | none | 0x42's runway, the record at `esi` |
@@ -124,11 +124,22 @@ with a zero operand ends it.
 - **`0x8c` calls an absolute code address from the program**, which is why
   the built-in bytecode embeds G3D's own addresses. Ours maps them through
   `routine()`. The sky program also names code in MAIN (`0x207e9d47`, which
-  sets two words of the context at `edi`): `routine()` sends an address
+  sets two dwords of the context at `edi`): `routine()` sends an address
   outside the image to `native_thunk`, which calls it with the registers
-  the transliteration holds and keeps what it leaves. Without this, the
-  in-game view was a black sky over flat green (`unmapped` trapped; SEHFIX
-  had nothing to repair). The harness stubs MAIN, so only the game showed it.
+  the transliteration holds. Retail's handler returns at `206e37af` and
+  the interpreter restores the saved registers with `popa` at `206e25f0`
+  before the next opcode. The OpenFS98 interpreter likewise restores them
+  after its thunk returns. The native dispatch witness in `maindiff` drives
+  real retail G3D with both MAINs and alters callback-return ecx and edx
+  for its control. Without the thunk, the in-game view was a black sky over
+  flat green (`unmapped` trapped).
+- **Scale `+0x44`** uses `fs98_idiv32` for the retail divide at `206e371e`.
+  With depth `INT32_MIN`, GLOBAL `+0xd42` set to 23 and divisor -1, the
+  numerator is `INT64_MIN`. The host repairs retail to eax `0x7fffffff`,
+  ecx `0x1f`, edx `0x7fffffff`. The reimplementation uses the shared divide
+  helper and retains the full shift count. The nine-vector lane in
+  `g3ddiff` checks both DLLs, ESP and the expected repair counts (five for
+  retail, zero for OpenFS98).
 - **Some opcodes write into the program they run**: `0x3a`/`0x3c` exchange a
   one-shot word at `+8`, `0x18` rewrites a texture name.
 - Opcode `0x47`'s scale stores the eye unshifted for operands above 32 (it

@@ -28,6 +28,7 @@
  * reads in a register after a call is retail's by construction.
  */
 #include <windows.h>
+#include "fs98/divide.h"
 #include "fs98/image_end.h"
 #include <stdint.h>
 
@@ -15159,7 +15160,7 @@ static void scale_to_screen_body(const uint32_t *arg)
         eax <<= n;
     }
     ebx = M32(edi + 0x320);
-    idiv32(ebx);
+    eax = fs98_idiv32(edx, eax, ebx, &edx);
 }
 
 /* 0x206e1577 -- +0x5c: once a frame, count 0x206f915b down, reloading it

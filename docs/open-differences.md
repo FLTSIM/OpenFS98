@@ -59,7 +59,7 @@ does not is a broken contract. On 2026-11-01 it found 18, now fixed with entries
 | ATC | `+0x20`, `+0x24` | eax, ecx, edx | c | |
 | WEATHERM | `+0x24` | edx | c | |
 | DYNAMIC | `+0x18` | edx | c | |
-| MAIN | `+0x94`; `+0xc0` | edx; ecx, edx | c | |
+| MAIN | `+0x94`; guarded `+0xc0` | edx; ecx, edx | c | WEATHERM forwards edx from `+0x94` |
 | HG2D | `+0x70`, `+0xac`, `+0xb4` | edx | c | |
 | HG2D | `+0x24` | ecx holds the third argument | c | |
 | HG2D | `+0x7c` | ecx, edx | thunk-out (retail-only carry result) | |
@@ -103,6 +103,16 @@ HG2D ecx result. They skip the retail stack-derived writes at image
 sequence, the unchecked shade lookup may read row 16, bytes 4–7, from
 `+0x5e04`. A native shaded span samples the retained image bytes there
 and can produce different pixels.
+
+**MAIN register boundaries (Story 1.9g).** `+0xc0` restores incoming ecx
+and edx on every OpenFS98 path. Retail does so on guarded paths and can
+return HG2D's ecx and edx after drawing at `207e17ce` or `207e18b8`.
+WINDOW reloads ecx at `209029fe` and forwards edx to HG2D `+0xa0`.
+The consumer of that incoming edx is unconfirmed. WINDOW also forwards
+`+0x98` residues at `20906d3f` and `20906e14`. MAIN keeps its typed
+`+0x98` binding. MAIN's 15 opcode `0x8c` bodies no longer publish ecx and
+edx on direct return. Both G3D interpreters restore those registers before
+the next opcode.
 
 **ANALYSIS's CHAIN add (Story 1.9d, ANA-3).** After a CHAIN add, ANALYSIS's change test reads ecx's top half,
 which retail's add leaves as the list's new count. Ours sets ecx to 0 after the add. This is exact for a

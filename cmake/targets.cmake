@@ -762,6 +762,8 @@ ofs_target(maindiff-run
   COMMANDS
     [==[cp orig/Modules/MAIN.DLL bin/difftest/MAIN_retail.dll]==]
     [==[cp bin/MAIN.DLL bin/difftest/MAIN_ours.dll]==]
+    [==[cp orig/Modules/G3D.DLL bin/difftest/G3D_retail.dll]==]
+    [==[cp bin/G3D.DLL bin/difftest/G3D_ours.dll]==]
     [==[cp orig/Modules/UTIL.DLL bin/difftest/UTIL_retail.dll]==]
     [==[cp orig/Modules/NUMERIC.DLL bin/difftest/NUMERIC_retail.dll]==]
     [==[cd bin/difftest && WINEDEBUG=-all timeout 3600 wine maindiff.exe ${N:-20000} ${SUITE:-records}]==]
@@ -772,6 +774,8 @@ ofs_target(main-breaks
   COMMANDS
     [==[cp orig/Modules/MAIN.DLL bin/difftest/MAIN_retail.dll]==]
     [==[cp bin/MAIN.DLL bin/difftest/MAIN_ours.dll]==]
+    [==[cp orig/Modules/G3D.DLL bin/difftest/G3D_retail.dll]==]
+    [==[cp bin/G3D.DLL bin/difftest/G3D_ours.dll]==]
     [==[cp orig/Modules/UTIL.DLL bin/difftest/UTIL_retail.dll]==]
     [==[cp orig/Modules/NUMERIC.DLL bin/difftest/NUMERIC_retail.dll]==]
     [==[python3 -B tools/main_breaks.py ${N:-2000} ${SUITE:-records}]==]
@@ -1458,6 +1462,8 @@ ofs_target(maindiff
   COMMANDS
     [==[cp orig/Modules/MAIN.DLL bin/difftest/MAIN_retail.dll]==]
     [==[cp bin/MAIN.DLL bin/difftest/MAIN_ours.dll]==]
+    [==[cp orig/Modules/G3D.DLL bin/difftest/G3D_retail.dll]==]
+    [==[cp bin/G3D.DLL bin/difftest/G3D_ours.dll]==]
     [==[cp orig/Modules/UTIL.DLL bin/difftest/UTIL_retail.dll]==]
     [==[cp orig/Modules/NUMERIC.DLL bin/difftest/NUMERIC_retail.dll]==]
   )

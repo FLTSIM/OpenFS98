@@ -34,7 +34,7 @@ static void device_projected_attributes(uint32_t x, uint32_t y, uint32_t depth, 
 static uint32_t device_projected_distance(uint32_t depth, uint32_t *registers)
 {
     hg2d_scale_result scale = hg2d_scale(depth, GLOBAL_HALF(0xd42), GLOBAL_WORD(0x320));
-    uint32_t distance = (*(call_one *)((uintptr_t)WORD(0x2c) + 0x44))(depth);
+    uint32_t distance = (*(fs98_g3d_scale *)((uintptr_t)WORD(0x2c) + 0x44))(depth);
     registers[1] = ADDRESS(GLOBAL); registers[0] = scale.remainder;
     return distance;
 }

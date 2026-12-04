@@ -8108,18 +8108,29 @@ static void show_difference(void)
     }
 }
 
+#include "main_native_witness.h"
+
 /* Directed witnesses run outside the random corpus, once for each side. */
 #define DISPATCH_IMAGE_SIZE 0x18450u
+struct dispatch_g3d {
+    uint8_t *image, *link;
+    uint8_t pristine[DISPATCH_IMAGE_SIZE];
+};
+
+static struct dispatch_g3d dispatch[2];
 static uint8_t *dispatch_image, *dispatch_link;
-static uint8_t dispatch_pristine[DISPATCH_IMAGE_SIZE];
 uint32_t dispatch_registers[7], dispatch_target, dispatch_seen, dispatch_controls;
 static uint8_t dispatch_program[20];
+static uint8_t dispatch_points[0x4000], dispatch_window[0x100];
+static uint8_t dispatch_hg2d[0xc0];
 static unsigned dispatch_calls[2][15], control_calls[2][15];
 enum { LINKAGE_PROBES = 9 };
 static unsigned edi_calls[2][2], linkage_calls[2][LINKAGE_PROBES];
 
 void dispatch_control(void);
 void dispatch_observe(void);
+void dispatch_polygon(void);
+void dispatch_vertex(void);
 void preserve_g3d_24(void);
 static uint32_t STDCALL dispatch_g3d_24(uint32_t cmd) __attribute__((used, noinline));
 static uint32_t STDCALL dispatch_g3d_24(uint32_t cmd)
@@ -8128,7 +8139,10 @@ static uint32_t STDCALL dispatch_g3d_24(uint32_t cmd)
     return 0x5a5a0024u;
 }
 
-__asm__(".text\n_dispatch_control:\n\t"
+/* The software vertex and polygon entries preserve every register. */
+__asm__(".text\n_dispatch_polygon:\n\tret $4\n\t"
+        "_dispatch_vertex:\n\tret $16\n\t"
+        "_dispatch_control:\n\t"
         "movl _dispatch_target, %eax\n\tcall *%eax\n\t"
         "pushfl\n\tincl _dispatch_controls\n\t"
         "xorl $0x4a4a4a4a, %ecx\n\txorl $0xb5b5b5b5, %edx\n\tpopfl\n\tret\n\t"
@@ -8142,28 +8156,28 @@ __asm__(".text\n_dispatch_control:\n\t"
         "pushl %ecx\n\tpushl %edx\n\tpushl 12(%esp)\n\t"
         "call _dispatch_g3d_24@4\n\tpopl %edx\n\tpopl %ecx\n\tret $4\n");
 
-static void load_dispatch_g3d(void)
+static void load_dispatch_g3d(struct dispatch_g3d *g3d_side, const char *name, int is_retail)
 {
-    HMODULE module = LoadLibraryA("G3D_retail.dll");
+    HMODULE module = LoadLibraryA(name);
     struct import *im;
 
-    if (module == NULL)
+    if (!module && is_retail)
         module = LoadLibraryA("..\\..\\orig\\Modules\\G3D.DLL");
-    if ((uintptr_t)module != 0x206e0000u) {
-        printf("dispatch G3D did not load at its retail base (%p)\n", (void *)module);
+    if (!module || (is_retail && (uintptr_t)module != 0x206e0000u)) {
+        printf("dispatch G3D could not load %s (%p)\n", name, (void *)module);
         exit(2);
     }
-    dispatch_image = (uint8_t *)GetProcAddress(module, "ImportTable");
-    dispatch_link = (uint8_t *)GetProcAddress(module, "Linkage");
-    if (dispatch_image == NULL || dispatch_link != dispatch_image + 0x58 ||
-        *(uint32_t *)dispatch_link != 14 ||
-        *(uint32_t *)(dispatch_link + 0x1c) != 0x206e2550u ||
-        *(uint32_t *)(dispatch_image + 0x4680) != 0x206e3797u ||
-        *(uint32_t *)(dispatch_image + 0x4688) != 0x206e5ce2u) {
-        puts("dispatch G3D has the wrong Linkage or opcode table");
+    g3d_side->image = (uint8_t *)GetProcAddress(module, "ImportTable");
+    g3d_side->link = (uint8_t *)GetProcAddress(module, "Linkage");
+    if (g3d_side->image == NULL || g3d_side->link != g3d_side->image + 0x58 ||
+        *(uint32_t *)g3d_side->link != 14 ||
+        (is_retail && (*(uint32_t *)(g3d_side->link + 0x1c) != 0x206e2550u ||
+                       *(uint32_t *)(g3d_side->image + 0x4680) != 0x206e3797u ||
+                       *(uint32_t *)(g3d_side->image + 0x4688) != 0x206e5ce2u))) {
+        printf("dispatch %s has the wrong Linkage or opcode table\n", name);
         exit(2);
     }
-    for (im = (struct import *)dispatch_image; im->id; im++) {
+    for (im = (struct import *)g3d_side->image; im->id; im++) {
         switch (im->id) {
         case 1: im->link = host; break;
         case 2: im->link = global; break;
@@ -8175,7 +8189,7 @@ static void load_dispatch_g3d(void)
         default: im->link = module_stub[im->id]; break;
         }
     }
-    memcpy(dispatch_pristine, dispatch_image, sizeof dispatch_pristine);
+    memcpy(g3d_side->pristine, g3d_side->image, sizeof g3d_side->pristine);
 }
 
 static void reset_probe(void)
@@ -8281,7 +8295,7 @@ static int probe_dispatch(unsigned which, int control)
     unsigned side = cur == &ours;
 
     reset_probe();
-    memcpy(dispatch_image, dispatch_pristine, sizeof dispatch_pristine);
+    memcpy(dispatch_image, dispatch[0].pristine, sizeof dispatch[0].pristine);
     memset((void *)(uintptr_t)native_quad, 0x5a, 0x6d0);
     /* The layer callbacks submit a block with the texel guard clear. The
      * tiles submit one block each. Di for layer two is the low half of GLOBAL,
@@ -8335,6 +8349,125 @@ static int probe_dispatch(unsigned which, int control)
     put_state();
     put("\n");
     return 1;
+}
+
+static int probe_g3d_pair(struct dispatch_g3d *g3d_side, unsigned which, unsigned index, int model)
+{
+    static const uint16_t models[] = {0x23f8, 0x2712};
+    const uint32_t marker = 0xfacade8d;
+    const uint32_t colour1 = 0x1234abcd, colour2 = 0x5678ef90;
+    uint8_t *box = fixtures + 0x30000;
+    uint8_t *dest = box + 16;
+    uint8_t *code = dispatch_program;
+    uint8_t expected[sizeof global + 32], global_before[sizeof global];
+    uint32_t regs[7], arg, slot;
+
+    reset_probe();
+    memcpy(g3d_side->image, g3d_side->pristine, sizeof g3d_side->pristine);
+    memset(box, 0x17, sizeof expected);
+    memcpy(expected, box, sizeof expected);
+    IMG32(0x1ebe) = colour1;
+    IMG32(0x1ec2) = colour2;
+    *(uint16_t *)(cur->image + 0x1aae) = (uint16_t)(uintptr_t)global;
+    *(uint16_t *)(global + 0xdce) = 1;       /* guard nested MAIN drawing */
+    *(uint16_t *)(global + 0xdca) = 1;       /* stock texture opcode, no load */
+    *(uint16_t *)(global + 0xe6e) = 0xe001;
+    *(uint16_t *)(global + 0xe76) = 0xe001;
+    if (!model)
+        seed_native_effect(cur->image, global);
+    else {
+        *(uint16_t *)(global + 0xe88) = 0x4567;
+        *(uint32_t *)(global + 0xd4c) = 0x23456789;
+    }
+
+    uint32_t target = IMG32(native_cells[which][model && index == 1 ? 3 : index]);
+    if (!installed_native(which, target))
+        return 0;
+    if (model) {
+        /* Model setup from G3D init, with software drawing recorded in memory
+         * and HG2D's entry contracts supplied by the fixture. */
+        memset(dispatch_points, 0, sizeof dispatch_points);
+        memset(dispatch_window, 0, sizeof dispatch_window);
+        *(uint32_t *)(g3d_side->image + 0x12a) = (uint32_t)(uintptr_t)dispatch_points;
+        *(uint32_t *)(g3d_side->image + 0x1c) = (uint32_t)(uintptr_t)dispatch_hg2d;
+        *(uint32_t *)(global + 0x1194) = (uint32_t)(uintptr_t)dispatch_window;
+        *(uint16_t *)(global + 0x398) = 1;
+        for (unsigned offset = 0x6950; offset < 0xf7e0; offset += 4)
+            *(uint32_t *)(g3d_side->image + offset) += (uint32_t)(uintptr_t)global;
+        arg = (uint32_t)(uintptr_t)(cur->image + models[index]);
+        slot = 0x24;
+    } else {
+        arg = (uint32_t)(uintptr_t)dispatch_program;
+        slot = 0x1c;
+        code = native_program(which, global, dispatch_program);
+        *(uint16_t *)code = 0x8c;
+        /* native_a04a is a no-op. The existing control calls the installed
+         * target and increments its sentinel only after the call returns. */
+        dispatch_target = target;
+        dispatch_controls = 0;
+        *(uint32_t *)(code + 2) = which == 14
+            ? (uint32_t)(uintptr_t)dispatch_control : target;
+        *(uint16_t *)(code + 6) = 0x8d;
+        *(uint32_t *)(code + 8) = marker;
+        *(uint16_t *)(code + 12) = 0xffff;
+        if (which == 5) {
+            memcpy(expected + 16 + 0xc94, &colour1, 4);
+            memcpy(expected + 16 + 0xc9c, &colour2, 4);
+        }
+    }
+    memcpy(global_before, global, sizeof global);
+    probe_regs(regs, dest);
+    if (!probe_call(*(uint32_t *)(g3d_side->link + slot), regs, &arg)) {
+        if (faulted || hung)
+            exit(3);
+        return 0;
+    }
+    if (memcmp(box, expected, sizeof expected))
+        return 0;
+    if (model) {
+        if (*(uint32_t *)(global + 0xc94) != colour1 || *(uint32_t *)(global + 0xc9c) != colour2)
+            return 0;
+    } else if (*(uint32_t *)(g3d_side->image + 0x19c) != marker ||
+               *(uint32_t *)(g3d_side->image + 0x126) != (uint32_t)(uintptr_t)(code + 12) ||
+               (which == 5 ? memcmp(global, global_before, sizeof global) != 0 :
+                which == 14 ? dispatch_controls != 1 : !native_effect(which, cur->image, global))) {
+        return 0;
+    }
+    put_state();
+    return 1;
+}
+
+static unsigned compare_g3d_pair(struct side *side)
+{
+    static char oracle[TRANSCRIPT_SIZE];
+    unsigned counts[3] = {0}, differ = 0;
+
+    cur = side;
+    setup_natives();
+    SET_SLOT(g3d, 0x24, preserve_g3d_24);
+    for (unsigned i = 0; i < 21; i++) {
+        const int model = i >= 19;
+        const unsigned which = i < 15 ? i : 5;
+        const unsigned index = model ? i - 19 : i < 15 ? 0 : i - 15;
+        uint32_t length;
+        int ok;
+
+        side->length = 0;
+        ok = probe_g3d_pair(&dispatch[0], which, index, model);
+        length = side->length;
+        memcpy(oracle, side->transcript, length);
+        side->length = 0;
+        if (!probe_g3d_pair(&dispatch[1], which, index, model) || !ok ||
+            side->length != length || memcmp(oracle, side->transcript, length)) {
+            printf("G3D dispatch %s MAIN case %u differs (retail witness %d)\n", side->name, i, ok);
+            differ++;
+        } else {
+            counts[i < 15 ? 0 : model ? 2 : 1]++;
+        }
+    }
+    printf("G3D dispatch %s MAIN: %u targets, %u colour cells, %u stock models, %u differ\n",
+           side->name, counts[0], counts[1], counts[2], differ);
+    return differ;
 }
 
 static int probe_edi(unsigned alternate)
@@ -8501,7 +8634,9 @@ static unsigned probe_main(void)
 {
     unsigned differ;
 
-    load_dispatch_g3d();
+    load_dispatch_g3d(&dispatch[0], "G3D_retail.dll", 1);
+    dispatch_image = dispatch[0].image;
+    dispatch_link = dispatch[0].link;
     load_native_targets();
     differ = probe_main_side(&retail);
     differ += probe_main_side(&ours);
@@ -8517,6 +8652,12 @@ static unsigned probe_main(void)
         report_probe_counts(name, "edi", edi_calls[side], 2);
         report_probe_counts(name, "linkage", linkage_calls[side], LINKAGE_PROBES);
     }
+    load_dispatch_g3d(&dispatch[1], "G3D_ours.dll", 0);
+    memcpy(dispatch_hg2d, hg2d, sizeof dispatch_hg2d);
+    SET_SLOT(dispatch_hg2d, 0x40, dispatch_polygon);
+    SET_SLOT(dispatch_hg2d, 0x44, dispatch_vertex);
+    differ += compare_g3d_pair(&retail);
+    differ += compare_g3d_pair(&ours);
     cur = NULL;
     return differ;
 }

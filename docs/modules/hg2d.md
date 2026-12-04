@@ -1566,6 +1566,11 @@ represented by a deterministic logging boundary which supplies distinct
 volatile register results. The entry shims reproduce all seven registers;
 full state and x87 control/status are compared.
 
+The two native device call sites use `fs98_g3d_scale` from
+`include/fs98/g3d.h`. The type is stdcall in a retail build and uses the
+platform convention with the ABI off. Both sites take the quotient from
+G3D and derive the secondary values locally.
+
 Tests cover signed/wrapped counts, capacity equality at 100, mode and texture
 changes, full-word flags, side-texture brightness, negative intensity and the
 254/255 special blend. A mutation exposed identical first/previous fixture
@@ -2162,7 +2167,8 @@ and the keep lint after 1.9e reports 0 `thunk-in`.
 ### Device register boundaries (1.9f2)
 
 The palette, UV, intensity and near untextured projected writers call G3D
-`+0x44` through its one-argument stdcall type for the quotient. The shared
+`+0x44` through its one-argument `FS98_STDCALL` type for the quotient. It
+uses stdcall under the retail ABI and the platform default otherwise. The shared
 `hg2d_scale.h` models the same signed divide, including host repair, to
 calculate the full shift count and the remainder. The projected writer
 loads the GLOBAL pointer into ecx after the call and can return the G3D

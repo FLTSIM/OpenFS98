@@ -52,9 +52,9 @@
 #define NATIVE_DEST(name) NATIVE_ADAPTER(name, (uint8_t *destination),        \
                                           "pushl %edi\n\t", "leal 4(%esp), %esp\n\t")
 #else
-#define NATIVE(name) static void name(void)
+#define NATIVE(name) static void FS98_STDCALL name(uint8_t *destination __attribute__((unused)))
 #define NATIVE_KEEP_FLAGS(name) NATIVE(name)
-#define NATIVE_DEST(name) static void name(uint8_t *destination)
+#define NATIVE_DEST(name) static void FS98_STDCALL name(uint8_t *destination)
 #endif
 
 struct face_position {
@@ -763,71 +763,75 @@ NATIVE(native_a04a)
 /* The blocks' pointers, by the .data offset of each (retail's values are in
  * retail_callbacks). */
 #if defined(FS98_RETAIL_ABI)
-#define NATIVE_DEST_CELL(at) { at, native_8d47, NULL }
+#define NATIVE_CELL(at, name) { at, name, NULL }
 #else
-#define NATIVE_DEST_CELL(at) { at, NULL, native_8d47 }
+#define NATIVE_CELL(at, name) { at, name }
 #endif
 static const struct {
     uint32_t at;
+#if defined(FS98_RETAIL_ABI)
     void (*plain)(void);
     void (*destination)(uint8_t *);
+#else
+    fs98_g3d_native_callback callback;
+#endif
 } native_pointers[] = {
-    { 0x2386, native_73d7, NULL },
-    { 0x23aa, native_73d7, NULL },
-    { 0x2466, native_73d7, NULL },
-    { 0x2716, native_73d7, NULL },
-    { 0x23ce, native_73fb, NULL },
-    { 0x23f2, native_73fb, NULL },
-    { 0x2822, native_73fb, NULL },
-    { 0x290a, native_73fb, NULL },
-    { 0x313a, native_7bc2, NULL },
-    { 0x3160, native_7bc2, NULL },
-    { 0x3186, native_7bc2, NULL },
-    { 0x31ac, native_7bc2, NULL },
-    { 0x31d2, native_7bc2, NULL },
-    { 0x31f8, native_7bc2, NULL },
-    { 0x321e, native_7bc2, NULL },
-    { 0x3244, native_7bc2, NULL },
-    { 0x326a, native_7bc2, NULL },
-    { 0x3290, native_7bc2, NULL },
-    { 0x32b6, native_7bc2, NULL },
-    { 0x32dc, native_7bc2, NULL },
-    { 0x3302, native_7bc2, NULL },
-    { 0x3328, native_7bc2, NULL },
-    { 0x334e, native_7bc2, NULL },
-    { 0x3374, native_7bc2, NULL },
-    { 0x262c, native_889c, NULL },
-    { 0x282e, native_88e2, NULL },
-    { 0x2916, native_88e2, NULL },
-    NATIVE_DEST_CELL(0x243c),
-    NATIVE_DEST_CELL(0x2674),
-    NATIVE_DEST_CELL(0x26e4),
-    NATIVE_DEST_CELL(0x278e),
-    { 0x27f4, native_8d5e, NULL },
-    { 0x2876, native_8d5e, NULL },
-    { 0x28e8, native_8d5e, NULL },
-    { 0x295e, native_8d5e, NULL },
-    { 0x2692, native_8f34, NULL },
-    { 0x2702, native_8f34, NULL },
-    { 0x2894, native_8f34, NULL },
-    { 0x297c, native_8f34, NULL },
-    { 0x2812, native_8f51, NULL },
-    { 0x24a8, native_8f6e, NULL },
-    { 0x2990, native_8f85, NULL },
-    { 0x24ce, native_8f89, NULL },
-    { 0x29ca, native_8f89, NULL },
-    { 0x29ea, native_8f89, NULL },
-    { 0x307c, native_8f90, NULL },
-    { 0x269c, native_8fb8, NULL },
-    { 0x270c, native_8fb8, NULL },
-    { 0x281c, native_8fb8, NULL },
-    { 0x289e, native_8fb8, NULL },
-    { 0x2986, native_8fb8, NULL },
-    { 0x3088, native_8fb8, NULL },
-    { 0x34fa, native_a04a, NULL },
+    NATIVE_CELL(0x2386, native_73d7),
+    NATIVE_CELL(0x23aa, native_73d7),
+    NATIVE_CELL(0x2466, native_73d7),
+    NATIVE_CELL(0x2716, native_73d7),
+    NATIVE_CELL(0x23ce, native_73fb),
+    NATIVE_CELL(0x23f2, native_73fb),
+    NATIVE_CELL(0x2822, native_73fb),
+    NATIVE_CELL(0x290a, native_73fb),
+    NATIVE_CELL(0x313a, native_7bc2),
+    NATIVE_CELL(0x3160, native_7bc2),
+    NATIVE_CELL(0x3186, native_7bc2),
+    NATIVE_CELL(0x31ac, native_7bc2),
+    NATIVE_CELL(0x31d2, native_7bc2),
+    NATIVE_CELL(0x31f8, native_7bc2),
+    NATIVE_CELL(0x321e, native_7bc2),
+    NATIVE_CELL(0x3244, native_7bc2),
+    NATIVE_CELL(0x326a, native_7bc2),
+    NATIVE_CELL(0x3290, native_7bc2),
+    NATIVE_CELL(0x32b6, native_7bc2),
+    NATIVE_CELL(0x32dc, native_7bc2),
+    NATIVE_CELL(0x3302, native_7bc2),
+    NATIVE_CELL(0x3328, native_7bc2),
+    NATIVE_CELL(0x334e, native_7bc2),
+    NATIVE_CELL(0x3374, native_7bc2),
+    NATIVE_CELL(0x262c, native_889c),
+    NATIVE_CELL(0x282e, native_88e2),
+    NATIVE_CELL(0x2916, native_88e2),
+    NATIVE_CELL(0x243c, native_8d47),
+    NATIVE_CELL(0x2674, native_8d47),
+    NATIVE_CELL(0x26e4, native_8d47),
+    NATIVE_CELL(0x278e, native_8d47),
+    NATIVE_CELL(0x27f4, native_8d5e),
+    NATIVE_CELL(0x2876, native_8d5e),
+    NATIVE_CELL(0x28e8, native_8d5e),
+    NATIVE_CELL(0x295e, native_8d5e),
+    NATIVE_CELL(0x2692, native_8f34),
+    NATIVE_CELL(0x2702, native_8f34),
+    NATIVE_CELL(0x2894, native_8f34),
+    NATIVE_CELL(0x297c, native_8f34),
+    NATIVE_CELL(0x2812, native_8f51),
+    NATIVE_CELL(0x24a8, native_8f6e),
+    NATIVE_CELL(0x2990, native_8f85),
+    NATIVE_CELL(0x24ce, native_8f89),
+    NATIVE_CELL(0x29ca, native_8f89),
+    NATIVE_CELL(0x29ea, native_8f89),
+    NATIVE_CELL(0x307c, native_8f90),
+    NATIVE_CELL(0x269c, native_8fb8),
+    NATIVE_CELL(0x270c, native_8fb8),
+    NATIVE_CELL(0x281c, native_8fb8),
+    NATIVE_CELL(0x289e, native_8fb8),
+    NATIVE_CELL(0x2986, native_8fb8),
+    NATIVE_CELL(0x3088, native_8fb8),
+    NATIVE_CELL(0x34fa, native_a04a),
 };
 
-#undef NATIVE_DEST_CELL
+#undef NATIVE_CELL
 #undef BP
 #undef SI
 #undef DI

@@ -3,6 +3,10 @@
  * See docs/modules/hg2d.md. */
 #include <windows.h>
 #include "../../include/fs98/image_end.h"
+/* Keep the existing preprocessor order for HG2D's device and raster entries. */
+#pragma push_macro("FS98_RETAIL_ABI")
+#include "../../include/fs98/g3d.h"
+#pragma pop_macro("FS98_RETAIL_ABI")
 #include <stdint.h>
 
 #define STDCALL __attribute__((stdcall))

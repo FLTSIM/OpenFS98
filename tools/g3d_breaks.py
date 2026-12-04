@@ -45,13 +45,24 @@ BREAKS = [
      "    edx = ecx;\n    if (ebx == 0) {\n        M8(V(0x206f9122)) = 0;\n        return;\n    }"),
     ("sat-sign", "((int32_t)d < 0) != ((int32_t)edx < 0) ? 0x80000001u",
      "((int32_t)d < 0) == ((int32_t)edx < 0) ? 0x80000001u"),
-    ("scale-shift", "    ecx += 8;\n    n = CL & 31;", "    ecx += 7;\n    n = CL & 31;"),
-    ("scale-min-repair", "    eax = fs98_idiv32(edx, eax, ebx, &edx);",
-     "    if (edx == 0x80000000u && eax == 0 && ebx == UINT32_MAX) {\n"
-     "        eax = edx = 0x80000001u;\n"
-     "    } else {\n"
-     "        eax = fs98_idiv32(edx, eax, ebx, &edx);\n"
-     "    }"),
+    ("scale-shift", "    *shift = M16(G + 0xd42) + 8u;", "    *shift = M16(G + 0xd42) + 7u;"),
+    ("scale-min-repair", "    return fs98_idiv32(high, low, M32(G + 0x320), remainder);",
+     "    if (high == 0x80000000u && low == 0 && M32(G + 0x320) == UINT32_MAX) {\n"
+     "        *remainder = 0x80000001u;\n"
+     "        return 0x80000001u;\n"
+     "    }\n"
+     "    return fs98_idiv32(high, low, M32(G + 0x320), remainder);"),
+    ("point-table-cell", "    return M32(V(0x206f912a));", "    return M32(V(0x206f9126));"),
+    ("point-table-flags", r'"popl %edx\n\tpopl %ecx\n\tpopfl\n\tret\n");',
+     r'"popl %edx\n\tpopl %ecx\n\tpopfl\n\ttestl %eax, %eax\n\tret\n");'),
+    ("scale-mask-output", "    count = *shift & 31;", "    count = *shift &= 31;"),
+    ("scale-swap-outputs", "    eax = scale_to_screen(arg[0], &ecx, &edx);",
+     "    eax = scale_to_screen(arg[0], &edx, &ecx);"),
+    ("scale-drop-model-ebx", "    eax = scale_to_screen(arg[0], &ecx, &edx);\n    ebx = M32(edi + 0x320);",
+     "    eax = scale_to_screen(arg[0], &ecx, &edx);"),
+    ("native-drop-destination",
+     r'"movl _g3d_ebx, %ebx\n\tmovl _g3d_esi, %esi\n\tmovl _g3d_edi, %edi\n\t"',
+     r'"movl _g3d_ebx, %ebx\n\tmovl _g3d_esi, %esi\n\tmovl _g3d_image+0xc, %edi\n\t"'),
     ("length-round", "            ebx &= 0xfffffffeu;\n", "\n"),
     ("length-0x15", "        if (SI == 0x15) {", "        if (SI == 0x16) {"),
     ("length-top", "    if (SI <= 0x93) {", "    if (SI < 0x93) {"),
@@ -436,12 +447,17 @@ def one(entry, w):
     rec["build_exit"] = build.returncode
     if build.returncode != 0 or not os.path.exists(ours):
         return (name, "unbuilt"), "%-20s does not build:\n%s\n" % (name, build.stderr[-2000:])
+    # The destination break is compared through the real MAIN callback.
+    dispatch = name == "native-drop-destination"
+    args = ["maindiff.exe", str(N), "natives"] if dispatch else ["g3ddiff_break.exe", str(N)]
+    prefix = "maindiff natives" if dispatch else "g3ddiff"
+    summary = rf"{prefix}: {N} scenarios, (\d+) differ"
     # A timed out mutation has no comparison verdict.
     try:
-        run = subprocess.run(["wine", "g3ddiff_break.exe", str(N)], cwd=os.path.join(w.root, "bin/difftest"),
+        run = subprocess.run(["wine", *args], cwd=os.path.join(w.root, "bin/difftest"),
                              capture_output=True, text=True, errors="replace", timeout=LIMIT,
                              env=dict(w.env, WINEDEBUG="-all"))
-        last = [l for l in run.stdout.splitlines() if l.startswith("g3ddiff:")]
+        last = [l for l in run.stdout.splitlines() if re.fullmatch(summary, l)]
         rec.update(exit=run.returncode, summary=last[-1] if last else None, differ=break_pool.first_differ(run.stdout))
         # only a finished comparison that reports differences is a catch: a crash, a load failure
         # or a harness guard (exit 2-6) is not, as main_breaks.py learnt from 27 hidden misses
@@ -454,7 +470,7 @@ def one(entry, w):
         last = ["hung past %d s" % LIMIT]
         rec.update(exit=124, summary=last[0])
     crashed = not caught and run.returncode != 0
-    same = last and re.fullmatch(r"g3ddiff: [0-9]+ scenarios, 0 differ", last[-1])
+    same = last and last[-1] == f"{prefix}: {N} scenarios, 0 differ"
     verdict = ("caught" if caught else "CRASHED (exit %d)" % run.returncode if crashed
                else "equivalent" if len(entry) > 3 and same else "MISSED")
     return (name, verdict.lower()), "%-20s %s  %s%s\n" % (name, verdict, last[0] if last else run.stdout.strip()[-200:],
@@ -558,7 +574,14 @@ def main():
     shutil.copy("bin/difftest/g3ddiff.exe", "bin/difftest/g3ddiff_break.exe")
     source = open(SRC).read()
     entries = [e for e in BREAKS if not ONLY or e[0] in ONLY]
-    results = break_pool.go("g3d", entries, one, pool_bin=POOL_BIN, prereq=PREREQ, prepare=prepare)
+    prereq = PREREQ
+    if any(entry[0] == "native-drop-destination" for entry in entries):
+        main_files = ["bin/difftest/" + file for file in
+                      ("maindiff.exe", "MAIN_retail.dll", "MAIN_ours.dll", "NUMERIC_retail.dll")]
+        if not all(os.path.isfile(file) for file in main_files):
+            subprocess.run(["tools/ofs", "maindiff"], check=True)
+        prereq = PREREQ + main_files
+    results = break_pool.go("g3d", entries, one, pool_bin=POOL_BIN, prereq=prereq, prepare=prepare)
     subprocess.run(["tools/ofs", "g3ddiff"], check=True)
     missed = [n for n, r in results if r not in ("caught", "equivalent")]
     same = [n for n, r in results if r == "equivalent"]

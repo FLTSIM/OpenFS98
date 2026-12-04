@@ -150,6 +150,14 @@ The `radios` suite's stand-in now logs edi, and catches the old call.
 
 ## Not yet tested
 
+- **G3D 1.9g2a.** The ABI-off PE32 probe covers the `+0x40` and `+0x44`
+  scalar entries and the `0x8c` destination through the stock `+0x24` model
+  entry and seeded program fixtures. The legacy ABI-off `+0x18` and `+0x1c`
+  entries still require EDI from the caller. The implementation smoke checks
+  use 200 differential scenarios per harness. The paired full differential,
+  focused break, software and Direct3D flight and register-contract runs
+  are queued for verification.
+
 - **Gauge replacements.** All 120 are rebuilt and included in `tools/ofs ofs_install`.
   Standalone comparisons cover all entries. Stock panel files exercise 118;
   `737XFEED` and `CESSVAC` have no stock panel references. See

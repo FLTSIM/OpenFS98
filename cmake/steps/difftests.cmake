@@ -155,6 +155,7 @@ ofs_step(difftests
 
 ofs_step(difftests
   OUTPUTS bin/difftest/maindiff.exe
+  DEPENDS_FILES tools/difftest/main_native_witness.h
   COMMANDS
     [==[mkdir -p bin/difftest]==]
     [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O1 -Wall -Wextra -o bin/difftest/maindiff.exe tools/difftest/maindiff.c -lm -lgdi32]==]

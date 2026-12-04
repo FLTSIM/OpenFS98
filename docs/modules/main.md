@@ -1236,8 +1236,8 @@ OpenFS98's interpreter restores its saved registers too. MAIN's retail
 `NATIVE` adapter still captures and publishes eax, ebx, esi, edi and ebp for
 the direct-call contract. Its eax seed matters for the AX-only callbacks.
 The edi input at `207e9d47` becomes an explicit destination. With the ABI
-off, the 53 cells bind 14 `void (void)` entries and one
-`void (uint8_t *destination)` entry.
+off, all 53 cells use the shared `void FS98_STDCALL (uint8_t *destination)`
+type. The colour writer uses the argument and the other 14 callbacks ignore it.
 
 Retail details kept:
 
@@ -1258,6 +1258,12 @@ alters only the first callback's return ecx/edx. The control compares the quad
 buffer, module state and call transcript against the normal run. The lane also
 calls the colour writer with GLOBAL and a separate destination, checks both
 writes and the surrounding sentinels, and checks stack balance.
+
+The 1.9g2a lane runs both G3D images with each MAIN. It reads the installed
+operands for all 15 targets and exercises all four colour cells against a
+separate destination, checking GLOBAL, destination canaries, the following
+`0x8d` store and stack balance. It also runs the two stock `+0x24` models
+`208023f8` and `20802712`, where G3D supplies GLOBAL as the destination.
 
 ## Slice 29: what `+0x28` sets going
 

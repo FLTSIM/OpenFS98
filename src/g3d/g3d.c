@@ -22,7 +22,7 @@
  * the image stays byte for byte retail's.  Code G3D hands to other modules
  * (CHAIN callbacks) is passed as itself.
  *
- * Every Linkage service is entered through a thunk (SERVICE below) that
+ * Most Linkage services enter through a thunk (SERVICE below) that
  * loads the caller's eax, ecx and edx into the register variables and hands
  * back eax, ecx and edx as the transliteration leaves them, so what a caller
  * reads in a register after a call is retail's by construction.
@@ -34,6 +34,7 @@
 
 #include "fs98/linkage.h"
 #include "fs98/host.h"
+#include "fs98/g3d.h"
 
 #define G3D_IMAGE_SIZE 0x18450u
 #define G3D_DATA_VA    0x206f9000u    /* retail's .data */
@@ -1024,7 +1025,7 @@ static void op_54(void)
  * the counter kept around it.  Retail's built-in programs carry its own
  * addresses here; routine() finds the one they name.
  * RETAIL BUG (kept): G3D-3 -- the program holds an absolute code address; ours maps it through routine()
- * and native_thunk.  Other sites: g3d_image.inc's raw operands (cited, not marked: MAIN's in
+ * and the external dispatch below. Other sites: g3d_image.inc's raw operands (cited, not marked: MAIN's in
  * main_image.inc, main_natives.inc). */
 static void op_native(void)
 {
@@ -8895,7 +8896,7 @@ done:
     return fail;
 }
 
-int FS98_STDCALL CharLowerA_ptr(uint32_t) __asm__("_CharLowerA@4");
+int WINAPI CharLowerA_ptr(uint32_t) __asm__("_CharLowerA@4");
 
 /* 0x206f0343 -- 0x18, a textured surface by texture name (+0xa, lower-cased
  * in the program): with GLOBAL +0x12a4 bit 0 "red " and "side" read as
@@ -15132,36 +15133,59 @@ static void normalise_vector_body(const uint32_t *arg)
 }
 
 /* 0x206e36e7 -- +0x40: the dword at 0x206f912a. */
-SERVICE(get_912a, 0);
-static void get_912a_body(const uint32_t *arg)
+static uint32_t FS98_STDCALL get_912a_body(void) __attribute__((used, noinline));
+static uint32_t FS98_STDCALL get_912a_body(void)
 {
-    (void)arg;
-    eax = M32(V(0x206f912a));
+    return M32(V(0x206f912a));
 }
 
-/* 0x206e36f3 -- +0x44: (x * 2 << (GLOBAL +0xd42 + 8)) / GLOBAL +0x320, the
- * shift 64-bit (shld) with its count masked to five bits, the divide the
- * host's repair saturates. */
-SERVICE(scale_to_screen, 4);
-static void scale_to_screen_body(const uint32_t *arg)
-{
-    uint32_t n;
+#if defined(FS98_RETAIL_ABI)
+/* Preserve the caller's flags as well as every register except the result.
+ * Keep the SERVICE adapter's modeled register writes during this slice. */
+void get_912a(void);
+__asm__(".text\n\t.p2align 4\n_get_912a:\n\t"
+        "pushfl\n\tpushl %ecx\n\tpushl %edx\n\t"
+        "movl %ecx, _g3d_ecx\n\tmovl %edx, _g3d_edx\n\t"
+        "movl %ebx, _g3d_ebx\n\tmovl %esi, _g3d_esi\n\t"
+        "movl %edi, _g3d_edi\n\tmovl %ebp, _g3d_ebp\n\t"
+        "call _get_912a_body@0\n\tmovl %eax, _g3d_eax\n\t"
+        "popl %edx\n\tpopl %ecx\n\tpopfl\n\tret\n");
+#endif
 
-    eax = arg[0];
-    cdq();
-    edx = (edx << 1) | (eax >> 31);
-    eax <<= 1;
-    edi = G;
-    ecx = M16(edi + 0xd42);
-    ecx += 8;
-    n = CL & 31;
-    if (n != 0) {
-        edx = (edx << n) | (eax >> (32 - n));
-        eax <<= n;
+/* 0x206e36f3 -- +0x44: (x * 2 << (GLOBAL +0xd42 + 8)) / GLOBAL +0x320,
+ * with a five-bit shift count and the host's divide repair. */
+static uint32_t scale_to_screen(uint32_t depth, uint32_t *shift, uint32_t *remainder)
+{
+    uint32_t high = (depth & 0x80000000u) ? UINT32_MAX : 0;
+    uint32_t low = depth << 1;
+    uint32_t count;
+
+    high = (high << 1) | (depth >> 31);
+    *shift = M16(G + 0xd42) + 8u;
+    count = *shift & 31;
+    if (count != 0) {
+        high = (high << count) | (low >> (32 - count));
+        low <<= count;
     }
-    ebx = M32(edi + 0x320);
-    eax = fs98_idiv32(edx, eax, ebx, &edx);
+    return fs98_idiv32(high, low, M32(G + 0x320), remainder);
 }
+
+#if defined(FS98_RETAIL_ABI)
+SERVICE(scale_to_screen_entry, 4);
+static void scale_to_screen_entry_body(const uint32_t *arg)
+{
+    edi = G;
+    eax = scale_to_screen(arg[0], &ecx, &edx);
+    ebx = M32(edi + 0x320);
+}
+#else
+static uint32_t FS98_STDCALL scale_to_screen_entry(uint32_t depth)
+{
+    uint32_t shift, remainder;
+
+    return scale_to_screen(depth, &shift, &remainder);
+}
+#endif
 
 /* 0x206e1577 -- +0x5c: once a frame, count 0x206f915b down, reloading it
  * from 0x206f915c (through al) when it goes negative. */
@@ -15235,6 +15259,7 @@ static void unmapped(void)
  * built-in programs): called as itself, with the registers the
  * transliteration holds, and what it leaves in them kept. */
 uint32_t g3d_native_target;
+#if defined(FS98_RETAIL_ABI)
 void native_thunk(void);
 /* RETAIL BUG (kept): G3D-3 -- the thunk's indirect call of the absolute address the program names. */
 __asm__(".text\n\t.p2align 4\n_native_thunk:\n\t"
@@ -15247,6 +15272,14 @@ __asm__(".text\n\t.p2align 4\n_native_thunk:\n\t"
         "movl %edx, _g3d_edx\n\tmovl %esi, _g3d_esi\n\tmovl %edi, _g3d_edi\n\t"
         "movl %ebp, _g3d_ebp\n\t"
         "popl %edi\n\tpopl %esi\n\tpopl %ebx\n\tpopl %ebp\n\tret\n");
+
+#else
+static void native_dispatch(void)
+{
+    /* RETAIL BUG (kept): G3D-3 -- call the absolute address named by the program. */
+    ((fs98_g3d_native_callback)(uintptr_t)g3d_native_target)((uint8_t *)(uintptr_t)g3d_edi);
+}
+#endif
 
 static routine_fn routine(uint32_t a)
 {
@@ -15451,7 +15484,11 @@ static routine_fn routine(uint32_t a)
         if (a - 0x206e0000u >= 0x38000u) {
             /* RETAIL BUG (kept): G3D-3 -- an address outside the image (MAIN's) is called as itself. */
             g3d_native_target = a;
+#if defined(FS98_RETAIL_ABI)
             return native_thunk;
+#else
+            return native_dispatch;
+#endif
         }
         g3d_unmapped = a;
         return unmapped;
@@ -15533,8 +15570,12 @@ static void g3d_install(void)
         (void *)queue_draw_svc,     /* +0x34 */
         (void *)queue_model_svc,    /* +0x38 */
         (void *)normalise_vector,   /* +0x3c */
+#if defined(FS98_RETAIL_ABI)
         (void *)get_912a,           /* +0x40 */
-        (void *)scale_to_screen,    /* +0x44 */
+#else
+        (void *)get_912a_body,      /* +0x40 */
+#endif
+        (void *)scale_to_screen_entry, /* +0x44 */
         (void *)approach_lights_turned_svc, /* +0x48 */
         (void *)approach_lights_svc,        /* +0x4c */
         (void *)runway_svc,                 /* +0x50 */

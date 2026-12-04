@@ -77,7 +77,7 @@ that chose it.
 | `+0x34` | `0x206e600f` | WINDOW ×2 | draw the queue between `(far, near, flag)`; returns what it drew |
 | `+0x38` | `0x206e5d60` | MAIN ×4, MULTIP ×2, ACONTAIN, DYNAMIC | queue a `'v'` model `(model, key)`, sorted, 0x2c-byte entries |
 | `+0x3c` | `0x206e1536` | WINDOW | normalise a vector `(v)` in place (three dwords) |
-| `+0x40` | `0x206e36e7` | MAIN ×2 | the dword at `.data+0x12a` |
+| `+0x40` | `0x206e36e7` | MAIN ×2 | the point-table pointer at `.data+0x12a` in EAX. ESP, EFLAGS and all other registers are preserved. |
 | `+0x44` | `0x206e36f3` | HG2D ×4 | `(x * 2 << ((GLOBAL[0xd42] + 8) & 31)) / GLOBAL[0x320]`, a 64-bit numerator divided with the host repair. ecx retains the full count (32 for `d42 = 24`, which shifts by zero) and edx the repaired or normal remainder. |
 | `+0x48` | `0x206f38b0` | none | 0x72's approach lights, the record at `esi + 2`, the view turned to its heading |
 | `+0x4c` | `0x206f38db` | none | the same without the turn (the runways' ends call it) |
@@ -95,6 +95,23 @@ OpenFS98 exports them through a wrapper that returns every register as the
 routine leaves it (`SERVICE_RAW`). `dumplinkage.py`'s sizes for this module are gaps between Linkage
 entries, not function sizes: most of the code is reached through the
 opcode table.
+
+Story 1.9g2a extracts the two scalar bodies from their retail entries.
+ABI-off `+0x40` returns only the point-table pointer and ABI-off `+0x44`
+returns only the quotient. The retail `+0x44` entry also publishes the full
+shift count in ECX and remainder in EDX. It keeps the modeled EDI = GLOBAL
+and EBX = divisor scratch writes. The new retail `+0x40` entry restores
+EFLAGS after its call. Both MAIN callers immediately replace those flags
+(`207ea2ec` and `207eaa3b`).
+
+On ABI-off builds, opcode `0x8c` passes the modeled EDI to the common
+`void FS98_STDCALL (uint8_t *destination)` callback. Under the retail ABI,
+the register thunk still calls the absolute operand. Both paths keep the
+in-image mappings and the G3D-3 out-of-image behavior. The stock model
+entry at `+0x24` establishes EDI = GLOBAL before interpreting its program.
+The model programs execute opcode `0x18`, whose Win32 `CharLowerA` import
+uses `WINAPI` in both builds. ABI-off `+0x18` and `+0x1c` still use the
+register entries and their typed destination inputs are deferred.
 
 ## Variables
 
@@ -125,11 +142,13 @@ with a zero operand ends it.
   the built-in bytecode embeds G3D's own addresses. Ours maps them through
   `routine()`. The sky program also names code in MAIN (`0x207e9d47`, which
   sets two dwords of the context at `edi`): `routine()` sends an address
-  outside the image to `native_thunk`, which calls it with the registers
-  the transliteration holds. Retail's handler returns at `206e37af` and
+  outside the image to `native_thunk` under the retail ABI, which calls it
+  with the modeled registers. With the retail ABI disabled, G3D calls the
+  typed callback with the modeled EDI as its destination. Retail's handler
+  returns at `206e37af` and
   the interpreter restores the saved registers with `popa` at `206e25f0`
   before the next opcode. The OpenFS98 interpreter likewise restores them
-  after its thunk returns. The native dispatch witness in `maindiff` drives
+  after the callback returns. The native dispatch witness in `maindiff` drives
   real retail G3D with both MAINs and alters callback-return ecx and edx
   for its control. Without the thunk, the in-game view was a black sky over
   flat green (`unmapped` trapped).

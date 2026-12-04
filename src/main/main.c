@@ -23,6 +23,7 @@
 
 #include "fs98/linkage.h"
 #include "fs98/host.h"
+#include "fs98/g3d.h"
 #include "fs98/divide.h"
 
 #define MAIN_IMAGE_SIZE 0x2ee00u
@@ -308,8 +309,12 @@ static void main_install(void)
     M32(V(0x208010ec)) = ADDR(en_power3);
     /* the routines MAIN's G3D programs call */
     for (i = 0; i < sizeof native_pointers / sizeof native_pointers[0]; i++)
+#if defined(FS98_RETAIL_ABI)
         M32(D + native_pointers[i].at) = native_pointers[i].destination
             ? ADDR(native_pointers[i].destination) : ADDR(native_pointers[i].plain);
+#else
+        M32(D + native_pointers[i].at) = ADDR(native_pointers[i].callback);
+#endif
 }
 
 /* The internal entry points the harness drives directly until their

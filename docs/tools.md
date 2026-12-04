@@ -316,6 +316,13 @@ tools/ofs main-dialogs                    # 47 menu commands and dialog steps in
 # The revised G3D +0x44 lane has nine calls per side, with five expected retail repairs and zero OpenFS98 repairs.
 # At N=2000 the MAIN manifests cover 98 natives, 120 radios, 53 clouds and 50 spot mutations.
 # The G3D breaks run scale-shift on both trees and scale-min-repair on the candidate.
+# Story 1.9g2a adds two +0x40 flag/register/stack vectors per DLL. The baseline's old flags are logged as an observation.
+# +0x44 retains nine vectors per DLL (retail 5 repairs, ours 0) and checks the seeded preserved registers.
+# The natives dispatch lane compares both G3Ds with each MAIN (15 targets, 4 separate-destination colour cases, 2 stock models per MAIN).
+# The ABI-off PE32 probe covers 1 getter, 9 scale vectors, 15 targets, 4 colour cells, 2 stock models and 53 installer bindings.
+# The focused break manifests have 58 baseline cases and 63 candidate cases. Five new cases cover the getter, scale outputs and retail dispatch.
+# The queue also tests the ABI-off destination mutation. Both break runners require exit 1 and a positive completed difference count for a catch.
+# Evidence and the 1.9g2a queue are under ~/openfs98-verify/p19g2a. Full run 2026-12-04 (run.kHVs3y): g3ddiff and MAIN natives N=20000 0 differ; G3D breaks baseline 49/58 caught, candidate 55/64 (same 6 misses, same 3 equivalents).
 tools/ofs hostdiff-run N=20000            # HOST (id 1, FLTSIM98.EXE) slices 1-28, all 194 services, real files in bin/difftest/hostfs -> 0 differ (~11 min)
 tools/ofs host-breaks                     # HOST broken on purpose -> 505 breaks (498 ran until the 2026-11-24 anchor repair), 467 caught, 15 proven equivalent, 21 crash, 2 rare display paths missed at N=2000 (caught at N=3000) (~5 h)
 python3 tools/check_raw_dumps.py  # no raw retail dump in git beyond tools/raw_dumps_allowed.txt (may only shrink, bar an entry newly detected by a stricter rule, with its reason on its line; Story 1.4; the shrink rule is enforced against `git show HEAD:` of the allowlist, pending edits only, skipped with a note when HEAD has none; (c) also follows the `tools/*.sh` wrappers' own `python3 tools/x.py` lines; `--self-test` covers the ratchet and the wrappers) -> raw dumps: 2 allowed dump files, 48 scripts reading orig/ (1 gen, 17 resource, 30 oracle), none new, exit 0

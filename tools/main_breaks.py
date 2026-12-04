@@ -13,8 +13,8 @@ reported, and docs/modules/main.md says which.
 Usage: tools/main_breaks.py --build-only DIR [SUITE...]  (needs bin/main.res; DIR outside the repository) builds every mutant DLL into DIR, running nothing (Story 1.8 slice 6a).
        tools/main_breaks.py [N] [suite] [name...]   (from the repository
        root, after tools/ofs maindiff).  MAIN_BREAK_DIFFDIR names another
-       directory holding maindiff.exe and the retail DLLs, so that suites
-       can be broken side by side.
+       directory holding maindiff.exe and the MAIN, UTIL and NUMERIC DLLs,
+       so suites can be broken side by side. Natives stages both G3D DLLs.
 """
 import os
 import re
@@ -2419,6 +2419,10 @@ def build_only(argv):
 def main():
     if "--build-only" in sys.argv[1:]:
         return build_only(sys.argv[sys.argv.index("--build-only") + 1:])
+    if SUITE == "natives":
+        for source, name in (("orig/Modules/G3D.DLL", "G3D_retail.dll"),
+                             ("bin/G3D.DLL", "G3D_ours.dll")):
+            shutil.copyfile(source, os.path.join(DIFF, name))
     results = []
     for entry in BREAKS[SUITE]:
         name, path, old, new = entry[:4]

@@ -224,6 +224,7 @@ static void put_ptr(uint32_t v)
 
 uint32_t regs_in[7], regs_out[7];   /* eax ebx ecx edx esi edi ebp */
 uint32_t call_target, call_args[8], call_nargs, saved_esp, esp_after;
+uint32_t flags_seed, flags_before, flags_after;
 
 void call_regs(void);
 __asm__(".text\n_call_regs:\n\t"
@@ -233,11 +234,14 @@ __asm__(".text\n_call_regs:\n\t"
         "1:\n\ttestl %ecx, %ecx\n\tjz 2f\n\t"
         "pushl _call_args-4(,%ecx,4)\n\tdecl %ecx\n\tjmp 1b\n"
         "2:\n\t"
+        "pushfl\n\tcmpl $0, _flags_seed\n\tjz 3f\n\t"
+        "movl _flags_seed, %eax\n\tmovl %eax, (%esp)\n"
+        "3:\n\tpopfl\n\tpushfl\n\tpopl _flags_before\n\t"
         "movl _regs_in+4, %ebx\n\tmovl _regs_in+8, %ecx\n\t"
         "movl _regs_in+12, %edx\n\tmovl _regs_in+16, %esi\n\t"
         "movl _regs_in+20, %edi\n\tmovl _regs_in+24, %ebp\n\t"
         "movl _regs_in, %eax\n\t"
-        "call *_call_target\n\t"
+        "call *_call_target\n\tpushfl\n\tpopl _flags_after\n\t"
         "movl %eax, _regs_out\n\tmovl %ebx, _regs_out+4\n\t"
         "movl %ecx, _regs_out+8\n\tmovl %edx, _regs_out+12\n\t"
         "movl %esi, _regs_out+16\n\tmovl %edi, _regs_out+20\n\t"
@@ -3443,12 +3447,16 @@ static void op_get(void)
     memcpy(cur->image + 0x12a, &keep, 4);
 }
 
-/* Each vector must account for its own repairs on each DLL. */
-static void call_directed_scale(struct side *side, uint32_t depth)
+static const uint32_t directed_registers[] = {
+    0x11111111, 0x22222222, 0x33333333, 0x44444444, 0x55555555, 0x66666666, 0x77777777
+};
+
+static void call_directed(struct side *side, unsigned slot, unsigned nargs, uint32_t depth)
 {
     cur = side;
-    call_target = *(uint32_t *)(side->link + 0x44);
-    call_nargs = 1;
+    memcpy(regs_in, directed_registers, sizeof regs_in);
+    call_target = *(uint32_t *)(side->link + slot);
+    call_nargs = nargs;
     call_args[0] = depth;
     faulted = 0;
     counting = in_g3d = 1;
@@ -3457,6 +3465,78 @@ static void call_directed_scale(struct side *side, uint32_t depth)
     counting = in_g3d = 0;
 }
 
+static unsigned check_point_table(void)
+{
+    const uint32_t mask = 0x8d5; /* CF, PF, AF, ZF, SF, OF */
+    const uint32_t value = 0x3b04679a;
+    const int baseline = getenv("G3D_BASELINE_POINT_FLAGS") != NULL;
+    unsigned differ = 0;
+
+    for (unsigned side_index = 0; side_index < 2; side_index++) {
+        struct side *side = side_index == 0 ? &retail : &ours;
+        unsigned side_differ = 0, flag_changes = 0;
+        uint32_t saved = *(uint32_t *)(side->image + 0x12a);
+
+        *(uint32_t *)(side->image + 0x12a) = value;
+        for (unsigned i = 0; i < 2; i++) {
+            flags_seed = 0x202 | (i ? mask : 0);
+            call_directed(side, 0x40, 0, 0);
+            if (faulted || esp_after != saved_esp || regs_out[0] != value ||
+                memcmp(regs_out + 1, directed_registers + 1, sizeof regs_out - 4) ||
+                (flags_before & mask) != (flags_seed & mask))
+                side_differ++;
+            if (flags_before != flags_after) {
+                flag_changes++;
+                printf("G3D +0x40 %s %s: flags %08x -> %08x\n", side->name,
+                       baseline && side == &ours ? "baseline observation" : "differs",
+                       flags_before, flags_after);
+            }
+        }
+        *(uint32_t *)(side->image + 0x12a) = saved;
+        if (!baseline || side != &ours)
+            side_differ += flag_changes;
+        printf("G3D +0x40 directed %s: 2 vectors, %u flag changes, %u differ\n",
+               side->name, flag_changes, side_differ);
+        differ += side_differ;
+    }
+    flags_seed = 0;
+    return differ;
+}
+
+/* The built DLL retains COFF names for its unexported modeled registers. */
+static int load_scale_scratch(uint32_t **modeled_edi, uint32_t **modeled_ebx)
+{
+    const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(ours.lo + ((IMAGE_DOS_HEADER *)ours.lo)->e_lfanew);
+    const IMAGE_SECTION_HEADER *sections = IMAGE_FIRST_SECTION(nt);
+    const long offset = nt->FileHeader.PointerToSymbolTable;
+    const uint32_t count = nt->FileHeader.NumberOfSymbols;
+    FILE *file = fopen("G3D_ours.dll", "rb");
+
+    if (!file)
+        return 0;
+    for (unsigned i = 0; offset > 0 && i < count; ) {
+        IMAGE_SYMBOL symbol;
+        int section;
+
+        if (fseek(file, offset + i * IMAGE_SIZEOF_SYMBOL, SEEK_SET) ||
+            fread(&symbol, IMAGE_SIZEOF_SYMBOL, 1, file) != 1)
+            break;
+        i += 1 + symbol.NumberOfAuxSymbols;
+        section = symbol.SectionNumber;
+        if (section <= 0 || section > nt->FileHeader.NumberOfSections)
+            continue;
+        if (!memcmp(symbol.N.ShortName, "_g3d_edi", 8))
+            *modeled_edi = (uint32_t *)(ours.lo + sections[section - 1].VirtualAddress + symbol.Value);
+        if (!memcmp(symbol.N.ShortName, "_g3d_ebx", 8))
+            *modeled_ebx = (uint32_t *)(ours.lo + sections[section - 1].VirtualAddress + symbol.Value);
+        if (*modeled_edi && *modeled_ebx)
+            break;
+    }
+    fclose(file);
+    return *modeled_edi && *modeled_ebx;
+}
+
+/* Each vector must account for its own repairs on each DLL. */
 static unsigned check_hg2d_scale(void)
 {
     static const struct {
@@ -3478,7 +3558,13 @@ static unsigned check_hg2d_scale(void)
         {"minimum quotient / -1", 0x40000000u, 24, UINT32_MAX, 0, {(uint32_t)INT32_MIN, 32, 0}},
     };
     const unsigned long initial_repairs = cover_divfix;
+    uint32_t *modeled_edi = NULL, *modeled_ebx = NULL;
     unsigned differ = 0;
+
+    if (!load_scale_scratch(&modeled_edi, &modeled_ebx)) {
+        puts("cannot locate G3D_ours.dll's modeled EDI and EBX");
+        exit(2);
+    }
 
     for (unsigned side_index = 0; side_index < 2; side_index++) {
         struct side *side = side_index == 0 ? &retail : &ours;
@@ -3494,15 +3580,23 @@ static unsigned check_hg2d_scale(void)
             memcpy(global + 0xd42, &vectors[index].d42, 2);
             memcpy(global + 0x320, &vectors[index].divisor, 4);
             calls++;
-            call_directed_scale(side, vectors[index].depth);
+            call_directed(side, 0x44, 1, vectors[index].depth);
             if (faulted || esp_after != saved_esp || cover_divfix - before != repairs ||
                 regs_out[0] != expected.quotient || regs_out[2] != expected.shift ||
-                regs_out[3] != expected.remainder) {
+                regs_out[3] != expected.remainder || regs_out[1] != directed_registers[1] ||
+                memcmp(regs_out + 4, directed_registers + 4, 3 * sizeof regs_out[0])) {
                 printf("G3D +0x44 %s %s differs: eax/ecx/edx %08x/%08x/%08x expected %08x/%08x/%08x, "
                        "repairs %lu expected %u, fault %d, stack delta %u\n", side->name,
                        vectors[index].name, regs_out[0], regs_out[2], regs_out[3], expected.quotient,
                        expected.shift, expected.remainder, cover_divfix - before, repairs, faulted,
                        esp_after - saved_esp);
+                side_differ++;
+            }
+            if (side == &ours && (*modeled_edi != (uint32_t)(uintptr_t)global ||
+                                  *modeled_ebx != vectors[index].divisor)) {
+                printf("G3D +0x44 ours %s differs: modeled edi/ebx %08x/%08x expected %08x/%08x\n",
+                       vectors[index].name, *modeled_edi, *modeled_ebx,
+                       (uint32_t)(uintptr_t)global, vectors[index].divisor);
                 side_differ++;
             }
         }
@@ -4216,6 +4310,7 @@ int main(int argc, char **argv)
     load_side(&ours, "G3D_ours.dll", "ours");
     find_variables();
     arm_breaks();
+    differ += check_point_table();
     differ += check_hg2d_scale();
 
     for (i = first; i < first + n; i++) {

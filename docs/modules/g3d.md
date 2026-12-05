@@ -175,12 +175,17 @@ with a zero operand ends it.
   left it.** Its mask walk moves on with `rol al,1; adc esi,1`: a byte a
   point, and one more each time the bit comes round, not a byte each eight.
   And its counter goes to `(ebx + 15) >> 4` past `+0x1e`, ebx as the last
-  point left it: the screen x when it is drawn, the eye-space x (16.16)
-  when it is out of view, the step's y when its bit is clear, and with one
-  point and its bit clear the address of `.data+0x104`. Reproduced; the
-  last can only match retail where G3D sits at its retail base, and
-  `g3ddiff` emits `0x36` only where its last point is drawn at a known
-  screen x, followed by nops it lands in.
+  point left it. With the bit set, the tail is the eye-space X (16.16) on
+  cone rejection, the screen X in software or on a device path that bypasses
+  the lookup, and HG2D-9's lookup index when the Direct3D path shades the
+  point. With the bit clear, the tail is the stepped Y, or the address of
+  `.data+0x104` for a one-point row. That address follows the loaded G3D
+  image. Story 1.9g2c passes these values explicitly and gives the retail
+  `+0x24` call a dedicated EBX capture. Only the masked row uses the result.
+  The 19 directed `g3ddiff` vectors record the tail and successor PC. The lane
+  stops before the fetch for address-dependent or distant landings and before
+  the second iteration of a zero-count row. The mixed PE32 probe also checks
+  that device lookup index zero lands at `+0x1e`.
 - **So is the clippers' unclipped path.** Every clipper sends its vertices
   straight to HG2D when `.data+0xf6` is 2, but G3D only ever writes 1
   there, and it is 0 on disk. Ours keeps the path.

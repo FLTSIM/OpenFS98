@@ -72,7 +72,7 @@ does not is a broken contract. On 2026-11-01 it found 18, now fixed with entries
 | HG2D software | fallback `+0x4c`, `+0x54` | surface in eax, ecx and edx preserved, ebx/esi/edi rotated | retail ABI output adapter | Our G3D bridge restores ebx, esi and edi and cannot propagate the rotation |
 | HG2D device | `+0x1c`, `+0x2c`–`+0x3c`, `+0x48`, `+0x50`, `+0x74` | path-dependent eax, ecx and edx | retail ABI output adapter | G3D and WINDOW can forward the outputs |
 | HG2D device | `+0x20` | all seven registers and status flags | retail ABI no-op | |
-| HG2D device | `+0x24` | path-dependent eax, ecx and edx, and HG2D-9's ebx | retail ABI output adapter | opcode `0x36` reads ebx at `206e3f6e` |
+| HG2D device | `+0x24` | path-dependent eax, ecx and edx, and HG2D-9's ebx | retail ABI output adapter, typed point result in ABI-off | opcode `0x36` consumes the point tail |
 | HG2D device | `+0x40`, `+0x4c`, `+0x54`, `+0x78` | cursor, vertex delta and remaining capacity in eax, ecx and edx | retail ABI output adapter | G3D forwards ecx and edx |
 | HG2D device | `+0x44` | path-dependent eax, ecx and edx | retail ABI output adapter | opcode `0x27` reads ecx's upper half at `206f1a10` |
 | FE | `+0x18` | ebx, esi, edi rotated after scene state 4 (FE-18-PUSH) | retail ABI output adapter | G3D forwards the rotation |
@@ -86,10 +86,12 @@ made `colour_remap` take its upper word from Linkage.
 HG2D's fan keeps its rejected-call eax echo in a retail-only adapter.
 Retail Linkage slots `+0x60`, `+0x64` and `+0x7c` expose the palette cache
 carry. Native slots call the C bodies directly. The device rows are outside
-the keep table and apply while the device dispatch is active. Our G3D's
-bridge restores ebx at opcode `0x36`. ABI-off `0x36` still has no HG2D
-register output. The typed ABI-off device `+0x44` returns the projected
-writer's ECX value to the `0x27` continuation.
+the keep table and apply while the device dispatch is active. The
+masked row (`0x36`) takes HG2D-9's device lookup index in both ABIs. A
+one-clear-point row still derives its PC from the address of
+`.data+0x104` in the loaded G3D image, so different image bases give
+different successors. The typed ABI-off device `+0x44` returns the
+projected writer's ECX value to the `0x27` continuation.
 
 FE's four rows (Story 1.9h1) are retail-ABI adapters outside the keep table. ABI-off builds bind plain C entries
 with retail's arity: no rotation from `+0x18` or `+0x40`. `+0x40`'s too-big path reads the caller's byte count into

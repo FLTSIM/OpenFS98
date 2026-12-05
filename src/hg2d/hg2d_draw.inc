@@ -32,7 +32,11 @@ static uint16_t draw_divide_word(uint32_t numerator, uint16_t denominator)
     return (uint16_t)(quotient > 0xffff ? 0xffff : quotient);
 }
 
+#if defined(FS98_RETAIL_ABI)
 static uint8_t draw_depth(uint8_t colour, uint16_t depth)
+#else
+static uint8_t draw_depth(uint8_t colour, uint16_t depth, uint32_t *tail)
+#endif
 {
     uint16_t threshold, value, scale, maximum;
     if (GLOBAL_HALF(0xdce) || GLOBAL_WORD(0x390) < 2)
@@ -46,7 +50,16 @@ static uint8_t draw_depth(uint8_t colour, uint16_t depth)
     if ((int16_t)scale > (int16_t)maximum)
         value = draw_divide_word((uint32_t)value * maximum, scale);
     if (value >= 15) value = 15;
+#if !defined(FS98_RETAIL_ABI)
+    /* RETAIL BUG (kept): HG2D-9 -- the device entry returns the same index
+     * it uses to translate the output colour. */
+    uint32_t lookup = ((uint32_t)value << 8) | colour;
+    if (tail)
+        *tail = lookup;
+    return BYTE(0xd70 + lookup);
+#else
     return BYTE(0xd70 + value * 256 + colour);
+#endif
 }
 
 /* 0x20788026 / 0x2078809a, the distance-derived shade for +0x38. */
@@ -79,7 +92,11 @@ static __attribute__((used)) uint32_t STDCALL draw_depth_point(void *surface, ui
     HALF(0x29ae) = (uint16_t)depth;
     /* RETAIL BUG (kept): HG2D-6 -- the depth point has no bounds check on the surface either. */
     pixel = draw_address(surface, x, y);
+#if defined(FS98_RETAIL_ABI)
     colour = draw_depth(draw_colour(), (uint16_t)depth);
+#else
+    colour = draw_depth(draw_colour(), (uint16_t)depth, NULL);
+#endif
     *pixel = colour;
     if (GLOBAL_HALF(0x127e) & 0xff) {
         if ((int16_t)(x + 1) < (int16_t)SURFACE_WORD(surface, 4))
@@ -89,6 +106,15 @@ static __attribute__((used)) uint32_t STDCALL draw_depth_point(void *surface, ui
     }
     return colour;
 }
+
+#if !defined(FS98_RETAIL_ABI)
+static uint32_t FS98_STDCALL draw_depth_point_native(uint32_t surface, uint32_t x,
+                                                    uint32_t y, uint32_t depth)
+{
+    draw_depth_point(POINTER(surface), x, y, depth);
+    return x;
+}
+#endif
 
 /* The eight-pixel mapper reads both words before looking up/storing bytes.
  * Preserve that ordering even if a caller aliases the map and pixels. */

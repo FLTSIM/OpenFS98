@@ -685,6 +685,24 @@ __asm__(".text\n\t.p2align 4\n_import_call:\n\t"
         "leal -12(%ebp), %esp\n\t"
         "popl %edi\n\tpopl %esi\n\tpopl %ebx\n\tpopl %ebp\n\tret\n");
 
+#if defined(FS98_RETAIL_ABI)
+/* HG2D's device point can return a lookup index in EBX. Save that result
+ * separately from the hardware EAX/ECX/EDX modeled by the import bridge. */
+uint32_t import_depth_point(uint32_t base, uint32_t surface, uint32_t x,
+                            uint32_t y, uint32_t depth);
+__asm__(".text\n\t.p2align 4\n_import_depth_point:\n\t"
+        "pushl %ebp\n\tmovl %esp,%ebp\n\t"
+        "pushl %ebx\n\tpushl %esi\n\tpushl %edi\n\t"
+        "pushl 24(%ebp)\n\tpushl 20(%ebp)\n\tpushl 16(%ebp)\n\tpushl 12(%ebp)\n\t"
+        "movl 8(%ebp),%eax\n\tmovl 16(%ebp),%ebx\n\t"
+        "movl _g3d_ecx,%ecx\n\tmovl _g3d_edx,%edx\n\t"
+        "call *0x24(%eax)\n\t"
+        "movl %eax,_g3d_eax\n\tmovl %ecx,_g3d_ecx\n\tmovl %edx,_g3d_edx\n\t"
+        "movl %ebx,%eax\n\t"
+        "leal -12(%ebp),%esp\n\t"
+        "popl %edi\n\tpopl %esi\n\tpopl %ebx\n\tpopl %ebp\n\tret\n");
+#endif
+
 #define IMP0(m, off)            import_call(M32((m) + (off)), 0, 0, (m))
 #define IMP1(m, off, a)         import_call(M32((m) + (off)), (const uint32_t[]){ a }, 1, (m))
 #define IMP2(m, off, a, b)      import_call(M32((m) + (off)), (const uint32_t[]){ a, b }, 2, (m))
@@ -1569,7 +1587,6 @@ static void op_03(void)
 
 /* The drawing calls into HG2D, on the current window (GLOBAL +0x1194):
  * the record itself for +0x44, its surface at +0x80 for the rest. */
-#define HG2D_POINT(s, x, y, z)        (eax = IMP4(HG2D, 0x24, s, x, y, z))
 #define HG2D_LINE(s, x1, y1, x2, y2)  (eax = import_call(M32(HG2D + 0x38), \
                                        (const uint32_t[]){ s, x1, y1, x2, y2 }, 5, HG2D))
 #define HG2D_POLYGON(s)               (eax = IMP1(HG2D, 0x40, s))
@@ -2209,7 +2226,7 @@ static void highlight_colour(void)
 /* 0x206e2439 -- the point at 0x206f90c0, when |x| and |y| (one's
  * complement) are within z: projected, its depth z << GLOBAL +0xd42 /
  * GLOBAL +0x320 (unsigned, the host's repair on a fault), to HG2D +0x24. */
-static void point(void)
+static uint32_t point(void)
 {
     ebx = M32(V(0x206f90c0));
     ecx = M32(V(0x206f90c4));
@@ -2218,12 +2235,12 @@ static void point(void)
     cdq();
     eax ^= edx;
     if ((int32_t)eax >= (int32_t)ebp)
-        return;
+        return ebx;
     eax = ecx;
     cdq();
     eax ^= edx;
     if ((int32_t)eax >= (int32_t)ebp)
-        return;
+        return ebx;
     esi = M32(V(0x206f9161));
     M8(esi) = M8(esi) & 0x7f;
     { uint32_t t = ebp; ebp = ebx; ebx = t; }
@@ -2278,7 +2295,13 @@ static void point(void)
     ebx >>= 16;
     ecx >>= 16;
     esi = eax;
-    HG2D_POINT(edi, ebx, ecx, esi);
+#if defined(FS98_RETAIL_ABI)
+    return import_depth_point(HG2D, edi, ebx, ecx, esi);
+#else
+    fs98_hg2d_depth_point submit = (fs98_hg2d_depth_point)(uintptr_t)M32(HG2D + 0x24);
+
+    return submit(edi, ebx, ecx, esi);
+#endif
 }
 
 /* ---- the drawing opcodes: .text+0x27b0..+0x2db4 ------------------------------------- */
@@ -5622,7 +5645,7 @@ static void row_steps(void)
 
 /* 0x206e3fc8 -- a row's two ends, three words each at esi, as points into
  * ebx and edi; then its steps. */
-static void row_ends(void)
+static uint32_t row_ends(void)
 {
     uint32_t keep_ecx = ecx, keep_edi = edi;
 
@@ -5643,11 +5666,12 @@ static void row_ends(void)
     ebx = keep_edi;
     ecx = keep_ecx;
     row_steps();
+    return ebx;
 }
 
 /* 0x206e406f -- the next point along the row (x, y, z left in eax, ebx,
  * edx). */
-static void row_next(void)
+static uint32_t row_next(void)
 {
     eax = M32(V(0x206f90c0));
     eax += M32(V(0x206f90f8));
@@ -5658,6 +5682,7 @@ static void row_next(void)
     edx = M32(V(0x206f90c8));
     edx += M32(V(0x206f9100));
     M32(V(0x206f90c8)) = edx;
+    return ebx;
 }
 
 /* 0x206e3ef0 -- 0x35, a row of points: two ends and a count (the word at
@@ -5695,23 +5720,28 @@ static void op_row_1286(void)
     M16(edi + 0x1286) = 0;
 }
 
+/* Private COFF observation, installed only by g3ddiff. A wrapped count
+ * is observed before a second iteration. A completed row publishes its PC
+ * before the observer runs, and the interpreter has yet to fetch it. */
+void (*g3d_row_observer)(uint32_t tail, uint32_t pc, uint32_t remaining) __asm__("_g3drcb");
+
 /* 0x206e3f2e -- 0x36, a row of points with a bit each from +0x1e: bit al
  * of the byte at esi, al rotated left a point -- and esi moved on by adc
  * esi,1, a byte a point and one more each time al comes round, not a byte
  * each eight.  The counter goes to (ebx + 15) >> 4 past +0x1e, ebx as the
- * last point left it: its screen x when drawn, its eye-space x when out of
+ * last point left it: the renderer tail when drawn, its eye-space x when out of
  * view, the step's y when its bit is clear (the first end's address with
  * one point).
  * RETAIL BUG (kept): G3D-8 -- the mask walk's adc esi,1 and the counter from ebx as the last point left it. */
 static void op_row_mask(void)
 {
-    uint32_t keep_esi;
+    uint32_t keep_esi, tail;
 
     ecx = M16(esi + 0xe);
     esi += 2;
     ebx = V(0x206f9104);
     edi = V(0x206f9110);
-    row_ends();
+    tail = row_ends();
     keep_esi = esi;
     esi += 0x10;
     SET_AL(1);
@@ -5719,11 +5749,13 @@ static void op_row_mask(void)
         if (M8(esi) & AL) {
             uint32_t a = eax, c = ecx, s = esi;
 
-            point();
+            tail = point();
             esi = s, ecx = c, eax = a;
         }
         if (--ecx == 0)
             break;
+        if (ecx == UINT32_MAX && g3d_row_observer)
+            g3d_row_observer(tail, 0, ecx);
         {
             uint32_t carry = AL >> 7;
 
@@ -5733,16 +5765,17 @@ static void op_row_mask(void)
         {
             uint32_t a = eax;
 
-            row_next();
+            tail = row_next();
             eax = a;
         }
     }
     esi = keep_esi;
     SET_AX(M16(esi + 0xe));
-    ebx += 0xf;
-    ebx >>= 4;
+    ebx = (tail + 15u) >> 4;
     eax = ebx + esi + 0x10;
     M32(V(0x206f9126)) = eax;
+    if (g3d_row_observer)
+        g3d_row_observer(tail, eax, 0);
 }
 
 /* 0x206e3f7e -- 0x31, a row into the point table: from the index for the

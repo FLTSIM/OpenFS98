@@ -8,7 +8,11 @@ uint32_t STDCALL __attribute__((used)) hg2d_device_dispatch(uint32_t table)
         result = move(ADDRESS(hg2d_image + 0x28880), ADDRESS(hg2d_image + 0x38), 0xc0);
         WORD(0x28880 + 0x1c) = ADDRESS(hg2d_device_point);
         WORD(0x28880 + 0x20) = ADDRESS(hg2d_device_nop);
+#if defined(FS98_RETAIL_ABI)
         WORD(0x28880 + 0x24) = ADDRESS(hg2d_device_depth_point);
+#else
+        WORD(0x28880 + 0x24) = ADDRESS(device_depth_point_native);
+#endif
         WORD(0x28880 + 0x28) = ADDRESS(hg2d_device_text);
         WORD(0x28880 + 0x2c) = ADDRESS(hg2d_device_horizontal);
         WORD(0x28880 + 0x30) = ADDRESS(hg2d_device_vertical);

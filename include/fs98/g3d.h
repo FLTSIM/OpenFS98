@@ -1,4 +1,4 @@
-/* Typed G3D entries, its native callback, and HG2D's flat vertex slot. */
+/* Typed G3D entries, its native callback, and HG2D's drawing slots. */
 #ifndef FS98_G3D_H
 #define FS98_G3D_H
 
@@ -8,6 +8,9 @@ typedef uint32_t (FS98_STDCALL *fs98_g3d_get_point_table)(void);
 typedef uint32_t (FS98_STDCALL *fs98_g3d_scale)(uint32_t depth);
 typedef void (FS98_STDCALL *fs98_g3d_native_callback)(uint8_t *destination);
 typedef uint32_t (FS98_STDCALL *fs98_hg2d_flat_vertex)(uint32_t record, uint32_t x,
+                                                       uint32_t y, uint32_t depth);
+
+typedef uint32_t (FS98_STDCALL *fs98_hg2d_depth_point)(uint32_t record, uint32_t x,
                                                        uint32_t y, uint32_t depth);
 
 #endif

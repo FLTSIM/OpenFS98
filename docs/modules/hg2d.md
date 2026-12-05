@@ -2181,8 +2181,8 @@ G3D opcode `0x27` restores only cx and uses all of ecx at `206f1a10`. The
 projected writer can return the accumulated UVs, diffuse colour, GLOBAL
 pointer, shifted distance or fog maximum in ecx. Opcode `0x36` uses ebx
 at `206e3f6e` after the depth-point path. When shading takes the lookup,
-HG2D-9 leaves the lookup index in ebx. Our G3D's import bridge restores ebx
-around the call, so its opcode `0x36` receives the pre-call value.
+HG2D-9 leaves the lookup index in EBX. G3D's depth-point bridge captures it
+before restoring the C caller's EBX.
 
 The retail ABI keeps all the device output adapters, including the
 three-argument no-op that preserves registers and flags. Other device
@@ -2198,8 +2198,17 @@ quotient shifted right by eight, or the fog maximum at or above the
 threshold. The lazy software snapshot at `+0x28c00` preserves the typed
 software binding, and the dispatcher patches the typed device entry at
 `+0x28880+0x44` before copying the active table. The public projected
-vertex export and its `@16` alias retain their existing signature. The
-device EBX result for `0x36` remains a retail ABI output.
+vertex export and its `@16` alias retain their existing signature.
+
+Story 1.9g2c binds ABI-off `+0x24` through the shared
+`fs98_hg2d_depth_point` signature. Software runs the same depth-point body
+and returns the full X argument, including on the dither path. The
+device entry runs the point body once. The depth helper uses the same
+index for the colour-table read and the returned tail, including index
+zero. Disabled drawing and no-lookup paths return X. The ABI-off Linkage
+entries use caller cleanup on PE32. The device export retains its
+separate stdcall wrapper and `@16` symbol. The lazy snapshot saves the
+typed software entry and the device cache binds the typed device entry.
 
 The device harness uses the shared scale helper in its G3D stand-in and
 compares the logged depth and all seven returned registers. It checks

@@ -160,11 +160,12 @@ BREAKS = [
     ("close-stage3", "        LOAD_VERTEX(0x206f923a);\n        close3();\n", ""),
     ("project-inc", "    ecx++;\n    idiv32(ecx);\n    ebp <<= 16;", "    idiv32(ecx);\n    ebp <<= 16;"),
     ("line-cache-y", "    M32(V(0x206f92ea)) = edx;\n    eax = G;", "    M32(V(0x206f92ea)) = ecx;\n    eax = G;"),
-    ("point-cone", 'static void point(void)\n{\n    ebx = M32(V(0x206f90c0));\n    ecx = M32(V(0x206f90c4));\n    ebp = M32(V(0x206f90c8));\n    eax = ebx;\n    cdq();\n    eax ^= edx;\n    if ((int32_t)eax >= (int32_t)ebp)\n        return;',
-     'static void point(void)\n{\n    ebx = M32(V(0x206f90c0));\n    ecx = M32(V(0x206f90c4));\n    ebp = M32(V(0x206f90c8));\n    eax = ebx;\n    cdq();\n    eax ^= edx;\n    if ((int32_t)eax > (int32_t)ebp)\n        return;'),
-    ("point-depth", '        div32(ecx);\n        ecx = c;\n    }\n    edi = M32(edi + 0x1194);\n    edi += 0x80;\n    ebx >>= 16;\n    ecx >>= 16;\n    esi = eax;\n    HG2D_POINT(',
-     '        idiv32(ecx);\n        ecx = c;\n    }\n    edi = M32(edi + 0x1194);\n    edi += 0x80;\n    ebx >>= 16;\n    ecx >>= 16;\n    esi = eax;\n    HG2D_POINT('),
-    ("highlight", "        eax = 0xf015;\n    M32(edi + 0x2ec) = eax;", "        eax = 0xf014;\n    M32(edi + 0x2ec) = eax;"),
+    ("point-cone", "    eax = ebx;\n    cdq();\n    eax ^= edx;\n    if ((int32_t)eax >= (int32_t)ebp)\n        return ebx;",
+     "    eax = ebx;\n    cdq();\n    eax ^= edx;\n    if ((int32_t)eax > (int32_t)ebp)\n        return ebx;"),
+    ("point-depth", "        div32(ecx);\n        ecx = c;\n    }\n    edi = M32(edi + 0x1194);\n    edi += 0x80;\n    ebx >>= 16;\n    ecx >>= 16;\n    esi = eax;\n#if defined(FS98_RETAIL_ABI)\n    return import_depth_point(",
+     "        idiv32(ecx);\n        ecx = c;\n    }\n    edi = M32(edi + 0x1194);\n    edi += 0x80;\n    ebx >>= 16;\n    ecx >>= 16;\n    esi = eax;\n#if defined(FS98_RETAIL_ABI)\n    return import_depth_point("),
+    ("highlight", "    if (SI == M16(V(0x206fd1fe)))\n        eax = 0xf015;\n    M32(edi + 0x2ec) = eax;",
+     "    if (SI == M16(V(0x206fd1fe)))\n        eax = 0xf014;\n    M32(edi + 0x2ec) = eax;"),
     ("surface-flag", "    SET_AX(AX + 1);\n    M16(edi + 0x2f4) = AX;", "    M16(edi + 0x2f4) = AX;"),
     ("start-slot", "    esi += 0x3e70;", "    esi += 0x3e60;"),
     ("continue-gate", "    if (M32(edi + 0x2ec) != 0x6900 && M16(edi + 0xdca) != 0)\n        return;\n    if (M8(V(0x206f9120)) == 0) {",
@@ -226,6 +227,12 @@ BREAKS = [
     ("facet-reenter-result",
      "        (void)stage1(ecx);\n        LOAD_VERTEX(0x206f929a);\n        return stage1(ecx);",
      "        uint32_t crossing = stage1(ecx);\n        LOAD_VERTEX(0x206f929a);\n        (void)stage1(ecx);\n        return crossing;"),
+    ("row-lookup-lost", '"movl %ebx,%eax\\n\\t"',
+     '"movl 16(%ebp),%eax\\n\\t"'),
+    ("row-step-tail", "            tail = row_next();",
+     "            if (tail == V(0x206f9104))\n                tail = row_next();\n            else\n                (void)row_next();"),
+    ("row-reject-tail", "    eax = ebx;\n    cdq();\n    eax ^= edx;\n    if ((int32_t)eax >= (int32_t)ebp)\n        return ebx;",
+     "    eax = ebx;\n    cdq();\n    eax ^= edx;\n    if ((int32_t)eax >= (int32_t)ebp)\n        return 0x800;"),
     ("st-cross-shade", "    M32(V(0x206f9213)) += edx;\n    eax = ebp;", "    M32(V(0x206f9213)) -= edx;\n    eax = ebp;"),
     ("st-emit-offset", "    ebp += M32(esi + 0xc9c);", "    ebp += M32(esi + 0xc9e);"),
     ("st-emit-shade", "    HG2D_SHADED_TEXTURED_VERTEX(esi, edx, ecx, eax, ebx, ebp, edi);", "    HG2D_SHADED_TEXTURED_VERTEX(esi, edx, ecx, eax, ebx, ebp, ebx);"),
@@ -480,17 +487,24 @@ def one(entry, w):
         rec.update(exit=run.returncode, summary=last[-1] if last else None, differ=break_pool.first_differ(run.stdout))
         # only a finished comparison that reports differences is a catch: a crash, a load failure
         # or a harness guard (exit 2-6) is not, as main_breaks.py learnt from 27 hidden misses
-        facet_fault = re.search(r"^G3D facet fault:", run.stdout, re.M) is not None
-        caught = (not facet_fault and run.returncode == 1 and bool(last) and
-                  re.search(r" [1-9][0-9]* differ$", last[-1]) is not None)
+        lane_fault = re.search(r"^G3D (?:facet fault|row fault or guard):", run.stdout, re.M) is not None
+        witness = {
+            "row-lookup-lost": "device-lookup",
+            "row-step-tail": "step-after-lookup",
+            "row-reject-tail": "reject-x-equality",
+        }.get(name)
+        witnessed = not witness or re.search(rf"^G3D row {witness} ours: .* DIFF$", run.stdout, re.M)
+        completed_difference = (run.returncode == 1 and bool(last) and
+                                re.search(r" [1-9][0-9]* differ$", last[-1]) is not None)
+        caught = not lane_fault and completed_difference and bool(witnessed)
     except subprocess.TimeoutExpired:
         if w.pooled:
             w.kill_hang()
         run = subprocess.CompletedProcess([], 124, "hung past %d s" % LIMIT, "")
-        caught = facet_fault = False
+        caught = lane_fault = completed_difference = False
         last = ["hung past %d s" % LIMIT]
         rec.update(exit=124, summary=last[0])
-    crashed = facet_fault or (not caught and run.returncode != 0)
+    crashed = lane_fault or (not completed_difference and run.returncode != 0)
     same = last and last[-1] == f"{prefix}: {N} scenarios, 0 differ"
     verdict = ("caught" if caught else "CRASHED (exit %d)" % run.returncode if crashed
                else "equivalent" if len(entry) > 3 and same else "MISSED")

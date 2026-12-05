@@ -3849,6 +3849,287 @@ static unsigned check_flat_facets(unsigned *faults)
     return differ;
 }
 
+/* Directed 0x36 programs. The random lane keeps its EBX-preserving stub. */
+enum { ROW_TAIL = 0x206e3f6e, ROW_RETURN = 0x206e3f7d, ROW_AGAIN = 0x206e3f4c };
+enum { ROW_X = 0x140, ROW_Y = 7, ROW_LOOKUP = 0x223, ROW_LOOKUP_ALT = 0x305,
+       ROW_STEP_Y = 0x4000, ROW_X_REJECT = 64, ROW_REJECT_MUTANT = 0x800 };
+enum { ROW_CODE_SIZE = 0x800, ROW_MARKER = 0x36000000, ROW_CANARY = 0x5a };
+struct row_observation {
+    uint32_t tail, pc, remaining, calls, incoming_ebx, incoming_eax, incoming_ecx, incoming_edx;
+    uint32_t args[4];
+    unsigned boundaries, stopped;
+};
+static struct row_observation row_seen;
+static uint32_t row_lookup, row_start;
+static uint8_t row_tail_byte;
+static int row_stepping, row_lookup_taken;
+
+static uint32_t STDCALL __attribute__((used)) row_point(const uint32_t *args, uint32_t incoming_ebx,
+                                                       uint32_t incoming_eax, uint32_t incoming_ecx,
+                                                       uint32_t incoming_edx)
+{
+    row_seen.calls++;
+    memcpy(row_seen.args, args, sizeof row_seen.args);
+    row_seen.incoming_ebx = incoming_ebx;
+    row_seen.incoming_eax = incoming_eax;
+    row_seen.incoming_ecx = incoming_ecx;
+    row_seen.incoming_edx = incoming_edx;
+    return row_lookup_taken ? row_lookup : incoming_ebx;
+}
+
+void row_point_entry(void);
+__asm__(".text\n_row_point_entry:\n\t"
+        "pushl %edx\n\tpushl %ecx\n\tpushl %eax\n\tpushl %ebx\n\t"
+        "leal 20(%esp),%eax\n\tpushl %eax\n\tcall _row_point@20\n\t"
+        "movl %eax,%ebx\n\tmovl $0x24a024a0,%eax\n\t"
+        "movl $0x24c024c0,%ecx\n\tmovl $0x24d024d0,%edx\n\tret $16\n");
+
+static uint32_t row_offset(uint32_t tail)
+{
+    return 0x1e + ((tail + 15u) >> 4);
+}
+
+static int row_record(uint32_t tail, uint32_t pc, uint32_t remaining)
+{
+    row_seen.tail = tail;
+    row_seen.pc = pc;
+    row_seen.remaining = remaining;
+    row_seen.boundaries++;
+    row_seen.stopped = remaining || pc - row_start >= ROW_CODE_SIZE - 8;
+    return row_seen.stopped;
+}
+
+typedef void (*row_observer)(uint32_t, uint32_t, uint32_t);
+static void row_c_boundary(uint32_t tail, uint32_t pc, uint32_t remaining)
+{
+    /* Stop safely at distant landings even if the PC store was skipped. */
+    int stopped = row_record(tail, pc, remaining);
+
+    if (!remaining)
+        row_seen.pc = r32(ours.image + 0x126);
+    if (stopped)
+        fault_land();
+}
+
+static LONG WINAPI row_breakpoint(EXCEPTION_POINTERS *exception)
+{
+    CONTEXT *context = exception->ContextRecord;
+    DWORD code = exception->ExceptionRecord->ExceptionCode;
+    uint32_t address = (uint32_t)(uintptr_t)exception->ExceptionRecord->ExceptionAddress;
+    int stopped;
+
+    if (!in_g3d || cur != &retail)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (code == EXCEPTION_SINGLE_STEP && row_stepping) {
+        row_stepping = 0;
+        *(uint8_t *)(uintptr_t)ROW_TAIL = 0xcc;
+        context->EFlags &= ~0x100u;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    if (code != EXCEPTION_BREAKPOINT)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (address == ROW_TAIL) {
+        row_seen.tail = context->Ebx;
+        *(uint8_t *)(uintptr_t)ROW_TAIL = row_tail_byte;
+        row_stepping = 1;
+        context->Eip = ROW_TAIL;
+        context->EFlags |= 0x100;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    if (address == ROW_RETURN)
+        stopped = row_record(row_seen.tail, r32(retail.image + 0x126), context->Ecx);
+    else if (address == ROW_AGAIN)
+        stopped = row_record(context->Ebx, 0, context->Ecx);
+    else
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (stopped) {
+        context->Eip = (DWORD)(uintptr_t)fault_land;
+        context->Esp = saved_esp - 64;
+    } else {
+        /* ROW_RETURN is the handler's one-byte RET. */
+        context->Eip = *(uint32_t *)(uintptr_t)context->Esp;
+        context->Esp += 4;
+    }
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+struct row_vector {
+    const char *name;
+    uint16_t count, last_y, last_z;
+    int32_t x, y, z;
+    uint32_t lookup, tail;
+    unsigned first_mask, ninth_mask, submissions, address_tail, lookup_taken;
+};
+
+static unsigned check_masked_rows(unsigned *faults)
+{
+    static const struct row_vector vectors[] = {
+        {"one-clear", 1, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0},
+        {"stepped-clear", 2, 1, 4, 0, 0, 0, 0, ROW_STEP_Y, 0, 0, 0, 0, 0},
+        {"step-after-lookup", 2, 1, 4, 0, 0, 0, ROW_LOOKUP, ROW_STEP_Y, 1, 0, 1, 0, 1},
+        {"reject-x-equality", 1, 0, 0, 64, 0, 64, 0, ROW_X_REJECT, 1, 0, 0, 0, 0},
+        {"reject-y-equality", 1, 0, 0, 32, 64, 64, 0, 32, 1, 0, 0, 0, 0},
+        {"pass-negative-x-equality", 1, 0, 0, -64, 0, 64, 0, ROW_X, 1, 0, 1, 0, 0},
+        {"reject-negative-x-beyond", 1, 0, 0, -65, 0, 64, 0, (uint32_t)-65, 1, 0, 0, 0, 0},
+        {"pass-negative-y-equality", 1, 0, 0, 32, -64, 64, 0, ROW_X, 1, 0, 1, 0, 0},
+        {"reject-negative-y-beyond", 1, 0, 0, 32, -65, 64, 0, 32, 1, 0, 0, 0, 0},
+        {"negative-tail", 1, 0, 0, -64, 0, 32, 0, (uint32_t)-64, 1, 0, 0, 0, 0},
+        {"negative-wrap", 1, 0, 0, -8, 0, 4, 0, (uint32_t)-8, 1, 0, 0, 0, 0},
+        {"last-nonwrapping-tail", 1, 0, 0, -16, 0, 4, 0, 0xfffffff0u, 1, 0, 0, 0, 0},
+        {"first-wrapping-tail", 1, 0, 0, -15, 0, 4, 0, 0xfffffff1u, 1, 0, 0, 0, 0},
+        {"preserved-screen-x", 1, 0, 4, 0, 0, 0, 0, ROW_X, 1, 0, 1, 0, 0},
+        {"device-lookup", 1, 0, 4, 0, 0, 0, ROW_LOOKUP, ROW_LOOKUP, 1, 0, 1, 0, 1},
+        {"device-lookup-zero", 1, 0, 4, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1},
+        {"carry-ninth-lookup", 9, 0, 4, 0, 0, 0, ROW_LOOKUP_ALT, ROW_LOOKUP_ALT, 0, 1, 1, 0, 1},
+        {"carry-ninth-clear", 9, 0, 4, 0, 1024, 0, 0, 1024, 0, 0, 0, 0, 0},
+        {"count-zero", 0, 0, 4, 0, 0, 0, 0, ROW_X, 1, 0, 1, 0, 0},
+    };
+    row_observer *observer = ours_coff_symbol("_g3drcb");
+    uint8_t *guard = VirtualAlloc(NULL, 0x5000, MEM_RESERVE, PAGE_NOACCESS);
+    uint8_t *program, *points;
+    uint8_t *trap = (uint8_t *)(uintptr_t)ROW_AGAIN;
+    uint8_t again_byte, return_byte;
+    DWORD protection, previous;
+    void *handler;
+    unsigned differ = 0, expected_differences = 0;
+    const int baseline = getenv("G3D_BASELINE_ROW") != NULL;
+
+    if (!observer || !guard ||
+        !VirtualAlloc(guard + 0x1000, 0x1000, MEM_COMMIT, PAGE_READWRITE) ||
+        !VirtualAlloc(guard + 0x3000, 0x1000, MEM_COMMIT, PAGE_READWRITE) ||
+        !VirtualProtect(trap, ROW_RETURN - ROW_AGAIN + 1, PAGE_EXECUTE_READWRITE, &protection))
+        exit(2);
+    program = guard + 0x2000 - ROW_CODE_SIZE;
+    points = guard + 0x4000 - 64;
+    row_start = (uint32_t)(uintptr_t)program;
+    handler = AddVectoredExceptionHandler(1, row_breakpoint);
+    if (!handler)
+        exit(2);
+    again_byte = *trap;
+    row_tail_byte = *(uint8_t *)(uintptr_t)ROW_TAIL;
+    return_byte = *(uint8_t *)(uintptr_t)ROW_RETURN;
+    *(uint8_t *)(uintptr_t)ROW_TAIL = *(uint8_t *)(uintptr_t)ROW_RETURN = 0xcc;
+    *observer = row_c_boundary;
+    SET_SLOT(hg2d, 0x24, row_point_entry);
+
+    for (unsigned i = 0; i < sizeof vectors / sizeof *vectors; i++) {
+        const struct row_vector *vector = vectors + i;
+        uint8_t code[ROW_CODE_SIZE], point_canaries[64];
+        int baseline_witness = baseline && vector->lookup_taken && vector->tail == vector->lookup;
+
+        memset(code, 0, sizeof code);
+        memset(point_canaries, ROW_CANARY, sizeof point_canaries);
+        w16(code, 0x36);
+        w16(code + 6, vector->last_z);
+        w16(code + 10, vector->last_y);
+        w16(code + 12, vector->last_z);
+        w16(code + 0x0e, vector->count);
+        code[0x1e] = vector->first_mask;
+        if (vector->count == 9) {
+            code[0x26] = !vector->ninth_mask;
+            code[0x27] = vector->ninth_mask;
+        }
+        /* Mark the correct and deliberately mutated landings. All finish
+         * through 0x00 and a normal +0x1c return. */
+        const uint32_t landings[] = {vector->tail, ROW_X, ROW_LOOKUP, ROW_REJECT_MUTANT};
+        for (unsigned k = 0; k < sizeof landings / sizeof *landings; k++) {
+            unsigned offset = row_offset(landings[k]);
+
+            if (offset < sizeof code - 8 && !vector->address_tail) {
+                w16(code + offset, 0x8f);
+                w32(code + offset + 2, ROW_MARKER | offset);
+            }
+        }
+        code[sizeof code - 1] = ROW_CANARY;
+        *trap = vector->count ? again_byte : 0xcc;
+        FlushInstructionCache(GetCurrentProcess(), trap, ROW_RETURN - ROW_AGAIN + 1);
+
+        for (unsigned j = 0; j < 2; j++) {
+            struct side *side = j ? &ours : &retail;
+            uint32_t tail = (baseline_witness && j) ? ROW_X : vector->tail;
+            uint32_t remaining = vector->count ? 0 : UINT32_MAX;
+            uint32_t depth = vector->last_z * 0x4000u + vector->z;
+            unsigned offset, marker;
+            int bad, allow_stop;
+
+            if (vector->address_tail)
+                tail = (uint32_t)(uintptr_t)(side->image + 0x104);
+            offset = row_offset(tail);
+            allow_stop = remaining || offset >= ROW_CODE_SIZE - 8;
+            memset(&row_seen, 0, sizeof row_seen);
+            row_lookup = vector->lookup;
+            row_lookup_taken = vector->lookup_taken;
+            memcpy(side->image, side->pristine, IMAGE_SIZE);
+            memcpy(program, code, sizeof code);
+            memcpy(points, point_canaries, sizeof point_canaries);
+            memset(window_rec, ROW_CANARY, sizeof window_rec);
+            window_rec[0] |= 0x80;
+            memset(global, 0, sizeof global);
+            memset(view_block, 0, sizeof view_block);
+            side->length = 0;
+            w16(side->image + 0x159, 0);
+            w32(side->image + 0x12a, (uint32_t)(uintptr_t)points);
+            w32(side->image + 0x161, (uint32_t)(uintptr_t)window_rec);
+            w32(global + 0x1194, (uint32_t)(uintptr_t)window_rec);
+            w32(global + 0x1198, (uint32_t)(uintptr_t)view_block);
+            w32(view_block + 4, ROW_X);
+            w32(view_block + 0xc, ROW_Y);
+            w32(global + 0x320, 4096);
+            w32(global + 0xcdc, (uint32_t)(-4 * vector->x));
+            w32(global + 0xce0, (uint32_t)(-4 * vector->y));
+            w32(global + 0xce4, (uint32_t)(-4 * vector->z));
+            w16(global + 0xce8, 0x4000);
+            w16(global + 0xcf0, 0x4000);
+            w16(global + 0xcf8, 0x4000);
+            call_directed(side, 0x1c, 1, row_start);
+            if (faulted || row_seen.boundaries != 1 ||
+                (row_seen.stopped && !allow_stop) ||
+                (!row_seen.stopped && esp_after != saved_esp) ||
+                memcmp(program, code, sizeof code) ||
+                window_rec[0] != (row_seen.calls ? ROW_CANARY : (ROW_CANARY | 0x80)) ||
+                window_rec[0x7f] != ROW_CANARY || window_rec[0x81] != ROW_CANARY ||
+                memcmp(points, point_canaries, sizeof point_canaries)) {
+                printf("G3D row fault or guard: %s %s\n", vector->name, side->name);
+                (*faults)++;
+                continue;
+            }
+            marker = r32(global + 0x1298);
+            bad = row_seen.tail != tail || row_seen.remaining != remaining ||
+                  row_seen.pc != (remaining ? 0 : row_start + offset) ||
+                  row_seen.stopped != (unsigned)allow_stop ||
+                  marker != (allow_stop ? 0 : ROW_MARKER | offset) ||
+                  row_seen.calls != vector->submissions;
+            if (vector->submissions)
+                bad |= row_seen.args[0] != (uint32_t)(uintptr_t)(window_rec + 0x80) ||
+                       row_seen.args[1] != ROW_X || row_seen.args[2] != ROW_Y ||
+                       row_seen.args[3] != depth / 4096 ||
+                       (row_seen.incoming_ebx != ROW_X && !(baseline && j)) ||
+                       row_seen.incoming_eax != (uint32_t)(uintptr_t)hg2d ||
+                       row_seen.incoming_ecx != ROW_Y || row_seen.incoming_edx != depth % 4096;
+            if (vector->last_y)
+                bad |= r32(side->image + 0xc4) != ROW_STEP_Y;
+            printf("G3D row %s %s: tail %08x offset %08x marker %08x count %08x calls %u %s\n",
+                   vector->name, side->name, row_seen.tail,
+                   row_seen.pc ? row_seen.pc - row_start : 0, marker, row_seen.remaining, row_seen.calls,
+                   bad ? "DIFF" : baseline_witness && j ? "BASELINE" : "PASS");
+            differ += bad;
+            expected_differences += !bad && baseline_witness && j;
+        }
+    }
+    SET_SLOT(hg2d, 0x24, w_point);
+    *observer = NULL;
+    *trap = again_byte;
+    *(uint8_t *)(uintptr_t)ROW_TAIL = row_tail_byte;
+    *(uint8_t *)(uintptr_t)ROW_RETURN = return_byte;
+    VirtualProtect(trap, ROW_RETURN - ROW_AGAIN + 1, protection, &previous);
+    FlushInstructionCache(GetCurrentProcess(), trap, ROW_RETURN - ROW_AGAIN + 1);
+    RemoveVectoredExceptionHandler(handler);
+    VirtualFree(guard, 0, MEM_RELEASE);
+    printf("G3D row directed: %u vectors, %u baseline differences, %u differ\n",
+           (unsigned)(sizeof vectors / sizeof *vectors), expected_differences, differ);
+    return differ;
+}
+
 /* Each vector must account for its own repairs on each DLL. */
 static unsigned check_hg2d_scale(void)
 {
@@ -4607,7 +4888,7 @@ int main(int argc, char **argv)
     uint32_t n = argc > 1 ? (uint32_t)arg_count(argv[1]) : 20000;
     uint32_t first = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 0) : 0;
     uint32_t i, differ = 0, c;
-    unsigned facet_faults = 0;
+    unsigned facet_faults = 0, row_faults = 0;
 
     AddVectoredExceptionHandler(1, on_vectored);
     arena = VirtualAlloc(NULL, ARENA_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -4628,6 +4909,9 @@ int main(int argc, char **argv)
     differ += check_hg2d_scale();
     differ += check_flat_facets(&facet_faults);
     if (facet_faults)
+        return 2;
+    differ += check_masked_rows(&row_faults);
+    if (row_faults)
         return 2;
 
     for (i = first; i < first + n; i++) {

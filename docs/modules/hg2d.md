@@ -2189,7 +2189,17 @@ three-argument no-op that preserves registers and flags. Other device
 results are either unread at traced call sites or forwarded without a
 resolved outer consumer. ABI-off builds bind the stdcall C entries to the
 same exports and dispatch cells. The commit still returns the cursor.
-The device ECX and EBX outputs consumed by the two G3D opcodes are retail-only.
+Story 1.9g2b gives ABI-off device `+0x44` the shared
+`fs98_hg2d_flat_vertex` signature, a four-argument `FS98_STDCALL` entry
+returning `uint32_t`. It calls the projected vertex body once and returns
+`registers[1]`. That value can be the UV accumulator, far diffuse colour
+or zero-extended fog maximum, or, on the near path, GLOBAL, the signed
+quotient shifted right by eight, or the fog maximum at or above the
+threshold. The lazy software snapshot at `+0x28c00` preserves the typed
+software binding, and the dispatcher patches the typed device entry at
+`+0x28880+0x44` before copying the active table. The public projected
+vertex export and its `@16` alias retain their existing signature. The
+device EBX result for `0x36` remains a retail ABI output.
 
 The device harness uses the shared scale helper in its G3D stand-in and
 compares the logged depth and all seven returned registers. It checks
@@ -2204,10 +2214,14 @@ Direct3D flights identical at `Mode=640x480x16`.
 ### Software drawing register boundaries (1.9f3)
 
 The software drawing adapters bind 17 Linkage cells under `FS98_RETAIL_ABI`.
-Native builds bind stdcall C entries with the same argument counts. The
-vertex, closer, blit and disc entries seed their local register arrays with
-zero and discard the outputs. Frame drawing and the two textured-vertex
-fallbacks still call their C bodies directly.
+ABI-off builds bind stdcall C entries with the same argument counts.
+Story 1.9g2b binds a typed software vertex entry at `+0x44` in
+`DllMain`. It calls `polygon_vertex_body` and returns all 32 bits of
+the submitted Y on the first-vertex, capacity-rejection, matrix-edge and
+plain-edge paths. The capacity path still counts the vertex and updates
+the depth bounds. The remaining closer, blit and disc entries seed their
+local register arrays with zero and discard the outputs. Frame drawing
+and the two textured-vertex fallbacks still call their C bodies directly.
 
 | Software slots | Retail adapter result |
 | --- | --- |

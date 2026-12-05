@@ -29,6 +29,21 @@ static void matrix_reset(void)
     matrix_case();
 }
 
+static void check_matrix_vertex_ecx(void)
+{
+    const uint32_t y = 0xffff0000u;
+
+    matrix_reset();
+    polygon_submit(2, 3, 16);
+    draw_entry_ecx = y;
+    polygon_submit(6, y, 16);
+    draw_entry_ecx = 0xc0c0c0c0;
+    CHECK(draw_registers[2] == y);
+    CHECK(draw_return_sp == draw_recover_sp);
+    CHECK(WORD(global, 0xc14) == ADDRESS(images[side] + 0x12c));
+    polygon_compare = 0;
+}
+
 static void run_matrix_vertices(void)
 {
     static const uint32_t values[] = {0,1,2,0xffff,0x10000,0x7fffffff,0x80000000,0xffffffff};

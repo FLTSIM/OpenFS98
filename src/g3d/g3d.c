@@ -1771,11 +1771,11 @@ static void onto_x_high(void)
  * tail call.  The bytes at 0x206f9237..0x206f9239 say a stage has not had
  * its first vertex yet (sar shifts the bit into the carry, and clears it). */
 
-static void stage1(void);
-static void stage2(void);
-static void stage3(void);
-static void emit(void);
-static void emit_raw(void);
+static uint32_t stage1(uint32_t y);
+static uint32_t stage2(uint32_t y);
+static uint32_t stage3(uint32_t y);
+static uint32_t emit(uint32_t y);
+static uint32_t emit_raw(uint32_t y);
 
 #define LOAD_VERTEX(at)                                                       \
     (edx = M32(V(at)), ecx = M32(V((at) + 4)), eax = M32(V((at) + 8)),        \
@@ -1796,66 +1796,66 @@ static uint32_t first_bit(uint32_t m)
  * the stage's first and the next stage's previous, the next stage's
  * outside flag set by the next plane's test.  Entered at +7 (0x206e1a7e,
  * ...) from a stage whose bit was set, with the clear already done. */
-static void first0(void)                        /* 0x206e1a7e */
+static uint32_t first0(uint32_t y)                        /* 0x206e1a7e */
 {
     STORE_VERTEX(0x206f926a);
     STORE_VERTEX(0x206f9282);
     M8(V(0x206f92e3)) = 0;
     if ((int32_t)edx < (int32_t)esi) {
         M8(V(0x206f92e3)) = 1;
-        return;
+        return y;
     }
     M8(V(0x206f9238)) = 0;
     /* 0x206e1aba */
     STORE_VERTEX(0x206f92b2);
     STORE_VERTEX(0x206f92ca);
     M8(V(0x206f92e5)) = 0;
-    if ((int32_t)ecx > (int32_t)eax) {
+    if ((int32_t)y > (int32_t)eax) {
         M8(V(0x206f92e5)) = 1;
-        return;
+        return y;
     }
     M8(V(0x206f9239)) = 0;
     /* 0x206e1af6 */
     STORE_VERTEX(0x206f923a);
     STORE_VERTEX(0x206f9252);
     M8(V(0x206f92e2)) = 0;
-    if ((int32_t)ecx < (int32_t)esi) {
+    if ((int32_t)y < (int32_t)esi) {
         M8(V(0x206f92e2)) = 1;
-        return;
+        return y;
     }
-    emit();
+    return emit(y);
 }
 
-static void first1(void)                        /* 0x206e1aba */
+static uint32_t first1(uint32_t y)                        /* 0x206e1aba */
 {
     STORE_VERTEX(0x206f92b2);
     STORE_VERTEX(0x206f92ca);
     M8(V(0x206f92e5)) = 0;
-    if ((int32_t)ecx > (int32_t)eax) {
+    if ((int32_t)y > (int32_t)eax) {
         M8(V(0x206f92e5)) = 1;
-        return;
+        return y;
     }
     M8(V(0x206f9239)) = 0;
     STORE_VERTEX(0x206f923a);
     STORE_VERTEX(0x206f9252);
     M8(V(0x206f92e2)) = 0;
-    if ((int32_t)ecx < (int32_t)esi) {
+    if ((int32_t)y < (int32_t)esi) {
         M8(V(0x206f92e2)) = 1;
-        return;
+        return y;
     }
-    emit();
+    return emit(y);
 }
 
-static void first2(void)                        /* 0x206e1af6 */
+static uint32_t first2(uint32_t y)                        /* 0x206e1af6 */
 {
     STORE_VERTEX(0x206f923a);
     STORE_VERTEX(0x206f9252);
     M8(V(0x206f92e2)) = 0;
-    if ((int32_t)ecx < (int32_t)esi) {
+    if ((int32_t)y < (int32_t)esi) {
         M8(V(0x206f92e2)) = 1;
-        return;
+        return y;
     }
-    emit();
+    return emit(y);
 }
 
 /* 0x206e1a1f -- the polygon's first vertex (0x206f90c0). */
@@ -1868,7 +1868,7 @@ static void polygon_first(void)
     LOAD_VERTEX(0x206f90c0);
     /* RETAIL BUG (kept): G3D-9 -- the unclipped path, taken only with 0x206f90f6 at 2, which G3D never writes. */
     if (M16(V(0x206f90f6)) == 2) {
-        emit_raw();
+        (void)emit_raw(ecx);
         return;
     }
     STORE_VERTEX(0x206f929a);
@@ -1878,7 +1878,7 @@ static void polygon_first(void)
         return;
     }
     M8(V(0x206f9237)) = 0;
-    first0();
+    (void)first0(ecx);
 }
 
 /* 0x206e1ed4, 0x206e1f13, 0x206e1f52, 0x206e1f91 -- the crossing of the
@@ -1900,37 +1900,33 @@ static void cross_with(uint32_t prev, void (*onto)(void))
  * an edge that crosses is cut, the crossing passed on before the vertex
  * when coming in, alone when going out. */
 #define STAGE(name, flag_first, first, flag_out, prev, out_test, onto, next)  \
-static void name(void)                                                        \
+static uint32_t name(uint32_t y)                                              \
 {                                                                             \
     TRACE(name##_at);                                                         \
-    if (first_bit(V(flag_first))) {                                           \
-        first();                                                              \
-        return;                                                               \
-    }                                                                         \
+    if (first_bit(V(flag_first)))                                             \
+        return first(y);                                                      \
     if (M8(V(flag_out)) == 1) {                                               \
         if (out_test) {                                                       \
             STORE_VERTEX(prev);                                               \
-            return;                                                           \
+            return y;                                                         \
         }                                                                     \
         M8(V(flag_out)) = 0;                                                  \
         cross_with(prev, onto);                                               \
         STORE_VERTEX(prev);                                                   \
         LOAD_VERTEX(0x206f90c0);                                              \
-        next();                                                               \
+        (void)next(ecx);                                                      \
         LOAD_VERTEX(prev);                                                    \
-        next();                                                               \
-        return;                                                               \
+        return next(ecx);                                                     \
     }                                                                         \
     if (out_test) {                                                           \
         M8(V(flag_out)) = 1;                                                  \
         cross_with(prev, onto);                                               \
         STORE_VERTEX(prev);                                                   \
         LOAD_VERTEX(0x206f90c0);                                              \
-        next();                                                               \
-        return;                                                               \
+        return next(ecx);                                                     \
     }                                                                         \
     STORE_VERTEX(prev);                                                       \
-    next();                                                                   \
+    return next(y);                                                           \
 }
 
 /* 0x206e1c0c, 0x206e1cd2, 0x206e1d98 */
@@ -1940,88 +1936,94 @@ static void name(void)                                                        \
 STAGE(stage1, 0x206f9237, first0, 0x206f92e3, 0x206f9282,
       (int32_t)edx < (int32_t)esi, onto_x_low, stage2)
 STAGE(stage2, 0x206f9238, first1, 0x206f92e5, 0x206f92ca,
-      (int32_t)ecx > (int32_t)eax, onto_y_high, stage3)
+      (int32_t)y > (int32_t)eax, onto_y_high, stage3)
 STAGE(stage3, 0x206f9239, first2, 0x206f92e2, 0x206f9252,
-      (int32_t)ecx < (int32_t)esi, onto_y_low, emit)
+      (int32_t)y < (int32_t)esi, onto_y_low, emit)
 
 /* 0x206e1b30 -- the polygon's next vertex (0x206f90c0), into stage 0
  * (x <= z), whose previous vertex is at 0x206f929a. */
-static void polygon_next(void)
+static uint32_t polygon_next(void)
 {
+    uint32_t y;
+
     TRACE(0x206e1b30);
     LOAD_VERTEX(0x206f90c0);
+    y = ecx;
     /* RETAIL BUG (kept): G3D-9 -- the unclipped path, taken only with 0x206f90f6 at 2, which G3D never writes. */
     if (M16(V(0x206f90f6)) == 2) {
-        emit_raw();
-        return;
+        return emit_raw(y);
     }
     if (M8(V(0x206f92e4)) == 1) {
         if ((int32_t)edx > (int32_t)eax) {
             STORE_VERTEX(0x206f929a);
-            return;
+            return y;
         }
         M8(V(0x206f92e4)) = 0;
         cross_with(0x206f929a, onto_x_high);
         STORE_VERTEX(0x206f929a);
         LOAD_VERTEX(0x206f90c0);
-        stage1();
+        (void)stage1(ecx);
         LOAD_VERTEX(0x206f929a);
-        stage1();
-        return;
+        return stage1(ecx);
     }
     if ((int32_t)edx > (int32_t)eax) {
         M8(V(0x206f92e4)) = 1;
         cross_with(0x206f929a, onto_x_high);
         STORE_VERTEX(0x206f929a);
         LOAD_VERTEX(0x206f90c0);
-        stage1();
-        return;
+        return stage1(ecx);
     }
     STORE_VERTEX(0x206f929a);
-    stage1();
+    return stage1(y);
 }
 
 /* 0x206e1e60 -- a surviving vertex to HG2D +0x44 (x, y, w), x and y
  * clamped to the w they must lie within (a w of 0 is 0x10000 at 0, 0). */
-static void emit(void)
+static uint32_t emit(uint32_t y)
 {
     TRACE(0x206e1e60);
     if (eax == 0) {
         eax = 0x10000;                          /* 0x206e1eb1 */
         edx = 0;
         ecx = 0;
-        emit_raw();
-        return;
+        return emit_raw(0);
     }
     ebx = edx;
     if ((int32_t)ebx < 0)
-        ebx = (uint32_t)-(int32_t)ebx;
+        ebx = 0u - ebx;
     if ((int32_t)ebx > (int32_t)eax) {          /* 0x206e1ebc */
         uint32_t neg = (int32_t)edx < 0;
 
         edx = eax;
         if (neg)
-            edx = (uint32_t)-(int32_t)edx;
+            edx = 0u - edx;
     }
-    ebx = ecx;                                  /* 0x206e1e70 */
+    ebx = y;                                    /* 0x206e1e70 */
     if ((int32_t)ebx < 0)
-        ebx = (uint32_t)-(int32_t)ebx;
+        ebx = 0u - ebx;
     if ((int32_t)ebx > (int32_t)eax) {          /* 0x206e1ec8 */
-        uint32_t neg = (int32_t)ecx < 0;
+        uint32_t neg = (int32_t)y < 0;
 
         ecx = eax;
         if (neg)
-            ecx = (uint32_t)-(int32_t)ecx;
+            ecx = 0u - ecx;
     }
-    emit_raw();
+    return emit_raw(ecx);
 }
 
-static void emit_raw(void)                      /* 0x206e1e7c */
+static uint32_t emit_raw(uint32_t y)                      /* 0x206e1e7c */
 {
     ebx = eax;
     edi = G;
     edi = M32(edi + 0x1194);
-    HG2D_VERTEX(edi, edx, ecx, ebx);
+#if defined(FS98_RETAIL_ABI)
+    HG2D_VERTEX(edi, edx, y, ebx);
+#else
+    fs98_hg2d_flat_vertex submit = (fs98_hg2d_flat_vertex)(uintptr_t)M32(HG2D + 0x44);
+
+    ecx = submit(edi, edx, y, ebx);
+#endif
+    return ecx;
 }
 
 /* 0x206e20ff, 0x206e2131, 0x206e2163, 0x206e2195 -- closing a stage: the
@@ -2034,7 +2036,7 @@ static void name(void)                                                        \
         return;                                                               \
     cross_with(prev, onto);                                                   \
     LOAD_VERTEX(0x206f90c0);                                                  \
-    next();                                                               \
+    (void)next(ecx);                                                          \
 }
 
 CLOSE(close0, 0x206f92e4, 0x206f929a, (int32_t)edx > (int32_t)eax, onto_x_high, stage1)
@@ -2450,7 +2452,7 @@ static void table_first(void)
 }
 
 /* 0x206e3aef -- table point eax as the polygon's next vertex. */
-static void table_next(void)
+static uint32_t table_next(void)
 {
     eax <<= 4;
     eax += M32(V(0x206f912a));
@@ -2463,7 +2465,7 @@ static void table_next(void)
     M32(V(0x206f90c8)) = eax;
     lods16();
     M8(V(0x206f911c)) = AL;
-    polygon_next();
+    return polygon_next();
 }
 
 /* 0x206e3a4c -- 0x0f, start at a table point: in a surface its first
@@ -10623,14 +10625,25 @@ static void op_grid(void)
 }
 
 
+/* The differential test installs a callback through the PE's private COFF
+ * symbol table. The normal module leaves this pointer null. */
+void (*g3d_facet_observer)(uint32_t continuation, uint32_t merged,
+                           uint32_t counter) __asm__("_g3dfcb");
+#define FACET_STEP(continuation, merged, counter) do {                         \
+    if (g3d_facet_observer)                                                    \
+        g3d_facet_observer(continuation, merged, counter);                     \
+} while (0)
+
 /* 0x206f1978 -- 0x27, a facet that keeps its plane (plane_facing leaves
  * esi on it; its five words go to 0x206f91ab..0x206f91b3): shaded unless GLOBAL +0xcb6 is set, GLOBAL
- * +0xc90 twice +0xcb6 while it draws, the flat clipper always.  Its count
- * is a word, dec then loop: one vertex walks four billion. */
+ * +0xc90 twice +0xcb6 while it draws, the flat clipper always. Encoded count
+ * 1 starts with CX zero. A continuation with a zero high half merges to 0,
+ * which LOOP decrements to 0xffffffff. The next continuation can replace
+ * the upper word. */
 static void op_plane_facet(void)
 {
     uint16_t count;
-    uint32_t i;
+    uint32_t i, counter;
 
     esi += 2;
     lods16();
@@ -10671,22 +10684,24 @@ static void op_plane_facet(void)
         esi = keep;
         SET_CX(c);
     }
-    SET_CX(CX - 1);
-    ecx = CX;
-    /* RETAIL BUG (kept): G3D-10 -- only cx is saved and restored around each call; the high half of ecx is
-     * what the polygon clipper left. */
+    counter = (uint16_t)(count - 1);
+    ecx = counter;
+    /* RETAIL BUG (kept): G3D-10 -- restore only CX and decrement all 32 bits,
+     * keeping the high half of the terminal continuation even on rejection. */
     do {
+        uint32_t keep, continuation, merged;
+
         lods16();
         eax = (uint32_t)(int32_t)(int16_t)AX;
-        {
-            uint16_t c = CX;
-            uint32_t keep = esi;
-
-            table_next();
-            esi = keep;
-            SET_CX(c);
-        }
-    } while (--ecx != 0);
+        keep = esi;
+        continuation = table_next();
+        esi = keep;
+        merged = (continuation & 0xffff0000u) | (uint16_t)counter;
+        ecx = merged;
+        counter = merged - 1u;
+        ecx = counter;
+        FACET_STEP(continuation, merged, counter);
+    } while (counter != 0);
     M32(V(0x206f9126)) = esi;
     polygon_close();
 off:

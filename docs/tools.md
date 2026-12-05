@@ -323,6 +323,13 @@ tools/ofs main-dialogs                    # 47 menu commands and dialog steps in
 # The focused break manifests have 58 baseline cases and 63 candidate cases. Five new cases cover the getter, scale outputs and retail dispatch.
 # The queue also tests the ABI-off destination mutation. Both break runners require exit 1 and a positive completed difference count for a catch.
 # Evidence and the 1.9g2a queue are under ~/openfs98-verify/p19g2a. Full run 2026-12-04 (run.kHVs3y): g3ddiff and MAIN natives N=20000 0 differ; G3D breaks baseline 49/58 caught, candidate 55/64 (same 6 misses, same 3 equivalents).
+# Story 1.9g2b adds 15 directed facet vectors. The queue compares terminal ECX, merged counts, decrements and branches on both trees.
+# At N=20000, the g3ddiff gate is 20000 scenarios, 0 differ plus "G3D facet directed: 15 vectors, 0 differ".
+# At N=20000, the HG2D polygons gate is 1576250 operations, 0 faults, 0 differ, with a separate software matrix-edge ECX witness.
+# The HG2D device_projected gate is 4820000 operations, 0 differ and 12 nonzero paired projected counters.
+# The new counters cover far fog maximum, negative shifted distance and threshold equality.
+# At N=2000, the focused G3D break gate compares 16 common cases by name and requires all four new facet cases to be caught.
+# Full run 2026-12-04 (run.LMLhcV): all gates pass; G3D breaks baseline 15/16, candidate 19/20 (the miss is plane-facet-skip's historical crash on both).
 tools/ofs hostdiff-run N=20000            # HOST (id 1, FLTSIM98.EXE) slices 1-28, all 194 services, real files in bin/difftest/hostfs -> 0 differ (~11 min)
 tools/ofs host-breaks                     # HOST broken on purpose -> 505 breaks (498 ran until the 2026-11-24 anchor repair), 467 caught, 15 proven equivalent, 21 crash, 2 rare display paths missed at N=2000 (caught at N=3000) (~5 h)
 python3 tools/check_raw_dumps.py  # no raw retail dump in git beyond tools/raw_dumps_allowed.txt (may only shrink, bar an entry newly detected by a stricter rule, with its reason on its line; Story 1.4; the shrink rule is enforced against `git show HEAD:` of the allowlist, pending edits only, skipped with a note when HEAD has none; (c) also follows the `tools/*.sh` wrappers' own `python3 tools/x.py` lines; `--self-test` covers the ratchet and the wrappers) -> raw dumps: 2 allowed dump files, 48 scripts reading orig/ (1 gen, 17 resource, 30 oracle), none new, exit 0

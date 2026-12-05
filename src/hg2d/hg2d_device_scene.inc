@@ -16,7 +16,11 @@ uint32_t STDCALL __attribute__((used)) hg2d_device_dispatch(uint32_t table)
         WORD(0x28880 + 0x38) = ADDRESS(hg2d_device_fixed_line);
         WORD(0x28880 + 0x3c) = ADDRESS(hg2d_device_frame);
         WORD(0x28880 + 0x40) = ADDRESS(hg2d_device_commit);
+#if defined(FS98_RETAIL_ABI)
         WORD(0x28880 + 0x44) = ADDRESS(hg2d_device_projected_vertex);
+#else
+        WORD(0x28880 + 0x44) = ADDRESS(device_projected_vertex_native);
+#endif
         WORD(0x28880 + 0x48) = ADDRESS(hg2d_device_uv_vertex);
         WORD(0x28880 + 0x4c) = ADDRESS(hg2d_device_commit);
         WORD(0x28880 + 0x50) = ADDRESS(hg2d_device_intensity_vertex);

@@ -3503,17 +3503,18 @@ static unsigned check_point_table(void)
     return differ;
 }
 
-/* The built DLL retains COFF names for its unexported modeled registers. */
-static int load_scale_scratch(uint32_t **modeled_edi, uint32_t **modeled_ebx)
+/* The built DLL retains COFF names for its private test observations. */
+static void *ours_coff_symbol(const char name[8])
 {
     const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(ours.lo + ((IMAGE_DOS_HEADER *)ours.lo)->e_lfanew);
     const IMAGE_SECTION_HEADER *sections = IMAGE_FIRST_SECTION(nt);
     const long offset = nt->FileHeader.PointerToSymbolTable;
     const uint32_t count = nt->FileHeader.NumberOfSymbols;
     FILE *file = fopen("G3D_ours.dll", "rb");
+    void *address = NULL;
 
     if (!file)
-        return 0;
+        return NULL;
     for (unsigned i = 0; offset > 0 && i < count; ) {
         IMAGE_SYMBOL symbol;
         int section;
@@ -3523,17 +3524,329 @@ static int load_scale_scratch(uint32_t **modeled_edi, uint32_t **modeled_ebx)
             break;
         i += 1 + symbol.NumberOfAuxSymbols;
         section = symbol.SectionNumber;
-        if (section <= 0 || section > nt->FileHeader.NumberOfSections)
-            continue;
-        if (!memcmp(symbol.N.ShortName, "_g3d_edi", 8))
-            *modeled_edi = (uint32_t *)(ours.lo + sections[section - 1].VirtualAddress + symbol.Value);
-        if (!memcmp(symbol.N.ShortName, "_g3d_ebx", 8))
-            *modeled_ebx = (uint32_t *)(ours.lo + sections[section - 1].VirtualAddress + symbol.Value);
-        if (*modeled_edi && *modeled_ebx)
+        if (section > 0 && section <= nt->FileHeader.NumberOfSections &&
+            !memcmp(symbol.N.ShortName, name, 8)) {
+            address = ours.lo + sections[section - 1].VirtualAddress + symbol.Value;
             break;
+        }
     }
     fclose(file);
+    return address;
+}
+
+static int load_scale_scratch(uint32_t **modeled_edi, uint32_t **modeled_ebx)
+{
+    *modeled_edi = ours_coff_symbol("_g3d_edi");
+    *modeled_ebx = ours_coff_symbol("_g3d_ebx");
     return *modeled_edi && *modeled_ebx;
+}
+
+/* Fixed 0x27 programs. The retail trap observes LOOP executing in hardware.
+ * Its controlled stop transfers to the same landing pad as a repaired call,
+ * without setting faulted or attempting another table read. */
+enum { FACET_RETURN = 0x206f1a0d, FACET_LOOP = 0x206f1a10,
+       FACET_AGAIN = 0x206f1a02, FACET_EXIT = 0x206f1a12 };
+enum { FACET_Y = 0, FACET_GLOBAL = 1 };
+struct facet_step {
+    uint32_t continuation, merged, counter, target, vertices;
+};
+
+struct facet_observation {
+    struct facet_step steps[2];
+    uint32_t vertices[12][4];
+    uint32_t close_ecx, close_edx;
+    unsigned nsteps, nvertices, closes, stopped, marker, cleared;
+};
+static struct facet_observation facet_seen;
+static uint32_t facet_returns[12];
+static unsigned facet_budget;
+static int facet_has_following;
+static uint32_t facet_returned, facet_merged, facet_trap;
+static uint8_t facet_bytes[2];
+
+static uint32_t STDCALL __attribute__((used)) facet_vertex(const uint32_t *args, uint32_t ecx_in)
+{
+    unsigned index = facet_seen.nvertices++;
+    uint32_t result = ecx_in;
+
+    if (index < sizeof facet_returns / sizeof *facet_returns) {
+        memcpy(facet_seen.vertices[index], args, sizeof facet_seen.vertices[index]);
+        if (facet_returns[index] == FACET_GLOBAL)
+            result = (uint32_t)(uintptr_t)global;
+        else if (facet_returns[index] != FACET_Y)
+            result = facet_returns[index];
+    }
+    w32(global + 0x2f0, r32(global + 0x2f0) + 1);
+    return result;
+}
+
+void facet_vertex_entry(void);
+__asm__(".text\n_facet_vertex_entry:\n\t"
+        "pushl %eax\n\tpushl %edx\n\tleal 12(%esp),%eax\n\tpushl %ecx\n\tpushl %eax\n\t"
+        "call _facet_vertex@8\n\tmovl %eax,%ecx\n\t"
+        "popl %edx\n\tpopl %eax\n\tret $16\n");
+
+static void __attribute__((fastcall)) facet_close(uint32_t ecx_in, uint32_t edx_in, uint32_t surface)
+{
+    facet_seen.close_ecx = ecx_in;
+    facet_seen.close_edx = edx_in;
+    facet_seen.closes += surface == (uint32_t)(uintptr_t)(window_rec + 0x80) ? 1 : 2;
+}
+
+static int facet_record(uint32_t continuation, uint32_t merged, uint32_t counter, uint32_t target)
+{
+    unsigned index = facet_seen.nsteps++;
+
+    if (index < sizeof facet_seen.steps / sizeof *facet_seen.steps)
+        facet_seen.steps[index] = (struct facet_step){continuation, merged, counter, target,
+                                                      facet_seen.nvertices};
+    /* The following opcode is present only at the expected loop exit. */
+    if (target == FACET_EXIT)
+        facet_seen.stopped = !facet_has_following || facet_seen.nsteps != facet_budget;
+    else
+        facet_seen.stopped = facet_seen.nsteps >= facet_budget;
+    return facet_seen.stopped;
+}
+
+typedef void (*facet_observer)(uint32_t, uint32_t, uint32_t);
+static void facet_c_boundary(uint32_t continuation, uint32_t merged, uint32_t counter)
+{
+    if (facet_record(continuation, merged, counter, counter ? FACET_AGAIN : FACET_EXIT))
+        fault_land();
+}
+
+static LONG WINAPI facet_breakpoint(EXCEPTION_POINTERS *exception)
+{
+    CONTEXT *context = exception->ContextRecord;
+    DWORD code = exception->ExceptionRecord->ExceptionCode;
+    uint32_t address = (uint32_t)(uintptr_t)exception->ExceptionRecord->ExceptionAddress;
+
+    if (!in_g3d || cur != &retail)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (code == EXCEPTION_BREAKPOINT && (address == FACET_RETURN || address == FACET_LOOP)) {
+        unsigned index = address == FACET_LOOP;
+
+        if (index)
+            facet_merged = context->Ecx;
+        else
+            facet_returned = context->Ecx;
+        *(uint8_t *)(uintptr_t)address = facet_bytes[index];
+        facet_trap = address;
+        context->Eip = address;
+        context->EFlags |= 0x100;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    if (code == EXCEPTION_SINGLE_STEP && facet_trap) {
+        uint32_t stepped = facet_trap;
+
+        *(uint8_t *)(uintptr_t)facet_trap = 0xcc;
+        facet_trap = 0;
+        context->EFlags &= ~0x100u;
+        if (stepped == FACET_LOOP &&
+            facet_record(facet_returned, facet_merged, context->Ecx, context->Eip)) {
+            context->Eip = (DWORD)(uintptr_t)fault_land;
+            context->Esp = saved_esp - 64;
+        }
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+struct facet_vector {
+    const char *name;
+    uint16_t count, raw, away, steps;
+    uint32_t points[3][3];
+    uint32_t returns[4];
+    uint32_t merged[2];
+    unsigned submissions[2], closes;
+    unsigned terminal_is_crossing;
+};
+
+static unsigned check_flat_facets(unsigned *faults)
+{
+    enum { CANARY = 0x5a, MARKER = 0x19781a10 };
+    static const struct facet_vector vectors[] = {
+        {"safe-signed-index", 2, 0, 0, 1, {{0,7,128},{1,11,128}},
+         {0xabcd1234}, {1}, {2}, 1, 0},
+        {"facing-away", 2, 0, 1, 0, {{0}}, {0}, {0}, {0}, 0, 0},
+        {"count-zero", 0, 0, 0, 1, {{0,7,128},{1,11,128}}, {0}, {0xffff}, {2}, 0, 0},
+        {"count-one", 1, 0, 0, 2, {{0,7,128},{1,0x10000,0x20000},{2,11,128}},
+         {0}, {0x10000,0xffff}, {2,3}, 0, 0},
+        {"count-two-global", 2, 0, 0, 2, {{0,7,128},{1,11,128},{2,23,128}},
+         {0,FACET_GLOBAL}, {1,0}, {2,3}, 0, 0},
+        {"negative-y", 2, 0, 0, 1, {{0,7,0x20000},{1,0xffff0000,0x20000}},
+         {0}, {0xffff0001}, {2}, 0, 0},
+        {"repeat-rejection", 2, 0, 0, 1, {{129,7,128},{130,0x10001,128}},
+         {0}, {0x10001}, {0}, 0, 0},
+        {"first-and-repeat-downstream-rejection", 2, 0, 0, 1,
+         {{0,0x18000,0x10000},{0x20000,0x1a000,0x10000}},
+         {0}, {0x10001}, {0}, 0, 1},
+        {"reenter-accept", 2, 0, 0, 1, {{129,7,128},{0,11,128}},
+         {0x67890000}, {1}, {2}, 1, 0},
+        {"reenter-reject", 2, 0, 0, 1,
+         {{0x11000,0x18000,0x10000},{0,0x28000,0x10000}},
+         {0}, {0x20001}, {0}, 0, 0},
+        {"zero-depth", 2, 0, 0, 1, {{0,0,0},{0,0,0}}, {0}, {1}, {2}, 1, 0},
+        {"raw-zero-depth", 2, 2, 0, 1, {{4,7,0},{9,11,0}}, {0}, {1}, {2}, 1, 0},
+        {"crossing-clamp", 2, 0, 0, 1, {{-128,0,128},{-129,130,129}},
+         {0}, {1}, {2}, 1, 0},
+        /* The outbound X crossing is inside Y-high. The inbound crossing
+         * clips at Y-high and submits, leaving the reloaded vertex outside. */
+        {"reenter-crossing-then-reject", 3, 0, 0, 2, {{127,0,128},{129,200,128},{0,256,128}},
+         {0,0,0x67890000}, {2,1}, {2,3}, 1, 0},
+        {"facing-away-wrapped", 0x8002, 0, 1, 0, {{0}}, {0}, {0}, {0}, 0, 0},
+    };
+    static const uint32_t traps[] = {FACET_RETURN, FACET_LOOP};
+    DWORD protection, old;
+    void *trap_span = (void *)(uintptr_t)FACET_RETURN;
+    size_t trap_size = FACET_LOOP - FACET_RETURN + 1;
+    uint8_t *guard = VirtualAlloc(NULL, 0x5000, MEM_RESERVE, PAGE_NOACCESS);
+    uint8_t *points, *program;
+    struct facet_observation reference;
+    facet_observer *observer = ours_coff_symbol("_g3dfcb");
+    void *handler;
+    unsigned differ = 0;
+
+    if (!observer || !guard ||
+        !VirtualAlloc(guard + 0x1000, 0x1000, MEM_COMMIT, PAGE_READWRITE) ||
+        !VirtualAlloc(guard + 0x3000, 0x1000, MEM_COMMIT, PAGE_READWRITE)) {
+        fputs("g3ddiff: facet test setup failed\n", stderr);
+        exit(2);
+    }
+    points = guard + 0x2000 - 64;
+    program = guard + 0x4000 - 64;
+    handler = AddVectoredExceptionHandler(1, facet_breakpoint);
+    if (!handler) exit(2);
+    if (!VirtualProtect(trap_span, trap_size, PAGE_EXECUTE_READWRITE, &protection)) exit(2);
+    for (unsigned i = 0; i < 2; i++) {
+        uint8_t *address = (uint8_t *)(uintptr_t)traps[i];
+
+        facet_bytes[i] = *address;
+        *address = 0xcc;
+    }
+    FlushInstructionCache(GetCurrentProcess(), trap_span, trap_size);
+    *observer = facet_c_boundary;
+    SET_SLOT(hg2d, 0x40, facet_close);
+    SET_SLOT(hg2d, 0x44, facet_vertex_entry);
+
+    for (unsigned i = 0; i < sizeof vectors / sizeof *vectors; i++) {
+        const struct facet_vector *vector = vectors + i;
+        uint8_t points_before[64], code_before[64];
+        unsigned following = (uint16_t)(14 + 2 * vector->count);
+        uint32_t first_merge = vector->merged[0];
+        int safe;
+        unsigned vector_differ = 0, vector_faults = 0;
+
+        if (vector->returns[1] == FACET_GLOBAL)
+            first_merge |= (uint32_t)(uintptr_t)global & 0xffff0000u;
+        safe = vector->away || (vector->steps == 1 ? first_merge : vector->merged[1]) == 1;
+        memset(points_before, CANARY, sizeof points_before);
+        memset(code_before, 0, sizeof code_before);
+        for (unsigned j = 0; j < 3; j++) {
+            memcpy(points_before + 16 * j, vector->points[j], 12);
+            w16(points_before + 16 * j + 12, 0);
+        }
+        w16(code_before, 0x27);
+        w16(code_before + 2, vector->count);
+        w32(code_before + 10, vector->away);
+        w16(code_before + 14, 0xffff);
+        w16(code_before + 16, 0);
+        w16(code_before + 18, 1);
+        if (safe) {
+            w16(code_before + following, 0x8f);
+            w32(code_before + following + 2, MARKER);
+        }
+        code_before[63] = CANARY;
+        facet_has_following = safe;
+
+        for (unsigned j = 0; j < 2; j++) {
+            struct side *side = j ? &ours : &retail;
+            struct facet_step *step = facet_seen.steps;
+            int bad;
+
+            memset(&facet_seen, 0, sizeof facet_seen);
+            memset(facet_returns, 0, sizeof facet_returns);
+            memcpy(facet_returns, vector->returns, sizeof vector->returns);
+            facet_budget = vector->steps ? vector->steps : 1;
+            memcpy(side->image, side->pristine, IMAGE_SIZE);
+            memcpy(points, points_before, sizeof points_before);
+            memcpy(program, code_before, sizeof code_before);
+            memset(window_rec, CANARY, sizeof window_rec);
+            memset(global, 0, sizeof global);
+            side->length = 0;
+            w16(side->image + 0xf6, vector->raw);
+            w16(side->image + 0x159, 0);
+            w32(side->image + 0x12a, (uint32_t)(uintptr_t)(points + 16));
+            w32(side->image + 0x161, (uint32_t)(uintptr_t)window_rec);
+            w16(global + 0xcb6, 1);
+            w32(global + 0x1194, (uint32_t)(uintptr_t)window_rec);
+            call_directed(side, 0x1c, 1, (uint32_t)(uintptr_t)program);
+            if (faulted) {
+                printf("G3D facet fault: %s %s\n", vector->name, side->name);
+                vector_faults++;
+                continue;
+            }
+            facet_seen.marker = r32(global + 0x1298);
+            facet_seen.cleared = r16(global + 0xc90) == 0 && side->image[0x125] == 0;
+            bad = facet_seen.nsteps != vector->steps ||
+                  facet_seen.closes != vector->closes || facet_seen.stopped != !safe ||
+                  (vector->raw && vector->closes && facet_seen.close_ecx != 0) ||
+                  facet_seen.marker != (safe ? MARKER : 0) ||
+                  (safe && (!facet_seen.cleared || esp_after != saved_esp)) ||
+                  memcmp(program, code_before, sizeof code_before) ||
+                  memcmp(points, points_before, sizeof points_before) ||
+                  window_rec[0x7f] != CANARY || window_rec[0x81] != CANARY;
+            for (unsigned k = 0; k < vector->steps; k++) {
+                uint32_t expected = k ? vector->merged[k] : first_merge;
+
+                bad |= step[k].merged != expected || step[k].counter != expected - 1u ||
+                       step[k].target != (expected == 1 ? FACET_EXIT : FACET_AGAIN) ||
+                       step[k].vertices != vector->submissions[k];
+            }
+            if (vector->terminal_is_crossing)
+                bad |= step[0].continuation == vector->points[1][1] ||
+                       step[0].continuation == vector->points[0][1];
+            if (vector->returns[1] == FACET_GLOBAL)
+                bad |= step[0].continuation != (uint32_t)(uintptr_t)global;
+            if (i == 10 || i == 11)
+                bad |= facet_seen.vertices[1][1] != (vector->raw ? 9u : 0u) ||
+                       facet_seen.vertices[1][2] != (vector->raw ? 11u : 0u) ||
+                       facet_seen.vertices[1][3] != (vector->raw ? 0u : 0x10000u);
+            if (i == 12)
+                bad |= facet_seen.vertices[1][1] != (uint32_t)-128 ||
+                       facet_seen.vertices[1][2] != 128 || facet_seen.vertices[1][3] != 128;
+            if (i == 13)
+                bad |= step[1].continuation != 256;
+            if (!j)
+                reference = facet_seen;
+            else if (!vector_faults)
+                bad |= memcmp(&reference, &facet_seen, sizeof reference) != 0;
+            printf("G3D facet %s %s: steps %u vertices %u close %u stop %u",
+                   vector->name, side->name, facet_seen.nsteps, facet_seen.nvertices,
+                   facet_seen.closes, facet_seen.stopped);
+            for (unsigned k = 0; k < facet_seen.nsteps && k < 2; k++)
+                printf(" %08x/%08x/%08x/%08x", step[k].continuation, step[k].merged,
+                       step[k].counter, step[k].target);
+            printf(" %s\n", bad ? "FAIL" : "PASS");
+            vector_differ |= !!bad;
+        }
+        *faults += vector_faults;
+        if (!vector_faults)
+            differ += vector_differ;
+    }
+
+    SET_SLOT(hg2d, 0x40, w_polygon);
+    SET_SLOT(hg2d, 0x44, w_vertex);
+    *observer = NULL;
+    for (unsigned i = 0; i < 2; i++)
+        *(uint8_t *)(uintptr_t)traps[i] = facet_bytes[i];
+    VirtualProtect(trap_span, trap_size, protection, &old);
+    FlushInstructionCache(GetCurrentProcess(), trap_span, trap_size);
+    RemoveVectoredExceptionHandler(handler);
+    VirtualFree(guard, 0, MEM_RELEASE);
+    printf("G3D facet directed: %u vectors, %u differ\n",
+           (unsigned)(sizeof vectors / sizeof *vectors), differ);
+    return differ;
 }
 
 /* Each vector must account for its own repairs on each DLL. */
@@ -4294,6 +4607,7 @@ int main(int argc, char **argv)
     uint32_t n = argc > 1 ? (uint32_t)arg_count(argv[1]) : 20000;
     uint32_t first = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 0) : 0;
     uint32_t i, differ = 0, c;
+    unsigned facet_faults = 0;
 
     AddVectoredExceptionHandler(1, on_vectored);
     arena = VirtualAlloc(NULL, ARENA_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -4312,6 +4626,9 @@ int main(int argc, char **argv)
     arm_breaks();
     differ += check_point_table();
     differ += check_hg2d_scale();
+    differ += check_flat_facets(&facet_faults);
+    if (facet_faults)
+        return 2;
 
     for (i = first; i < first + n; i++) {
         int bad;

@@ -94,4 +94,12 @@ void STDCALL hg2d_device_projected_vertex(uint32_t surface, uint32_t x, uint32_t
     uint32_t registers[3] = {0};
     device_projected_vertex_body(surface, x, y, depth, registers);
 }
+
+static uint32_t FS98_STDCALL device_projected_vertex_native(uint32_t surface, uint32_t x,
+                                                            uint32_t y, uint32_t depth)
+{
+    uint32_t registers[3] = {0};
+    device_projected_vertex_body(surface, x, y, depth, registers);
+    return registers[1];
+}
 #endif

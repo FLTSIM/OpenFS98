@@ -87,8 +87,9 @@ HG2D's fan keeps its rejected-call eax echo in a retail-only adapter.
 Retail Linkage slots `+0x60`, `+0x64` and `+0x7c` expose the palette cache
 carry. Native slots call the C bodies directly. The device rows are outside
 the keep table and apply while the device dispatch is active. Our G3D's
-bridge restores ebx at opcode `0x36`. Native builds give opcodes `0x27`
-and `0x36` no HG2D register outputs.
+bridge restores ebx at opcode `0x36`. ABI-off `0x36` still has no HG2D
+register output. The typed ABI-off device `+0x44` returns the projected
+writer's ECX value to the `0x27` continuation.
 
 FE's four rows (Story 1.9h1) are retail-ABI adapters outside the keep table. ABI-off builds bind plain C entries
 with retail's arity: no rotation from `+0x18` or `+0x40`. `+0x40`'s too-big path reads the caller's byte count into
@@ -97,8 +98,9 @@ declarations the old block explicitly. `+0x84` (not type 1) and `+0x88` return 1
 and `+0x88` stores 1 as the size on a header mismatch. FACIL, which only tests for nonzero, behaves as retail on
 every row Story 1.9h1 traced; the raw eax and that size differ.
 
-The software entries in native builds also give G3D opcode `0x27` no
-HG2D ecx result. They skip the retail stack-derived writes at image
+The typed ABI-off software `+0x44` returns the submitted Y to the
+`0x27` continuation. ABI-off software closes skip the retail
+stack-derived writes at image
 `+0x4164` and `+0x5e04`. In the HG2D-5 optimized-affine → shaded
 sequence, the unchecked shade lookup may read row 16, bytes 4–7, from
 `+0x5e04`. A native shaded span samples the retained image bytes there

@@ -184,20 +184,28 @@ with a zero operand ends it.
 - **So is the clippers' unclipped path.** Every clipper sends its vertices
   straight to HG2D when `.data+0xf6` is 2, but G3D only ever writes 1
   there, and it is 0 on disk. Ours keeps the path.
-- **`0x27`'s vertex loop counts in all of ecx but restores only cx.** It
-  saves its count with `push cx`/`pop cx` around each `0x206e3aef`, then
-  `loop`s; the high half is whatever the polygon clipper left in ecx, the
-  last vertex's y (HG2D `+0x44` keeps ecx), or its clamp, or 0. With a y
-  of `0x10000` or more, or below 0, the facet walks on past its count
-  through the words after it, as indices to points far outside the table,
-  until ecx happens to come to 0. Ours reproduces it register for register
-  (it needed `import_call` to enter the callee with ecx and edx as they
-  are); `g3ddiff` gives `0x27` table points (`0x38`..`0x3f`) with y within
-  `0`..z and z below `0x10000`, as the walk reads memory neither side can
-  compare. The record is the opcode, a count, the plane (which
-  `0x206e7c4c` reads without moving the counter, and which is also copied
-  to `.data+0x1ab`..`0x1b3`), and the indices; facing away, it skips
-  `0xe + 2 * count`.
+- **`0x27`'s vertex loop counts in all of ECX but restores only CX (G3D-10).**
+  After the first submission it decrements the saved word and zero-extends
+  it. The continuation loop runs at least once. Each iteration restores
+  the saved low word over the terminal ECX at `206f1a0e` and decrements all
+  32 bits at `206f1a10`. A nonzero high half can carry the walk past the
+  encoded indices. The record holds the opcode, the count, the plane
+  (copied to `.data+0x1ab`..`0x1b3`) and the signed table indices. Facing
+  away, it skips `uint16_t(0xe + 2 * count)` bytes without drawing or closing.
+
+  Story 1.9g2b keeps the counter local and mirrors the zero-extended,
+  merged and decremented values to `g3d_ecx`. `table_next` returns the
+  terminal value through the flat clipper. A rejected vertex returns the Y
+  that reached the rejection, which can be the crossing's Y. On re-entry
+  the pass for the reloaded vertex supplies the result, including when it
+  rejects. An emission returns HG2D `+0x44`'s captured ECX under the retail
+  ABI and the typed vertex result in ABI-off builds. G3D-9 still bypasses
+  clipping and adjustment on the raw path.
+
+  The random walk uses bounded facet points. The 15 directed
+  `g3ddiff` vectors compare submissions, terminal values, restored counts,
+  decrements and branch targets. They stop overrun cases at a controlled
+  boundary and check the close and successor on safe paths.
 
 ## Retail crashes fixed on purpose
 
@@ -429,10 +437,9 @@ clipper's edx adjustment) is the quickest check that new code is covered;
 and fixtures have to be able to draw -- until the point table was seeded,
 every fast triangle indexed zero points and was culled, and the counts
 showed it. A third: **a callee that keeps a register hands back the
-caller's**, so the call has to be made with it. `0x27` loops on the ecx
-HG2D's vertex call returns, which is the ecx G3D called it with;
-`import_call` entered every callee with ecx 0 until then, and the loop ended
-early.
+caller's**, so the call has to be made with it. Software HG2D's vertex
+adapter preserves the submitted Y in ECX. Before `import_call` forwarded
+incoming ECX, the high half arrived as zero and the `0x27` loop ended early.
 
 **Stage 5: every opcode is in**, the last of them (texture by name,
 libraries, buildings, approach lights, ground tiles and their scatter,

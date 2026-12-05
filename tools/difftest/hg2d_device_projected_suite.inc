@@ -79,6 +79,17 @@ static void run_device_projected(void)
             WORD(global, 0xca4) = WORD(global, 0xca8) = 0;
             WORD(global, 0xcac) = WORD(global, 0xcb0) = 0xffffff;
         }
+        if (variant >= 34 && variant <= 36) {
+            WORD(global, 0x2f0) = 1;
+            WORD(images[side], 0x8840) = 0;
+            GLOBAL_HALF(0xdce) = GLOBAL_HALF(0xd42) = 0;
+            GLOBAL_HALF(0xe88) = variant == 34 ? 2 : 1;
+            WORD(global, 0xd4c) = 1;
+            WORD(global, 0x320) = 2;
+            arguments[3] = variant == 35 ? 0xfffeffffu : 1u;
+            if (variant == 36)
+                GLOBAL_HALF(0xcd4) = 0x8000;
+        }
         touched = NULL; check_carry = 0;
         control = (saved_control & ~0xf00u) | ((variant % 3 == 0 ? 0 : variant % 3 == 1 ? 0x200 : 0x300)) | ((variant % 4) << 10);
         __asm__ volatile("fldcw %0; fnclex" : : "m"(control));
@@ -114,6 +125,7 @@ static void run_device_projected(void)
             } else {
                 ecx_path = PROJECTED_ECX_MAXIMUM;
                 expected_ecx = GLOBAL_HALF(0xcd4);
+                device_counts[PROJECTED_ECX_FAR_MAXIMUM][side]++;
             }
         } else {
             const uint32_t quotient = hg2d_scale(arguments[3], GLOBAL_HALF(0xd42), WORD(global, 0x320)).quotient;
@@ -126,13 +138,17 @@ static void run_device_projected(void)
             else if (distance < (int32_t)threshold) {
                 ecx_path = PROJECTED_ECX_DISTANCE;
                 expected_ecx = (uint32_t)distance;
+                if (distance < 0) device_counts[PROJECTED_ECX_NEGATIVE_DISTANCE][side]++;
             } else {
                 device_counts[PROJECTED_FOG_ARITHMETIC][side]++;
+                if (distance == (int32_t)threshold) device_counts[PROJECTED_ECX_THRESHOLD_EQUAL][side]++;
                 ecx_path = PROJECTED_ECX_MAXIMUM;
                 expected_ecx = GLOBAL_HALF(0xcd4);
             }
         }
         CHECK(draw_registers[2] == expected_ecx);
+        if (variant == 35) CHECK(draw_registers[2] == 0xfffeffffu);
+        if (variant == 36) CHECK(draw_registers[2] == 0x00008000u);
         device_counts[ecx_path][side]++;
         CHECK(draw_registers[1] == 0xb0b0b0b0 && draw_registers[4] == 0xe0e0e0e0 && draw_registers[5] == 0xf0f0f0f0 && draw_registers[6] == 0xbebebebe);
     }

@@ -463,6 +463,8 @@ enum device_branch {
     PROJECTED_FOG_DISABLED, PROJECTED_HIGH_THRESHOLD, PROJECTED_ZERO_SCENE,
     PROJECTED_FOG_ARITHMETIC, PROJECTED_ECX_UV, PROJECTED_ECX_DIFFUSE,
     PROJECTED_ECX_GLOBAL, PROJECTED_ECX_DISTANCE, PROJECTED_ECX_MAXIMUM,
+    PROJECTED_ECX_FAR_MAXIMUM, PROJECTED_ECX_NEGATIVE_DISTANCE,
+    PROJECTED_ECX_THRESHOLD_EQUAL,
     DEVICE_BRANCH_COUNT
 };
 static uint32_t device_counts[DEVICE_BRANCH_COUNT][2];
@@ -475,7 +477,9 @@ static void report_device_counts(enum device_branch first, enum device_branch en
         "palette-fog-arithmetic", "uv-fog-arithmetic", "vertex-shift-upper", "vertex-wide-divisor-remainder",
         "projected-fog-disabled", "projected-high-threshold", "projected-zero-scene",
         "projected-near-fog-arithmetic", "projected-ecx-uv", "projected-ecx-diffuse",
-        "projected-ecx-global", "projected-ecx-distance", "projected-ecx-maximum"
+        "projected-ecx-global", "projected-ecx-distance", "projected-ecx-maximum",
+        "projected-ecx-far-maximum", "projected-ecx-negative-distance",
+        "projected-ecx-threshold-equal"
     };
 
     for (enum device_branch branch = first; branch < end; branch++) {
@@ -959,6 +963,9 @@ int main(int argc, char **argv)
     }
     if (!strcmp(suite, "all") || !strcmp(suite, "polygons")) {
         active_suite = "polygons";
+        scenario = 0;
+        for (side = 0; side < 2; side++) check_matrix_vertex_ecx();
+        puts("software matrix-edge ECX: 1/1");
         operations = draw_div_repairs = draw_faults = 0;
         for (scenario = 0; scenario < count; scenario++)
             for (side = 0; side < 2; side++) run_polygons();

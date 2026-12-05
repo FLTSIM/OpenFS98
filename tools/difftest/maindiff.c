@@ -6510,7 +6510,7 @@ __asm__(".text\n_native_g3d_40:\n\tpushal\n\tcall _native_steer\n\tpopal\n\tmovl
 void native_steer(void);
 
 /* regs: eax ebx ecx edx esi edi ebp. Optional single stdcall argument. */
-uint32_t native_eax, native_target, native_saved_sp, native_stack_delta;
+uint32_t native_eax, native_target, native_saved_sp, native_stack_delta, native_eflags;
 void seeded_call(uint32_t fn, uint32_t *regs, const uint32_t *argument);
 __asm__(".text\n_seeded_call:\n\t"
         "pushl %ebp\n\tpushl %ebx\n\tpushl %esi\n\tpushl %edi\n\t"
@@ -6522,7 +6522,8 @@ __asm__(".text\n_seeded_call:\n\t"
         "movl (%eax), %edx\n\tmovl %edx, _native_eax\n\t"
         "movl 4(%eax), %ebx\n\tmovl 8(%eax), %ecx\n\tmovl 12(%eax), %edx\n\t"
         "movl 16(%eax), %esi\n\tmovl 20(%eax), %edi\n\tmovl 24(%eax), %ebp\n\t"
-        "movl _native_eax, %eax\n\tcall *_native_target\n\t"
+        "pushl $0x8d7\n\tpopfl\n\t"
+        "movl _native_eax, %eax\n\tcall *_native_target\n\tpushfl\n\tpopl _native_eflags\n\t"
         "movl %eax, _native_eax\n\tmovl %esp, %eax\n\tsubl _native_saved_sp, %eax\n\t"
         "movl %eax, _native_stack_delta\n\tmovl _native_saved_sp, %esp\n\tpopl %eax\n\t"
         "movl %ebx, 4(%eax)\n\tmovl %ecx, 8(%eax)\n\tmovl %edx, 12(%eax)\n\t"
@@ -6691,6 +6692,9 @@ static void op_natives(void)
         printf("%s scenario %u op %u native %u: ecx/edx %08x/%08x\n",
                cur->name, scenario, op_number, which, regs[2], regs[3]);
     put(" stack=%08x", native_stack_delta);
+    /* The fog threshold save and restore natives keep the caller's flags. */
+    if (which == 7 || which == 8 || which == 13)
+        put(" flags=%03x", native_eflags & 0x8d5u);
     put(" c94=%08x c9c=%08x e88=%#x d4c=%08x", *(uint32_t *)(global + 0xc94), *(uint32_t *)(global + 0xc9c),
         *(uint16_t *)(global + 0xe88), *(uint32_t *)(global + 0xd4c));
     put(" quad=%08x", digest(quad, 0x6d0, 0x811c9dc5u));

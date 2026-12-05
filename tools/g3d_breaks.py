@@ -16,6 +16,8 @@ Usage: tools/g3d_breaks.py [N] [name...]       (from the repository root,
        tools/g3d_breaks.py --portable [N]      the same for the portable mesh compiler
        (src/g3d/g3d_mesh.c, FS98_PORTABLE_FP) that g3ddiff-meshc-run builds into G3D_ours.dll
 """
+from contextlib import nullcontext
+import fcntl
 import os
 import re
 import shutil
@@ -147,11 +149,12 @@ BREAKS = [
      '    STORE_VERTEX(0x206f929a);\n    M8(V(0x206f92e4)) = 0;\n    if ((int32_t)edx >= (int32_t)eax) {'),
     ("stage-reenter", '    if (M8(V(flag_out)) == 1) {                                               \\\n        if (out_test) {                                                       \\\n            STORE_VERTEX(prev);',
      '    if (M8(V(flag_out)) == 2) {                                               \\\n        if (out_test) {                                                       \\\n            STORE_VERTEX(prev);'),
-    ("stage2-plane", "STAGE(stage2, 0x206f9238, first1, 0x206f92e5, 0x206f92ca,\n      (int32_t)ecx > (int32_t)eax,",
-     "STAGE(stage2, 0x206f9238, first1, 0x206f92e5, 0x206f92ca,\n      (int32_t)ecx >= (int32_t)eax,"),
+    ("stage2-plane", "STAGE(stage2, 0x206f9238, first1, 0x206f92e5, 0x206f92ca,\n      (int32_t)y > (int32_t)eax,",
+     "STAGE(stage2, 0x206f9238, first1, 0x206f92e5, 0x206f92ca,\n      (int32_t)y >= (int32_t)eax,"),
     ("emit-zero-w", "        eax = 0x10000;                          /* 0x206e1eb1 */", "        eax = 0x8000;                           /* 0x206e1eb1 */"),
-    ("emit-clamp-sign", '    TRACE(0x206e1e60);\n    if (eax == 0) {\n        eax = 0x10000;                          /* 0x206e1eb1 */\n        edx = 0;\n        ecx = 0;\n        emit_raw();\n        return;\n    }\n    ebx = edx;\n    if ((int32_t)ebx < 0)\n        ebx = (uint32_t)-(int32_t)ebx;\n    if ((int32_t)ebx > (int32_t)eax) {          /* 0x206e1ebc */\n        uint32_t neg = (int32_t)edx < 0;\n\n        edx = eax;',
-     '    TRACE(0x206e1e60);\n    if (eax == 0) {\n        eax = 0x10000;                          /* 0x206e1eb1 */\n        edx = 0;\n        ecx = 0;\n        emit_raw();\n        return;\n    }\n    ebx = edx;\n    if ((int32_t)ebx < 0)\n        ebx = (uint32_t)-(int32_t)ebx;\n    if ((int32_t)ebx > (int32_t)eax) {          /* 0x206e1ebc */\n        uint32_t neg = 0;\n\n        edx = eax;'),
+    ("emit-clamp-sign",
+     "    if ((int32_t)ebx > (int32_t)eax) {          /* 0x206e1ebc */\n        uint32_t neg = (int32_t)edx < 0;",
+     "    if ((int32_t)ebx > (int32_t)eax) {          /* 0x206e1ebc */\n        uint32_t neg = 0;"),
     ("close-count", '    edi = G;                                    /* 0x206e2071 */\n    M32(edi + 0x2f0) -= 1;\n',
      '    edi = G;                                    /* 0x206e2071 */\n'),
     ("close-stage3", "        LOAD_VERTEX(0x206f923a);\n        close3();\n", ""),
@@ -211,6 +214,18 @@ BREAKS = [
      "    M16(edi + 0x12a2) = 1;\n    if (M32(edi + 0x12a4) & 4)\n        return 0;\n    if (count == 3 || count == 4) {\n        textured_fast_shape(count);"),
     ("plane-facet-c90", "    SET_AX(AX + AX);\n    M16(edi + 0xc90) = AX;\n    polygon_count();", "    M16(edi + 0xc90) = AX;\n    polygon_count();"),
     ("plane-facet-skip", "        SET_CX(CX + 0xe);\n        ecx = CX;", "        SET_CX(CX + 0xc);\n        ecx = CX;"),
+    ("facet-high-mask",
+     "merged = (continuation & 0xffff0000u) | (uint16_t)counter;",
+     "merged = (continuation & 0u) | (uint16_t)counter;"),
+    ("facet-full-count",
+     "merged = (continuation & 0xffff0000u) | (uint16_t)counter;",
+     "merged = (continuation & 0xffff0000u) | counter;"),
+    ("facet-software-y",
+     "    HG2D_VERTEX(edi, edx, y, ebx);",
+     "    HG2D_VERTEX(edi, edx, y, ebx);\n    return y;"),
+    ("facet-reenter-result",
+     "        (void)stage1(ecx);\n        LOAD_VERTEX(0x206f929a);\n        return stage1(ecx);",
+     "        uint32_t crossing = stage1(ecx);\n        LOAD_VERTEX(0x206f929a);\n        (void)stage1(ecx);\n        return crossing;"),
     ("st-cross-shade", "    M32(V(0x206f9213)) += edx;\n    eax = ebp;", "    M32(V(0x206f9213)) -= edx;\n    eax = ebp;"),
     ("st-emit-offset", "    ebp += M32(esi + 0xc9c);", "    ebp += M32(esi + 0xc9e);"),
     ("st-emit-shade", "    HG2D_SHADED_TEXTURED_VERTEX(esi, edx, ecx, eax, ebx, ebp, edi);", "    HG2D_SHADED_TEXTURED_VERTEX(esi, edx, ecx, eax, ebx, ebp, ebx);"),
@@ -452,24 +467,30 @@ def one(entry, w):
     args = ["maindiff.exe", str(N), "natives"] if dispatch else ["g3ddiff_break.exe", str(N)]
     prefix = "maindiff natives" if dispatch else "g3ddiff"
     summary = rf"{prefix}: {N} scenarios, (\d+) differ"
-    # A timed out mutation has no comparison verdict.
+    # Wait in the runner so the Wine timeout starts only after acquiring the lock.
+    lock_path = w.env.get("P19G_WINE_LOCK")
     try:
-        run = subprocess.run(["wine", *args], cwd=os.path.join(w.root, "bin/difftest"),
-                             capture_output=True, text=True, errors="replace", timeout=LIMIT,
-                             env=dict(w.env, WINEDEBUG="-all"))
+        with open(lock_path, "a") if lock_path else nullcontext() as lock:
+            if lock is not None:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            run = subprocess.run(["wine", *args], cwd=os.path.join(w.root, "bin/difftest"),
+                                 capture_output=True, text=True, errors="replace", timeout=LIMIT,
+                                 env=dict(w.env, WINEDEBUG="-all"))
         last = [l for l in run.stdout.splitlines() if re.fullmatch(summary, l)]
         rec.update(exit=run.returncode, summary=last[-1] if last else None, differ=break_pool.first_differ(run.stdout))
         # only a finished comparison that reports differences is a catch: a crash, a load failure
         # or a harness guard (exit 2-6) is not, as main_breaks.py learnt from 27 hidden misses
-        caught = (run.returncode == 1 and bool(last) and re.search(r" [1-9][0-9]* differ$", last[-1]) is not None)
+        facet_fault = re.search(r"^G3D facet fault:", run.stdout, re.M) is not None
+        caught = (not facet_fault and run.returncode == 1 and bool(last) and
+                  re.search(r" [1-9][0-9]* differ$", last[-1]) is not None)
     except subprocess.TimeoutExpired:
         if w.pooled:
             w.kill_hang()
         run = subprocess.CompletedProcess([], 124, "hung past %d s" % LIMIT, "")
-        caught = False
+        caught = facet_fault = False
         last = ["hung past %d s" % LIMIT]
         rec.update(exit=124, summary=last[0])
-    crashed = not caught and run.returncode != 0
+    crashed = facet_fault or (not caught and run.returncode != 0)
     same = last and last[-1] == f"{prefix}: {N} scenarios, 0 differ"
     verdict = ("caught" if caught else "CRASHED (exit %d)" % run.returncode if crashed
                else "equivalent" if len(entry) > 3 and same else "MISSED")

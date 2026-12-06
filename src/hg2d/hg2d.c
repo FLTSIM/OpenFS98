@@ -310,8 +310,13 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
         WORD(0x38 + 0x7c) = ADDRESS(palette_select_body);
 #endif
         WORD(0x38 + 0x70) = ADDRESS(FS98_KEPT(colour_convert_entry, colour_convert));
+#if defined(FS98_RETAIL_ABI)
         WORD(0x38 + 0x74) = ADDRESS(gouraud_vertex);
         WORD(0x38 + 0x78) = ADDRESS(gouraud_close);
+#else
+        WORD(0x38 + 0x74) = ADDRESS(gouraud_vertex_native);
+        WORD(0x38 + 0x78) = ADDRESS(gouraud_close_native);
+#endif
         WORD(0x38 + 0x80) = ADDRESS(blit_span);
         WORD(0x38 + 0x84) = ADDRESS(disc);
         WORD(0x38 + 0x88) = ADDRESS(FS98_KEPT(colour_remap_entry, colour_remap));

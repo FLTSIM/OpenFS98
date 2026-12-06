@@ -13,4 +13,8 @@ typedef uint32_t (FS98_STDCALL *fs98_hg2d_flat_vertex)(uint32_t record, uint32_t
 typedef uint32_t (FS98_STDCALL *fs98_hg2d_depth_point)(uint32_t record, uint32_t x,
                                                        uint32_t y, uint32_t depth);
 
+typedef void (FS98_STDCALL *fs98_hg2d_shaded_vertex)(fs98_addr record, uint32_t x,
+                                                   uint32_t y, uint32_t depth, uint32_t shade);
+typedef void (FS98_STDCALL *fs98_hg2d_shaded_close)(fs98_addr surface);
+
 #endif

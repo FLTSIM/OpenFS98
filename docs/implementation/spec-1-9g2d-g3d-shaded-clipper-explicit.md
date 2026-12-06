@@ -2,10 +2,10 @@
 title: 'Story 1.9, slice g2d: G3D''s shaded clipper family carries its vertices explicitly'
 type: 'refactor'
 created: '2026-12-05'
-status: 'ready-for-dev'
-baseline_commit: 'pending -- the commit holding 1.9g2c'
+status: 'done'
+baseline_commit: '1c7c3f7b66ee8d37a03baa2823091e30bc83eb47'
 route: 'dispatch'
-review_loop_iteration: 0
+review_loop_iteration: 1
 context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/modules/g3d.md', '{project-root}/OpenFS98/docs/modules/hg2d.md', '{project-root}/OpenFS98/docs/implementation/spec-1-9g2b-g3d-flat-facet-continuation.md']
 ---
 
@@ -230,6 +230,15 @@ The directed vectors are end-to-end shaded programs. Compare the following betwe
 - pinning the landed g2c baseline and carrying its checks;
 - `HG2D_ours.dll` added to the identity gate, and the capacity wording.
 
+**Code review (Codex, 2026-12-05, `p19g2d/review-codex.md`):** no production defect; the crossing arithmetic, stage and close order, emitter registers and Win32 cleanup were confirmed. Five findings (three medium, two low) plus a doc wording item.
+- Fixed in one round (`p19g2d/fix-codex.md`), tools and docs only; `src/` and `include/` byte-identical to the first passing queue:
+  - the directed shaded lane compares modelled EBP at a crossing and modelled CX after `0x2a`'s decrement with retail's hardware registers (throwaway mutations removing `ebp = quotient` and the post-decrement `SET_CX` were caught: 12 and 5 differ, `fix.NKc3CI/register-breaks`);
+  - a reload witness `x-high-reentry-reload` whose first `+0x74` call rewrites the saved X; `shaded-reenter-reload` now replaces the reload with the cached vertex and is caught on it;
+  - boundary vectors: an `INT_MIN` vertex at emit, a zero divisor, a `0x2a` count and index of `0x8000`, `GLOBAL+0x2f0 = 0x80000000`, and a re-entry crossing Y-high on both halves (32 shaded vectors);
+  - `docs/open-differences.md`: ours counts in a local `uint16_t` mirrored to CX.
+- Dismissed: a candidate-only STKITTS mismatch with sound on, matched without sound with paired controls; STKITTS differed with sound on the baseline in earlier queues (1.9g2c), so it is the known sound-timing nondeterminism.
+- Proof-script follow-ups (mine): the fix round left `compare_runs.py`'s shaded vector count at 26 and `audit_anchors.py`'s reload witness at `reentry-accept`; two queues stopped at those comparisons and were corrected (backups `.bak-26`, `.bak-reentry`). One further queue died when the disk filled.
+
 ## Design Notes
 
 These renderer calls only have side effects. Their register results reach no shaded consumer (trace A), so the typed entries return nothing, and the family needs no register-result struct. The modelled register mirrors stay at the retail-ABI import boundary until the globals' removal slice.
@@ -238,3 +247,13 @@ These renderer calls only have side effects. Their register results reach no sha
 
 **Commands:**
 - `bash ~/openfs98-verify/p19g2d/queue.sh`: expected output `All acceptance gates passed`.
+
+**Results (2026-12-06):**
+- First full queue (`run.euTYPQ`, before the review fixes): all gates passed.
+- Final full queue after the fix round (`run.GqP1up`): `All acceptance gates passed`.
+  - Same-root identity of MAIN, MAIN_ours, HG2D and HG2D_ours; lints with 1c7c3f7 ratchets.
+  - g3ddiff N=20000: 0 differ on both trees; 32 shaded, 15 facet and 19 row directed vectors pass; shaded closes 24984, vertices 127766 on both.
+  - HG2D gouraud, device_vertices, device_commit and device_scene (plus drawing and device_points) at N=20000: 0 differ on both trees.
+  - Mixed PE32 probe (CD, retail-ABI and ABI-off pairs): 0 differ; renderer-state mutations caught.
+  - G3D breaks: baseline 24/25, candidate 29/30; the one miss on both is `plane-facet-skip`'s historical crash; all five shaded cases caught.
+  - Flights (74 software, 8 Direct3D) matched; sound-dependent retries matched without sound with paired controls; software, Direct3D and G3D register contracts pass.

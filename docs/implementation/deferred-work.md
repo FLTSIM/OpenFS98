@@ -288,3 +288,11 @@
 - source_spec: `docs/implementation/spec-1-9g2c-g3d-masked-row-point-tail.md`
   summary: RESOLVED. Story 1.9g2c: G3D opcode `0x36`'s masked-row point tail becomes explicit (row_ends/row_next/point results, typed ABI-off HG2D `+0x24` software and device point entries), and the retail-ABI row adopts HG2D's Direct3D depth-lookup index in EBX through a dedicated `+0x24` import adapter, closing the open difference (user decision 2026-12-04: fix to match retail).
   evidence: Full proof passed 2026-12-05 (`~/openfs98-verify/p19g2c/run.uUIJuu`): identity, g3ddiff N=20000 with 19 row vectors (baseline only its 3 pinned lookup rows), HG2D drawing and device_points, the mixed PE32 probe, G3D breaks 22/23 on the candidate (the one miss is plane-facet-skip's historical crash, as on the baseline; all three row cases caught), flights, Direct3D and G3D register contracts. Split from 1.9g2b on 2026-12-04 (user chose "g2b = 0x27, g2c = 0x36"); trace `~/openfs98-verify/p19g2b/trace.out` sections A (`0x36` table), C and E.
+
+- source_spec: `docs/implementation/spec-1-9g2d-g3d-shaded-clipper-explicit.md`
+  summary: RESOLVED. Story 1.9g2d: the shaded clipper carries its vertices and full shade explicitly, and ABI-off HG2D binds typed vertex and close entries.
+  evidence: Full proof passed 2026-12-06 (`~/openfs98-verify/p19g2d/run.GqP1up`): identity, g3ddiff N=20000 with 32 shaded vectors, HG2D gouraud/device_vertices/device_commit/device_scene, the mixed PE32 probe, G3D breaks 29/30 on the candidate (the one miss is plane-facet-skip's historical crash, as on the baseline; all five shaded cases caught), flights, Direct3D and G3D register contracts.
+- source_spec: `docs/implementation/spec-1-9g2d-g3d-shaded-clipper-explicit.md`
+  summary: Make the textured clipper's vertices and HG2D `+0x48`/`+0x4c` boundaries explicit. Preserve the software close fallback's register rotation and the fast triangle and quad paths.
+- source_spec: `docs/implementation/spec-1-9g2d-g3d-shaded-clipper-explicit.md`
+  summary: Make the shaded-textured clipper and HG2D `+0x50`/`+0x54` boundaries explicit. Verify the UV and shade arithmetic, the close fallback and the fast shapes.

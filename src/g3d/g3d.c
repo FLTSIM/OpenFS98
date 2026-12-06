@@ -3061,128 +3061,133 @@ static void op_separation(void)
 
 /* ---- the shaded clipper: .text+0xa900..+0xb2ff -------------------------------------- */
 
-/* The same four stages as the flat clipper, each vertex carrying a shade
- * in ebx (a word << 16), kept 0x14 past each stage's vertex slot and
- * interpolated at every crossing (0x206ff7d0 towards 0x206ff7d4).  Unlike
- * the flat one there is no unclipped path and no write through
- * 0x206f9161.  Survivors go to HG2D +0x74 with the shade's word; the close
- * draws through +0x78. */
+/* The four stages keep their first and previous vertices in the image.
+ * Intersections retain all 32 shade bits until HG2D +0x74. */
+typedef struct {
+    uint32_t x, y, depth, shade;
+} shaded_vertex;
 
-#define HG2D_SHADED_VERTEX(rec, x, y, w, shade) \
-    (eax = import_call(M32(HG2D + 0x74), (const uint32_t[]){ rec, x, y, w, shade }, 5, HG2D))
-#define HG2D_SHADED_POLYGON(s) (eax = IMP1(HG2D, 0x78, s))
-
-#define LOAD_SHADED(at)                                                       \
-    (LOAD_VERTEX(at), ebx = M32(V((at) + 0x14)))
-#define STORE_SHADED(at)                                                      \
-    (STORE_VERTEX(at), M32(V((at) + 0x14)) = ebx)
-#define LOAD_CROSSING                                                         \
-    (LOAD_VERTEX(0x206f90c0), ebx = M32(V(0x206ff7d0)))
-
-/* 0x206eb900 -- crossing() with the shade moved along by the same q. */
-static void crossing_shaded(void)
+static shaded_vertex load_shaded(uint32_t slot, uint32_t shade)
 {
-    int64_t p;
-    uint32_t keep;
-
-    eax = (edx & 1) << 31;                      /* sar edx,1 / rcr eax,1 */
-    edx = sar32(edx, 1);
-    idiv32(ebx);
-    ebp = eax;
-    keep = ecx;
-    ecx = M32(V(0x206ff7d4)) - M32(V(0x206ff7d0));
-    p = (int64_t)(int32_t)eax * (int32_t)ecx;
-    p = (int64_t)((uint64_t)p << 1);
-    eax = (uint32_t)p;
-    edx = (uint32_t)((uint64_t)p >> 32);
-    M32(V(0x206ff7d0)) += edx;
-    eax = ebp;
-    ecx = keep;
-    ecx -= esi;
-    p = (int64_t)(int32_t)eax * (int32_t)ecx;
-    p = (int64_t)((uint64_t)p << 1);
-    eax = (uint32_t)p;
-    edx = (uint32_t)((uint64_t)p >> 32);
-    esi += edx;
-    ecx = eax;
-    eax = M32(V(0x206f90d4)) - M32(V(0x206f90c8));
-    p = (int64_t)(int32_t)eax * (int32_t)ebp;
-    p = (int64_t)((uint64_t)p << 1);
-    eax = (uint32_t)p;
-    edx = (uint32_t)((uint64_t)p >> 32);
-    edx += M32(V(0x206f90c8));
+    return (shaded_vertex){M32(V(slot)), M32(V(slot + 4)), M32(V(slot + 8)), shade};
 }
 
-/* 0x206eb94a, 0x206eb990, 0x206eb9d4, 0x206eba1a -- onto the planes, as
- * onto_y_low..onto_x_high but through crossing_shaded(). */
-#define ONTO_SHADED(name, a, b, adj, op, e, f, neg, store_e)                  \
-static void name(void)                                                        \
-{                                                                             \
-    ebx = M32(V(a));                                                          \
-    edx = M32(V(0x206f90c8));                                                 \
-    ebx += edx;                                                               \
-    ebx -= M32(V(b));                                                         \
-    ebx -= M32(V(0x206f90d4));                                                \
-    edx op M32(V(adj));                                                       \
-    ecx = M32(V(e));                                                          \
-    esi = M32(V(f));                                                          \
-    crossing_shaded();                                                        \
-    M32(V(0x206f90c8)) = edx;                                                 \
-    M32(V(f)) = esi;                                                          \
-    if (neg)                                                                  \
-        edx = (uint32_t)-(int32_t)edx;                                        \
-    M32(V(store_e)) = edx;                                                    \
+static shaded_vertex load_shaded_slot(uint32_t slot)
+{
+    return load_shaded(slot, M32(V(slot + 0x14)));
 }
 
-/* (ebx from, ebx less, edx adjusted by, how, ecx, esi and its store, negated,
- * edx's store) */
-ONTO_SHADED(onto_y_low_s, 0x206f90c4, 0x206f90d0, 0x206f90c4, +=, 0x206f90cc, 0x206f90c0, 1, 0x206f90c4)
-ONTO_SHADED(onto_y_high_s, 0x206f90d0, 0x206f90c4, 0x206f90c4, -=, 0x206f90cc, 0x206f90c0, 0, 0x206f90c4)
-ONTO_SHADED(onto_x_low_s, 0x206f90c0, 0x206f90cc, 0x206f90c0, +=, 0x206f90d0, 0x206f90c4, 1, 0x206f90c0)
-ONTO_SHADED(onto_x_high_s, 0x206f90cc, 0x206f90c0, 0x206f90c0, -=, 0x206f90d0, 0x206f90c4, 0, 0x206f90c0)
+static void store_shaded(uint32_t slot, shaded_vertex vertex)
+{
+    M32(V(slot)) = vertex.x;
+    M32(V(slot + 4)) = vertex.y;
+    M32(V(slot + 8)) = vertex.depth;
+    M32(V(slot + 0x14)) = vertex.shade;
+}
 
-static void stage1_s(void);
-static void stage2_s(void);
-static void stage3_s(void);
-static void emit_s(void);
+static void mirror_shaded(shaded_vertex vertex)
+{
+    edx = vertex.x;
+    ecx = vertex.y;
+    eax = vertex.depth;
+    esi = 0u - vertex.depth;
+    ebx = vertex.shade;
+}
+
+static uint32_t shaded_step(uint32_t quotient, uint32_t delta)
+{
+    int64_t product = (int64_t)(int32_t)quotient * (int32_t)delta;
+
+    return (uint32_t)(((uint64_t)product << 1) >> 32);
+}
+
+/* The directed harness finds these optional callbacks in the PE COFF table. */
+void (*g3d_shaded_cross_observer)(uint32_t) __asm__("_g3dscb");
+void (*g3d_shaded_facet_observer)(uint32_t, uint32_t, uint32_t, uint32_t)
+    __asm__("_g3dshb");
+
+/* 0x206eb900: sar/rcr forms the signed dividend before the host-repaired
+ * divide. EBP survives the wrapper that saves the vertex registers. */
+static shaded_vertex crossing_shaded(shaded_vertex current, shaded_vertex previous,
+                                     uint32_t numerator, uint32_t denominator)
+{
+    uint32_t quotient = fs98_idiv32(sar32(numerator, 1), numerator << 31,
+                                    denominator, NULL);
+
+    ebp = quotient;
+    current.shade += shaded_step(quotient, previous.shade - current.shade);
+    M32(V(0x206ff7d0)) = current.shade;
+    current.x += shaded_step(quotient, previous.x - current.x);
+    current.y += shaded_step(quotient, previous.y - current.y);
+    current.depth += shaded_step(quotient, previous.depth - current.depth);
+    if (g3d_shaded_cross_observer)
+        g3d_shaded_cross_observer(quotient);
+    return current;
+}
+
+/* 0x206eb94a, 0x206eb990, 0x206eb9d4, 0x206eba1a */
+#define ONTO_SHADED(name, axis, other, other_slot, axis_slot, low) \
+static shaded_vertex name(shaded_vertex current, shaded_vertex previous) \
+{ \
+    uint32_t first = low ? current.axis : previous.axis; \
+    uint32_t second = low ? previous.axis : current.axis; \
+    uint32_t numerator = low ? current.depth + current.axis : current.depth - current.axis; \
+    uint32_t denominator = first + current.depth - second - previous.depth; \
+    shaded_vertex intersection = crossing_shaded(current, previous, numerator, denominator); \
+    M32(V(0x206f90c8)) = intersection.depth; \
+    M32(V(other_slot)) = intersection.other; \
+    intersection.axis = low ? 0u - intersection.depth : intersection.depth; \
+    M32(V(axis_slot)) = intersection.axis; \
+    return intersection; \
+}
+
+ONTO_SHADED(onto_y_low_s, y, x, 0x206f90c0, 0x206f90c4, 1)
+ONTO_SHADED(onto_y_high_s, y, x, 0x206f90c0, 0x206f90c4, 0)
+ONTO_SHADED(onto_x_low_s, x, y, 0x206f90c4, 0x206f90c0, 1)
+ONTO_SHADED(onto_x_high_s, x, y, 0x206f90c4, 0x206f90c0, 0)
+
+static void stage1_s(shaded_vertex vertex);
+static void stage2_s(shaded_vertex vertex);
+static void stage3_s(shaded_vertex vertex);
+static void emit_s(shaded_vertex vertex);
 
 /* 0x206ebabe / 0x206ebb06 / 0x206ebb4e: a stage's first vertex */
-static void first2_s(void)
+static void first2_s(shaded_vertex vertex)
 {
-    STORE_SHADED(0x206f923a);
-    STORE_SHADED(0x206f9252);
+    store_shaded(0x206f923a, vertex);
+    store_shaded(0x206f9252, vertex);
     M8(V(0x206f92e2)) = 0;
-    if ((int32_t)ecx < (int32_t)esi) {
+    if ((int32_t)vertex.y < (int32_t)(0u - vertex.depth)) {
         M8(V(0x206f92e2)) = 1;
         return;
     }
-    emit_s();                                   /* 0x206ebb8f */
+    emit_s(vertex);                                   /* 0x206ebb8f */
 }
 
-static void first1_s(void)
+static void first1_s(shaded_vertex vertex)
 {
-    STORE_SHADED(0x206f92b2);
-    STORE_SHADED(0x206f92ca);
+    store_shaded(0x206f92b2, vertex);
+    store_shaded(0x206f92ca, vertex);
     M8(V(0x206f92e5)) = 0;
-    if ((int32_t)ecx > (int32_t)eax) {
+    if ((int32_t)vertex.y > (int32_t)vertex.depth) {
         M8(V(0x206f92e5)) = 1;
         return;
     }
     M8(V(0x206f9239)) = 0;
-    first2_s();
+    first2_s(vertex);
 }
 
-static void first0_s(void)
+static void first0_s(shaded_vertex vertex)
 {
-    STORE_SHADED(0x206f926a);
-    STORE_SHADED(0x206f9282);
+    store_shaded(0x206f926a, vertex);
+    store_shaded(0x206f9282, vertex);
     M8(V(0x206f92e3)) = 0;
-    if ((int32_t)edx < (int32_t)esi) {
+    if ((int32_t)vertex.x < (int32_t)(0u - vertex.depth)) {
         M8(V(0x206f92e3)) = 1;
         return;
     }
     M8(V(0x206f9238)) = 0;
-    first1_s();
+    first1_s(vertex);
 }
 
 /* 0x206eba5e -- the shaded polygon's first vertex (0x206f90c0, its shade
@@ -3193,187 +3198,169 @@ static void shaded_first(void)
     M8(V(0x206f9237)) = AL;
     M8(V(0x206f9238)) = AL;
     M8(V(0x206f9239)) = AL;
-    LOAD_VERTEX(0x206f90c0);
-    ebx = M32(V(0x206f90f0));
-    ebx <<= 16;
-    STORE_SHADED(0x206f929a);
+    shaded_vertex vertex = load_shaded(0x206f90c0, M32(V(0x206f90f0)) << 16);
+
+    mirror_shaded(vertex);
+    store_shaded(0x206f929a, vertex);
     M8(V(0x206f92e4)) = 0;
-    if ((int32_t)edx > (int32_t)eax) {
+    if ((int32_t)vertex.x > (int32_t)vertex.depth) {
         M8(V(0x206f92e4)) = 1;
         return;
     }
     M8(V(0x206f9237)) = 0;
-    first0_s();
+    first0_s(vertex);
 }
 
 /* 0x206ebff8, 0x206ec047, 0x206ec096, 0x206ec0e5 */
-static void cross_with_s(uint32_t prev, void (*onto)(void))
+static shaded_vertex cross_with_s(shaded_vertex current, shaded_vertex previous,
+                                  shaded_vertex (*onto)(shaded_vertex, shaded_vertex))
 {
-    uint32_t d = edx, c = ecx, a = eax, s = esi, b = ebx;
-
-    STORE_VERTEX(0x206f90c0);
-    M32(V(0x206ff7d0)) = ebx;
-    M32(V(0x206f90cc)) = M32(V(prev));
-    M32(V(0x206f90d0)) = M32(V(prev + 4));
-    M32(V(0x206f90d4)) = M32(V(prev + 8));
-    M32(V(0x206ff7d4)) = M32(V(prev + 0x14));
-    onto();
-    ebx = b, esi = s, eax = a, ecx = c, edx = d;
+    M32(V(0x206f90c0)) = current.x;
+    M32(V(0x206f90c4)) = current.y;
+    M32(V(0x206f90c8)) = current.depth;
+    M32(V(0x206ff7d0)) = current.shade;
+    M32(V(0x206f90cc)) = previous.x;
+    M32(V(0x206f90d0)) = previous.y;
+    M32(V(0x206f90d4)) = previous.depth;
+    M32(V(0x206ff7d4)) = previous.shade;
+    return onto(current, previous);
 }
 
 #define STAGE_S(name, flag_first, first, flag_out, prev, out_test, onto, next) \
-static void name(void)                                                        \
-{                                                                             \
-    if (first_bit(V(flag_first))) {                                           \
-        first();                                                              \
-        return;                                                               \
-    }                                                                         \
-    if (M8(V(flag_out)) == 1) {                                               \
-        if (out_test) {                                                       \
-            STORE_SHADED(prev);                                               \
-            return;                                                           \
-        }                                                                     \
-        M8(V(flag_out)) = 0;                                                  \
-        cross_with_s(prev, onto);                                             \
-        STORE_SHADED(prev);                                                   \
-        LOAD_CROSSING;                                                        \
-        next();                                                               \
-        LOAD_SHADED(prev);                                                    \
-        next();                                                               \
-        return;                                                               \
-    }                                                                         \
-    if (out_test) {                                                           \
-        M8(V(flag_out)) = 1;                                                  \
-        cross_with_s(prev, onto);                                             \
-        STORE_SHADED(prev);                                                   \
-        LOAD_CROSSING;                                                        \
-        next();                                                               \
-        return;                                                               \
-    }                                                                         \
-    STORE_SHADED(prev);                                                       \
-    next();                                                                   \
+static void name(shaded_vertex vertex) \
+{ \
+    mirror_shaded(vertex); \
+    if (first_bit(V(flag_first))) { \
+        first(vertex); \
+        return; \
+    } \
+    int was_outside = M8(V(flag_out)) == 1; \
+    int outside = (out_test); \
+    if (outside != was_outside) { \
+        M8(V(flag_out)) = outside; \
+        shaded_vertex intersection = cross_with_s(vertex, load_shaded_slot(prev), onto); \
+        store_shaded(prev, vertex); \
+        next(intersection); \
+        if (!outside) \
+            next(load_shaded_slot(prev)); \
+        return; \
+    } \
+    store_shaded(prev, vertex); \
+    if (!outside) \
+        next(vertex); \
 }
 
 /* 0x206ebc9a, 0x206ebd8e, 0x206ebe82 */
 STAGE_S(stage1_s, 0x206f9237, first0_s, 0x206f92e3, 0x206f9282,
-        (int32_t)edx < (int32_t)esi, onto_x_low_s, stage2_s)
+        (int32_t)vertex.x < (int32_t)(0u - vertex.depth), onto_x_low_s, stage2_s)
 STAGE_S(stage2_s, 0x206f9238, first1_s, 0x206f92e5, 0x206f92ca,
-        (int32_t)ecx > (int32_t)eax, onto_y_high_s, stage3_s)
+        (int32_t)vertex.y > (int32_t)vertex.depth, onto_y_high_s, stage3_s)
 STAGE_S(stage3_s, 0x206f9239, first2_s, 0x206f92e2, 0x206f9252,
-        (int32_t)ecx < (int32_t)esi, onto_y_low_s, emit_s)
+        (int32_t)vertex.y < (int32_t)(0u - vertex.depth), onto_y_low_s, emit_s)
 
 /* 0x206ebb95 -- the shaded polygon's next vertex. */
 static void shaded_next(void)
 {
-    LOAD_VERTEX(0x206f90c0);
-    ebx = M32(V(0x206f90f0));
-    ebx <<= 16;
-    if (M8(V(0x206f92e4)) == 1) {
-        if ((int32_t)edx > (int32_t)eax) {
-            STORE_SHADED(0x206f929a);
-            return;
-        }
-        M8(V(0x206f92e4)) = 0;
-        cross_with_s(0x206f929a, onto_x_high_s);
-        STORE_SHADED(0x206f929a);
-        LOAD_CROSSING;
-        stage1_s();
-        LOAD_SHADED(0x206f929a);
-        stage1_s();
+    shaded_vertex vertex = load_shaded(0x206f90c0, M32(V(0x206f90f0)) << 16);
+    int was_outside = M8(V(0x206f92e4)) == 1;
+    int outside = (int32_t)vertex.x > (int32_t)vertex.depth;
+
+    mirror_shaded(vertex);
+    if (outside != was_outside) {
+        M8(V(0x206f92e4)) = outside;
+        shaded_vertex intersection = cross_with_s(vertex, load_shaded_slot(0x206f929a),
+                                                  onto_x_high_s);
+        store_shaded(0x206f929a, vertex);
+        stage1_s(intersection);
+        if (!outside)
+            stage1_s(load_shaded_slot(0x206f929a));
         return;
     }
-    if ((int32_t)edx > (int32_t)eax) {
-        M8(V(0x206f92e4)) = 1;
-        cross_with_s(0x206f929a, onto_x_high_s);
-        STORE_SHADED(0x206f929a);
-        LOAD_CROSSING;
-        stage1_s();
-        return;
-    }
-    STORE_SHADED(0x206f929a);
-    stage1_s();
+    store_shaded(0x206f929a, vertex);
+    if (!outside)
+        stage1_s(vertex);
 }
 
-/* 0x206ebf7c -- a survivor, clamped as emit() does, to HG2D +0x74 with
- * the shade's high word. */
-static void emit_s(void)
+/* 0x206ebf7c: signed clamping leaves the last magnitude in EBX.
+ * Zero depth substitutes a vertex at (0, 0, 0x10000). */
+static uint32_t clamp_shaded_axis(uint32_t coordinate, uint32_t depth, uint32_t *magnitude)
 {
-    esi = ebx;
-    if (eax == 0) {
-        eax = 0x10000;                          /* 0x206ebfd5 */
-        edx = 0;
-        ecx = 0;
+    int negative = (int32_t)coordinate < 0;
+
+    *magnitude = negative ? 0u - coordinate : coordinate;
+    if ((int32_t)*magnitude > (int32_t)depth)
+        return negative ? 0u - depth : depth;
+    return coordinate;
+}
+
+static void emit_s(shaded_vertex vertex)
+{
+    uint32_t magnitude = vertex.shade;
+    if (vertex.depth == 0) {
+        vertex.depth = 0x10000;
+        vertex.x = 0;
+        vertex.y = 0;
     } else {
-        ebx = edx;
-        if ((int32_t)ebx < 0)
-            ebx = (uint32_t)-(int32_t)ebx;
-        if ((int32_t)ebx > (int32_t)eax) {
-            uint32_t neg = (int32_t)edx < 0;
-
-            edx = eax;
-            if (neg)
-                edx = (uint32_t)-(int32_t)edx;
-        }
-        ebx = ecx;
-        if ((int32_t)ebx < 0)
-            ebx = (uint32_t)-(int32_t)ebx;
-        if ((int32_t)ebx > (int32_t)eax) {
-            uint32_t neg = (int32_t)ecx < 0;
-
-            ecx = eax;
-            if (neg)
-                ecx = (uint32_t)-(int32_t)ecx;
-        }
+        vertex.x = clamp_shaded_axis(vertex.x, vertex.depth, &magnitude);
+        vertex.y = clamp_shaded_axis(vertex.y, vertex.depth, &magnitude);
     }
-    esi = sar32(esi, 16);                       /* 0x206ebf9a */
-    edi = G;
-    edi = M32(edi + 0x1194);
-    HG2D_SHADED_VERTEX(edi, edx, ecx, eax, SI);
+    uint32_t shade = (uint16_t)(vertex.shade >> 16);
+    fs98_addr record = M32(G + 0x1194);
+
+#if defined(FS98_RETAIL_ABI)
+    eax = vertex.depth;
+    edx = vertex.x;
+    ecx = vertex.y;
+    ebx = magnitude;
+    esi = sar32(vertex.shade, 16);
+    edi = record;
+    eax = import_call(M32(HG2D + 0x74),
+                      (const uint32_t[]){record, vertex.x, vertex.y, vertex.depth, shade},
+                      5, HG2D);
+#else
+    ((fs98_hg2d_shaded_vertex)(uintptr_t)M32(HG2D + 0x74))(
+        record, vertex.x, vertex.y, vertex.depth, shade);
+#endif
 }
 
 /* 0x206ec223, 0x206ec25b, 0x206ec293, 0x206ec2cb */
-#define CLOSE_S(name, flag_out, prev, out_test, onto, next)                   \
-static void name(void)                                                        \
-{                                                                             \
-    if (M8(V(flag_out)) == 1 ? (out_test) : !(out_test))                      \
-        return;                                                               \
-    cross_with_s(prev, onto);                                                 \
-    LOAD_CROSSING;                                                            \
-    next();                                                                   \
+#define CLOSE_S(name, flag_out, prev, out_test, onto, next) \
+static void name(shaded_vertex vertex) \
+{ \
+    mirror_shaded(vertex); \
+    if ((M8(V(flag_out)) == 1) != (out_test)) \
+        next(cross_with_s(vertex, load_shaded_slot(prev), onto)); \
 }
 
-CLOSE_S(close0_s, 0x206f92e4, 0x206f929a, (int32_t)edx > (int32_t)eax, onto_x_high_s, stage1_s)
-CLOSE_S(close1_s, 0x206f92e3, 0x206f9282, (int32_t)edx < (int32_t)esi, onto_x_low_s, stage2_s)
-CLOSE_S(close2_s, 0x206f92e5, 0x206f92ca, (int32_t)ecx > (int32_t)eax, onto_y_high_s, stage3_s)
-CLOSE_S(close3_s, 0x206f92e2, 0x206f9252, (int32_t)ecx < (int32_t)esi, onto_y_low_s, emit_s)
+CLOSE_S(close0_s, 0x206f92e4, 0x206f929a, (int32_t)vertex.x > (int32_t)vertex.depth, onto_x_high_s, stage1_s)
+CLOSE_S(close1_s, 0x206f92e3, 0x206f9282, (int32_t)vertex.x < (int32_t)(0u - vertex.depth), onto_x_low_s, stage2_s)
+CLOSE_S(close2_s, 0x206f92e5, 0x206f92ca, (int32_t)vertex.y > (int32_t)vertex.depth, onto_y_high_s, stage3_s)
+CLOSE_S(close3_s, 0x206f92e2, 0x206f9252, (int32_t)vertex.y < (int32_t)(0u - vertex.depth), onto_y_low_s, emit_s)
 
-/* 0x206ec134 -- close the shaded polygon (its first vertex's shade the
- * word at 0x206f921b) and draw it unless GLOBAL +0x2f0 counts past zero. */
+/* 0x206ec134: reload the first vertex at each stage. The last closer's
+ * ECX/EDX (loaded vertex or renderer return) reach the retail +0x78. */
 static void shaded_close(void)
 {
-    LOAD_VERTEX(0x206f90e4);
-    ebx = M32(V(0x206f921b));
-    ebx <<= 16;
-    close0_s();
+    close0_s(load_shaded(0x206f90e4, M32(V(0x206f921b)) << 16));
     if (first_bit(V(0x206f9237)))
         goto done;
-    LOAD_SHADED(0x206f926a);
-    close1_s();
+    close1_s(load_shaded_slot(0x206f926a));
     if (first_bit(V(0x206f9238)))
         goto done;
-    LOAD_SHADED(0x206f92b2);
-    close2_s();
+    close2_s(load_shaded_slot(0x206f92b2));
     if (first_bit(V(0x206f9239)))
         goto done;
-    LOAD_SHADED(0x206f923a);
-    close3_s();
+    close3_s(load_shaded_slot(0x206f923a));
     edi = G;
     M32(edi + 0x2f0) -= 1;
     if ((int32_t)M32(edi + 0x2f0) < 0)
         goto done;
-    edi = M32(edi + 0x1194);
-    edi += 0x80;
-    HG2D_SHADED_POLYGON(edi);
+    edi = M32(edi + 0x1194) + 0x80;
+#if defined(FS98_RETAIL_ABI)
+    eax = IMP1(HG2D, 0x78, edi);
+#else
+    ((fs98_hg2d_shaded_close)(uintptr_t)M32(HG2D + 0x78))(edi);
+#endif
 done:
     eax = G;
     M16(eax + 0x2f4) = 0;
@@ -3535,16 +3522,16 @@ static void op_variable_ramp(void)
     ramp_from_colour();
 }
 
-/* A shaded facet's vertex: the table point at the index in ax, its x, y
+/* A shaded facet's vertex: the table point at an unsigned index, its x, y
  * and z copied a word at a time (the first also kept for the close), and
  * its stored colour word (+0xe), doubled, as a fraction of the ramp: the
  * shade at 0x206f90f0 (a word), bumped to the next step when it lands on
  * the ramp's own high byte. */
-static void facet_vertex(int first)
+static void facet_vertex(uint16_t index, int first)
 {
     uint32_t p, i;
 
-    eax = AX;
+    eax = index;
     eax <<= 4;
     eax += M32(V(0x206f912a));
     esi = eax;
@@ -3597,38 +3584,39 @@ static void op_shaded_facet(void)
     esi += 0xa;
     ecx = count;
     polygon_count();
-    SET_CX(CX - 1);
+    --count;
+    SET_CX(count);
     lods16();
-    {
-        uint16_t c = CX;
-        uint32_t keep = esi;
+    uint32_t cursor = esi;
 
-        facet_vertex(1);
-        edi = G;
-        if (M16(edi + 0xdca) == 0)
-            shaded_first();
-        else
-            polygon_first();
-        esi = keep;
-        SET_CX(c);
-    }
+    facet_vertex(AX, 1);
+    edi = G;
+    if (M16(edi + 0xdca) == 0)
+        shaded_first();
+    else
+        polygon_first();
+    esi = cursor;
+    SET_CX(count);
     do {
         lods16();
-        {
-            uint16_t c = CX;
-            uint32_t keep = esi;
-
-            facet_vertex(0);
-            edi = G;
-            if (M16(edi + 0xdca) == 0)
-                shaded_next();
-            else
-                polygon_next();
-            esi = keep;
-            SET_CX(c);
-        }
-        SET_CX(CX - 1);
-    } while (CX != 0);
+        cursor = esi;
+        facet_vertex(AX, 0);
+        edi = G;
+        if (M16(edi + 0xdca) == 0)
+            shaded_next();
+        else
+            polygon_next();
+        esi = cursor;
+        SET_CX(count);
+        uint16_t restored = count;
+        --count;
+        SET_CX(count);
+        int again = count != 0;
+        if (g3d_shaded_facet_observer)
+            g3d_shaded_facet_observer(restored, count, again, cursor);
+        if (!again)
+            break;
+    } while (1);
     M32(V(0x206f9126)) = esi;
     edi = G;
     if (M16(edi + 0xdca) == 0) {

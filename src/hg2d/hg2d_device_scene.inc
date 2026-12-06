@@ -29,8 +29,13 @@ uint32_t STDCALL __attribute__((used)) hg2d_device_dispatch(uint32_t table)
         WORD(0x28880 + 0x4c) = ADDRESS(hg2d_device_commit);
         WORD(0x28880 + 0x50) = ADDRESS(hg2d_device_intensity_vertex);
         WORD(0x28880 + 0x54) = ADDRESS(hg2d_device_commit);
+#if defined(FS98_RETAIL_ABI)
         WORD(0x28880 + 0x74) = ADDRESS(hg2d_device_palette_vertex);
         WORD(0x28880 + 0x78) = ADDRESS(hg2d_device_commit);
+#else
+        WORD(0x28880 + 0x74) = ADDRESS(device_palette_vertex_native);
+        WORD(0x28880 + 0x78) = ADDRESS(device_shaded_close_native);
+#endif
         WORD(0x28880 + 0x84) = ADDRESS(hg2d_device_disc);
     }
     if (WORD(0x38 + 0x40) != ((uint32_t *)POINTER(table))[0x40 / 4])

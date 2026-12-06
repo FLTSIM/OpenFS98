@@ -195,3 +195,12 @@ void STDCALL hg2d_device_intensity_vertex(uint32_t surface, uint32_t x, uint32_t
     device_uv_vertex_body(surface, x, y, depth, u, v, intensity, 1, registers);
 }
 #endif
+
+#if !defined(FS98_RETAIL_ABI)
+static void FS98_STDCALL device_palette_vertex_native(fs98_addr record, uint32_t x,
+                                                     uint32_t y, uint32_t depth, uint32_t shade)
+{
+    uint32_t registers[3] = {0};
+    device_palette_vertex_body(record, x, y, depth, shade, registers);
+}
+#endif

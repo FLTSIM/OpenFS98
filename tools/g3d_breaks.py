@@ -202,7 +202,20 @@ BREAKS = [
     ("face-map-close", "    if (M16(edi + 0xdca) != 0)\n        M32(edi + 0x3c0) = 0x6800;\n    polygon_close();\n}", "    polygon_close();\n}"),
     ("facet-1298", "        if (M32(edi + 0x1298) != 0)\n            goto off;", "        if (M32(edi + 0x1298) == 0)\n            goto off;"),
     ("separation-skip", "    if (!sf)\n        eax = 0xe;", "    if (!sf)\n        eax = 0x10;"),
-    ("shaded-cross", "    M32(V(0x206ff7d0)) += edx;\n    eax = ebp;\n    ecx = keep;", "    M32(V(0x206ff7d0)) -= edx;\n    eax = ebp;\n    ecx = keep;"),
+    ("shaded-cross",
+     "    current.shade += shaded_step(quotient, previous.shade - current.shade);",
+     "    current.shade -= shaded_step(quotient, previous.shade - current.shade);"),
+    ("shaded-count-width",
+     "        int again = count != 0;\n        if (g3d_shaded_facet_observer)",
+     "        int again = ecx != 0;\n        if (g3d_shaded_facet_observer)"),
+    ("shaded-prev-shade", "    M32(V(0x206ff7d4)) = previous.shade;\n    return onto(current, previous);",
+     "    previous.shade = 0;\n    M32(V(0x206ff7d4)) = previous.shade;\n    return onto(current, previous);"),
+    ("shaded-reenter-reload", "            stage1_s(load_shaded_slot(0x206f929a));",
+     "            stage1_s(vertex);"),
+    ("shaded-emit-word", "    uint32_t shade = (uint16_t)(vertex.shade >> 16);",
+     "    uint32_t shade = (uint16_t)vertex.shade;"),
+    ("shaded-close-skip", "    close3_s(load_shaded_slot(0x206f923a));",
+     "    mirror_shaded(load_shaded_slot(0x206f923a));"),
     ("textured-cross-v", "    eax = M32(V(0x206f922b)) - M32(V(0x206f9223));\n    p = (int64_t)(int32_t)eax * (int32_t)ebp;\n    p = (int64_t)((uint64_t)p << 1);\n    eax = (uint32_t)p;\n    edx = (uint32_t)((uint64_t)p >> 32);\n    M32(V(0x206f9223)) += edx;\n    eax = ebp;",
      "    eax = M32(V(0x206f922b)) - M32(V(0x206f9223));\n    p = (int64_t)(int32_t)eax * (int32_t)ebp;\n    eax = (uint32_t)p;\n    edx = (uint32_t)((uint64_t)p >> 32);\n    M32(V(0x206f9223)) += edx;\n    eax = ebp;"),
     ("textured-offset", "    SET_BP(BP + M16(edi + 0xc9e));\n    M16(V(0x206f921f)) = 0;", "    SET_BP(BP + M16(edi + 0xc96));\n    M16(V(0x206f921f)) = 0;"),
@@ -307,7 +320,9 @@ BREAKS = [
     ("tile-vertex-word", "            SET_DX((p >> 16) + M16(V(0x206fdc14)));", "            SET_DX((p >> 16) + M16(V(0x206fdc12)));"),
     ("tile-facing-sign", "    return (int32_t)ecx < 0;\n}\n\n/* A textured triangle", "    return (int32_t)ecx <= 0;\n}\n\n/* A textured triangle"),
     ("tile-uv-offset", "        v->c[1] = M32(V(0x206f921f)) + M32(g + 0xc94);", "        v->c[1] = M32(V(0x206f921f)) + M32(g + 0xc9c);"),
-    ("tile-first-word", "    if (first)\n        M16(V(0x206f921b)) = AX;", "    if (first)\n        M16(V(0x206f921b)) = AX ^ 1;"),
+    ("tile-first-word",
+     "    if (first)\n        M16(V(0x206f921b)) = AX;\n    if (M16(V(0x206fdc31)) == 0)",
+     "    if (first)\n        M16(V(0x206f921b)) = AX ^ 1;\n    if (M16(V(0x206fdc31)) == 0)"),
     ("tile-ret", "    M32(V(0x206fd968)) = ret;\n    SET_AX(0);", "    M32(V(0x206fd968)) = ret + 1;\n    SET_AX(0);"),
     ("tile-diag", "    SET_AX(AX ^ SI ^ DI);\n    base =", "    SET_AX(AX ^ SI);\n    base ="),
     ("tile-whole-one", "        SET_CL(BX == 0 ? 0xf0 : 0xf3);", "        SET_CL(BX == 0 ? 0xf0 : 0xfc);"),
@@ -487,13 +502,23 @@ def one(entry, w):
         rec.update(exit=run.returncode, summary=last[-1] if last else None, differ=break_pool.first_differ(run.stdout))
         # only a finished comparison that reports differences is a catch: a crash, a load failure
         # or a harness guard (exit 2-6) is not, as main_breaks.py learnt from 27 hidden misses
-        lane_fault = re.search(r"^G3D (?:facet fault|row fault or guard):", run.stdout, re.M) is not None
+        lane_fault = re.search(r"^G3D (?:facet fault|row fault or guard|shaded fault or guard):", run.stdout, re.M) is not None
         witness = {
             "row-lookup-lost": "device-lookup",
             "row-step-tail": "step-after-lookup",
             "row-reject-tail": "reject-x-equality",
         }.get(name)
         witnessed = not witness or re.search(rf"^G3D row {witness} ours: .* DIFF$", run.stdout, re.M)
+        shaded_witness = {
+            "shaded-cross": "fractional-crossings",
+            "shaded-count-width": "facet-count-two",
+            "shaded-prev-shade": "fractional-crossings",
+            "shaded-reenter-reload": "x-high-reentry-reload",
+            "shaded-emit-word": "x-high-equal",
+            "shaded-close-skip": "y-low-close-crossing",
+        }.get(name)
+        if shaded_witness:
+            witnessed = re.search(rf"^G3D shaded {shaded_witness} ours: .* DIFF$", run.stdout, re.M)
         completed_difference = (run.returncode == 1 and bool(last) and
                                 re.search(r" [1-9][0-9]* differ$", last[-1]) is not None)
         caught = not lane_fault and completed_difference and bool(witnessed)

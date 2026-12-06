@@ -101,7 +101,11 @@ and `+0x88` stores 1 as the size on a header mismatch. FACIL, which only tests f
 every row Story 1.9h1 traced; the raw eax and that size differ.
 
 The typed ABI-off software `+0x44` returns the submitted Y to the
-`0x27` continuation. ABI-off software closes skip the retail
+`0x27` continuation. ABI-off software and device `+0x74` and `+0x78`
+use typed void entries. The retail adapters still return their
+path-dependent volatile values. The reimplemented shaded facet `0x2a` counts
+in a local `uint16_t` and mirrors the low word to CX. Retail counts in CX.
+ABI-off software closes skip the retail
 stack-derived writes at image
 `+0x4164` and `+0x5e04`. In the HG2D-5 optimized-affine → shaded
 sequence, the unchecked shade lookup may read row 16, bytes 4–7, from

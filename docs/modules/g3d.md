@@ -298,6 +298,23 @@ midpoints (`0x206ff858`, `0x206ff85a`, `0x206ff7e0`..). In the map all
 four families draw through the flat clipper. Face loops are `dec` then `loop` (or a word
 `dec`/`jne` for `0x2a`): a face of one vertex walks four billion (65,536).
 
+Story 1.9g2d passes each shaded vertex explicitly through the four
+planes. The image still holds each stage's first and previous vertices
+and the crossing scratch. The signed divide uses the host repair and
+keeps its quotient in EBP. Intersections retain all 32 shade bits through
+subsequent planes. HG2D `+0x74` receives the upper word. On re-entry the
+stage sends the intersection downstream, reloads the saved current
+vertex and sends it through independently.
+
+The shaded close reloads each stage's first vertex. Under the retail ABI,
+`+0x78` receives the last stage's first X/Y in EDX/ECX when there is no
+closing crossing, or the EDX/ECX left by `+0x74` when there is one. ABI-off
+builds call typed void entries. Opcode `0x2a` uses a local cursor and
+16-bit count. Encoded counts 0 and 1 execute 65,535 and 65,536
+continuations after the initial vertex. The 32-vector directed lane stops those
+vectors at the first continuation branch. Facing away still advances by
+the sign-extended, wrapped word `2 * count + 0xe`.
+
 ## Divides into the host's repair
 
 G3D divides by zero and into overflow and relies on the host's filter

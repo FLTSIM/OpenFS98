@@ -4883,12 +4883,455 @@ static void show_difference(void)
     }
 }
 
+/* Fixed, image-backed shaded programs. Observe the crossing before a
+ * downstream stage or closer can reuse its shade scratch. */
+enum { SHADED_CROSS_RETURN = 0x206eb949, SHADED_COUNT_RESTORE = 0x206e7009,
+       SHADED_COUNT_BRANCH = 0x206e700e };
+enum { SHADED_CANARY = 0xdb, SHADED_MARKER = 0x74c10d };
+
+struct shaded_observation {
+    uint32_t calls[256][8], crossings[256][3];
+    unsigned ncalls, ncrossings, nsteps, stopped, overflow;
+    uint32_t restored, decremented, branch, cursor, count_high;
+    uint32_t count, flags, marker, pc, colour, flat_log;
+    uint8_t clip[0x131], shade_scratch[8];
+};
+
+static struct shaded_observation shaded_seen;
+static uint8_t *shaded_program;
+static unsigned shaded_stop;
+static int shaded_rewrite_x, shaded_seed_close_count;
+static uint8_t shaded_saved_bytes[3];
+static uint32_t shaded_restored;
+static const uint32_t *shaded_modeled_ebp, *shaded_modeled_ecx;
+
+static void shaded_cross_boundary(uint32_t ebp)
+{
+    unsigned index = shaded_seen.ncrossings++;
+    if (index >= sizeof shaded_seen.crossings / sizeof *shaded_seen.crossings) {
+        shaded_seen.overflow = 1;
+        return;
+    }
+    shaded_seen.crossings[index][0] = ebp;
+    shaded_seen.crossings[index][1] = r32(cur->image + 0x67d0);
+    shaded_seen.crossings[index][2] = r32(cur->image + 0x67d4);
+}
+
+static void shaded_cross_checkpoint(uint32_t quotient)
+{
+    (void)quotient;
+    shaded_cross_boundary(*shaded_modeled_ebp);
+}
+
+static int shaded_count_boundary(uint32_t restored, uint32_t decremented,
+                                 uint32_t branch, uint32_t cursor)
+{
+    shaded_seen.nsteps++;
+    shaded_seen.restored = restored;
+    shaded_seen.decremented = decremented;
+    shaded_seen.branch = branch;
+    shaded_seen.cursor = cursor - (uint32_t)(uintptr_t)shaded_program;
+    return shaded_seen.stopped = shaded_stop || branch;
+}
+
+static void shaded_count_observer(uint32_t restored, uint32_t decremented,
+                                  uint32_t branch, uint32_t cursor)
+{
+    uint32_t ecx = *shaded_modeled_ecx;
+
+    (void)decremented;
+    shaded_seen.count_high = ecx >> 16;
+    if (shaded_count_boundary(restored, (uint16_t)ecx, branch, cursor))
+        fault_land();
+}
+
+static LONG WINAPI shaded_breakpoint(EXCEPTION_POINTERS *exception)
+{
+    CONTEXT *context = exception->ContextRecord;
+    uint32_t address = (uint32_t)(uintptr_t)exception->ExceptionRecord->ExceptionAddress;
+
+    if (!in_g3d || cur != &retail ||
+        exception->ExceptionRecord->ExceptionCode != EXCEPTION_BREAKPOINT)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (address == SHADED_CROSS_RETURN) {
+        shaded_cross_boundary(context->Ebp);
+        /* Execute the trapped near ret. */
+        context->Eip = r32((const uint8_t *)(uintptr_t)context->Esp);
+        context->Esp += 4;
+    } else if (address == SHADED_COUNT_RESTORE) {
+        /* Execute pop esi / pop cx, then let retail's dec set the flags. */
+        const uint8_t *stack = (const uint8_t *)(uintptr_t)context->Esp;
+        context->Esi = r32(stack);
+        shaded_restored = r16(stack + 4);
+        context->Ecx = (context->Ecx & 0xffff0000u) | shaded_restored;
+        context->Esp += 6;
+        context->Eip = 0x206e700c;
+    } else if (address == SHADED_COUNT_BRANCH) {
+        uint32_t branch = !(context->EFlags & 0x40);
+
+        shaded_seen.count_high = context->Ecx >> 16;
+        if (shaded_count_boundary(shaded_restored, (uint16_t)context->Ecx, branch, context->Esi)) {
+            context->Eip = (uint32_t)(uintptr_t)fault_land;
+            context->Esp = saved_esp - 64;
+        } else {
+            context->Eip = 0x206e7014;
+        }
+    } else {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static void shaded_call(unsigned slot, uint32_t ecx_in, uint32_t edx_in, const uint32_t *args)
+{
+    unsigned index = shaded_seen.ncalls++;
+    if (index >= sizeof shaded_seen.calls / sizeof *shaded_seen.calls) {
+        shaded_seen.overflow = 1;
+        return;
+    }
+    uint32_t *call = shaded_seen.calls[index];
+    call[0] = slot;
+    call[1] = ecx_in;
+    call[2] = edx_in;
+    call[3] = args[0];
+    if (slot == 0x74) {
+        memcpy(call + 4, args + 1, 3 * sizeof *args);
+        call[7] = (uint16_t)args[4];
+    }
+}
+
+static void STDCALL __attribute__((used)) shaded_vertex_log(const uint32_t *args,
+                                                             uint32_t ecx_in, uint32_t edx_in)
+{
+    shaded_call(0x74, ecx_in, edx_in, args);
+    w32(global + 0x2f0, r32(global + 0x2f0) + 1);
+    if (shaded_seen.ncalls == 1) {
+        if (shaded_rewrite_x)
+            w32(cur->image + 0x29a, 8);  /* X-high's saved current X at 0x206f929a. */
+        if (shaded_seed_close_count)
+            w32(global + 0x2f0, 0x80000000u);
+    }
+}
+
+static void STDCALL __attribute__((used)) shaded_close_log(const uint32_t *args,
+                                                            uint32_t ecx_in, uint32_t edx_in)
+{
+    shaded_call(0x78, ecx_in, edx_in, args);
+}
+
+void shaded_vertex_entry(void), shaded_close_entry(void);
+__asm__(".text\n_shaded_vertex_entry:\n\t"
+        "leal 4(%esp),%eax\n\tpushl %edx\n\tpushl %ecx\n\tpushl %eax\n\t"
+        "call _shaded_vertex_log@12\n\tmovl $0x67430074,%ecx\n\t"
+        "movl $0x58ab0074,%edx\n\txorl %eax,%eax\n\tret $20\n"
+        "_shaded_close_entry:\n\t"
+        "leal 4(%esp),%eax\n\tpushl %edx\n\tpushl %ecx\n\tpushl %eax\n\t"
+        "call _shaded_close_log@12\n\tmovl $0x41270078,%ecx\n\t"
+        "movl $0x5bc00078,%edx\n\txorl %eax,%eax\n\tret $4\n");
+
+enum shaded_program_kind { SHADED_INDEXED, SHADED_INLINE, SHADED_FACET, SHADED_MAP,
+                          SHADED_AWAY, SHADED_TILE };
+struct shaded_vector {
+    const char *name;
+    enum shaded_program_kind kind;
+    uint16_t count;
+    int32_t points[4][3];
+};
+typedef void (*shaded_cross_observer)(uint32_t);
+typedef void (*shaded_facet_observer)(uint32_t, uint32_t, uint32_t, uint32_t);
+
+static unsigned check_shaded_polygons(unsigned *faults)
+{
+    static const struct shaded_vector vectors[] = {
+        {"x-high-equal", SHADED_INDEXED, 3, {{128,7,128},{18,27,128},{128,-17,128}}},
+        {"x-low-equal", SHADED_INDEXED, 3, {{-128,7,128},{18,27,128},{-128,-17,128}}},
+        {"y-high-equal", SHADED_INDEXED, 3, {{7,128,128},{18,27,128},{-17,128,128}}},
+        {"y-low-equal", SHADED_INDEXED, 3, {{7,-128,128},{18,27,128},{-17,-128,128}}},
+        {"x-high-first-bit", SHADED_INDEXED, 2, {{129,7,128},{180,27,128}}},
+        {"x-low-first-bit", SHADED_INDEXED, 2, {{-129,7,128},{-180,27,128}}},
+        {"y-high-first-bit", SHADED_INDEXED, 2, {{7,129,128},{27,180,128}}},
+        {"y-low-repeat-reject", SHADED_INDEXED, 2, {{7,-129,128},{27,-180,128}}},
+        {"x-high-exit", SHADED_INDEXED, 2, {{4,7,128},{180,27,128}}},
+        {"x-low-exit", SHADED_INDEXED, 2, {{4,7,128},{-180,27,128}}},
+        {"y-high-exit", SHADED_INDEXED, 2, {{7,4,128},{27,180,128}}},
+        {"y-low-close-crossing", SHADED_INDEXED, 2, {{7,4,128},{27,-180,128}}},
+        {"reentry-accept", SHADED_INDEXED, 3, {{129,170,128},{150,169,128},{9,17,128}}},
+        {"reentry-reject", SHADED_INDEXED, 3, {{127,0,128},{129,200,128},{0,256,128}}},
+        {"x-high-reentry-reload", SHADED_INDEXED, 2, {{180,7,128},{4,27,128}}},
+        {"reentry-both-y-high", SHADED_INDEXED, 4, {{0,0,128},{200,0,128},{200,300,128},{0,0,128}}},
+        {"fractional-crossings", SHADED_INDEXED, 3, {{20,10,127},{249,251,129},{16,-149,131}}},
+        {"repaired-crossing", SHADED_INDEXED, 2, {{-2147483647,0,128},{2147483647,0,128}}},
+        {"x-high-zero-divisor", SHADED_INDEXED, 2, {{0,0,-1},{INT32_MIN,0,INT32_MAX}}},
+        {"zero-depth", SHADED_INDEXED, 2, {{0,0,0},{0,0,0}}},
+        {"signed-clamp", SHADED_INDEXED, 2, {{-128,0,128},{-129,130,129}}},
+        {"signed-clamp-min", SHADED_INDEXED, 1, {{INT32_MIN,INT32_MIN,INT32_MIN}}},
+        {"negative-close-count", SHADED_INDEXED, 1, {{4,7,128}}},
+        {"close-count-wrap", SHADED_INDEXED, 1, {{4,7,128}}},
+        {"inline", SHADED_INLINE, 3, {{1,2,12},{3,-4,13},{-2,1,15}}},
+        {"facet-count-two", SHADED_FACET, 2, {{4,7,128},{18,27,128}}},
+        {"facet-count-zero", SHADED_FACET, 0, {{4,7,128},{18,27,128}}},
+        {"facet-count-one", SHADED_FACET, 1, {{4,7,128},{18,27,128}}},
+        {"facet-count-index-high-bit", SHADED_FACET, 0x8000, {{4,7,128},{18,27,128}}},
+        {"facet-map", SHADED_MAP, 2, {{160,7,128},{18,27,128}}},
+        {"facet-facing-away", SHADED_AWAY, 0x7ff1, {{0}}},
+        {"untextured-tile", SHADED_TILE, 0, {{0}}},
+    };
+    static const uint32_t traps[] = {SHADED_CROSS_RETURN, SHADED_COUNT_RESTORE, SHADED_COUNT_BRANCH};
+    static const uint16_t shades[] = {0x1235, 0x4e62, 0x89a7, 0xf0c3};
+    DWORD protection[sizeof traps / sizeof *traps], old;
+    shaded_cross_observer *cross_observer = ours_coff_symbol("_g3dscb");
+    shaded_facet_observer *count_observer = ours_coff_symbol("_g3dshb");
+    uint8_t *guard = VirtualAlloc(NULL, 0x83000, MEM_RESERVE, PAGE_NOACCESS);
+    struct shaded_observation reference;
+    unsigned differ = 0;
+    uint8_t *points, *high_point;
+    uint8_t tile_points[80];
+    void *handler;
+
+    shaded_modeled_ebp = ours_coff_symbol("_g3d_ebp");
+    shaded_modeled_ecx = ours_coff_symbol("_g3d_ecx");
+    if (!cross_observer || !count_observer || !shaded_modeled_ebp || !shaded_modeled_ecx || !guard ||
+        !VirtualAlloc(guard + 0x1000, 0x1000, MEM_COMMIT, PAGE_READWRITE) ||
+        !VirtualAlloc(guard + 0x3000, 0x1000, MEM_COMMIT, PAGE_READWRITE) ||
+        !VirtualAlloc(guard + 0x81000, 0x1000, MEM_COMMIT, PAGE_READWRITE))
+        exit(2);
+    points = guard + 0x2000 - 64;
+    high_point = points + 16 * 0x8000;
+    shaded_program = guard + 0x4000 - 64;
+    handler = AddVectoredExceptionHandler(1, shaded_breakpoint);
+    if (!handler)
+        exit(2);
+    for (unsigned i = 0; i < sizeof traps / sizeof *traps; i++) {
+        uint8_t *address = (void *)(uintptr_t)traps[i];
+        if (!VirtualProtect(address, 1, PAGE_EXECUTE_READWRITE, &protection[i]))
+            exit(2);
+        shaded_saved_bytes[i] = *address;
+        *address = 0xcc;
+        FlushInstructionCache(GetCurrentProcess(), address, 1);
+    }
+    *cross_observer = shaded_cross_checkpoint;
+    *count_observer = shaded_count_observer;
+    SET_SLOT(hg2d, 0x74, shaded_vertex_entry);
+    SET_SLOT(hg2d, 0x78, shaded_close_entry);
+    for (unsigned i = 0; i < sizeof vectors / sizeof *vectors; i++) {
+        const struct shaded_vector *vector = vectors + i;
+        uint8_t points_before[64], code_before[64] = {0};
+        unsigned end = 0, vector_faults = 0, vector_differ = 0;
+        unsigned entry = vector->kind == SHADED_AWAY ? 16 : 0;
+        int facet = vector->kind >= SHADED_FACET && vector->kind <= SHADED_AWAY;
+        int high_index = vector->kind == SHADED_FACET && vector->count == 0x8000;
+
+        memset(points_before, SHADED_CANARY, sizeof points_before);
+        for (unsigned k = 0; k < 4; k++) {
+            memcpy(points_before + 16 * k, vector->points[k], 12);
+            w16(points_before + 16 * k + 12, 0);
+            w16(points_before + 16 * k + 14, shades[k]);
+        }
+        shaded_stop = (facet && vector->count < 2) || high_index;
+        shaded_rewrite_x = !strcmp(vector->name, "x-high-reentry-reload");
+        shaded_seed_close_count = !strcmp(vector->name, "close-count-wrap");
+        if (facet) {
+            w16(code_before + entry, 0x2a);
+            w16(code_before + entry + 2, vector->count);
+            w32(code_before + entry + 10, vector->kind == SHADED_AWAY);
+            w16(code_before + entry + 14, 0);
+            w16(code_before + entry + 16, high_index ? 0x8000 : 1);
+            end = entry + (int16_t)(uint16_t)(14 + 2 * vector->count);
+        } else if (vector->kind == SHADED_TILE) {
+            w16(code_before, 0x3d);
+            w16(code_before + 2, 0x1001);
+            w16(code_before + 4, 0x22);
+            w16(code_before + 6, 0x100);
+            w16(code_before + 10, 0x100);
+            end = 24;
+        } else {
+            w16(code_before, 0x09);
+            end = 2;
+            for (unsigned k = 0; k < vector->count; k++) {
+                if (vector->kind == SHADED_INLINE) {
+                    w16(code_before + end, k ? 0x0b : 0x0a);
+                    w16(code_before + end + 2, shades[k]);
+                    for (unsigned axis = 0; axis < 3; axis++)
+                        w16(code_before + end + 4 + 2 * axis, vector->points[k][axis]);
+                    end += 10;
+                } else {
+                    w16(code_before + end, k ? 0x13 : 0x12);
+                    w16(code_before + end + 2, k);
+                    end += 4;
+                }
+            }
+            w16(code_before + end, 0x0c);
+            end += 2;
+        }
+        if (!shaded_stop) {
+            w16(code_before + end, 0x8f);
+            w32(code_before + end + 2, SHADED_MARKER);
+        }
+        code_before[63] = SHADED_CANARY;
+
+        for (unsigned j = 0; j < 2; j++) {
+            struct side *side = j ? &ours : &retail;
+            int bad;
+            uint32_t repairs_before = cover_divfix;
+
+            memset(&shaded_seen, 0, sizeof shaded_seen);
+            memcpy(side->image, side->pristine, IMAGE_SIZE);
+            memcpy(points, points_before, sizeof points_before);
+            if (high_index)
+                memcpy(high_point, points_before + 16, 16);
+            memcpy(shaded_program, code_before, sizeof code_before);
+            memset(window_rec, SHADED_CANARY, sizeof window_rec);
+            memset(global, 0, sizeof global);
+            side->length = 0;
+            w32(side->image + 0x12a, (uint32_t)(uintptr_t)points);
+            w32(side->image + 0x161, (uint32_t)(uintptr_t)window_rec);
+            w16(side->image + 0x48eb, 0x1000);
+            w16(side->image + 0x48ed, 0xe0ff);
+            w32(global + 0x2f4, 0xbeef0001);
+            w16(global + 0xcb6, 1);
+            w16(global + 0xdca, vector->kind == SHADED_MAP);
+            if (vector->kind == SHADED_MAP)
+                w16(side->image + 0xf6, 2);
+            w32(global + 0x1194, (uint32_t)(uintptr_t)window_rec);
+            if (vector->kind == SHADED_INLINE || vector->kind == SHADED_TILE) {
+                w32(global + 0x320, 0x10000);
+                w16(global + 0xce8, 0x4000);
+                w16(global + 0xcf0, 0x4000);
+                w16(global + 0xcf8, 0x4000);
+            }
+            if (vector->kind == SHADED_TILE) {
+                memset(tile_points, SHADED_CANARY, sizeof tile_points);
+                w32(side->image + 0x12a, (uint32_t)(uintptr_t)(side->image + 0x31e));
+                w32(side->image + 0x4c16, (uint32_t)(uintptr_t)(tile_points + 8));
+                w16(side->image + 0x4c1a, 4 + 1);
+                w16(side->image + 0x17c, 1);
+                w32(global + 0x30c, 300);
+                w32(global + 0x318, (uint32_t)-500);
+            }
+            call_directed(side, 0x1c, 1, (uint32_t)(uintptr_t)(shaded_program + entry));
+            if (faulted || shaded_seen.overflow) {
+                printf("G3D shaded fault or guard: %s %s\n", vector->name, side->name);
+                vector_faults++;
+                continue;
+            }
+
+            shaded_seen.marker = r32(global + 0x1298);
+            shaded_seen.pc = r32(side->image + 0x126) - (uint32_t)(uintptr_t)shaded_program;
+            shaded_seen.count = r32(global + 0x2f0);
+            shaded_seen.flags = r32(global + 0x2f4);
+            shaded_seen.colour = r32(global + 0x3c0);
+            memcpy(shaded_seen.clip, side->image + 0xc0, 0x66);
+            memcpy(shaded_seen.clip + 0x66, side->image + 0x21b, 0xcb);
+            memcpy(shaded_seen.shade_scratch, side->image + 0x67d0, 8);
+            bad = shaded_seen.marker != (shaded_stop ? 0 : SHADED_MARKER) ||
+                  shaded_seen.stopped != shaded_stop ||
+                  (!shaded_seen.stopped && esp_after != saved_esp) ||
+                  memcmp(points, points_before, sizeof points_before) ||
+                  (high_index && memcmp(high_point, points_before + 16, 16)) ||
+                  memcmp(shaded_program, code_before, sizeof code_before) ||
+                  window_rec[0x7f] != SHADED_CANARY || window_rec[0x81] != SHADED_CANARY;
+            if (facet && vector->kind != SHADED_AWAY) {
+                uint16_t restored = vector->count - 1;
+                uint16_t decremented = restored - 1;
+                bad |= shaded_seen.nsteps != 1 || shaded_seen.restored != restored ||
+                       shaded_seen.decremented != decremented ||
+                       shaded_seen.branch != (decremented != 0) || shaded_seen.cursor != 18;
+            }
+            if (!strcmp(vector->name, "repaired-crossing") ||
+                !strcmp(vector->name, "x-high-zero-divisor"))
+                bad |= j ? cover_divfix != repairs_before : cover_divfix == repairs_before;
+            if (shaded_rewrite_x)
+                bad |= shaded_seen.ncalls < 2 || shaded_seen.calls[1][0] != 0x74 ||
+                       shaded_seen.calls[1][4] != 8;
+            if (!strcmp(vector->name, "fractional-crossings"))
+                bad |= shaded_seen.ncalls != 6 || shaded_seen.calls[3][7] != 0x86f6;
+            if (!strcmp(vector->name, "zero-depth"))
+                bad |= shaded_seen.calls[0][4] || shaded_seen.calls[0][5] ||
+                       shaded_seen.calls[0][6] != 0x10000;
+            if (!strcmp(vector->name, "signed-clamp"))
+                bad |= shaded_seen.calls[1][4] != (uint32_t)-128 ||
+                       shaded_seen.calls[1][5] != 128 || shaded_seen.calls[1][6] != 128;
+            if (!strcmp(vector->name, "x-high-equal"))
+                bad |= shaded_seen.calls[3][0] != 0x78 || shaded_seen.calls[3][1] != 7 ||
+                       shaded_seen.calls[3][2] != 128;
+            if (!strcmp(vector->name, "y-low-close-crossing"))
+                bad |= shaded_seen.calls[3][0] != 0x78 || shaded_seen.calls[3][1] != 0x67430074 ||
+                       shaded_seen.calls[3][2] != 0x58ab0074;
+            if (vector->kind == SHADED_FACET)
+                bad |= shaded_seen.count_high != 0x6743;
+            if (vector->kind == SHADED_MAP) {
+                static const char expected[] =
+                    " v(win+0,0xa0,0x7,0x80) v(win+0,0x12,0x1b,0x80) polygon(win+80,mode 0)";
+                shaded_seen.flat_log = fnv((const uint8_t *)side->transcript, side->length);
+                bad |= shaded_seen.colour != 0x6800 || shaded_seen.ncalls != 0 ||
+                       side->length != sizeof expected - 1 ||
+                       memcmp(side->transcript, expected, sizeof expected - 1);
+            }
+            if (vector->kind == SHADED_TILE)
+                bad |= shaded_seen.ncalls != 8 || tile_points[7] != SHADED_CANARY ||
+                       tile_points[72] != SHADED_CANARY;
+            if (vector->kind == SHADED_INLINE)
+                bad |= shaded_seen.ncalls != 4;
+            for (unsigned k = 0; k < shaded_seen.ncalls; k++) {
+                uint32_t *call = shaded_seen.calls[k];
+                uint32_t offset = call[0] == 0x78 ? 0x80 : 0;
+                bad |= call[3] != (uint32_t)(uintptr_t)window_rec + offset;
+                call[3] -= (uint32_t)(uintptr_t)window_rec;
+            }
+            if (!j)
+                reference = shaded_seen;
+            else if (!vector_faults)
+                bad |= memcmp(&reference, &shaded_seen, sizeof reference) != 0;
+            printf("G3D shaded %s %s: calls %u crossings %u count %08lx flags %08lx "
+                   "step %04lx/%04lx/%lu/%lu pc %lu marker %08lx digest %08lx %s\n",
+                   vector->name, side->name, shaded_seen.ncalls, shaded_seen.ncrossings,
+                   (unsigned long)shaded_seen.count, (unsigned long)shaded_seen.flags,
+                   (unsigned long)shaded_seen.restored, (unsigned long)shaded_seen.decremented,
+                   (unsigned long)shaded_seen.branch, (unsigned long)shaded_seen.cursor,
+                   (unsigned long)shaded_seen.pc, (unsigned long)shaded_seen.marker,
+                   (unsigned long)fnv((const uint8_t *)&shaded_seen, sizeof shaded_seen),
+                   bad ? "DIFF" : "PASS");
+            if (bad && j && !vector_faults) {
+                const uint32_t *expected = (const uint32_t *)&reference;
+                const uint32_t *actual = (const uint32_t *)&shaded_seen;
+                for (unsigned k = 0; k < sizeof reference / sizeof *expected; k++) {
+                    if (actual[k] == expected[k])
+                        continue;
+                    printf("  shaded observation +%#x: %08lx != %08lx\n",
+                           k * 4, (unsigned long)expected[k], (unsigned long)actual[k]);
+                    break;
+                }
+            }
+            vector_differ |= !!bad;
+        }
+        *faults += vector_faults;
+        if (!vector_faults)
+            differ += vector_differ;
+    }
+    SET_SLOT(hg2d, 0x74, w_shaded_vertex);
+    SET_SLOT(hg2d, 0x78, w_shaded_polygon);
+    *cross_observer = NULL;
+    *count_observer = NULL;
+    for (unsigned i = 0; i < sizeof traps / sizeof *traps; i++) {
+        uint8_t *address = (void *)(uintptr_t)traps[i];
+        *address = shaded_saved_bytes[i];
+        FlushInstructionCache(GetCurrentProcess(), address, 1);
+    }
+    for (unsigned i = sizeof traps / sizeof *traps; i > 0; i--)
+        VirtualProtect((void *)(uintptr_t)traps[i - 1], 1, protection[i - 1], &old);
+    RemoveVectoredExceptionHandler(handler);
+    VirtualFree(guard, 0, MEM_RELEASE);
+    printf("G3D shaded directed: %u vectors, %u differ, %u faults\n",
+           (unsigned)(sizeof vectors / sizeof *vectors), differ, *faults);
+    return differ;
+}
+
 int main(int argc, char **argv)
 {
     uint32_t n = argc > 1 ? (uint32_t)arg_count(argv[1]) : 20000;
     uint32_t first = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 0) : 0;
     uint32_t i, differ = 0, c;
-    unsigned facet_faults = 0, row_faults = 0;
+    unsigned facet_faults = 0, row_faults = 0, shaded_faults = 0;
 
     AddVectoredExceptionHandler(1, on_vectored);
     arena = VirtualAlloc(NULL, ARENA_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -4912,6 +5355,9 @@ int main(int argc, char **argv)
         return 2;
     differ += check_masked_rows(&row_faults);
     if (row_faults)
+        return 2;
+    differ += check_shaded_polygons(&shaded_faults);
+    if (shaded_faults)
         return 2;
 
     for (i = first; i < first + n; i++) {

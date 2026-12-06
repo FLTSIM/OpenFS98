@@ -207,15 +207,15 @@ __asm__(".text\n_gouraud_close:\n\tpushl %eax\n\tpushl %ecx\n\tpushl %edx\n\t"
         "movl %esp,%eax\n\tpushl %eax\n\tpushl 20(%esp)\n\tcall _gouraud_close_body@8\n\t"
         "popl %edx\n\tpopl %ecx\n\tpopl %eax\n\tret $4\n");
 #else
-static void STDCALL gouraud_vertex(void *record, uint32_t x, uint32_t y,
+static void FS98_STDCALL gouraud_vertex_native(fs98_addr record, uint32_t x, uint32_t y,
     uint32_t depth, uint32_t colour)
 {
     uint32_t registers[3] = {0};
-    gouraud_vertex_body(record, x, y, depth, colour, registers);
+    gouraud_vertex_body(POINTER(record), x, y, depth, colour, registers);
 }
-static void STDCALL gouraud_close(void *surface)
+static void FS98_STDCALL gouraud_close_native(fs98_addr surface)
 {
     uint32_t registers[3] = {0};
-    gouraud_close_body(surface, registers);
+    gouraud_close_body(POINTER(surface), registers);
 }
 #endif

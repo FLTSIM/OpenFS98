@@ -579,6 +579,17 @@ capacity, winding and flat shapes, random shade words, stride traps and an
 independently checked constant-shade rectangle. It compares all seven
 registers, the canvas, GLOBAL and the complete image.
 
+Story 1.9g2d binds separate typed ABI-off Linkage entries at `+0x74` and
+`+0x78`. The software entries call the Gouraud vertex and close bodies.
+The Direct3D entries call the palette vertex and writer commit bodies.
+The lazy snapshot keeps the software entries and the device table binds
+the Direct3D entries. Both slots use caller cleanup on ABI-off PE32.
+The public palette vertex and commit exports retain their stdcall
+`@20` and `@4` symbols, and the shared device close cells `+0x40`,
+`+0x4c` and `+0x54` retain their existing binding. The mixed PE32 probe
+compares the CD pair with both rebuilt pairs through software, Direct3D
+and restored software.
+
 ## Slice 9: scanline blits and teardown
 
 `src/hg2d/hg2d_blit.inc` installs +0x80 (`0x2078aff0`), nine arguments:

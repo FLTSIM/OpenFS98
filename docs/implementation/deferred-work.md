@@ -295,5 +295,6 @@
 - source_spec: `docs/implementation/spec-1-9g2e-g3d-textured-clipper-explicit.md`
   summary: RESOLVED. Story 1.9g2e: the textured clipper carries its vertices explicitly, and ABI-off HG2D binds typed vertex and close entries.
   evidence: Full proof passed 2026-12-06 (`~/openfs98-verify/p19g2e/run.IrbG8h`): identity, g3ddiff N=20000 with 53 textured vectors, HG2D textured/affine/optimized and the device suites, the mixed PE32 probe, G3D breaks 55/56 on the candidate and 41/42 on the baseline (the one miss is plane-facet-skip's historical crash on both; all 14 new cases caught on their named witnesses), flights, Direct3D and G3D register contracts.
-- source_spec: `docs/implementation/spec-1-9g2e-g3d-textured-clipper-explicit.md`
-  summary: Next, make the shaded-textured clipper and HG2D `+0x50`/`+0x54` boundaries explicit. Verify the UV and shade arithmetic, the close fallback and the fast shapes.
+- source_spec: `docs/implementation/spec-1-9g2f-g3d-shaded-textured-clipper-explicit.md`
+  summary: RESOLVED. Story 1.9g2f: the shaded-textured clipper and indexed operands are explicit, and ABI-off HG2D binds typed vertex and close entries. Both opcode PC advances match the CD (user decision 2026-12-07: fix to match retail).
+  evidence: Full proof passed 2026-12-07 (`~/openfs98-verify/p19g2f/run.8MxobA`): identity, g3ddiff N=20000 with 52 shaded-textured vectors, all eleven HG2D suites, the mixed PE32 probe, G3D breaks 82/83 on the candidate and 80/81 on the baseline (the one miss is plane-facet-skip's historical crash on both; all new cases caught on their named witnesses), flights, Direct3D and G3D register contracts.

@@ -341,6 +341,30 @@ local triangle in reverse order and retains the dword UV offsets and four
 literal return-address writes per textured triangle. The dead compare at
 `206ea396` is omitted. Both tile paths still call `textured_start`.
 
+Story 1.9g2f extends the explicit vertex to shaded-textured opcodes
+`0x7a` and `0x7b`. Each vertex carries X, Y, depth, full U/V and full shade.
+The crossing interpolates each field with the high dword of a doubled signed
+product. Its mirrors expose the repaired quotient in EBP, the restored input
+V/shade in EBP/EDI and the loaded intersection V/shade in those same registers.
+Re-entry sends the intersection downstream, then reloads the stage slot for
+the second pass. The slot can change during the first submission.
+
+The retail bridge submits to HG2D `+0x50` with wrapped dword UV offsets.
+Normal `+0x54` close takes ECX/EDX from the last closer's loaded Y/X or its
+vertex call's return. Indexed raw close takes ECX zero from the full-width
+loop and EDX from its final vertex. Fast raw close takes both returned tags
+and retains adjusted V in EBP. The typed ABI-off calls return void. G3D-9's
+raw bypass and the existing G3D-12 fast face quad fix still apply.
+
+The indexed and fast paths use local six-byte operand cursors and full-width
+counts. The first and each fast index scale in a dword. The indexed next
+scales in AX before zero-extension. Both PC tails now match the CD by
+truncating the six-byte product before adding the header as a dword. Count
+`0x2aaa` advances by `0x1000a`/`0x1000c` and `0x8000` by `0xe`/`0x10`.
+The 52-vector directed lane checks both count tails, the first loop edges,
+renderer arguments and close inputs. Full proof runs from
+`~/openfs98-verify/p19g2f/queue.sh`.
+
 ## Divides into the host's repair
 
 G3D divides by zero and into overflow and relies on the host's filter

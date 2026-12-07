@@ -115,6 +115,15 @@ sequence, the unchecked shade lookup may read row 16, bytes 4–7, from
 `+0x5e04`. A native shaded span samples the retained image bytes there
 and can produce different pixels.
 
+**Shaded-textured G3D PC advance (closed in 1.9g2f).** Landed g2e
+truncated after adding the `0x7a`/`0x7b` header and advanced count
+`0x2aaa` by `0xa`/`0xc`. Both ABIs now add the header as a dword after the
+word multiply and advance by the CD's `0x1000a`/`0x1000c`. The directed
+proof allows the exact old PC and short marker on the g2e baseline.
+HG2D `+0x50` and `+0x54` use typed void entries with ABI off. The retail
+G3D bridge still captures ECX/EDX and the software fallback's hardware
+EBX/ESI/EDI rotation remains a standalone HG2D contract.
+
 **MAIN register boundaries (Story 1.9g).** `+0xc0` restores incoming ecx
 and edx on every OpenFS98 path. Retail does so on guarded paths and can
 return HG2D's ecx and edx after drawing at `207e17ce` or `207e18b8`.

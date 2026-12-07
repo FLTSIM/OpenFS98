@@ -42,6 +42,12 @@ static void FS98_STDCALL device_textured_close_native(fs98_addr surface)
     device_commit_body();
 }
 
+static void FS98_STDCALL device_shaded_textured_close_native(fs98_addr surface)
+{
+    (void)surface;
+    device_commit_body();
+}
+
 static void FS98_STDCALL device_shaded_close_native(fs98_addr surface)
 {
     (void)surface;

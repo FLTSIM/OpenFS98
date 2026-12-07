@@ -355,6 +355,16 @@ tools/ofs main-dialogs                    # 47 menu commands and dialog steps in
 # The mixed PE32 probe checks software, device and restored software state, typed entry cleanup, fallback register rotation and the fallback and optimized stack-relative writes.
 # Full run 2026-12-06 (run.IrbG8h): all gates pass; G3D breaks baseline 41/42, candidate 55/56 (the miss is plane-facet-skip's historical crash on both).
 # The queue is ~/openfs98-verify/p19g2e/queue.sh. P19G2E_PREPARE_ONLY=1 runs identity, lints and build checks without Wine.
+# Story 1.9g2f adds 52 directed shaded-textured vectors and preserves the 15 facet, 19 row, 32 shaded and 53 textured vectors.
+# It checks ESP from the first next-vertex entry to the observed loop edge, four typed software/device bindings, and the exact baseline-only header-carry PC difference.
+# The queue records shaded-textured totals per tree (g2e reference: 29,255 closes and 101,733 vertices).
+# Added N=20000 HG2D gates: perspective 1,321,250 and perspective_fill 3,900,000 operations, each with 0 faults or differences.
+# perspective_fill also pins shaded-fallback-rotation-and-scratch (+0x44 × 3, +0x54 × 1) and affine-to-shaded-row-16 (+0x48 × 2, +0x4c × 1, +0x50 × 8, +0x54 × 4).
+# The frozen break manifest has 81 baseline and 83 candidate G3D cases. The two candidate-only mutations restore the old PC truncation independently for each opcode.
+# The inherited st-face-skip mutation uses a five-byte stride at every count. The st-face-count-two witness executes a BGL end opcode at the wrong PC.
+# The st-intersection-ebp and st-intersection-edi verdicts require their named register to differ at ST_INTERSECTION on st-fractional-crossings.
+# Full run 2026-12-07 (run.8MxobA): all gates pass; G3D breaks baseline 80/81, candidate 82/83 (the miss is plane-facet-skip's historical crash on both).
+# The queue is ~/openfs98-verify/p19g2f/queue.sh. P19G2F_PREPARE_ONLY=1 builds and checks identity, hashes and lints without Wine.
 tools/ofs hostdiff-run N=20000            # HOST (id 1, FLTSIM98.EXE) slices 1-28, all 194 services, real files in bin/difftest/hostfs -> 0 differ (~11 min)
 tools/ofs host-breaks                     # HOST broken on purpose -> 505 breaks (498 ran until the 2026-11-24 anchor repair), 467 caught, 15 proven equivalent, 21 crash, 2 rare display paths missed at N=2000 (caught at N=3000) (~5 h)
 python3 tools/check_raw_dumps.py  # no raw retail dump in git beyond tools/raw_dumps_allowed.txt (may only shrink, bar an entry newly detected by a stricter rule, with its reason on its line; Story 1.4; the shrink rule is enforced against `git show HEAD:` of the allowlist, pending edits only, skipped with a note when HEAD has none; (c) also follows the `tools/*.sh` wrappers' own `python3 tools/x.py` lines; `--self-test` covers the ratchet and the wrappers) -> raw dumps: 2 allowed dump files, 48 scripts reading orig/ (1 gen, 17 resource, 30 oracle), none new, exit 0

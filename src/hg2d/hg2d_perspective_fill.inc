@@ -175,8 +175,9 @@ __asm__(".text\n_perspective_close:\n\tpushl %ebp\n\tmovl %esp,%ebp\n\t"
         "popl %edx\n\tpopl %ecx\n\tpopl %eax\n\tpopl %ebp\n\t"
         "popl %edi\n\tpopl %esi\n\tpopl %ebx\n\tleave\n\tret $4\n");
 #else
-static void STDCALL perspective_close(void *surface)
+static void FS98_STDCALL perspective_close_native(fs98_addr surface_address)
 {
+    void *surface = POINTER(surface_address);
     uint32_t registers[3] = {0};
     WORD(0x8c4) = ADDRESS(surface);
     if (!GLOBAL_HALF(0xcb6)) {

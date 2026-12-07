@@ -205,6 +205,14 @@ static void FS98_STDCALL device_uv_vertex_native(fs98_addr record, uint32_t x,
     device_uv_vertex_body(record, x, y, depth, u, v, 0, 0, registers);
 }
 
+static void FS98_STDCALL device_intensity_vertex_native(fs98_addr record, uint32_t x,
+                                                        uint32_t y, uint32_t depth,
+                                                        uint32_t u, uint32_t v, uint32_t shade)
+{
+    uint32_t registers[3] = {0};
+    device_uv_vertex_body(record, x, y, depth, u, v, shade, 1, registers);
+}
+
 static void FS98_STDCALL device_palette_vertex_native(fs98_addr record, uint32_t x,
                                                      uint32_t y, uint32_t depth, uint32_t shade)
 {

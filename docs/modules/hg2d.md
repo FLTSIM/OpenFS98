@@ -565,6 +565,22 @@ texture rectangles over the entire canvas. Edge-stride fixtures deliberately
 put plausible records halfway through real records so an incorrect stride
 cannot pass merely because it finds no edge.
 
+Story 1.9g2f binds typed ABI-off `fs98_hg2d_shaded_textured_vertex` and
+`fs98_hg2d_shaded_textured_close` entries for `+0x50`/`+0x54` in software
+and device Linkage. Software reuses the perspective bodies and stores V, U,
+then shade in the edge. Both low-word-zero fallbacks still use the plain
+renderer, and close writes its surface address before choosing the path.
+The device vertex uses mode 7 and a signed `shade >> 23`. Its void close
+and the public cursor-returning commit share the same commit body. The
+public device intensity and commit exports retain their PE32 cleanup.
+
+The mixed PE32 probe checks active and cached Linkage through
+software → device → software, the draw with real G3D scale, and the
+standalone fallback's preserved EBP, register rotation and
+`+0x4164 = entry ESP - 88`. The affine-to-shaded row-16 witness compares
+each retail pair's pixels with its own optimized stack write at `+0x5e04`.
+ABI-off samples the retained sentinel and preserves both scratch cells.
+
 ## Slice 8: Gouraud vertices and fill
 
 `src/hg2d/hg2d_gouraud.inc` implements +0x74 (`0x20785375`, five arguments)

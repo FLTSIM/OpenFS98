@@ -22,4 +22,9 @@ typedef void (FS98_STDCALL *fs98_hg2d_textured_vertex)(fs98_addr record, uint32_
                                                      uint32_t u, uint32_t v);
 typedef void (FS98_STDCALL *fs98_hg2d_textured_close)(fs98_addr surface);
 
+typedef void (FS98_STDCALL *fs98_hg2d_shaded_textured_vertex)(fs98_addr record, uint32_t x,
+                                                            uint32_t y, uint32_t depth,
+                                                            uint32_t u, uint32_t v, uint32_t shade);
+typedef void (FS98_STDCALL *fs98_hg2d_shaded_textured_close)(fs98_addr surface);
+
 #endif

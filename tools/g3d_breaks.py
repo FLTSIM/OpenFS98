@@ -203,7 +203,7 @@ BREAKS = [
     ("facet-1298", "        if (M32(edi + 0x1298) != 0)\n            goto off;", "        if (M32(edi + 0x1298) == 0)\n            goto off;"),
     ("separation-skip", "    if (!sf)\n        eax = 0xe;", "    if (!sf)\n        eax = 0x10;"),
     ("shaded-cross",
-     "    current.shade += shaded_step(quotient, previous.shade - current.shade);",
+     "    current.shade += shaded_step(quotient, previous.shade - current.shade);\n    M32(V(0x206ff7d0)) = current.shade;",
      "    current.shade -= shaded_step(quotient, previous.shade - current.shade);"),
     ("shaded-count-width",
      "        int again = count != 0;\n        if (g3d_shaded_facet_observer)",
@@ -216,15 +216,15 @@ BREAKS = [
      "    uint32_t shade = (uint16_t)vertex.shade;"),
     ("shaded-close-skip", "    close3_s(load_shaded_slot(0x206f923a));",
      "    mirror_shaded(load_shaded_slot(0x206f923a));"),
-    ("textured-cross-v", "    current.v += shaded_step(quotient, previous.v - current.v);",
+    ("textured-cross-v", "    current.v += shaded_step(quotient, previous.v - current.v);\n    M32(V(0x206f9223)) = current.v;\n    current.x",
      "    current.v += (uint32_t)((uint64_t)((int64_t)(int32_t)quotient * "
-     "(int32_t)(previous.v - current.v)) >> 32);"),
+     "(int32_t)(previous.v - current.v)) >> 32);\n    M32(V(0x206f9223)) = current.v;\n    current.x"),
     ("textured-cross-u",
-     "    current.u += shaded_step(quotient, previous.u - current.u);",
-     "    current.u += shaded_step(quotient, previous.u - current.u) & 0xffff0000u;"),
+     "    current.u += shaded_step(quotient, previous.u - current.u);\n    M32(V(0x206f921f)) = current.u;\n    current.v += shaded_step(quotient, previous.v - current.v);\n    M32(V(0x206f9223)) = current.v;\n    current.x",
+     "    current.u += shaded_step(quotient, previous.u - current.u) & 0xffff0000u;\n    M32(V(0x206f921f)) = current.u;\n    current.v += shaded_step(quotient, previous.v - current.v);\n    M32(V(0x206f9223)) = current.v;\n    current.x"),
     ("textured-cross-v2",
-     "    current.v += shaded_step(quotient, previous.v - current.v);",
-     "    current.v += shaded_step(quotient, previous.v - current.v) & 0xffff0000u;"),
+     "    current.v += shaded_step(quotient, previous.v - current.v);\n    M32(V(0x206f9223)) = current.v;\n    current.x",
+     "    current.v += shaded_step(quotient, previous.v - current.v) & 0xffff0000u;\n    M32(V(0x206f9223)) = current.v;\n    current.x"),
     ("textured-reenter-reload", "            stage1_t(load_textured_slot(0x206f929a));",
      "            stage1_t(vertex);"),
     ("textured-close-input", "        close3_t(load_textured_slot(0x206f923a));",
@@ -283,18 +283,54 @@ BREAKS = [
      "            if (tail == V(0x206f9104))\n                tail = row_next();\n            else\n                (void)row_next();"),
     ("row-reject-tail", "    eax = ebx;\n    cdq();\n    eax ^= edx;\n    if ((int32_t)eax >= (int32_t)ebp)\n        return ebx;",
      "    eax = ebx;\n    cdq();\n    eax ^= edx;\n    if ((int32_t)eax >= (int32_t)ebp)\n        return 0x800;"),
-    ("st-cross-shade", "    M32(V(0x206f9213)) += edx;\n    eax = ebp;", "    M32(V(0x206f9213)) -= edx;\n    eax = ebp;"),
-    ("st-emit-offset", "    ebp += M32(esi + 0xc9c);", "    ebp += M32(esi + 0xc9e);"),
-    ("st-emit-shade", "    HG2D_SHADED_TEXTURED_VERTEX(esi, edx, ecx, eax, ebx, ebp, edi);", "    HG2D_SHADED_TEXTURED_VERTEX(esi, edx, ecx, eax, ebx, ebp, ebx);"),
-    ("st-point-shade", "    lods32();\n    SET_AX(0);\n    M32(V(0x206f9213)) = eax;\n    edi = G;", "    lods32();\n    M32(V(0x206f9213)) = eax;\n    edi = G;"),
-    ("st-close-shade", "        edi = M32(V(0x206f921b));\n        close0_st();", "        edi = M32(V(0x206f9213));\n        close0_st();"),
-    ("st-first-uv", "    st_uv(1);", "    st_uv(0);"),
-    ("st-stage2", "         (int32_t)ecx > (int32_t)eax, onto_y_high_st, stage3_st)", "         (int32_t)ecx >= (int32_t)eax, onto_y_high_st, stage3_st)"),
+    ("st-cross-shade", "    current.shade += shaded_step(quotient, previous.shade - current.shade);\n    M32(V(0x206f9213)) = current.shade;",
+     "    current.shade -= shaded_step(quotient, previous.shade - current.shade);\n    M32(V(0x206f9213)) = current.shade;"),
+    ("st-emit-offset", "    ebp = vertex.v + M32(G + 0xc9c);", "    ebp = vertex.v + M32(G + 0xc9e);"),
+    ("st-emit-shade", "    edi = vertex.shade;\n    esi = M32(G + 0x1194);",
+     "    edi = ebx;\n    esi = M32(G + 0x1194);"),
+    ("st-point-shade", "    lods32();\n    SET_AX(0);\n    M32(V(0x206f9213)) = eax;\n    edi = G;",
+     "    lods32();\n    M32(V(0x206f9213)) = eax;\n    edi = G;"),
+    ("st-close-shade", "        close0_st(load_st(0x206f90e4, 0x206f922f, 0x206f921b));",
+     "        close0_st(load_st(0x206f90e4, 0x206f922f, 0x206f9213));"),
+    ("st-first-uv", "    M32(V(0x206f922f)) = uv.u;\n    M32(V(0x206f9233)) = uv.v;",
+     "    /* Skip the first UV scratch writes. */"),
+    ("st-stage2", "        (int32_t)vertex.y > (int32_t)vertex.depth, onto_y_high_st, stage3_st)",
+     "        (int32_t)vertex.y >= (int32_t)vertex.depth, onto_y_high_st, stage3_st)"),
     ("st-fast-depth", "    if (M16(V(0x206ff858)) > 4)", "    if (M16(V(0x206ff858)) > 3)"),
     ("st-fast-mid", "    m01 = st_mid(&v[0], &v[1], 0x206ff7f8);", "    m01 = st_mid(&v[0], &v[1], 0x206ff7fc);"),
     ("st-fast-order", "    for (i = 3; i >= 0; i--)\n        st_fast_triangle(depth, t[i]);", "    for (i = 0; i < 4; i++)\n        st_fast_triangle(depth, t[i]);"),
     ("st-fast-shade", "        eax = M32(ebx + 0xc);\n        SET_AX(0);\n        v[slot].c[0] = eax;", "        eax = M32(ebx + 0xc);\n        v[slot].c[0] = eax;"),
-    ("st-face-skip", "        uint32_t p = (uint32_t)(uint16_t)count * 6;   /* 0x206ec5ce */", "        uint32_t p = (uint32_t)(uint16_t)count * 5;   /* 0x206ec5ce */"),
+    ("st-face-skip", "        uint32_t p = (uint32_t)(uint16_t)count * 6;   /* 0x206ec5ce */",
+     "        uint32_t p = (uint32_t)(uint16_t)count * 5;   /* 0x206ec5ce */"),
+    ("st-cross-u", "    current.u += shaded_step(quotient, previous.u - current.u);\n    M32(V(0x206f921f)) = current.u;\n    current.v += shaded_step(quotient, previous.v - current.v);\n    M32(V(0x206f9223)) = current.v;\n    current.shade",
+     "    current.u += shaded_step(quotient, previous.u - current.u) & 0xffff0000u;\n    M32(V(0x206f921f)) = current.u;\n    current.v += shaded_step(quotient, previous.v - current.v);\n    M32(V(0x206f9223)) = current.v;\n    current.shade"),
+    ("st-cross-v", "    M32(V(0x206f921f)) = current.u;\n    current.v += shaded_step(quotient, previous.v - current.v);\n    M32(V(0x206f9223)) = current.v;\n    current.shade",
+     "    M32(V(0x206f921f)) = current.u;\n    current.v += shaded_step(quotient, previous.v - current.v) & 0xffff0000u;\n    M32(V(0x206f9223)) = current.v;\n    current.shade"),
+    ("st-intersection-ebp", "    mirror_st(intersection);\n    observe_st(ST_INTERSECTION",
+     "    uint32_t saved_v = ebp;\n    mirror_st(intersection);\n    ebp = saved_v;\n    observe_st(ST_INTERSECTION"),
+    ("st-intersection-edi", "    mirror_st(intersection);\n    observe_st(ST_INTERSECTION",
+     "    uint32_t saved_shade = edi;\n    mirror_st(intersection);\n    edi = saved_shade;\n    observe_st(ST_INTERSECTION"),
+    ("st-reenter-reload", "            stage1_st(load_st_slot(0x206f929a));", "            stage1_st(vertex);"),
+    ("st-raw-clamp", "        emit_raw_st(vertex);\n        return;\n    }\n    if (outside != was_outside)",
+     "        emit_st(vertex);\n        return;\n    }\n    if (outside != was_outside)"),
+    ("st-raw-close", "        close3_st(load_st_slot(0x206f923a));\n    }\n    edi = G;",
+     "        close3_st(load_st_slot(0x206f923a));\n    } else {\n        ecx = 0;\n    }\n    edi = G;"),
+    ("st-close-input", "        close3_st(load_st_slot(0x206f923a));",
+     "        close3_st(load_st_slot(0x206f923a));\n        ecx = M32(V(0x206f923e));"),
+    ("st-count-width", "        ecx = --count;\n        observe_st(ST_LOOP,",
+     "        ecx = count = (uint16_t)(count - 1);\n        observe_st(ST_LOOP,"),
+    ("st-count-branch", "    } while (count != 0);\n    observe_st(ST_LOOP_EDGE, 0, 0);",
+     "    } while ((int32_t)count > 0);\n    observe_st(ST_LOOP_EDGE, 0, 0);"),
+    ("st-pc-width", "        eax = (uint32_t)AX + 0xe;\n        M32(V(0x206f9126)) += eax;\n        observe_st(ST_PC",
+     "        eax = p + 0xe;\n        M32(V(0x206f9126)) += eax;\n        observe_st(ST_PC"),
+    ("st-pc-header-carry-facet", "        eax = (uint32_t)AX + 0xe;\n        M32(V(0x206f9126)) += eax;\n        observe_st(ST_PC",
+     "        eax = (uint16_t)(AX + 0xe);\n        M32(V(0x206f9126)) += eax;\n        observe_st(ST_PC"),
+    ("st-pc-header-carry-face", "        eax = (uint32_t)AX + 0x10;\n        M32(V(0x206f9126)) += eax;\n        observe_st(ST_PC",
+     "        eax = (uint16_t)(AX + 0x10);\n        M32(V(0x206f9126)) += eax;\n        observe_st(ST_PC"),
+    ("st-fast-gate", "        M16(edi + 0x12a2) = 1;\n        if (!(M32(edi + 0x12a4) & 8u) && (count == 3 || count == 4)) {",
+     "        if (!(M32(edi + 0x12a4) & 8u) && (count == 3 || count == 4)) {\n            M16(edi + 0x12a2) = 1;"),
+    ("st-fast-quad-pack", "        uint32_t slot = n - 1 - i;\n\n        ebx = M16(cursor);",
+     "        uint32_t slot = n == 4 ? i : n - 1 - i;\n\n        ebx = M16(cursor);"),
     ("texname-same", "    if (eax != 0) {\n        H_STRCPY(", "    if (eax == 0) {\n        H_STRCPY("),
     ("texname-cbe", "            M16(edi + 0xcbe) = 1;\n        }\n    }\n    H_STRLEN", "            M16(edi + 0xcbe) = 2;\n        }\n    }\n    H_STRLEN"),
     ("texname-step", "    esi += eax;\n    esi += 1;\n    M32(V(0x206f9126)) = esi;\n}", "    esi += eax;\n    M32(V(0x206f9126)) = esi;\n}"),
@@ -524,6 +560,42 @@ TEXTURED_WITNESSES = {
 }
 
 
+ST_WITNESSES = {
+    "st-cross-shade": "st-fractional-crossings",
+    "st-emit-offset": "st-raw-indexed",
+    "st-emit-shade": "st-raw-indexed",
+    "st-point-shade": "st-facet-count-two",
+    "st-close-shade": "st-close-earlier-crossing",
+    "st-first-uv": "st-close-earlier-crossing",
+    "st-stage2": "st-y-high-equal",
+    "st-fast-depth": "st-fast-split",
+    "st-fast-mid": "st-fast-split",
+    "st-fast-order": "st-fast-split",
+    "st-fast-shade": "st-fast-facet-triangle",
+    "st-face-skip": "st-face-count-two",
+    "st-cross-u": "st-fractional-crossings",
+    "st-cross-v": "st-fractional-crossings",
+    "st-intersection-ebp": "st-fractional-crossings",
+    "st-intersection-edi": "st-fractional-crossings",
+    "st-reenter-reload": "st-reenter-rewrite",
+    "st-raw-clamp": "st-raw-indexed",
+    "st-raw-close": "st-raw-fast",
+    "st-close-input": "st-close-y-low-crossing",
+    "st-count-width": "st-facet-count-one",
+    "st-count-branch": "st-facet-count-zero",
+    "st-pc-width": "st-facet-high-count-pc",
+    "st-pc-header-carry-facet": "st-facet-header-carry-pc",
+    "st-pc-header-carry-face": "st-face-header-carry-pc",
+    "st-fast-gate": "st-fast-gate-bit-three",
+    "st-fast-quad-pack": "st-fast-face-quad-fixed",
+}
+
+ST_INTERSECTION_FIELDS = {
+    "st-intersection-ebp": "EBP",
+    "st-intersection-edi": "EDI",
+}
+
+
 # bin/ paths a worker copies (BREAK_JOBS): the harness and its staged retail DLLs (difftest/, with WINDOW_retail.dll),
 # and what g3d-break-build links: G3D.DLL (its prerequisite) and g3d.res.
 POOL_BIN = ["difftest", "G3D.DLL", "g3d.res"]
@@ -569,7 +641,7 @@ def one(entry, w):
         rec.update(exit=run.returncode, summary=last[-1] if last else None, differ=break_pool.first_differ(run.stdout))
         # only a finished comparison that reports differences is a catch: a crash, a load failure
         # or a harness guard (exit 2-6) is not, as main_breaks.py learnt from 27 hidden misses
-        lane_fault = re.search(r"^G3D (?:facet fault|row fault or guard|shaded fault or guard|textured fault or guard):", run.stdout, re.M) is not None
+        lane_fault = re.search(r"^G3D (?:facet fault|row fault or guard|shaded fault or guard|textured fault or guard|st fault or guard):", run.stdout, re.M) is not None
         witness = {
             "row-lookup-lost": "device-lookup",
             "row-step-tail": "step-after-lookup",
@@ -582,6 +654,15 @@ def one(entry, w):
         textured_witness = TEXTURED_WITNESSES.get(name)
         if textured_witness:
             witnessed = re.search(rf"^G3D textured {textured_witness} ours: .* DIFF$", run.stdout, re.M)
+        st_witness = ST_WITNESSES.get(name)
+        if st_witness:
+            witnessed = re.search(rf"^G3D st {st_witness} ours: .* DIFF$", run.stdout, re.M)
+            field = ST_INTERSECTION_FIELDS.get(name)
+            if field:
+                values = re.findall(
+                    rf"^G3D st {st_witness} ours ST_INTERSECTION {field} event \d+: "
+                    r"([0-9a-f]{8}) != ([0-9a-f]{8})$", run.stdout, re.M)
+                witnessed = witnessed and any(expected != actual for expected, actual in values)
         completed_difference = (run.returncode == 1 and bool(last) and
                                 re.search(r" [1-9][0-9]* differ$", last[-1]) is not None)
         caught = not lane_fault and completed_difference and bool(witnessed)

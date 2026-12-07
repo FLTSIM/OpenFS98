@@ -93,10 +93,11 @@ __asm__(".text\n_perspective_vertex:\n\tpushl %eax\n\tpushl %ecx\n\tpushl %edx\n
         "call _perspective_vertex_body@32\n\t"
         "popl %edx\n\tpopl %ecx\n\tpopl %eax\n\tret $28\n");
 #else
-static void STDCALL perspective_vertex(void *record, uint32_t x, uint32_t y,
-    uint32_t depth, uint32_t first_attribute, uint32_t second_attribute, uint32_t third_attribute)
+static void FS98_STDCALL perspective_vertex_native(fs98_addr record, uint32_t x, uint32_t y,
+                                                     uint32_t depth, uint32_t u, uint32_t v,
+                                                     uint32_t shade)
 {
     uint32_t registers[3] = {0};
-    perspective_vertex_body(record, x, y, depth, first_attribute, second_attribute, third_attribute, registers);
+    perspective_vertex_body(POINTER(record), x, y, depth, u, v, shade, registers);
 }
 #endif

@@ -1880,6 +1880,10 @@ static uint32_t emit_drawing(struct gen *g, uint8_t *p)
             w16(p + at + 6 * i + 2, (uint16_t)rnd());
             w16(p + at + 6 * i + 4, (uint16_t)rnd());
         }
+        /* End the program if a broken 0x7b tail lands inside its operands.
+         * Otherwise arbitrary operand bytes can dispatch a looping opcode. */
+        if (r16(p) == 0x7b)
+            w16(p + at + 5 * n, 0);
         len = at + 6 * n;
         if (counting) cover_emitted[p[0]]++;
         break;
@@ -5981,6 +5985,610 @@ static unsigned check_textured_polygons(unsigned *faults)
     return differ;
 }
 
+/* Directed shaded-textured programs. The retail breakpoints single-step the
+ * original instruction, including LOOP, before reinstalling the breakpoint. */
+enum {
+    ST_QUOTIENT = 1, ST_RESTORED, ST_INTERSECTION, ST_SUBMIT,
+    ST_CLOSE_INPUT, ST_CLOSED, ST_LOOP, ST_LOOP_EDGE, ST_ROUTE,
+    ST_FAST_DEPTH, ST_PC
+};
+enum {
+    ST_SPLIT = 1 << 13, ST_REJECT = 1 << 14, ST_CUTOFF = 1 << 15,
+    ST_TEXTURE_OFF = 1 << 16, ST_HIGH_INDEX = 1 << 17
+};
+
+static const struct textured_vector st_vectors[] = {
+    {"st-x-high-equal", 0, 3, {{128,7,128},{18,27,128},{128,-17,128}}},
+    {"st-x-low-equal", 0, 3, {{-128,7,128},{18,27,128},{-128,-17,128}}},
+    {"st-y-high-equal", 0, 3, {{7,128,128},{18,27,128},{-17,128,128}}},
+    {"st-y-low-equal", 0, 3, {{7,-128,128},{18,27,128},{-17,-128,128}}},
+    {"st-x-high-first-bit", 0, 2, {{129,7,128},{180,27,128}}},
+    {"st-x-low-first-bit", 0, 2, {{-129,7,128},{-180,27,128}}},
+    {"st-y-high-first-bit", 0, 2, {{7,129,128},{27,180,128}}},
+    {"st-y-low-first-repeat-reject", 0, 2, {{7,-129,128},{27,-180,128}}},
+    {"st-close-earlier-crossing", 0, 2, {{4,7,128},{180,27,128}}},
+    {"st-x-low-exit", 0, 2, {{4,7,128},{-180,27,128}}},
+    {"st-y-high-exit", 0, 2, {{7,4,128},{27,180,128}}},
+    {"st-close-y-low-crossing", 0, 2, {{7,4,128},{27,-180,128}}},
+    {"st-reentry-accept", 0, 3, {{129,170,128},{150,169,128},{9,17,128}}},
+    {"st-reentry-reject", 0, 3, {{127,0,128},{129,200,128},{0,256,128}}},
+    {"st-reenter-rewrite", TEX_RELOAD, 2, {{180,7,128},{4,27,128}}},
+    {"st-reentry-both-y-high", 0, 4, {{0,0,128},{200,0,128},{200,300,128},{0,0,128}}},
+    {"st-fractional-crossings", 0, 3, {{20,10,127},{249,251,129},{16,-149,131}}},
+    {"st-positive-repair", 0, 2, {{127,0,1},{INT32_MIN,0,1}}},
+    {"st-negative-repair", 0, 2, {{2147483646,0,1},{INT32_MIN,0,127}}},
+    {"st-zero-divisor", 0, 2, {{0,0,-1},{INT32_MIN,0,INT32_MAX}}},
+    {"st-zero-depth", 0, 2, {{0,0,0},{0,0,0}}},
+    {"st-signed-clamp", 0, 2, {{-128,0,128},{-129,130,129}}},
+    {"st-signed-clamp-min", 0, 2, {{INT32_MIN,INT32_MIN,INT32_MIN},{INT32_MIN,INT32_MIN,INT32_MIN}}},
+    {"st-close-count-wrap", TEX_WRAP, 2, {{4,7,128},{18,27,128}}},
+    {"st-raw-indexed", TEX_RAW, 2, {{191,7,128},{-200,-180,128}}},
+    {"st-facet-count-two", 0, 2, {{4,7,128},{18,27,128}}},
+    {"st-facet-count-zero", 0, 0, {{4,7,128},{18,27,128}}},
+    {"st-facet-count-one", 0, 1, {{4,7,128},{18,27,128}}},
+    {"st-face-count-two", TEX_FACE, 2, {{4,7,128},{18,27,128}}},
+    {"st-face-count-zero", TEX_FACE, 0, {{4,7,128},{18,27,128}}},
+    {"st-face-count-one", TEX_FACE, 1, {{4,7,128},{18,27,128}}},
+    {"st-facet-index-wrap", TEX_INDEX_WRAP, 2, {{4,7,128},{18,27,128}}},
+    {"st-face-index-wrap", TEX_FACE | TEX_INDEX_WRAP, 2, {{4,7,128},{18,27,128}}},
+    {"st-facet-high-count-pc", TEX_AWAY, 0x8000, {{0}}},
+    {"st-face-high-count-pc", TEX_FACE | TEX_AWAY, 0x8000, {{0}}},
+    {"st-facet-flat-map", TEX_MAP | TEX_FAST | TEX_RAW, 2, {{160,7,128},{18,27,128}}},
+    {"st-face-flat-map", TEX_FACE | TEX_MAP | TEX_FAST | TEX_RAW, 2, {{160,7,128},{18,27,128}}},
+    {"st-fast-gate-count-two", TEX_FAST, 2, {{4,7,128},{18,27,128}}},
+    {"st-fast-gate-bit-three", TEX_FAST | TEX_BLOCK, 3, {{4,7,128},{18,27,128},{29,-13,128}}},
+    {"st-fast-facet-triangle", TEX_FAST, 3, {{4,7,128},{18,27,128},{29,-13,128}}},
+    {"st-fast-facet-quad", TEX_FAST, 4, {{4,7,128},{18,27,128},{29,-13,128},{-47,-21,128}}},
+    {"st-fast-face-quad-fixed", TEX_FACE | TEX_FAST | TEX_FIXED_TRI, 4, {{4,7,128},{18,27,128},{29,-13,128},{-47,-21,128}}},
+    {"st-facet-header-carry-pc", TEX_AWAY, 0x2aaa, {{0}}},
+    {"st-face-header-carry-pc", TEX_FACE | TEX_AWAY, 0x2aaa, {{0}}},
+    {"st-raw-fast", TEX_RAW | TEX_FAST, 3, {{19,7,128},{-20,-18,128},{32,-14,128}}},
+    {"st-raw-fast-quad", TEX_RAW | TEX_FAST, 4, {{19,7,128},{-20,-18,128},{32,-14,128},{-47,-21,128}}},
+    {"st-fast-face-quad-slow", TEX_FACE, 4, {{4,7,128},{18,27,128},{29,-13,128},{-47,-21,128}}},
+    {"st-fast-split", TEX_FAST | ST_SPLIT, 3, {{4,7,64},{18,27,224},{29,-13,256}}},
+    {"st-fast-reject", TEX_FAST | ST_REJECT, 3, {{204,7,64},{208,27,64},{219,-13,64}}},
+    {"st-close-count-cutoff", ST_CUTOFF, 2, {{4,7,128},{18,27,128}}},
+    {"st-texture-off", ST_TEXTURE_OFF, 2, {{4,7,128},{18,27,128}}},
+    {"st-index-high", TEX_INDEX_WRAP | ST_HIGH_INDEX, 2, {{4,7,128},{18,27,128}}},
+};
+
+struct st_observation {
+    uint32_t calls[8192][11], events[16384][8];
+    unsigned ncalls, nevents, steps, stopped, repairs, overflow;
+    uint32_t loop_sp_delta;
+    uint32_t pc, marker, flat_log;
+    uint8_t clip[0x131], fast[0x7c], global_state[GLOBAL_SIZE];
+};
+
+static struct st_observation st_seen;
+static const struct textured_vector *st_vector;
+static const uint32_t *st_register[7];
+static uint8_t *st_program;
+static unsigned st_baseline_tail, st_retail_loop, st_fast_depth_seen;
+static uint32_t st_loop_sp, st_observer_sp __attribute__((used));
+
+static struct st_trap {
+    uint32_t address;
+    uint8_t opcode;
+} st_traps[] = {
+    {0x206ee2ba, 0xa1},
+    {0x206eec43, 0xc3}, {0x206eecb6, 0xc3}, {0x206eed29, 0xc3}, {0x206eed9c, 0xc3},
+    {0x206ee6dd, 0xe8}, {0x206ee761, 0xd0}, {0x206ee826, 0xe8}, {0x206ee8aa, 0xd0},
+    {0x206ee96f, 0xe8}, {0x206ee9f3, 0xd0}, {0x206eeab8, 0xe8}, {0x206eeb3c, 0xe8},
+    {0x206eeb42, 0x8b}, {0x206eef06, 0xe9}, {0x206eef4a, 0xe9}, {0x206eef8e, 0xe9},
+    {0x206eefd2, 0xe9},
+    {0x206eebbc, 0x57}, {0x206eeeb2, 0xff}, {0x206eeec6, 0xc3},
+    {0x206ec39d, 0xe2}, {0x206ec5c7, 0xe2},
+    {0x206ec395, 0xe8}, {0x206ec39f, 0xe8}, {0x206ec5bf, 0xe8}, {0x206ec5c9, 0xe8},
+    {0x206ec387, 0xe8}, {0x206ec5b1, 0xe8},
+    {0x206ec3e1, 0x0f}, {0x206ec47c, 0x0f}, {0x206ec60b, 0x0f},
+    {0x206ec95c, 0x66}, {0x206ecf10, 0x66},
+    {0x206ec3b8, 0x8b}, {0x206ec5e2, 0x8b},
+};
+static struct st_trap *st_pending;
+static unsigned st_loaded_intersection, st_pending_loop;
+
+static void st_event(unsigned type, const uint32_t regs[7], uint32_t first, uint32_t second)
+{
+    uint32_t *event;
+    uint32_t program = (uint32_t)(uintptr_t)st_program;
+    uint32_t record = (uint32_t)(uintptr_t)window_rec;
+    uint32_t shared = (uint32_t)(uintptr_t)global;
+
+    if (type == ST_LOOP_EDGE && !st_seen.steps)
+        return;
+    if (st_seen.nevents == sizeof st_seen.events / sizeof *st_seen.events) {
+        st_seen.overflow = 1;
+        return;
+    }
+    event = st_seen.events[st_seen.nevents++];
+    event[0] = type;
+    switch (type) {
+    case ST_QUOTIENT: {
+        int64_t dividend = (int64_t)(int32_t)first * INT64_C(0x80000000);
+        int64_t quotient = second ? dividend / (int32_t)second : 0;
+        st_seen.repairs += !second || quotient > INT32_MAX || quotient < INT32_MIN;
+        event[1] = first;
+        event[2] = second;
+        event[3] = regs[6];
+        event[4] = regs[5];
+        break;
+    }
+    case ST_RESTORED: case ST_INTERSECTION: case ST_SUBMIT:
+        memcpy(event + 1, regs, 7 * sizeof *regs);
+        if (type == ST_SUBMIT)
+            event[5] -= record;
+        break;
+    case ST_CLOSE_INPUT: case ST_CLOSED:
+        event[1] = regs[1];
+        event[2] = regs[2];
+        event[3] = regs[5] == shared ? 1 : regs[5] == record + 0x80 ? 2 : regs[5];
+        if (type == ST_CLOSE_INPUT && (st_vector->flags & (TEX_FAST | TEX_RAW)) == (TEX_FAST | TEX_RAW))
+            event[4] = regs[6];
+        if (type == ST_CLOSED) {
+            event[4] = regs[0] == shared;
+            event[5] = r32(global + 0x2f4);
+            event[6] = r32(global + 0x2f0);
+        }
+        break;
+    case ST_LOOP:
+        st_seen.steps++;
+        event[1] = first;
+        event[2] = regs[1];
+        event[3] = second;
+        event[4] = regs[4] - program;
+        break;
+    case ST_LOOP_EDGE:
+        event[1] = first;
+        event[2] = regs[1];
+        event[3] = regs[4] - program;
+        if (st_vector->count < 2)
+            st_seen.stopped = first ? 1 : 2;
+        break;
+    case ST_ROUTE:
+        event[1] = first;
+        event[2] = r16(global + 0x12a2);
+        event[3] = regs[1];
+        event[4] = regs[4] - program;
+        break;
+    case ST_FAST_DEPTH:
+        event[1] = first;
+        break;
+    case ST_PC:
+        event[1] = r32(cur->image + 0x126) - program;
+        event[2] = (uint16_t)regs[3];
+        event[3] = (uint16_t)regs[2];
+        st_baseline_tail = first;
+        break;
+    }
+}
+
+static void st_loop_stack(uint32_t sp)
+{
+    if (!st_seen.steps)
+        st_loop_sp = sp;
+    if (sp != st_loop_sp)
+        st_seen.loop_sp_delta = sp - st_loop_sp;
+}
+
+static void __attribute__((used)) st_observe(unsigned type, uint32_t first, uint32_t second)
+{
+    uint32_t regs[7];
+    for (unsigned i = 0; i < 7; i++)
+        regs[i] = *st_register[i];
+    if (type == ST_LOOP_EDGE)
+        st_loop_stack(st_observer_sp);
+    st_event(type, regs, first, second);
+    if (st_seen.stopped)
+        fault_land();
+}
+
+/* Both loop edges use the same observer call frame. Sample ESP before the
+ * callback prologue so a bounded unwind cannot hide an imbalance. */
+void st_observer(unsigned type, uint32_t first, uint32_t second);
+__asm__(".text\n_st_observer:\n\tmovl %esp,_st_observer_sp\n\tjmp _st_observe\n");
+
+static LONG WINAPI st_breakpoint(EXCEPTION_POINTERS *exception)
+{
+    CONTEXT *c = exception->ContextRecord;
+    uint32_t address = (uint32_t)(uintptr_t)exception->ExceptionRecord->ExceptionAddress;
+    uint32_t code = exception->ExceptionRecord->ExceptionCode;
+    uint32_t regs[] = {c->Eax, c->Ecx, c->Edx, c->Ebx, c->Esi, c->Edi, c->Ebp};
+    struct st_trap *trap = NULL;
+
+    if (!in_g3d || cur != &retail)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (code == EXCEPTION_SINGLE_STEP && st_pending) {
+        *(uint8_t *)(uintptr_t)st_pending->address = 0xcc;
+        st_pending = NULL;
+        c->EFlags &= ~0x100u;
+        if (st_pending_loop) {
+            regs[1] = c->Ecx;
+            st_event(ST_LOOP, regs, st_retail_loop, c->Ecx != 0);
+            st_pending_loop = 0;
+        }
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    if (code != EXCEPTION_BREAKPOINT)
+        return EXCEPTION_CONTINUE_SEARCH;
+    for (unsigned i = 0; i < sizeof st_traps / sizeof *st_traps; i++)
+        if (st_traps[i].address == address)
+            trap = st_traps + i;
+    if (!trap)
+        return EXCEPTION_CONTINUE_SEARCH;
+
+    switch (address) {
+    case 0x206ee2ba: {
+        uint32_t caller = r32((const uint8_t *)(uintptr_t)c->Esp);
+        unsigned y_axis = caller == 0x206ee356 || caller == 0x206ee39c;
+        unsigned low = caller == 0x206ee356 || caller == 0x206ee3e0;
+        uint32_t coordinate = r32(retail.image + 0xc0 + 4 * y_axis);
+        uint32_t depth = r32(retail.image + 0xc8);
+        st_event(ST_QUOTIENT, regs, low ? depth + coordinate : depth - coordinate, c->Ebx);
+        break;
+    }
+    case 0x206eec43: case 0x206eecb6: case 0x206eed29: case 0x206eed9c:
+        st_event(ST_RESTORED, regs, 0, 0);
+        st_loaded_intersection = 1;
+        break;
+    case 0x206ee6dd: case 0x206ee761: case 0x206ee826: case 0x206ee8aa:
+    case 0x206ee96f: case 0x206ee9f3: case 0x206eeab8: case 0x206eeb3c:
+    case 0x206eeb42: case 0x206eef06: case 0x206eef4a: case 0x206eef8e: case 0x206eefd2:
+        if (st_loaded_intersection) {
+            st_event(ST_INTERSECTION, regs, 0, 0);
+            st_loaded_intersection = 0;
+        }
+        break;
+    case 0x206eebbc:
+        st_event(ST_SUBMIT, regs, 0, 0);
+        break;
+    case 0x206eeeb2:
+        st_event(ST_CLOSE_INPUT, regs, 0, 0);
+        break;
+    case 0x206eeec6:
+        st_event(ST_CLOSED, regs, 0, 0);
+        break;
+    case 0x206ec39d: case 0x206ec5c7:
+        st_retail_loop = c->Ecx;
+        st_pending_loop = 1;
+        break;
+    case 0x206ec395: case 0x206ec39f: case 0x206ec5bf: case 0x206ec5c9:
+        st_loop_stack(c->Esp);
+        st_event(ST_LOOP_EDGE, regs, address == 0x206ec395 || address == 0x206ec5bf, 0);
+        if (st_seen.stopped) {
+            c->Eip = (uint32_t)(uintptr_t)fault_land;
+            c->Esp = saved_esp - 64;
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+        break;
+    case 0x206ec387: case 0x206ec5b1: case 0x206ec3e1: case 0x206ec47c: case 0x206ec60b:
+        st_event(ST_ROUTE, regs, address == 0x206ec387 || address == 0x206ec5b1 ? 0 : c->Ecx, 0);
+        break;
+    case 0x206ec95c: case 0x206ecf10:
+        if (!st_fast_depth_seen++)
+            st_event(ST_FAST_DEPTH, regs, r16((const uint8_t *)(uintptr_t)c->Ebp + 8), 0);
+        break;
+    case 0x206ec3b8: case 0x206ec5e2:
+        st_event(ST_PC, regs, 0, 0);
+        break;
+    }
+    *(uint8_t *)(uintptr_t)address = trap->opcode;
+    st_pending = trap;
+    c->Eip = address;
+    c->EFlags |= 0x100u;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static void STDCALL __attribute__((used)) st_call_log(const uint32_t *args, uint32_t incoming_eax,
+                                                       uint32_t incoming_ecx, uint32_t incoming_edx,
+                                                       unsigned slot)
+{
+    if (st_seen.ncalls == sizeof st_seen.calls / sizeof *st_seen.calls) {
+        st_seen.overflow = 1;
+        return;
+    }
+    uint32_t *call = st_seen.calls[st_seen.ncalls++];
+    call[0] = slot;
+    call[1] = incoming_ecx;
+    call[2] = incoming_edx;
+    call[3] = incoming_eax == (uint32_t)(uintptr_t)hg2d;
+    memcpy(call + 4, args, (slot == 0x50 ? 7 : 1) * sizeof *args);
+    call[4] -= (uint32_t)(uintptr_t)window_rec;
+    if (slot == 0x50) {
+        w32(global + 0x2f0, r32(global + 0x2f0) + 1);
+        if (st_seen.ncalls == 1 && (st_vector->flags & TEX_RELOAD))
+            w32(cur->image + 0x29a, 8);
+        if (st_seen.ncalls == 2 && (st_vector->flags & (TEX_WRAP | ST_CUTOFF)))
+            w32(global + 0x2f0, st_vector->flags & TEX_WRAP ? 0x80000000u : 0);
+    }
+}
+
+void st_vertex_entry(void), st_close_entry(void);
+#define ST_TEST_ENTRY(name, slot, bytes) \
+    "_" #name ":\n\t" \
+    "pushl $" #slot "\n\tpushl %edx\n\tpushl %ecx\n\tpushl %eax\n\t" \
+    "leal 20(%esp),%eax\n\tpushl %eax\n\tcall _st_call_log@20\n\t" \
+    "movl $0x67430000+" #slot ",%ecx\n\tmovl $0x58ab0000+" #slot ",%edx\n\t" \
+    "xorl %eax,%eax\n\tret $" #bytes "\n"
+__asm__(".text\n" ST_TEST_ENTRY(st_vertex_entry, 0x50, 28) ST_TEST_ENTRY(st_close_entry, 0x54, 4));
+#undef ST_TEST_ENTRY
+
+static void st_marker(uint8_t *at, uint32_t value)
+{
+    w16(at, 0x8f);
+    w32(at + 2, value);
+    w16(at + 6, 0);
+}
+
+static int check_st_vector(const struct textured_vector *v, unsigned expected_end,
+                           uint32_t expected_marker)
+{
+    unsigned flags = v->flags, n = v->count;
+    unsigned fast = (flags & (TEX_FAST | TEX_BLOCK | TEX_MAP)) == TEX_FAST && (n == 3 || n == 4);
+    unsigned header = flags & TEX_FACE ? 16 : 14;
+    unsigned start = (flags & TEX_FAST ? 2 : 0) + header;
+    unsigned routes = 0, closes = 0, tails = 0, depth = 0, edges = 0;
+    int bad = st_seen.pc != expected_end || st_seen.marker != expected_marker ||
+              st_seen.stopped != (n < 2) || st_seen.loop_sp_delta || r16(global + 0x12a2);
+    for (unsigned i = 0; i < st_seen.nevents; i++) {
+        const uint32_t *event = st_seen.events[i];
+        switch (event[0]) {
+        case ST_ROUTE:
+            routes++;
+            bad |= event[1] != (fast ? n : 0) ||
+                   event[2] != ((flags & (TEX_FAST | TEX_MAP)) == TEX_FAST) ||
+                   event[3] != n || event[4] != start;
+            break;
+        case ST_FAST_DEPTH:
+            depth++;
+            bad |= event[1] != 0;
+            break;
+        case ST_LOOP_EDGE:
+            edges++;
+            if (n < 2)
+                bad |= event[1] != 1 || event[2] != n - 2u || event[3] != start + 12;
+            break;
+        case ST_CLOSED:
+            closes++;
+            bad |= event[4] != 1 || event[5] != 0xbeef0000;
+            break;
+        case ST_PC:
+            tails++;
+            bad |= event[1] + 8 != expected_end || event[2] != 6 || event[3] != n * 6u >> 16;
+            break;
+        }
+    }
+    bad |= routes != !(flags & TEX_AWAY) || depth != fast || tails != (n >= 2) ||
+           st_seen.steps != (fast || (flags & TEX_AWAY) ? 0 : n < 2 ? 1 : n - 1) ||
+           edges != st_seen.steps;
+    if (flags & (TEX_WRAP | ST_CUTOFF))
+        bad |= r32(global + 0x2f0) != (flags & TEX_WRAP ? 0x7fffffffu : UINT32_MAX);
+    if (flags & TEX_MAP)
+        bad |= st_seen.ncalls || r32(global + 0x3c0) != 0x6800 || !cur->length;
+    if (flags & TEX_RELOAD)
+        bad |= st_seen.ncalls < 2 || st_seen.calls[1][5] != 8;
+    if (fast && !(flags & (ST_SPLIT | ST_REJECT))) {
+        bad |= st_seen.ncalls != n + 1 || r16(cur->image + 0x6858) != 0 || closes != 1;
+        for (unsigned i = 0; i < n; i++) {
+            const uint32_t *call = st_seen.calls[i];
+            unsigned k = n - i - 1;
+            for (unsigned axis = 0; axis < 3; axis++)
+                bad |= call[5 + axis] != (uint32_t)v->points[k][axis];
+            const uint8_t *operand = st_program + start + 6 * k;
+            bad |= call[8] != ((uint32_t)r16(operand + 2) << 16) + r32(global + 0xc94) ||
+                   call[9] != ((uint32_t)r16(operand + 4) << 16) + r32(global + 0xc9c) ||
+                   call[10] != (uint32_t)(uint16_t)(0xe41d + 0x144b * k) << 16;
+        }
+    }
+    if (flags & ST_SPLIT)
+        bad |= closes <= 1;
+    if (flags & ST_REJECT)
+        bad |= st_seen.ncalls || closes;
+    for (unsigned i = 0; i < st_seen.ncalls; i++) {
+        const uint32_t *call = st_seen.calls[i];
+        bad |= !call[3] || call[4] != (call[0] == 0x54 ? 0x80 : 0);
+        if (call[0] == 0x50)
+            bad |= call[1] != call[6] || call[2] != call[5];
+        if (call[0] == 0x54 && flags & TEX_RAW)
+            bad |= call[1] != (fast ? 0x67430050u : 0) || call[2] != 0x58ab0050;
+    }
+    if (!strcmp(v->name, "st-raw-indexed"))
+        bad |= st_seen.ncalls != 3 || st_seen.calls[0][5] != 191 || st_seen.calls[1][5] != (uint32_t)-200;
+    if (!strcmp(v->name, "st-close-y-low-crossing"))
+        bad |= st_seen.ncalls != 4 || st_seen.calls[3][1] != 0x67430050 || st_seen.calls[3][2] != 0x58ab0050;
+    if (!strcmp(v->name, "st-close-earlier-crossing"))
+        bad |= st_seen.ncalls != 4 || st_seen.calls[3][1] != 7 || st_seen.calls[3][2] != 4;
+    return bad;
+}
+
+static void report_st_intersections(const struct st_observation *reference)
+{
+    for (unsigned i = 0; i < reference->nevents && i < st_seen.nevents; i++) {
+        const uint32_t *expected = reference->events[i], *actual = st_seen.events[i];
+        if (expected[0] != ST_INTERSECTION || actual[0] != ST_INTERSECTION)
+            continue;
+        if (expected[7] != actual[7])
+            printf("G3D st %s ours ST_INTERSECTION EBP event %u: %08x != %08x\n",
+                   st_vector->name, i, expected[7], actual[7]);
+        if (expected[6] != actual[6])
+            printf("G3D st %s ours ST_INTERSECTION EDI event %u: %08x != %08x\n",
+                   st_vector->name, i, expected[6], actual[6]);
+    }
+}
+
+static unsigned check_st_polygons(unsigned *faults)
+{
+    static const char *reg_names[] = {
+        "_g3d_eax", "_g3d_ecx", "_g3d_edx", "_g3d_ebx", "_g3d_esi", "_g3d_edi", "_g3d_ebp"
+    };
+    static struct st_observation reference;
+    DWORD protection[sizeof st_traps / sizeof *st_traps], old;
+    void (**observer)(unsigned, uint32_t, uint32_t) = ours_coff_symbol("_g3dstcb");
+    uint8_t *guard = VirtualAlloc(NULL, 0x86000, MEM_RESERVE, PAGE_NOACCESS);
+    unsigned differ = 0;
+    void *handler = AddVectoredExceptionHandler(1, st_breakpoint);
+
+    if (!observer || !guard || !handler)
+        exit(2);
+    const unsigned pages[] = {0x1000, 0x4000, 0x11000, 0x12000, 0x14000, 0xc000, 0x34000, 0x81000};
+    for (unsigned i = 0; i < sizeof pages / sizeof *pages; i++)
+        if (!VirtualAlloc(guard + pages[i], 0x1000, MEM_COMMIT, PAGE_READWRITE))
+            exit(2);
+    uint8_t *points = guard + 0x2000 - 128;
+    st_program = guard + 0x5000 - 128;
+    for (unsigned i = 0; i < sizeof reg_names / sizeof *reg_names; i++) {
+        st_register[i] = ours_coff_symbol(reg_names[i]);
+        if (!st_register[i])
+            exit(2);
+    }
+    for (unsigned i = 0; i < sizeof st_traps / sizeof *st_traps; i++) {
+        uint8_t *address = (void *)(uintptr_t)st_traps[i].address;
+        if (*address != st_traps[i].opcode ||
+            !VirtualProtect(address, 1, PAGE_EXECUTE_READWRITE, &protection[i])) {
+            printf("G3D st trap guard: %p expected %02x got %02x\n", address, st_traps[i].opcode, *address);
+            exit(2);
+        }
+        *address = 0xcc;
+    }
+    FlushInstructionCache(GetCurrentProcess(), NULL, 0);
+    *observer = st_observer;
+    SET_SLOT(hg2d, 0x50, st_vertex_entry);
+    SET_SLOT(hg2d, 0x54, st_close_entry);
+    for (unsigned i = 0; i < sizeof st_vectors / sizeof *st_vectors; i++) {
+        const struct textured_vector *v = st_vector = st_vectors + i;
+        unsigned flags = v->flags, n = v->count, start = flags & TEX_FAST ? 2 : 0;
+        unsigned header = flags & TEX_FACE ? 16 : 14;
+        unsigned end = start + header + (uint16_t)(6u * n);
+        unsigned short_end = start + (uint16_t)(header + 6u * n);
+        unsigned wide_end = start + header + 6u * n;
+        unsigned stride_five_end = start + header + (uint16_t)(5u * n);
+        uint32_t short_marker = (flags & TEX_FACE ? 0x7b : 0x7a) << 24 | 0x4000;
+        uint8_t code[128] = {0}, table[128] = {0};
+        uint8_t *high = points + (flags & ST_HIGH_INDEX ? 0x80000 : 0x10000);
+        unsigned vector_faults = 0, vector_differ = 0;
+
+        build_textured_program(code, v);
+        w16(code + start, flags & TEX_FACE ? 0x7b : 0x7a);
+        if (flags & ST_HIGH_INDEX)
+            for (unsigned operand = 0; operand < 2; operand++)
+                w16(code + start + header + 6 * operand, 0x8000);
+        if (n >= 2)
+            st_marker(short_end == end ? code + end : code + short_end,
+                      short_end == end ? TEX_MARKER : short_marker);
+        /* A five-byte stride lands on a UV word in the small faces. Make
+         * that word a BGL end opcode so the broken draw completes too. */
+        if ((flags & TEX_FACE) && n >= 2 && stride_five_end < sizeof code)
+            w16(code + stride_five_end, 0);
+        code[127] = table[127] = TEX_CANARY;
+        for (unsigned j = 0; j < 4; j++) {
+            memcpy(table + 16 * j, v->points[j], 12);
+            w32(table + 16 * j + 12, ((uint32_t)(0xe41d + 0x144b * j) << 16) | (0xabcd - 59 * j));
+        }
+
+        for (unsigned j = !!(flags & TEX_FIXED_TRI); j < 2; j++) {
+            struct side *side = j ? &ours : &retail;
+            uint32_t repairs = cover_divfix;
+            unsigned bad, expected_end = n < 2 ? start : end + 8;
+            uint32_t expected_marker = n < 2 ? 0 : TEX_MARKER;
+
+            memset(&st_seen, 0, sizeof st_seen);
+            st_baseline_tail = st_retail_loop = st_fast_depth_seen = st_loaded_intersection = 0;
+            memcpy(st_program, code, sizeof code);
+            memcpy(points, table, sizeof table);
+            if (short_end != end)
+                st_marker(st_program + end, TEX_MARKER);
+            if ((flags & TEX_FACE) && stride_five_end >= sizeof code)
+                st_marker(st_program + stride_five_end, 0xbad00000 | stride_five_end);
+            if (wide_end != end)
+                st_marker(st_program + wide_end, 0xbad08000);
+            if (flags & TEX_INDEX_WRAP) {
+                memcpy(high, table, 16);
+                memcpy(points, table + 16, 16);
+            }
+            seed_textured_fixture(side, v, points, NULL);
+            if (flags & ST_TEXTURE_OFF)
+                w16(global + 0xcb6, 0);
+            if (flags & ST_SPLIT)
+                w32(side->image + 0x178, 0xf0000000);
+            call_directed(side, 0x1c, 1, (uint32_t)(uintptr_t)st_program);
+            if (faulted || st_seen.overflow || st_pending ||
+                (!st_seen.stopped && esp_after != saved_esp) ||
+                memcmp(st_program, code, sizeof code) ||
+                points[127] != TEX_CANARY || window_rec[0x7f] != TEX_CANARY ||
+                window_rec[0x81] != TEX_CANARY ||
+                ((flags & TEX_INDEX_WRAP) && memcmp(high, table, 16))) {
+                printf("G3D st fault or guard: %s %s (fault %u overflow %u, %u calls, %u events)\n",
+                       v->name, side->name, faulted, st_seen.overflow, st_seen.ncalls, st_seen.nevents);
+                vector_faults++;
+                continue;
+            }
+            if (st_baseline_tail && short_end != end) {
+                expected_end = short_end + 8;
+                expected_marker = short_marker;
+            }
+            st_seen.pc = r32(side->image + 0x126) - (uint32_t)(uintptr_t)st_program;
+            st_seen.marker = r32(global + 0x1298);
+            st_seen.flat_log = fnv((const uint8_t *)side->transcript, side->length);
+            memcpy(st_seen.clip, side->image + 0xc0, 0x66);
+            memcpy(st_seen.clip + 0x66, side->image + 0x21b, 0xcb);
+            memcpy(st_seen.fast, side->image + 0x67e0, sizeof st_seen.fast);
+            memcpy(st_seen.global_state, global, sizeof global);
+            w32(st_seen.global_state + 0x1194, 0);
+            bad = check_st_vector(v, expected_end, expected_marker);
+            bad |= cover_divfix - repairs != (j ? 0 : st_seen.repairs);
+            unsigned actual_pc = st_seen.pc, actual_marker = st_seen.marker;
+            if (st_baseline_tail && short_end != end && !bad) {
+                st_seen.pc = end + 8;
+                st_seen.marker = TEX_MARKER;
+                w32(st_seen.global_state + 0x1298, TEX_MARKER);
+                for (unsigned k = 0; k < st_seen.nevents; k++)
+                    if (st_seen.events[k][0] == ST_PC)
+                        st_seen.events[k][1] = end;
+            }
+            if (!j)
+                reference = st_seen;
+            else if (!vector_faults && !(flags & TEX_FIXED_TRI))
+                bad |= memcmp(&reference, &st_seen, sizeof reference) != 0;
+            printf("G3D st %s %s: calls %u events %u repairs %u pc %u marker %08x digest %08x %s\n",
+                   v->name, side->name, st_seen.ncalls, st_seen.nevents, st_seen.repairs,
+                   actual_pc, actual_marker, fnv((const uint8_t *)&st_seen, sizeof st_seen),
+                   bad ? "DIFF" : "PASS");
+            if (st_seen.loop_sp_delta)
+                printf("G3D st %s %s loop edge ESP delta: %ld\n",
+                       v->name, side->name, (long)(int32_t)st_seen.loop_sp_delta);
+            if (bad && j && !(flags & TEX_FIXED_TRI)) {
+                if (!vector_faults)
+                    report_st_intersections(&reference);
+                const uint32_t *expected = (const uint32_t *)&reference;
+                const uint32_t *actual = (const uint32_t *)&st_seen;
+                for (unsigned k = 0; k < sizeof reference / sizeof *actual; k++) {
+                    if (actual[k] != expected[k]) {
+                        printf("  st observation +%#x: %08x != %08x\n", k * 4, expected[k], actual[k]);
+                        break;
+                    }
+                }
+            }
+            vector_differ |= !!bad;
+        }
+        *faults += vector_faults;
+        if (!vector_faults)
+            differ += vector_differ;
+    }
+    SET_SLOT(hg2d, 0x50, w_st_vertex);
+    SET_SLOT(hg2d, 0x54, w_st_polygon);
+    *observer = NULL;
+    for (unsigned i = 0; i < sizeof st_traps / sizeof *st_traps; i++)
+        *(uint8_t *)(uintptr_t)st_traps[i].address = st_traps[i].opcode;
+    FlushInstructionCache(GetCurrentProcess(), NULL, 0);
+    for (unsigned i = sizeof st_traps / sizeof *st_traps; i > 0; i--)
+        VirtualProtect((void *)(uintptr_t)st_traps[i - 1].address, 1, protection[i - 1], &old);
+    RemoveVectoredExceptionHandler(handler);
+    VirtualFree(guard, 0, MEM_RELEASE);
+    printf("G3D st directed: %u vectors, %u differ, %u faults\n",
+           (unsigned)(sizeof st_vectors / sizeof *st_vectors), differ, *faults);
+    return differ;
+}
+
 int main(int argc, char **argv)
 {
     uint32_t n = argc > 1 ? (uint32_t)arg_count(argv[1]) : 20000;
@@ -6016,6 +6624,10 @@ int main(int argc, char **argv)
         return 2;
     differ += check_textured_polygons(&textured_faults);
     if (textured_faults)
+        return 2;
+    unsigned st_faults = 0;
+    differ += check_st_polygons(&st_faults);
+    if (st_faults)
         return 2;
 
     for (i = first; i < first + n; i++) {

@@ -4431,351 +4431,332 @@ static void op_textured_face(void)
 
 /* ---- the shaded textured clipper: .text+0xd2b0..+0xdfd7 ----------------------------- */
 
-/* The textured clipper once more, each vertex carrying a shade in edi as
- * well (16.16, at +0x14 of each slot; 0x206f9213 towards 0x206f9217, the
- * first's at 0x206f921b).  Survivors go to HG2D +0x50 with GLOBAL +0xc94
- * and +0xc9c added to u and v as dwords; the close draws through +0x54. */
+struct st_vertex {
+    union {
+        struct { uint32_t shade, v, u, depth, y, x; };
+        uint32_t c[6];
+    };
+};
 
-#define HG2D_SHADED_TEXTURED_VERTEX(rec, x, y, w, u, v, shade) \
-    (eax = import_call(M32(HG2D + 0x50), (const uint32_t[]){ rec, x, y, w, u, v, shade }, 7, HG2D))
-#define HG2D_SHADED_TEXTURED_POLYGON(s) (eax = IMP1(HG2D, 0x54, s))
-
-#define LOAD_TEXTURED(at)                                                     \
-    (LOAD_VERTEX(at), ebx = M32(V((at) + 0xc)), ebp = M32(V((at) + 0x10)))
-#define STORE_TEXTURED(at)                                                    \
-    (STORE_VERTEX(at), M32(V((at) + 0xc)) = ebx, M32(V((at) + 0x10)) = ebp)
-#define LOAD_TEXTURED_CROSSING                                                \
-    (LOAD_VERTEX(0x206f90c0), ebx = M32(V(0x206f921f)), ebp = M32(V(0x206f9223)))
-
-#define LOAD_ST(at)                                                           \
-    (LOAD_TEXTURED(at), edi = M32(V((at) + 0x14)))
-#define STORE_ST(at)                                                          \
-    (STORE_TEXTURED(at), M32(V((at) + 0x14)) = edi)
-#define LOAD_ST_CROSSING                                                      \
-    (LOAD_TEXTURED_CROSSING, edi = M32(V(0x206f9213)))
-
-/* 0x206ee2b0 */
-static void crossing_st(void)
+static struct st_vertex load_st(uint32_t slot, uint32_t uv, uint32_t shade)
 {
-    int64_t p;
+    return (struct st_vertex){.x = M32(V(slot)), .y = M32(V(slot + 4)),
+                              .depth = M32(V(slot + 8)), .u = M32(V(uv)),
+                              .v = M32(V(uv + 4)), .shade = M32(V(shade))};
+}
 
-    eax = (edx & 1) << 31;                      /* sar edx,1 / rcr eax,1 */
-    edx = sar32(edx, 1);
-    idiv32(ebx);
-    ebp = eax;
-    eax = M32(V(0x206f9227)) - M32(V(0x206f921f));
-    p = (int64_t)(int32_t)eax * (int32_t)ebp;
-    p = (int64_t)((uint64_t)p << 1);
-    eax = (uint32_t)p;
-    edx = (uint32_t)((uint64_t)p >> 32);
-    M32(V(0x206f921f)) += edx;
-    eax = M32(V(0x206f922b)) - M32(V(0x206f9223));
-    p = (int64_t)(int32_t)eax * (int32_t)ebp;
-    p = (int64_t)((uint64_t)p << 1);
-    eax = (uint32_t)p;
-    edx = (uint32_t)((uint64_t)p >> 32);
-    M32(V(0x206f9223)) += edx;
-    eax = M32(V(0x206f9217)) - M32(V(0x206f9213));
-    p = (int64_t)(int32_t)eax * (int32_t)ebp;
-    p = (int64_t)((uint64_t)p << 1);
-    eax = (uint32_t)p;
-    edx = (uint32_t)((uint64_t)p >> 32);
-    M32(V(0x206f9213)) += edx;
-    eax = ebp;
-    ecx -= esi;
-    p = (int64_t)(int32_t)eax * (int32_t)ecx;
-    p = (int64_t)((uint64_t)p << 1);
-    eax = (uint32_t)p;
-    edx = (uint32_t)((uint64_t)p >> 32);
-    esi += edx;
-    ecx = eax;
-    eax = M32(V(0x206f90d4)) - M32(V(0x206f90c8));
-    p = (int64_t)(int32_t)eax * (int32_t)ebp;
-    p = (int64_t)((uint64_t)p << 1);
-    eax = (uint32_t)p;
-    edx = (uint32_t)((uint64_t)p >> 32);
-    edx += M32(V(0x206f90c8));
+static struct st_vertex load_st_slot(uint32_t slot)
+{
+    return load_st(slot, slot + 0xc, slot + 0x14);
+}
+
+static void store_st(uint32_t slot, struct st_vertex vertex)
+{
+    M32(V(slot)) = vertex.x;
+    M32(V(slot + 4)) = vertex.y;
+    M32(V(slot + 8)) = vertex.depth;
+    M32(V(slot + 0xc)) = vertex.u;
+    M32(V(slot + 0x10)) = vertex.v;
+    M32(V(slot + 0x14)) = vertex.shade;
+}
+
+static void mirror_st(struct st_vertex vertex)
+{
+    edx = vertex.x;
+    ecx = vertex.y;
+    eax = vertex.depth;
+    esi = 0u - vertex.depth;
+    ebx = vertex.u;
+    ebp = vertex.v;
+    edi = vertex.shade;
+}
+
+/* Optional observation points used by the directed PE32 harness. */
+enum {
+    ST_QUOTIENT = 1, ST_RESTORED, ST_INTERSECTION, ST_SUBMIT,
+    ST_CLOSE_INPUT, ST_CLOSED, ST_LOOP, ST_LOOP_EDGE, ST_ROUTE,
+    ST_FAST_DEPTH, ST_PC
+};
+
+void (*g3d_st_observer)(uint32_t, uint32_t, uint32_t) __asm__("_g3dstcb");
+
+static void observe_st(uint32_t event, uint32_t first, uint32_t second)
+{
+    if (g3d_st_observer)
+        g3d_st_observer(event, first, second);
+}
+
+/* 0x206ee2b0: the host-repaired signed divide and the high dword
+ * of each doubled signed product. Keep both fractions for later planes. */
+static struct st_vertex crossing_st(struct st_vertex current, struct st_vertex previous,
+                                         uint32_t numerator, uint32_t denominator)
+{
+    uint32_t remainder;
+    uint32_t quotient = fs98_idiv32(sar32(numerator, 1), numerator << 31,
+                                    denominator, &remainder);
+
+    eax = ebp = quotient;
+    edx = remainder;
+    observe_st(ST_QUOTIENT, numerator, denominator);
+    current.u += shaded_step(quotient, previous.u - current.u);
+    M32(V(0x206f921f)) = current.u;
+    current.v += shaded_step(quotient, previous.v - current.v);
+    M32(V(0x206f9223)) = current.v;
+    current.shade += shaded_step(quotient, previous.shade - current.shade);
+    M32(V(0x206f9213)) = current.shade;
+    current.x += shaded_step(quotient, previous.x - current.x);
+    current.y += shaded_step(quotient, previous.y - current.y);
+    current.depth += shaded_step(quotient, previous.depth - current.depth);
+    return current;
 }
 
 /* 0x206ee325, 0x206ee36b, 0x206ee3af, 0x206ee3f5 */
-#define ONTO_ST(name, a, b, adj, op, e, f, neg, store_e)                      \
-static void name(void)                                                        \
-{                                                                             \
-    ebx = M32(V(a));                                                          \
-    edx = M32(V(0x206f90c8));                                                 \
-    ebx += edx;                                                               \
-    ebx -= M32(V(b));                                                         \
-    ebx -= M32(V(0x206f90d4));                                                \
-    edx op M32(V(adj));                                                       \
-    ecx = M32(V(e));                                                          \
-    esi = M32(V(f));                                                          \
-    crossing_st();                                                            \
-    M32(V(0x206f90c8)) = edx;                                                 \
-    M32(V(f)) = esi;                                                          \
-    if (neg)                                                                  \
-        edx = (uint32_t)-(int32_t)edx;                                        \
-    M32(V(store_e)) = edx;                                                    \
+#define ONTO_ST(name, axis, other, other_slot, axis_slot, low) \
+static struct st_vertex name(struct st_vertex current, struct st_vertex previous) \
+{ \
+    uint32_t first = low ? current.axis : previous.axis; \
+    uint32_t second = low ? previous.axis : current.axis; \
+    uint32_t numerator = low ? current.depth + current.axis : current.depth - current.axis; \
+    uint32_t denominator = first + current.depth - second - previous.depth; \
+    ebx = denominator; \
+    ecx = previous.other; \
+    esi = current.other; \
+    struct st_vertex intersection = crossing_st(current, previous, numerator, denominator); \
+    M32(V(0x206f90c8)) = intersection.depth; \
+    M32(V(other_slot)) = intersection.other; \
+    intersection.axis = low ? 0u - intersection.depth : intersection.depth; \
+    M32(V(axis_slot)) = intersection.axis; \
+    return intersection; \
 }
 
-ONTO_ST(onto_y_low_st, 0x206f90c4, 0x206f90d0, 0x206f90c4, +=, 0x206f90cc, 0x206f90c0, 1, 0x206f90c4)
-ONTO_ST(onto_y_high_st, 0x206f90d0, 0x206f90c4, 0x206f90c4, -=, 0x206f90cc, 0x206f90c0, 0, 0x206f90c4)
-ONTO_ST(onto_x_low_st, 0x206f90c0, 0x206f90cc, 0x206f90c0, +=, 0x206f90d0, 0x206f90c4, 1, 0x206f90c0)
-ONTO_ST(onto_x_high_st, 0x206f90cc, 0x206f90c0, 0x206f90c0, -=, 0x206f90d0, 0x206f90c4, 0, 0x206f90c0)
+ONTO_ST(onto_y_low_st, y, x, 0x206f90c0, 0x206f90c4, 1)
+ONTO_ST(onto_y_high_st, y, x, 0x206f90c0, 0x206f90c4, 0)
+ONTO_ST(onto_x_low_st, x, y, 0x206f90c4, 0x206f90c0, 1)
+ONTO_ST(onto_x_high_st, x, y, 0x206f90c4, 0x206f90c0, 0)
 
-static void stage1_st(void);
-static void stage2_st(void);
-static void stage3_st(void);
-static void emit_st(void);
+static void stage1_st(struct st_vertex vertex);
+static void stage2_st(struct st_vertex vertex);
+static void stage3_st(struct st_vertex vertex);
+static void emit_st(struct st_vertex vertex);
 
-/* 0x206eeb8f -- a vertex to HG2D +0x50, u and v moved by GLOBAL +0xc94 and
- * +0xc9c (left so in ebx and ebp), esi the window record. */
-static void emit_raw_st(void)
+/* 0x206eeb8f: mirror the submitted vertex before the retail bridge.
+ * The bridge can re-enter G3D, so leave its model writes in place. */
+static void emit_raw_st(struct st_vertex vertex)
 {
-    esi = G;
-    ebx += M32(esi + 0xc94);
-    ebp += M32(esi + 0xc9c);
-    esi = M32(esi + 0x1194);
-    HG2D_SHADED_TEXTURED_VERTEX(esi, edx, ecx, eax, ebx, ebp, edi);
+    eax = vertex.depth;
+    ecx = vertex.y;
+    edx = vertex.x;
+    ebx = vertex.u + M32(G + 0xc94);
+    ebp = vertex.v + M32(G + 0xc9c);
+    edi = vertex.shade;
+    esi = M32(G + 0x1194);
+    observe_st(ST_SUBMIT, 0, 0);
+#if defined(FS98_RETAIL_ABI)
+    eax = import_call(M32(HG2D + 0x50),
+                      (const uint32_t[]){esi, edx, ecx, eax, ebx, ebp, edi}, 7, HG2D);
+#else
+    ((fs98_hg2d_shaded_textured_vertex)(uintptr_t)M32(HG2D + 0x50))(
+        esi, edx, ecx, eax, ebx, ebp, edi);
+#endif
 }
 
-static void first2_st(void)                     /* 0x206ee590 */
+static void emit_st(struct st_vertex vertex)
 {
-    STORE_ST(0x206f923a);
-    STORE_ST(0x206f9252);
+    uint32_t magnitude;
+
+    if (vertex.depth == 0) {
+        vertex.depth = 0x10000;
+        vertex.x = 0;
+        vertex.y = 0;
+    } else {
+        vertex.x = clamp_shaded_axis(vertex.x, vertex.depth, &magnitude);
+        vertex.y = clamp_shaded_axis(vertex.y, vertex.depth, &magnitude);
+    }
+    emit_raw_st(vertex);
+}
+
+/* 0x206ee590 / 0x206ee52a / 0x206ee4c4: a stage's first vertex. */
+static void first2_st(struct st_vertex vertex)
+{
+    store_st(0x206f923a, vertex);
+    store_st(0x206f9252, vertex);
     M8(V(0x206f92e2)) = 0;
-    if ((int32_t)ecx < (int32_t)esi) {
+    if ((int32_t)vertex.y < (int32_t)(0u - vertex.depth)) {
         M8(V(0x206f92e2)) = 1;
         return;
     }
-    emit_st();
+    emit_st(vertex);
 }
 
-static void first1_st(void)                     /* 0x206ee52a */
+static void first1_st(struct st_vertex vertex)
 {
-    STORE_ST(0x206f92b2);
-    STORE_ST(0x206f92ca);
+    store_st(0x206f92b2, vertex);
+    store_st(0x206f92ca, vertex);
     M8(V(0x206f92e5)) = 0;
-    if ((int32_t)ecx > (int32_t)eax) {
+    if ((int32_t)vertex.y > (int32_t)vertex.depth) {
         M8(V(0x206f92e5)) = 1;
         return;
     }
     M8(V(0x206f9239)) = 0;
-    first2_st();
+    first2_st(vertex);
 }
 
-static void first0_st(void)                     /* 0x206ee4c4 */
+static void first0_st(struct st_vertex vertex)
 {
-    STORE_ST(0x206f926a);
-    STORE_ST(0x206f9282);
+    store_st(0x206f926a, vertex);
+    store_st(0x206f9282, vertex);
     M8(V(0x206f92e3)) = 0;
-    if ((int32_t)edx < (int32_t)esi) {
+    if ((int32_t)vertex.x < (int32_t)(0u - vertex.depth)) {
         M8(V(0x206f92e3)) = 1;
         return;
     }
     M8(V(0x206f9238)) = 0;
-    first1_st();
+    first1_st(vertex);
 }
 
-/* 0x206ee439 -- the polygon's first vertex (0x206f90c0, its u, v and shade
- * at 0x206f921f, 0x206f9223, 0x206f9213). */
-static void st_first(void)
+/* 0x206ee439 -- the shaded-textured polygon's first vertex. */
+static void st_first(struct st_vertex vertex)
 {
     SET_AL(1);
     M8(V(0x206f9237)) = AL;
     M8(V(0x206f9238)) = AL;
     M8(V(0x206f9239)) = AL;
-    LOAD_VERTEX(0x206f90c0);
-    ebx = M32(V(0x206f921f));
-    ebp = M32(V(0x206f9223));
-    edi = M32(V(0x206f9213));
+
+    mirror_st(vertex);
     /* RETAIL BUG (kept): G3D-9 -- the unclipped path, taken only with 0x206f90f6 at 2, which G3D never writes. */
     if (M16(V(0x206f90f6)) == 2) {
-        emit_raw_st();
+        emit_raw_st(vertex);
         return;
     }
-    STORE_ST(0x206f929a);
+    store_st(0x206f929a, vertex);
     M8(V(0x206f92e4)) = 0;
-    if ((int32_t)edx > (int32_t)eax) {
+    if ((int32_t)vertex.x > (int32_t)vertex.depth) {
         M8(V(0x206f92e4)) = 1;
         return;
     }
     M8(V(0x206f9237)) = 0;
-    first0_st();
+    first0_st(vertex);
 }
 
 /* 0x206eebd1, 0x206eec44, 0x206eecb7, 0x206eed2a */
-static void cross_with_st(uint32_t prev, void (*onto)(void))
+static struct st_vertex cross_with_st(struct st_vertex current, struct st_vertex previous,
+                                  struct st_vertex (*onto)(struct st_vertex, struct st_vertex))
 {
-    uint32_t d = edx, c = ecx, a = eax, s = esi, b = ebx, p = ebp, i = edi;
+    M32(V(0x206f90c0)) = current.x;
+    M32(V(0x206f90c4)) = current.y;
+    M32(V(0x206f90c8)) = current.depth;
+    M32(V(0x206f921f)) = current.u;
+    M32(V(0x206f9223)) = current.v;
+    M32(V(0x206f9213)) = current.shade;
+    M32(V(0x206f90cc)) = previous.x;
+    M32(V(0x206f90d0)) = previous.y;
+    M32(V(0x206f90d4)) = previous.depth;
+    M32(V(0x206f9227)) = previous.u;
+    M32(V(0x206f922b)) = previous.v;
+    M32(V(0x206f9217)) = previous.shade;
+    struct st_vertex intersection = onto(current, previous);
 
-    STORE_VERTEX(0x206f90c0);
-    M32(V(0x206f921f)) = ebx;
-    M32(V(0x206f9223)) = ebp;
-    M32(V(0x206f9213)) = edi;
-    M32(V(0x206f90cc)) = M32(V(prev));
-    M32(V(0x206f90d0)) = M32(V(prev + 4));
-    M32(V(0x206f90d4)) = M32(V(prev + 8));
-    M32(V(0x206f9227)) = M32(V(prev + 0xc));
-    M32(V(0x206f922b)) = M32(V(prev + 0x10));
-    M32(V(0x206f9217)) = M32(V(prev + 0x14));
-    onto();
-    edi = i, ebp = p, ebx = b, esi = s, eax = a, ecx = c, edx = d;
+    mirror_st(current);
+    observe_st(ST_RESTORED, 0, 0);
+    return intersection;
+}
+
+static struct st_vertex st_intersection(struct st_vertex intersection)
+{
+    mirror_st(intersection);
+    observe_st(ST_INTERSECTION, 0, 0);
+    return intersection;
 }
 
 #define STAGE_ST(name, flag_first, first, flag_out, prev, out_test, onto, next) \
-static void name(void)                                                        \
-{                                                                             \
-    if (first_bit(V(flag_first))) {                                           \
-        first();                                                              \
-        return;                                                               \
-    }                                                                         \
-    if (M8(V(flag_out)) == 1) {                                               \
-        if (out_test) {                                                       \
-            STORE_ST(prev);                                                   \
-            return;                                                           \
-        }                                                                     \
-        M8(V(flag_out)) = 0;                                                  \
-        cross_with_st(prev, onto);                                            \
-        STORE_ST(prev);                                                       \
-        LOAD_ST_CROSSING;                                                     \
-        next();                                                               \
-        LOAD_ST(prev);                                                        \
-        next();                                                               \
-        return;                                                               \
-    }                                                                         \
-    if (out_test) {                                                           \
-        M8(V(flag_out)) = 1;                                                  \
-        cross_with_st(prev, onto);                                            \
-        STORE_ST(prev);                                                       \
-        LOAD_ST_CROSSING;                                                     \
-        next();                                                               \
-        return;                                                               \
-    }                                                                         \
-    STORE_ST(prev);                                                           \
-    next();                                                                   \
+static void name(struct st_vertex vertex) \
+{ \
+    mirror_st(vertex); \
+    if (first_bit(V(flag_first))) { \
+        first(vertex); \
+        return; \
+    } \
+    int was_outside = M8(V(flag_out)) == 1; \
+    int outside = (out_test); \
+    if (outside != was_outside) { \
+        M8(V(flag_out)) = outside; \
+        struct st_vertex intersection = cross_with_st(vertex, load_st_slot(prev), onto); \
+        store_st(prev, vertex); \
+        next(st_intersection(intersection)); \
+        if (!outside) \
+            next(load_st_slot(prev)); \
+        return; \
+    } \
+    store_st(prev, vertex); \
+    if (!outside) \
+        next(vertex); \
 }
 
 /* 0x206ee761, 0x206ee8aa, 0x206ee9f3 */
 STAGE_ST(stage1_st, 0x206f9237, first0_st, 0x206f92e3, 0x206f9282,
-         (int32_t)edx < (int32_t)esi, onto_x_low_st, stage2_st)
+        (int32_t)vertex.x < (int32_t)(0u - vertex.depth), onto_x_low_st, stage2_st)
 STAGE_ST(stage2_st, 0x206f9238, first1_st, 0x206f92e5, 0x206f92ca,
-         (int32_t)ecx > (int32_t)eax, onto_y_high_st, stage3_st)
+        (int32_t)vertex.y > (int32_t)vertex.depth, onto_y_high_st, stage3_st)
 STAGE_ST(stage3_st, 0x206f9239, first2_st, 0x206f92e2, 0x206f9252,
-         (int32_t)ecx < (int32_t)esi, onto_y_low_st, emit_st)
+        (int32_t)vertex.y < (int32_t)(0u - vertex.depth), onto_y_low_st, emit_st)
 
-/* 0x206ee5ef -- the polygon's next vertex. */
-static void st_next(void)
+/* 0x206ee5ef -- the shaded-textured polygon's next vertex. */
+static void st_next(struct st_vertex vertex)
 {
-    LOAD_VERTEX(0x206f90c0);
-    ebx = M32(V(0x206f921f));
-    ebp = M32(V(0x206f9223));
-    edi = M32(V(0x206f9213));
+    int was_outside = M8(V(0x206f92e4)) == 1;
+    int outside = (int32_t)vertex.x > (int32_t)vertex.depth;
+
+    mirror_st(vertex);
     /* RETAIL BUG (kept): G3D-9 -- the unclipped path, taken only with 0x206f90f6 at 2, which G3D never writes. */
     if (M16(V(0x206f90f6)) == 2) {
-        emit_raw_st();
+        emit_raw_st(vertex);
         return;
     }
-    if (M8(V(0x206f92e4)) == 1) {
-        if ((int32_t)edx > (int32_t)eax) {
-            STORE_ST(0x206f929a);
-            return;
-        }
-        M8(V(0x206f92e4)) = 0;
-        cross_with_st(0x206f929a, onto_x_high_st);
-        STORE_ST(0x206f929a);
-        LOAD_ST_CROSSING;
-        stage1_st();
-        LOAD_ST(0x206f929a);
-        stage1_st();
+    if (outside != was_outside) {
+        M8(V(0x206f92e4)) = outside;
+        struct st_vertex intersection = cross_with_st(vertex, load_st_slot(0x206f929a),
+                                                  onto_x_high_st);
+        store_st(0x206f929a, vertex);
+        stage1_st(st_intersection(intersection));
+        if (!outside)
+            stage1_st(load_st_slot(0x206f929a));
         return;
     }
-    if ((int32_t)edx > (int32_t)eax) {
-        M8(V(0x206f92e4)) = 1;
-        cross_with_st(0x206f929a, onto_x_high_st);
-        STORE_ST(0x206f929a);
-        LOAD_ST_CROSSING;
-        stage1_st();
-        return;
-    }
-    STORE_ST(0x206f929a);
-    stage1_st();
-}
-
-/* 0x206eeb42 -- a survivor clamped as emit() does, u kept through it. */
-static void emit_st(void)
-{
-    esi = ebx;
-    if (eax == 0) {
-        eax = 0x10000;                          /* 0x206eeb68 */
-        edx = 0;
-        ecx = 0;
-        emit_raw_st();
-        return;
-    }
-    ebx = edx;
-    if ((int32_t)ebx < 0)
-        ebx = (uint32_t)-(int32_t)ebx;
-    if ((int32_t)ebx > (int32_t)eax) {
-        uint32_t neg = (int32_t)edx < 0;
-
-        edx = eax;
-        if (neg)
-            edx = (uint32_t)-(int32_t)edx;
-    }
-    ebx = ecx;
-    if ((int32_t)ebx < 0)
-        ebx = (uint32_t)-(int32_t)ebx;
-    if ((int32_t)ebx > (int32_t)eax) {
-        uint32_t neg = (int32_t)ecx < 0;
-
-        ecx = eax;
-        if (neg)
-            ecx = (uint32_t)-(int32_t)ecx;
-    }
-    ebx = esi;
-    emit_raw_st();
+    store_st(0x206f929a, vertex);
+    if (!outside)
+        stage1_st(vertex);
 }
 
 /* 0x206eeec7, 0x206eef0b, 0x206eef4f, 0x206eef93 */
-#define CLOSE_ST(name, flag_out, prev, out_test, onto, next)                  \
-static void name(void)                                                        \
-{                                                                             \
-    if (M8(V(flag_out)) == 1 ? (out_test) : !(out_test))                      \
-        return;                                                               \
-    cross_with_st(prev, onto);                                                \
-    LOAD_ST_CROSSING;                                                         \
-    next();                                                                   \
+#define CLOSE_ST(name, flag_out, prev, out_test, onto, next) \
+static void name(struct st_vertex vertex) \
+{ \
+    mirror_st(vertex); \
+    if ((M8(V(flag_out)) == 1) != (out_test)) \
+        next(st_intersection(cross_with_st(vertex, load_st_slot(prev), onto))); \
 }
 
-CLOSE_ST(close0_st, 0x206f92e4, 0x206f929a, (int32_t)edx > (int32_t)eax, onto_x_high_st, stage1_st)
-CLOSE_ST(close1_st, 0x206f92e3, 0x206f9282, (int32_t)edx < (int32_t)esi, onto_x_low_st, stage2_st)
-CLOSE_ST(close2_st, 0x206f92e5, 0x206f92ca, (int32_t)ecx > (int32_t)eax, onto_y_high_st, stage3_st)
-CLOSE_ST(close3_st, 0x206f92e2, 0x206f9252, (int32_t)ecx < (int32_t)esi, onto_y_low_st, emit_st)
+CLOSE_ST(close0_st, 0x206f92e4, 0x206f929a, (int32_t)vertex.x > (int32_t)vertex.depth, onto_x_high_st, stage1_st)
+CLOSE_ST(close1_st, 0x206f92e3, 0x206f9282, (int32_t)vertex.x < (int32_t)(0u - vertex.depth), onto_x_low_st, stage2_st)
+CLOSE_ST(close2_st, 0x206f92e5, 0x206f92ca, (int32_t)vertex.y > (int32_t)vertex.depth, onto_y_high_st, stage3_st)
+CLOSE_ST(close3_st, 0x206f92e2, 0x206f9252, (int32_t)vertex.y < (int32_t)(0u - vertex.depth), onto_y_low_st, emit_st)
 
-/* 0x206eed9d -- close the polygon (its first vertex's u, v and shade at
- * 0x206f922f, 0x206f9233, 0x206f921b) and draw it unless GLOBAL +0x2f0
- * counts past zero. */
+/* 0x206eed9d -- close the shaded-textured polygon. The first vertex lives in the image,
+ * with U/V at 0x206f922f/0x206f9233 and shade at 0x206f921b. */
 static void st_close(void)
 {
     /* RETAIL BUG (kept): G3D-9 -- the unclipped path, taken only with 0x206f90f6 at 2, which G3D never writes. */
     if (M16(V(0x206f90f6)) != 2) {
-        LOAD_VERTEX(0x206f90e4);
-        ebx = M32(V(0x206f922f));
-        ebp = M32(V(0x206f9233));
-        edi = M32(V(0x206f921b));
-        close0_st();
+        close0_st(load_st(0x206f90e4, 0x206f922f, 0x206f921b));
         if (first_bit(V(0x206f9237)))
             goto done;
-        LOAD_ST(0x206f926a);
-        close1_st();
+        close1_st(load_st_slot(0x206f926a));
         if (first_bit(V(0x206f9238)))
             goto done;
-        LOAD_ST(0x206f92b2);
-        close2_st();
+        close2_st(load_st_slot(0x206f92b2));
         if (first_bit(V(0x206f9239)))
             goto done;
-        LOAD_ST(0x206f923a);
-        close3_st();
+        close3_st(load_st_slot(0x206f923a));
     }
     edi = G;                                    /* 0x206eee7b */
     M32(edi + 0x2f0) -= 1;
@@ -4783,10 +4764,16 @@ static void st_close(void)
         goto done;
     edi = M32(edi + 0x1194);
     edi += 0x80;
-    HG2D_SHADED_TEXTURED_POLYGON(edi);
+    observe_st(ST_CLOSE_INPUT, 0, 0);
+#if defined(FS98_RETAIL_ABI)
+    eax = IMP1(HG2D, 0x54, edi);
+#else
+    ((fs98_hg2d_shaded_textured_close)(uintptr_t)M32(HG2D + 0x54))(edi);
+#endif
 done:
     eax = G;
     M16(eax + 0x2f4) = 0;
+    observe_st(ST_CLOSED, 0, 0);
 }
 
 /* ---- shaded textured facets: .text+0xb310..+0xbf0c ---------------------------------- */
@@ -4795,34 +4782,24 @@ done:
  * half of the point's +0xc, to 0x206f9213.  Unlike 0x20's, u and v are
  * kept as they are, 16.16 (the emit adds GLOBAL +0xc94/+0xc9c); in the map
  * the flat clipper draws it. */
-static void st_uv(int first)
+static struct textured_uv_pair st_uv(uint32_t cursor)
 {
-    SET_BX(M16(esi + 2));
-    SET_BP(M16(esi + 4));
-    M16(V(0x206f921f)) = 0;
-    M16(V(0x206f9221)) = BX;
-    M16(V(0x206f9223)) = 0;
-    M16(V(0x206f9225)) = BP;
-    if (first) {
-        M16(V(0x206f922f)) = 0;
-        M16(V(0x206f9231)) = BX;
-        M16(V(0x206f9233)) = 0;
-        M16(V(0x206f9235)) = BP;
-    }
+    SET_BX(M16(cursor + 2));
+    SET_BP(M16(cursor + 4));
+    return (struct textured_uv_pair){(uint32_t)BX << 16, (uint32_t)BP << 16};
 }
 
-/* 0x206ec7a8 -- the first vertex; the index times 16 after zero-extending. */
-static void st_vertex_first(void)
+/* 0x206ec7a8 -- the first index scales in a dword. */
+static void st_vertex_first(uint32_t cursor, uint32_t count)
 {
-    uint32_t keep_esi = esi, keep_ecx = ecx, i;
+    struct textured_uv_pair uv = st_uv(cursor);
 
-    st_uv(1);
-    lods16();
-    eax = AX;
-    eax <<= 4;
-    eax += M32(V(0x206f912a));
-    esi = eax;
-    for (i = 0; i < 6; i++) {
+    M32(V(0x206f921f)) = uv.u;
+    M32(V(0x206f9223)) = uv.v;
+    M32(V(0x206f922f)) = uv.u;
+    M32(V(0x206f9233)) = uv.v;
+    esi = ((uint32_t)M16(cursor) << 4) + M32(V(0x206f912a));
+    for (uint32_t i = 0; i < 6; i++) {
         lods16();
         M16(V(0x206f90c0) + 2 * i) = AX;
         M16(V(0x206f90e4) + 2 * i) = AX;
@@ -4835,23 +4812,20 @@ static void st_vertex_first(void)
     if (M16(edi + 0xdca) != 0)
         polygon_first();
     else
-        st_first();
-    esi = keep_esi, ecx = keep_ecx;
+        st_first(load_st(0x206f90c0, 0x206f921f, 0x206f9213));
+    esi = cursor;
+    ecx = count;
 }
 
-/* 0x206ec885 -- a next vertex; the index times 16 in a word (shl ax,4), as
- * 0x20's. */
-static void st_vertex_next(void)
+/* 0x206ec885 -- the next index scales in AX before zero-extension. */
+static void st_vertex_next(uint32_t cursor, uint32_t count)
 {
-    uint32_t keep_esi = esi, keep_ecx = ecx, i;
+    struct textured_uv_pair uv = st_uv(cursor);
 
-    st_uv(0);
-    lods16();
-    SET_AX(AX << 4);
-    eax = AX;
-    eax += M32(V(0x206f912a));
-    esi = eax;
-    for (i = 0; i < 6; i++) {
+    M32(V(0x206f921f)) = uv.u;
+    M32(V(0x206f9223)) = uv.v;
+    esi = (uint16_t)(M16(cursor) << 4) + M32(V(0x206f912a));
+    for (uint32_t i = 0; i < 6; i++) {
         lods16();
         M16(V(0x206f90c0) + 2 * i) = AX;
     }
@@ -4862,8 +4836,9 @@ static void st_vertex_next(void)
     if (M16(edi + 0xdca) != 0)
         polygon_next();
     else
-        st_next();
-    esi = keep_esi, ecx = keep_ecx;
+        st_next(load_st(0x206f90c0, 0x206f921f, 0x206f9213));
+    esi = cursor;
+    ecx = count;
 }
 
 /* 0x206ec91a -- the close: the flat one in the map. */
@@ -4888,8 +4863,6 @@ static void st_end(void)
  * shaded textured clipper.  The draw reads GLOBAL +0xcb6 through the edi it
  * came in with, before loading GLOBAL's address: G from both handlers, and
  * G after any draw. */
-struct st_vertex { uint32_t c[6]; };            /* c[5] x .. c[0] shade */
-
 static struct st_vertex st_mid(const struct st_vertex *a, const struct st_vertex *b, uint32_t at)
 {
     struct st_vertex m;
@@ -4907,35 +4880,29 @@ static void st_fast_draw(const struct st_vertex *v, uint32_t n)
 {
     uint32_t i;
 
-    SET_AX(M16(edi + 0xcb6));
+    SET_AX(M16(G + 0xcb6));
     SET_AL((uint8_t)((AL >> 1) | (AL << 7)));
-    SET_AX(AX | M16(edi + 0xcb6));
+    SET_AX(AX | M16(G + 0xcb6));
     edi = G;
     M16(edi + 0xc90) = AX;
     polygon_count();
     for (i = 0; i < n; i++) {
-        edx = v[i].c[5];
-        ecx = v[i].c[4];
-        eax = v[i].c[3];
-        esi = v[i].c[2];
-        edi = v[i].c[1];
-        ebx = v[i].c[0];
-        M32(V(0x206f90c0)) = edx;
-        M32(V(0x206f90c4)) = ecx;
-        M32(V(0x206f90c8)) = eax;
-        M32(V(0x206f921f)) = esi;
-        M32(V(0x206f9223)) = edi;
-        M32(V(0x206f9213)) = ebx;
+        M32(V(0x206f90c0)) = v[i].x;
+        M32(V(0x206f90c4)) = v[i].y;
+        M32(V(0x206f90c8)) = v[i].depth;
+        M32(V(0x206f921f)) = v[i].u;
+        M32(V(0x206f9223)) = v[i].v;
+        M32(V(0x206f9213)) = v[i].shade;
         if (i == 0) {
-            M32(V(0x206f90e4)) = edx;
-            M32(V(0x206f90e8)) = ecx;
-            M32(V(0x206f90ec)) = eax;
-            M32(V(0x206f922f)) = esi;
-            M32(V(0x206f9233)) = edi;
-            M32(V(0x206f921b)) = ebx;
-            st_first();
+            M32(V(0x206f90e4)) = v[i].x;
+            M32(V(0x206f90e8)) = v[i].y;
+            M32(V(0x206f90ec)) = v[i].depth;
+            M32(V(0x206f922f)) = v[i].u;
+            M32(V(0x206f9233)) = v[i].v;
+            M32(V(0x206f921b)) = v[i].shade;
+            st_first(v[i]);
         } else {
-            st_next();
+            st_next(v[i]);
         }
     }
     st_close();
@@ -5040,7 +5007,7 @@ static void st_fast_quad(uint16_t depth, const struct st_vertex *v)
  * a word as the rest do, a deliberate fix of a crash; docs/modules/g3d.md
  * has the details, and the harness keeps clear of it.
  * RETAIL BUG (fixed, not kept): G3D-12 -- retail's 0x7b quad pushes its depth as a dword; here a word. */
-static void st_fast_shape(uint32_t n)
+static void st_fast_shape(uint32_t cursor, uint32_t n)
 {
     struct st_vertex v[4];
     uint32_t i;
@@ -5048,14 +5015,14 @@ static void st_fast_shape(uint32_t n)
     for (i = 0; i < n; i++) {
         uint32_t slot = n - 1 - i;
 
-        ebx = M16(esi);
+        ebx = M16(cursor);
         ebx <<= 4;
         ebx += M32(V(0x206f912a));
         v[slot].c[5] = M32(ebx);
         v[slot].c[4] = M32(ebx + 4);
         v[slot].c[3] = M32(ebx + 8);
-        SET_AX(M16(esi + 2));
-        SET_DX(M16(esi + 4));
+        SET_AX(M16(cursor + 2));
+        SET_DX(M16(cursor + 4));
         eax <<= 16;
         edx <<= 16;
         v[slot].c[2] = eax;
@@ -5063,8 +5030,9 @@ static void st_fast_shape(uint32_t n)
         eax = M32(ebx + 0xc);
         SET_AX(0);
         v[slot].c[0] = eax;
-        esi += 6;
+        esi = (cursor += 6);
     }
+    observe_st(ST_FAST_DEPTH, 0, 0);
     if (n == 3)
         st_fast_triangle(0, v);
     else
@@ -5073,33 +5041,35 @@ static void st_fast_shape(uint32_t n)
 
 /* The general path's vertices: dec ecx then loop again, so a facet of one
  * vertex walks four billion. */
-static void st_vertices(void)
+static void st_vertices(uint32_t cursor, uint32_t count)
 {
     textured_start();                           /* 0x206ec76d, the same */
-    st_vertex_first();
-    esi += 6;
-    ecx--;
+    st_vertex_first(cursor, count);
+    esi = (cursor += 6);
+    ecx = --count;
     do {
-        st_vertex_next();
-        esi += 6;
-    } while (--ecx != 0);
+        observe_st(ST_LOOP_EDGE, 1, 0);
+        st_vertex_next(cursor, count);
+        esi = (cursor += 6);
+        uint32_t restored = count;
+        ecx = --count;
+        observe_st(ST_LOOP, restored, count != 0);
+    } while (count != 0);
+    observe_st(ST_LOOP_EDGE, 0, 0);
     st_end();
 }
 
-/* The fast path's test, as 0x20's but through the edi the handler has:
- * 0x7a loads GLOBAL's address for it, 0x7b keeps the one it loaded before
- * the shading (which leaves it so). */
-static int st_fast(uint32_t count)
+static int st_fast(uint32_t cursor, uint32_t count)
 {
-    if (M16(V(0x206f90f4)) == 0 || M16(edi + 0xdca) != 0)
-        return 0;
-    M16(edi + 0x12a2) = 1;
-    if (M32(edi + 0x12a4) & 8)
-        return 0;
-    if (count == 3 || count == 4) {
-        st_fast_shape(count);
-        return 1;
+    if (M16(V(0x206f90f4)) != 0 && M16(edi + 0xdca) == 0) {
+        M16(edi + 0x12a2) = 1;
+        if (!(M32(edi + 0x12a4) & 8u) && (count == 3 || count == 4)) {
+            observe_st(ST_ROUTE, count, 0);
+            st_fast_shape(cursor, count);
+            return 1;
+        }
     }
+    observe_st(ST_ROUTE, 0, 0);
     return 0;
 }
 
@@ -5121,11 +5091,13 @@ static void op_st_facet(void)
             shade();
             shade_colour();
         }
-        esi += 0xa;
+        uint32_t cursor = esi + 0xa;
+
+        esi = cursor;
         ecx = count;
         edi = G;
-        if (!st_fast(ecx))
-            st_vertices();
+        if (!st_fast(cursor, count))
+            st_vertices(cursor, count);
     }
     {
         uint32_t p = (uint32_t)(uint16_t)count * 6;   /* 0x206ec3a4 */
@@ -5133,9 +5105,9 @@ static void op_st_facet(void)
         SET_BX(6);
         SET_AX(p);
         SET_DX(p >> 16);
-        SET_AX(AX + 0xe);
-        eax = AX;
+        eax = (uint32_t)AX + 0xe;
         M32(V(0x206f9126)) += eax;
+        observe_st(ST_PC, 0, 0);
     }
     textured_off();
 }
@@ -5157,10 +5129,12 @@ static void op_st_face(void)
             shade();
             shade_colour();
         }
-        esi += 6;
+        uint32_t cursor = esi + 6;
+
+        esi = cursor;
         ecx = count;
-        if (!st_fast(ecx))
-            st_vertices();
+        if (!st_fast(cursor, count))
+            st_vertices(cursor, count);
     }
     {
         uint32_t p = (uint32_t)(uint16_t)count * 6;   /* 0x206ec5ce */
@@ -5168,9 +5142,9 @@ static void op_st_face(void)
         SET_BX(6);
         SET_AX(p);
         SET_DX(p >> 16);
-        SET_AX(AX + 0x10);
-        eax = AX;
+        eax = (uint32_t)AX + 0x10;
         M32(V(0x206f9126)) += eax;
+        observe_st(ST_PC, 0, 0);
     }
     textured_off();
 }

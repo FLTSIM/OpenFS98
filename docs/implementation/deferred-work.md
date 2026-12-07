@@ -292,7 +292,8 @@
 - source_spec: `docs/implementation/spec-1-9g2d-g3d-shaded-clipper-explicit.md`
   summary: RESOLVED. Story 1.9g2d: the shaded clipper carries its vertices and full shade explicitly, and ABI-off HG2D binds typed vertex and close entries.
   evidence: Full proof passed 2026-12-06 (`~/openfs98-verify/p19g2d/run.GqP1up`): identity, g3ddiff N=20000 with 32 shaded vectors, HG2D gouraud/device_vertices/device_commit/device_scene, the mixed PE32 probe, G3D breaks 29/30 on the candidate (the one miss is plane-facet-skip's historical crash, as on the baseline; all five shaded cases caught), flights, Direct3D and G3D register contracts.
-- source_spec: `docs/implementation/spec-1-9g2d-g3d-shaded-clipper-explicit.md`
-  summary: Make the textured clipper's vertices and HG2D `+0x48`/`+0x4c` boundaries explicit. Preserve the software close fallback's register rotation and the fast triangle and quad paths.
-- source_spec: `docs/implementation/spec-1-9g2d-g3d-shaded-clipper-explicit.md`
-  summary: Make the shaded-textured clipper and HG2D `+0x50`/`+0x54` boundaries explicit. Verify the UV and shade arithmetic, the close fallback and the fast shapes.
+- source_spec: `docs/implementation/spec-1-9g2e-g3d-textured-clipper-explicit.md`
+  summary: RESOLVED. Story 1.9g2e: the textured clipper carries its vertices explicitly, and ABI-off HG2D binds typed vertex and close entries.
+  evidence: Full proof passed 2026-12-06 (`~/openfs98-verify/p19g2e/run.IrbG8h`): identity, g3ddiff N=20000 with 53 textured vectors, HG2D textured/affine/optimized and the device suites, the mixed PE32 probe, G3D breaks 55/56 on the candidate and 41/42 on the baseline (the one miss is plane-facet-skip's historical crash on both; all 14 new cases caught on their named witnesses), flights, Direct3D and G3D register contracts.
+- source_spec: `docs/implementation/spec-1-9g2e-g3d-textured-clipper-explicit.md`
+  summary: Next, make the shaded-textured clipper and HG2D `+0x50`/`+0x54` boundaries explicit. Verify the UV and shade arithmetic, the close fallback and the fast shapes.

@@ -546,6 +546,15 @@ but retail's fallback epilogue rotates the saved registers: EBX gets incoming
 ESI, ESI gets incoming EDI, and EDI gets the entry frame pointer. The assembly
 shim reproduces that rotation. All seven returned registers are compared.
 
+Story 1.9g2e binds typed ABI-off software and device entries for
+`+0x48` and `+0x4c`. The software entries convert the 32-bit record or
+surface address and call the existing vertex or close body. The device
+dispatcher installs private UV and void commit entries in its lazy table
+and copies them into the active table. The public device UV vertex and
+cursor-returning commit exports retain their PE32 stdcall cleanup. The
+software fallback still reaches plain polygon close when the low texture
+word is zero. Its hardware register rotation stays in the retail adapter.
+
 The `affine` suite checks all sixteen software selectors, winding orders,
 alignment and width boundaries, triangles, crossings, flat/singleton shapes,
 large attributes and repaired divides, distance fallback and its remap path.

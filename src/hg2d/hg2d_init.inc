@@ -60,7 +60,11 @@ static uint32_t STDCALL module_init(void)
             DWORD previous_protection;
             /* The native renderer has no patched instructions. Retain the
              * retail capability probe on the bound +0x4c entry. */
+#if defined(FS98_RETAIL_ABI)
             result = VirtualProtect(POINTER(ADDRESS(affine_close) & 0xfffff000u), 0x1000, PAGE_EXECUTE_READWRITE, &previous_protection);
+#else
+            result = VirtualProtect(POINTER(ADDRESS(affine_close_native) & 0xfffff000u), 0x1000, PAGE_EXECUTE_READWRITE, &previous_protection);
+#endif
             WORD(0x5e00) = result;
         }
         if (result) WORD(0x4678) = 16;

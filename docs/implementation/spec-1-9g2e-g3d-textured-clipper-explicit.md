@@ -2,10 +2,10 @@
 title: 'Story 1.9, slice g2e: G3D''s textured clipper family carries its vertices explicitly'
 type: 'refactor'
 created: '2026-12-06'
-status: 'ready-for-dev'
-baseline_commit: 'pending -- the commit holding 1.9g2d'
+status: 'done'
+baseline_commit: 'e15b45648016a690fa9be1ede8d7bacce6a995ee'
 route: 'dispatch'
-review_loop_iteration: 0
+review_loop_iteration: 1
 context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/modules/g3d.md', '{project-root}/OpenFS98/docs/modules/hg2d.md', '{project-root}/OpenFS98/docs/implementation/spec-1-9g2d-g3d-shaded-clipper-explicit.md']
 ---
 
@@ -77,6 +77,8 @@ Trace: `~/openfs98-verify/p19g2e/trace.out`.
 
 **Decided (2026-12-06, user):** Checkpoint 1 approved with the full spec (about 4,400 tokens). Codex implements in `~/source/OpenFS98-19g2e` once 1.9g2d is committed, from that commit.
 
+**Decided (2026-12-06, user):** `textured-cross-v` is not a no-op (it removes the V product's `<< 1` doubling and is caught at the baseline, 15 differ); the spec-review claim was wrong. Keep it live on both trees and add `textured-cross-v2`.
+
 **Ask first:**
 - any retail-ABI behaviour change, including fixing a mismatch a directed witness exposes (for example a live consumer of the fallback rotation);
 - a new or dropped retail bug;
@@ -135,11 +137,11 @@ The directed vectors are end-to-end textured programs. Compare between retail an
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] **`src/g3d/g3d.c`:** the explicit textured vertex through the stages, crossing, emitters and closers; the `0x20`/`0x60` cursor and count locals; the tile array; the ABI-off typed calls.
-- [ ] **`src/hg2d/*` and `include/fs98/g3d.h`:** typed ABI-off software and device `+0x48`/`+0x4c` entries and their bindings. All new HG2D code is ABI-off only.
-- [ ] **`tools/difftest/g3ddiff.c`:** a directed textured lane covering the matrix, run through G3D `+0x1c` and kept out of the random generator. Six-argument and one-argument stubs (`ret 24`/`ret 4`) log the arguments and incoming ECX/EDX and leave distinct ECX/EDX with different high halves. Observers compare modelled registers with retail's hardware ones. Guards, canaries, a bounded stop and a separate fault status; failures count in the final `N differ`.
-- [ ] **`tools/g3d_breaks.py`:** new cases at N=2000, each with a named witness vector that must produce a completed mismatch:
-  - `textured-cross-u` (a lost U fraction) and `textured-cross-v2` (a lost V fraction: today's `textured-cross-v` replaces text with identical text, so record it as historically equivalent and keep it as such);
+- [x] **`src/g3d/g3d.c`:** the explicit textured vertex through the stages, crossing, emitters and closers; the `0x20`/`0x60` cursor and count locals; the tile array; the ABI-off typed calls.
+- [x] **`src/hg2d/*` and `include/fs98/g3d.h`:** typed ABI-off software and device `+0x48`/`+0x4c` entries and their bindings. All new HG2D code is ABI-off only.
+- [x] **`tools/difftest/g3ddiff.c`:** a directed textured lane covering the matrix, run through G3D `+0x1c` and kept out of the random generator. Six-argument and one-argument stubs (`ret 24`/`ret 4`) log the arguments and incoming ECX/EDX and leave distinct ECX/EDX with different high halves. Observers compare modelled registers with retail's hardware ones. Guards, canaries, a bounded stop and a separate fault status; failures count in the final `N differ`.
+- [x] **`tools/g3d_breaks.py`:** new cases at N=2000, each with a named witness vector that must produce a completed mismatch:
+  - `textured-cross-u` (a lost U fraction) and `textured-cross-v2` (a lost V fraction; the existing `textured-cross-v`, which drops the V product's doubling, stays a live mutation compared by name on both trees);
   - `textured-reenter-reload` (the cached vertex instead of the reload; witness: the X-high rewrite vector);
   - `textured-close-input` (the wrong last close input);
   - `textured-raw-clamp` (the raw path clamps) and `textured-raw-close` (the raw path skips the close), separately;
@@ -149,13 +151,13 @@ The directed vectors are end-to-end textured programs. Compare between retail an
   - observer mutations removing the EBP and the ESI mirrors, each caught on a named vector.
 
   Re-anchor `textured-offset`, `textured-next-wrap`, the `fast-*` cases, `tile-uv-offset`, `tile-first-word` and `tile-ret` by effect, each matching once. Pin the mutation-to-witness mapping in the runner, the queue's comparator and the anchor audit together. Require the exact directed vector set and zero directed faults on both clean trees, and extend the runner's fault/guard rejection to the textured lane.
-- [ ] **`~/openfs98-verify/p19g2e/`:** adapt the g2d queue, comparator (with the new directed counts and witness names), identity check and anchor audit; extend the mixed PE32 probe.
+- [x] **`~/openfs98-verify/p19g2e/`:** adapt the g2d queue, comparator (with the new directed counts and witness names), identity check and anchor audit; extend the mixed PE32 probe.
   - **Setup:** real G3D and HG2D at distinct bases with the real scale callback; software → Direct3D → software through the real dispatcher; the host move stub leaves ECX = 7.
   - **Real-renderer oracle:** the same textured programs on the CD pair, the rebuilt retail-ABI pair and the ABI-off pair. Check software edge and canvas state, device UV/fan/batch state, ESP after caller cleanup for six and one arguments, the fog classes, active and fallback closes and PANELS' preserved EBX. Pin the fallback rotation at the HG2D boundary separately from the known G3D bridge gap.
   - **Symbol check:** export RVAs separately from the active and cached Linkage RVAs; typed entries end in a plain `ret`, the exports in `ret 24`/`ret 4`.
   - **Cross-ABI comparison:** shared edge, canvas, fan and batch state across all three pairs. Retail paths assert the fallback rotation and the optimized scratch relative to each actual entry ESP; ABI-off asserts caller cleanup and unchanged scratch sentinels at `+0x4164` and `+0x5e04`. The documented HG2D-5 pixel exception stands if that sequence is exercised.
   - **Mutations:** a vertex and a close mutation, each finishing with a named active-software, fallback or device state mismatch and intact stack guards.
-- [ ] **Docs:** `docs/modules/{g3d,hg2d}.md`, `docs/tools.md`, `docs/open-differences.md` (the ABI-off `+0x48/+0x4c` statements), `deferred-work.md` (mark g2e done; shaded-textured next).
+- [x] **Docs:** `docs/modules/{g3d,hg2d}.md`, `docs/tools.md`, `docs/open-differences.md` (the ABI-off `+0x48/+0x4c` statements), `deferred-work.md` (mark g2e done; shaded-textured next).
 
 **Acceptance Criteria:**
 - **Lints:** given the diff, then the keep, arena (ratcheted against the baseline), divide and retail-bug lints pass.
@@ -168,13 +170,29 @@ The directed vectors are end-to-end textured programs. Compare between retail an
 
 ## Implementation Notes
 
+Codex implemented it in `~/source/OpenFS98-19g2e` (`p19g2e/implementer.md`). The full proof passed on 2026-12-06 (`~/openfs98-verify/p19g2e/run.IrbG8h`):
+- **Directed vectors:** g3ddiff N=20000 is 0 differ on both trees. It ran 53 textured vectors, plus 15 facet, 19 row and 32 shaded.
+- **Totals:** textured totals are 138,820 closes and 527,797 vertices on both trees.
+- **HG2D:** all nine suites match at N=20000.
+- **Breaks:** baseline 41/42, candidate 55/56. The one miss is `plane-facet-skip`'s historical crash on both. The inherited `fast-ratio`, `tile-diag` and `tile-fit` are caught on both at N=2000.
+- **Flights and registers:** every sound-on difference matched on its no-sound retry. The candidate-only STKITTS sound-on difference also occurred on the 1.9g2d baseline. Direct3D and the register contracts pass.
+
 ## Spec Change Log
 
 ## Review Triage Log
 
 **Spec review (Codex, 2026-12-06, `p19g2e/spec-review.out`):** eleven findings (one high, nine medium, one low).
-- Folded in: the three `+0x4c` input cases including raw close (2); the register mirrors and observation points (3); the actual `0x20/0x60` order, PC formula and count transitions (4); the fast-gate write and index scaling (5); tile packing, return-address writes and controls (6); the existing HG2D wrappers and the fallback branch (7); falsifiable witnesses and g2d's boundary set (8); the no-op `textured-cross-v`, split raw mutations, observer mutations and fault rejection (9); the probe's cross-ABI comparison (10); keeping both flight outcomes (11).
+- Folded in: the three `+0x4c` input cases including raw close (2); the register mirrors and observation points (3); the actual `0x20/0x60` order, PC formula and count transitions (4); the fast-gate write and index scaling (5); tile packing, return-address writes and controls (6); the existing HG2D wrappers and the fallback branch (7); falsifiable witnesses and g2d's boundary set (8); the V crossing mutations, split raw mutations, observer mutations and fault rejection (9); the probe's cross-ABI comparison (10); keeping both flight outcomes (11).
 - Dismissed (1): "the texture-off tile start already differs from retail". The CD bytes at `206ea396` are `cmpw $0,0x206fdc31; call 206ec76d; ret`: nothing reads the compare, and `206ea3a4` (`call polygon_count`) has no callers, so retail runs `textured_start` on both branches, as ours does.
+
+**Code review (Codex, 2026-12-06, `p19g2e/review-codex.md`):** five findings (three medium, two low), all verification gaps; no code defect. All were fixed in one round (`p19g2e/fix-codex.md`):
+- A bounded-count loop-condition change passed (1). Fixed with the `TEXTURED_LOOP_EDGE` observer and the `textured-count-branch` break (witness `facet-count-zero`).
+- The `0x8000` vectors stopped before the PC write (2). Fixed with `facet-high-count-pc` and the `textured-pc-width` break.
+- The intersection-V EBP mirror was unobserved (3). Fixed with the `TEXTURED_INTERSECTION` observer and the `textured-intersection-ebp` break (witness `fractional-crossings`).
+- The mixed probe now checks the retail fallback's `+0x4164` write (4).
+- The anchor audit maps `shaded-cross` to `fractional-crossings`, as the runner does (5).
+
+The queue's comparator also expected one software operation too few per vector; both trees count 5/5/4. That was corrected in `compare_runs.py`, not in the repo.
 
 ## Design Notes
 

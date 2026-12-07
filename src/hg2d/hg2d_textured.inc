@@ -90,4 +90,11 @@ static void STDCALL textured_vertex(void *record, uint32_t x, uint32_t y,
     uint32_t registers[3] = {0};
     textured_vertex_body(record, x, y, depth, first_attribute, second_attribute, registers);
 }
+
+static void FS98_STDCALL textured_vertex_native(fs98_addr record, uint32_t x,
+                                                uint32_t y, uint32_t depth,
+                                                uint32_t u, uint32_t v)
+{
+    textured_vertex(POINTER(record), x, y, depth, u, v);
+}
 #endif

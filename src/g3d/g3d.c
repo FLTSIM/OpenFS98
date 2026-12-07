@@ -3631,307 +3631,312 @@ static void op_shaded_facet(void)
 
 /* ---- the textured clipper: .text+0xc710..+0xd29f ------------------------------------ */
 
-/* The four stages once more, each vertex carrying texture coordinates u
- * in ebx and v in ebp (16.16), kept at +0xc/+0x10 of each slot and moved
- * along at every crossing (0x206f921f/0x206f9223 towards 0x206f9227/
- * 0x206f922b).  As the flat clipper, 0x206f90f6 2 skips the clipping.
- * Survivors go to HG2D +0x48; the close draws through +0x4c. */
+/* First and previous vertices stay in image slots. The current vertex
+ * and intersections carry both full 16.16 texture coordinates. */
+typedef struct {
+    uint32_t x, y, depth, u, v;
+} textured_vertex;
 
-#define HG2D_TEXTURED_VERTEX(rec, x, y, w, u, v) \
-    (eax = import_call(M32(HG2D + 0x48), (const uint32_t[]){ rec, x, y, w, u, v }, 6, HG2D))
-#define HG2D_TEXTURED_POLYGON(s) (eax = IMP1(HG2D, 0x4c, s))
-
-#define LOAD_TEXTURED(at)                                                     \
-    (LOAD_VERTEX(at), ebx = M32(V((at) + 0xc)), ebp = M32(V((at) + 0x10)))
-#define STORE_TEXTURED(at)                                                    \
-    (STORE_VERTEX(at), M32(V((at) + 0xc)) = ebx, M32(V((at) + 0x10)) = ebp)
-#define LOAD_TEXTURED_CROSSING                                                \
-    (LOAD_VERTEX(0x206f90c0), ebx = M32(V(0x206f921f)), ebp = M32(V(0x206f9223)))
-
-/* 0x206ed710 */
-static void crossing_textured(void)
+static textured_vertex load_textured(uint32_t slot, uint32_t uv)
 {
-    int64_t p;
+    return (textured_vertex){M32(V(slot)), M32(V(slot + 4)), M32(V(slot + 8)),
+                             M32(V(uv)), M32(V(uv + 4))};
+}
 
-    eax = (edx & 1) << 31;                      /* sar edx,1 / rcr eax,1 */
-    edx = sar32(edx, 1);
-    idiv32(ebx);
-    ebp = eax;
-    eax = M32(V(0x206f9227)) - M32(V(0x206f921f));
-    p = (int64_t)(int32_t)eax * (int32_t)ebp;
-    p = (int64_t)((uint64_t)p << 1);
-    eax = (uint32_t)p;
-    edx = (uint32_t)((uint64_t)p >> 32);
-    M32(V(0x206f921f)) += edx;
-    eax = M32(V(0x206f922b)) - M32(V(0x206f9223));
-    p = (int64_t)(int32_t)eax * (int32_t)ebp;
-    p = (int64_t)((uint64_t)p << 1);
-    eax = (uint32_t)p;
-    edx = (uint32_t)((uint64_t)p >> 32);
-    M32(V(0x206f9223)) += edx;
-    eax = ebp;
-    ecx -= esi;
-    p = (int64_t)(int32_t)eax * (int32_t)ecx;
-    p = (int64_t)((uint64_t)p << 1);
-    eax = (uint32_t)p;
-    edx = (uint32_t)((uint64_t)p >> 32);
-    esi += edx;
-    ecx = eax;
-    eax = M32(V(0x206f90d4)) - M32(V(0x206f90c8));
-    p = (int64_t)(int32_t)eax * (int32_t)ebp;
-    p = (int64_t)((uint64_t)p << 1);
-    eax = (uint32_t)p;
-    edx = (uint32_t)((uint64_t)p >> 32);
-    edx += M32(V(0x206f90c8));
+static textured_vertex load_textured_slot(uint32_t slot)
+{
+    return load_textured(slot, slot + 0xc);
+}
+
+static void store_textured(uint32_t slot, textured_vertex vertex)
+{
+    M32(V(slot)) = vertex.x;
+    M32(V(slot + 4)) = vertex.y;
+    M32(V(slot + 8)) = vertex.depth;
+    M32(V(slot + 0xc)) = vertex.u;
+    M32(V(slot + 0x10)) = vertex.v;
+}
+
+static void mirror_textured(textured_vertex vertex)
+{
+    edx = vertex.x;
+    ecx = vertex.y;
+    eax = vertex.depth;
+    esi = 0u - vertex.depth;
+    ebx = vertex.u;
+    ebp = vertex.v;
+}
+
+/* Optional observation points used by the directed PE32 harness. */
+enum {
+    TEXTURED_QUOTIENT = 1,
+    TEXTURED_RESTORED,
+    TEXTURED_SUBMIT,
+    TEXTURED_CLOSED,
+    TEXTURED_LOOP,
+    TEXTURED_ROUTE,
+    TEXTURED_TILE_RETURN,
+    TEXTURED_FAST_DEPTH,
+    TEXTURED_INTERSECTION,
+    TEXTURED_LOOP_EDGE,
+};
+
+void (*g3d_textured_observer)(uint32_t, uint32_t, uint32_t) __asm__("_g3dtcb");
+
+static void observe_textured(uint32_t event, uint32_t first, uint32_t second)
+{
+    if (g3d_textured_observer)
+        g3d_textured_observer(event, first, second);
+}
+
+/* 0x206ed710: the host-repaired signed divide and the high dword
+ * of each doubled signed product. Keep both fractions for later planes. */
+static textured_vertex crossing_textured(textured_vertex current, textured_vertex previous,
+                                         uint32_t numerator, uint32_t denominator)
+{
+    uint32_t quotient = fs98_idiv32(sar32(numerator, 1), numerator << 31,
+                                    denominator, NULL);
+
+    ebp = quotient;
+    observe_textured(TEXTURED_QUOTIENT, numerator, denominator);
+    current.u += shaded_step(quotient, previous.u - current.u);
+    M32(V(0x206f921f)) = current.u;
+    current.v += shaded_step(quotient, previous.v - current.v);
+    M32(V(0x206f9223)) = current.v;
+    current.x += shaded_step(quotient, previous.x - current.x);
+    current.y += shaded_step(quotient, previous.y - current.y);
+    current.depth += shaded_step(quotient, previous.depth - current.depth);
+    return current;
 }
 
 /* 0x206ed76e, 0x206ed7b4, 0x206ed7f8, 0x206ed83e */
-#define ONTO_TEXTURED(name, a, b, adj, op, e, f, neg, store_e)                \
-static void name(void)                                                        \
-{                                                                             \
-    ebx = M32(V(a));                                                          \
-    edx = M32(V(0x206f90c8));                                                 \
-    ebx += edx;                                                               \
-    ebx -= M32(V(b));                                                         \
-    ebx -= M32(V(0x206f90d4));                                                \
-    edx op M32(V(adj));                                                       \
-    ecx = M32(V(e));                                                          \
-    esi = M32(V(f));                                                          \
-    crossing_textured();                                                      \
-    M32(V(0x206f90c8)) = edx;                                                 \
-    M32(V(f)) = esi;                                                          \
-    if (neg)                                                                  \
-        edx = (uint32_t)-(int32_t)edx;                                        \
-    M32(V(store_e)) = edx;                                                    \
+#define ONTO_TEXTURED(name, axis, other, other_slot, axis_slot, low) \
+static textured_vertex name(textured_vertex current, textured_vertex previous) \
+{ \
+    uint32_t first = low ? current.axis : previous.axis; \
+    uint32_t second = low ? previous.axis : current.axis; \
+    uint32_t numerator = low ? current.depth + current.axis : current.depth - current.axis; \
+    uint32_t denominator = first + current.depth - second - previous.depth; \
+    textured_vertex intersection = crossing_textured(current, previous, numerator, denominator); \
+    M32(V(0x206f90c8)) = intersection.depth; \
+    M32(V(other_slot)) = intersection.other; \
+    intersection.axis = low ? 0u - intersection.depth : intersection.depth; \
+    M32(V(axis_slot)) = intersection.axis; \
+    return intersection; \
 }
 
-ONTO_TEXTURED(onto_y_low_t, 0x206f90c4, 0x206f90d0, 0x206f90c4, +=, 0x206f90cc, 0x206f90c0, 1, 0x206f90c4)
-ONTO_TEXTURED(onto_y_high_t, 0x206f90d0, 0x206f90c4, 0x206f90c4, -=, 0x206f90cc, 0x206f90c0, 0, 0x206f90c4)
-ONTO_TEXTURED(onto_x_low_t, 0x206f90c0, 0x206f90cc, 0x206f90c0, +=, 0x206f90d0, 0x206f90c4, 1, 0x206f90c0)
-ONTO_TEXTURED(onto_x_high_t, 0x206f90cc, 0x206f90c0, 0x206f90c0, -=, 0x206f90d0, 0x206f90c4, 0, 0x206f90c0)
+ONTO_TEXTURED(onto_y_low_t, y, x, 0x206f90c0, 0x206f90c4, 1)
+ONTO_TEXTURED(onto_y_high_t, y, x, 0x206f90c0, 0x206f90c4, 0)
+ONTO_TEXTURED(onto_x_low_t, x, y, 0x206f90c4, 0x206f90c0, 1)
+ONTO_TEXTURED(onto_x_high_t, x, y, 0x206f90c4, 0x206f90c0, 0)
 
-static void stage1_t(void);
-static void stage2_t(void);
-static void stage3_t(void);
-static void emit_t(void);
+static void stage1_t(textured_vertex vertex);
+static void stage2_t(textured_vertex vertex);
+static void stage3_t(textured_vertex vertex);
+static void emit_t(textured_vertex vertex);
 
-/* 0x206edee1 -- a vertex to HG2D +0x48 as it stands. */
-static void emit_raw_t(void)
+/* 0x206edee1: the raw route arrives with -depth in ESI. The clipped
+ * route enters after replacing it with U. */
+static void submit_textured(textured_vertex vertex)
 {
-    edi = G;
-    edi = M32(edi + 0x1194);
-    HG2D_TEXTURED_VERTEX(edi, edx, ecx, eax, ebx, ebp);
+    eax = vertex.depth;
+    ecx = vertex.y;
+    edx = vertex.x;
+    ebx = vertex.u;
+    ebp = vertex.v;
+    edi = M32(G + 0x1194);
+    observe_textured(TEXTURED_SUBMIT, 0, 0);
+#if defined(FS98_RETAIL_ABI)
+    eax = import_call(M32(HG2D + 0x48),
+                      (const uint32_t[]){edi, vertex.x, vertex.y, vertex.depth, vertex.u, vertex.v},
+                      6, HG2D);
+#else
+    ((fs98_hg2d_textured_vertex)(uintptr_t)M32(HG2D + 0x48))(
+        edi, vertex.x, vertex.y, vertex.depth, vertex.u, vertex.v);
+#endif
 }
 
-static void first2_t(void)                      /* 0x206ed9a3 */
+static void emit_raw_t(textured_vertex vertex)
 {
-    STORE_TEXTURED(0x206f923a);
-    STORE_TEXTURED(0x206f9252);
+    submit_textured(vertex);
+}
+
+static void emit_t(textured_vertex vertex)
+{
+    uint32_t magnitude;
+
+    esi = vertex.u;
+    if (vertex.depth == 0) {
+        vertex.depth = 0x10000;
+        vertex.x = 0;
+        vertex.y = 0;
+    } else {
+        vertex.x = clamp_shaded_axis(vertex.x, vertex.depth, &magnitude);
+        vertex.y = clamp_shaded_axis(vertex.y, vertex.depth, &magnitude);
+    }
+    submit_textured(vertex);
+}
+
+/* 0x206ed9a3 / 0x206ed94f / 0x206ed8fb: a stage's first vertex. */
+static void first2_t(textured_vertex vertex)
+{
+    store_textured(0x206f923a, vertex);
+    store_textured(0x206f9252, vertex);
     M8(V(0x206f92e2)) = 0;
-    if ((int32_t)ecx < (int32_t)esi) {
+    if ((int32_t)vertex.y < (int32_t)(0u - vertex.depth)) {
         M8(V(0x206f92e2)) = 1;
         return;
     }
-    emit_t();
+    emit_t(vertex);
 }
 
-static void first1_t(void)                      /* 0x206ed94f */
+static void first1_t(textured_vertex vertex)
 {
-    STORE_TEXTURED(0x206f92b2);
-    STORE_TEXTURED(0x206f92ca);
+    store_textured(0x206f92b2, vertex);
+    store_textured(0x206f92ca, vertex);
     M8(V(0x206f92e5)) = 0;
-    if ((int32_t)ecx > (int32_t)eax) {
+    if ((int32_t)vertex.y > (int32_t)vertex.depth) {
         M8(V(0x206f92e5)) = 1;
         return;
     }
     M8(V(0x206f9239)) = 0;
-    first2_t();
+    first2_t(vertex);
 }
 
-static void first0_t(void)                      /* 0x206ed8fb */
+static void first0_t(textured_vertex vertex)
 {
-    STORE_TEXTURED(0x206f926a);
-    STORE_TEXTURED(0x206f9282);
+    store_textured(0x206f926a, vertex);
+    store_textured(0x206f9282, vertex);
     M8(V(0x206f92e3)) = 0;
-    if ((int32_t)edx < (int32_t)esi) {
+    if ((int32_t)vertex.x < (int32_t)(0u - vertex.depth)) {
         M8(V(0x206f92e3)) = 1;
         return;
     }
     M8(V(0x206f9238)) = 0;
-    first1_t();
+    first1_t(vertex);
 }
 
-/* 0x206ed882 -- the textured polygon's first vertex (0x206f90c0, its u and
- * v at 0x206f921f/0x206f9223). */
+/* 0x206ed882 -- the textured polygon's first vertex. */
 static void textured_first(void)
 {
     SET_AL(1);
     M8(V(0x206f9237)) = AL;
     M8(V(0x206f9238)) = AL;
     M8(V(0x206f9239)) = AL;
-    LOAD_VERTEX(0x206f90c0);
-    ebx = M32(V(0x206f921f));
-    ebp = M32(V(0x206f9223));
+    textured_vertex vertex = load_textured(0x206f90c0, 0x206f921f);
+
+    mirror_textured(vertex);
     /* RETAIL BUG (kept): G3D-9 -- the unclipped path, taken only with 0x206f90f6 at 2, which G3D never writes. */
     if (M16(V(0x206f90f6)) == 2) {
-        emit_raw_t();
+        emit_raw_t(vertex);
         return;
     }
-    STORE_TEXTURED(0x206f929a);
+    store_textured(0x206f929a, vertex);
     M8(V(0x206f92e4)) = 0;
-    if ((int32_t)edx > (int32_t)eax) {
+    if ((int32_t)vertex.x > (int32_t)vertex.depth) {
         M8(V(0x206f92e4)) = 1;
         return;
     }
     M8(V(0x206f9237)) = 0;
-    first0_t();
+    first0_t(vertex);
 }
 
 /* 0x206edf16, 0x206edf77, 0x206edfd8, 0x206ee039 */
-static void cross_with_t(uint32_t prev, void (*onto)(void))
+static textured_vertex cross_with_t(textured_vertex current, textured_vertex previous,
+                                  textured_vertex (*onto)(textured_vertex, textured_vertex))
 {
-    uint32_t d = edx, c = ecx, a = eax, s = esi, b = ebx, p = ebp;
+    M32(V(0x206f90c0)) = current.x;
+    M32(V(0x206f90c4)) = current.y;
+    M32(V(0x206f90c8)) = current.depth;
+    M32(V(0x206f921f)) = current.u;
+    M32(V(0x206f9223)) = current.v;
+    M32(V(0x206f90cc)) = previous.x;
+    M32(V(0x206f90d0)) = previous.y;
+    M32(V(0x206f90d4)) = previous.depth;
+    M32(V(0x206f9227)) = previous.u;
+    M32(V(0x206f922b)) = previous.v;
+    textured_vertex intersection = onto(current, previous);
 
-    STORE_VERTEX(0x206f90c0);
-    M32(V(0x206f921f)) = ebx;
-    M32(V(0x206f9223)) = ebp;
-    M32(V(0x206f90cc)) = M32(V(prev));
-    M32(V(0x206f90d0)) = M32(V(prev + 4));
-    M32(V(0x206f90d4)) = M32(V(prev + 8));
-    M32(V(0x206f9227)) = M32(V(prev + 0xc));
-    M32(V(0x206f922b)) = M32(V(prev + 0x10));
-    onto();
-    ebp = p, ebx = b, esi = s, eax = a, ecx = c, edx = d;
+    mirror_textured(current);
+    observe_textured(TEXTURED_RESTORED, 0, 0);
+    mirror_textured(intersection);
+    observe_textured(TEXTURED_INTERSECTION, ebp, 0);
+    return intersection;
 }
 
 #define STAGE_T(name, flag_first, first, flag_out, prev, out_test, onto, next) \
-static void name(void)                                                        \
-{                                                                             \
-    if (first_bit(V(flag_first))) {                                           \
-        first();                                                              \
-        return;                                                               \
-    }                                                                         \
-    if (M8(V(flag_out)) == 1) {                                               \
-        if (out_test) {                                                       \
-            STORE_TEXTURED(prev);                                             \
-            return;                                                           \
-        }                                                                     \
-        M8(V(flag_out)) = 0;                                                  \
-        cross_with_t(prev, onto);                                             \
-        STORE_TEXTURED(prev);                                                 \
-        LOAD_TEXTURED_CROSSING;                                               \
-        next();                                                               \
-        LOAD_TEXTURED(prev);                                                  \
-        next();                                                               \
-        return;                                                               \
-    }                                                                         \
-    if (out_test) {                                                           \
-        M8(V(flag_out)) = 1;                                                  \
-        cross_with_t(prev, onto);                                             \
-        STORE_TEXTURED(prev);                                                 \
-        LOAD_TEXTURED_CROSSING;                                               \
-        next();                                                               \
-        return;                                                               \
-    }                                                                         \
-    STORE_TEXTURED(prev);                                                     \
-    next();                                                                   \
+static void name(textured_vertex vertex) \
+{ \
+    mirror_textured(vertex); \
+    if (first_bit(V(flag_first))) { \
+        first(vertex); \
+        return; \
+    } \
+    int was_outside = M8(V(flag_out)) == 1; \
+    int outside = (out_test); \
+    if (outside != was_outside) { \
+        M8(V(flag_out)) = outside; \
+        textured_vertex intersection = cross_with_t(vertex, load_textured_slot(prev), onto); \
+        store_textured(prev, vertex); \
+        next(intersection); \
+        if (!outside) \
+            next(load_textured_slot(prev)); \
+        return; \
+    } \
+    store_textured(prev, vertex); \
+    if (!outside) \
+        next(vertex); \
 }
 
 /* 0x206edb38, 0x206edc56, 0x206edd74 */
 STAGE_T(stage1_t, 0x206f9237, first0_t, 0x206f92e3, 0x206f9282,
-        (int32_t)edx < (int32_t)esi, onto_x_low_t, stage2_t)
+        (int32_t)vertex.x < (int32_t)(0u - vertex.depth), onto_x_low_t, stage2_t)
 STAGE_T(stage2_t, 0x206f9238, first1_t, 0x206f92e5, 0x206f92ca,
-        (int32_t)ecx > (int32_t)eax, onto_y_high_t, stage3_t)
+        (int32_t)vertex.y > (int32_t)vertex.depth, onto_y_high_t, stage3_t)
 STAGE_T(stage3_t, 0x206f9239, first2_t, 0x206f92e2, 0x206f9252,
-        (int32_t)ecx < (int32_t)esi, onto_y_low_t, emit_t)
+        (int32_t)vertex.y < (int32_t)(0u - vertex.depth), onto_y_low_t, emit_t)
 
 /* 0x206ed9f6 -- the textured polygon's next vertex. */
 static void textured_next(void)
 {
-    LOAD_VERTEX(0x206f90c0);
-    ebx = M32(V(0x206f921f));
-    ebp = M32(V(0x206f9223));
+    textured_vertex vertex = load_textured(0x206f90c0, 0x206f921f);
+    int was_outside = M8(V(0x206f92e4)) == 1;
+    int outside = (int32_t)vertex.x > (int32_t)vertex.depth;
+
+    mirror_textured(vertex);
     /* RETAIL BUG (kept): G3D-9 -- the unclipped path, taken only with 0x206f90f6 at 2, which G3D never writes. */
     if (M16(V(0x206f90f6)) == 2) {
-        emit_raw_t();
+        emit_raw_t(vertex);
         return;
     }
-    if (M8(V(0x206f92e4)) == 1) {
-        if ((int32_t)edx > (int32_t)eax) {
-            STORE_TEXTURED(0x206f929a);
-            return;
-        }
-        M8(V(0x206f92e4)) = 0;
-        cross_with_t(0x206f929a, onto_x_high_t);
-        STORE_TEXTURED(0x206f929a);
-        LOAD_TEXTURED_CROSSING;
-        stage1_t();
-        LOAD_TEXTURED(0x206f929a);
-        stage1_t();
+    if (outside != was_outside) {
+        M8(V(0x206f92e4)) = outside;
+        textured_vertex intersection = cross_with_t(vertex, load_textured_slot(0x206f929a),
+                                                  onto_x_high_t);
+        store_textured(0x206f929a, vertex);
+        stage1_t(intersection);
+        if (!outside)
+            stage1_t(load_textured_slot(0x206f929a));
         return;
     }
-    if ((int32_t)edx > (int32_t)eax) {
-        M8(V(0x206f92e4)) = 1;
-        cross_with_t(0x206f929a, onto_x_high_t);
-        STORE_TEXTURED(0x206f929a);
-        LOAD_TEXTURED_CROSSING;
-        stage1_t();
-        return;
-    }
-    STORE_TEXTURED(0x206f929a);
-    stage1_t();
-}
-
-/* 0x206ede98 -- a survivor clamped as emit() does, u kept through it. */
-static void emit_t(void)
-{
-    esi = ebx;
-    if (eax == 0) {
-        eax = 0x10000;                          /* 0x206edebe */
-        edx = 0;
-        ecx = 0;
-        emit_raw_t();
-        return;
-    }
-    ebx = edx;
-    if ((int32_t)ebx < 0)
-        ebx = (uint32_t)-(int32_t)ebx;
-    if ((int32_t)ebx > (int32_t)eax) {
-        uint32_t neg = (int32_t)edx < 0;
-
-        edx = eax;
-        if (neg)
-            edx = (uint32_t)-(int32_t)edx;
-    }
-    ebx = ecx;
-    if ((int32_t)ebx < 0)
-        ebx = (uint32_t)-(int32_t)ebx;
-    if ((int32_t)ebx > (int32_t)eax) {
-        uint32_t neg = (int32_t)ecx < 0;
-
-        ecx = eax;
-        if (neg)
-            ecx = (uint32_t)-(int32_t)ecx;
-    }
-    ebx = esi;
-    emit_raw_t();
+    store_textured(0x206f929a, vertex);
+    if (!outside)
+        stage1_t(vertex);
 }
 
 /* 0x206ee1ac, 0x206ee1ea, 0x206ee228, 0x206ee266 */
-#define CLOSE_T(name, flag_out, prev, out_test, onto, next)                   \
-static void name(void)                                                        \
-{                                                                             \
-    if (M8(V(flag_out)) == 1 ? (out_test) : !(out_test))                      \
-        return;                                                               \
-    cross_with_t(prev, onto);                                                 \
-    LOAD_TEXTURED_CROSSING;                                                   \
-    next();                                                                   \
+#define CLOSE_T(name, flag_out, prev, out_test, onto, next) \
+static void name(textured_vertex vertex) \
+{ \
+    mirror_textured(vertex); \
+    if ((M8(V(flag_out)) == 1) != (out_test)) \
+        next(cross_with_t(vertex, load_textured_slot(prev), onto)); \
 }
 
-CLOSE_T(close0_t, 0x206f92e4, 0x206f929a, (int32_t)edx > (int32_t)eax, onto_x_high_t, stage1_t)
-CLOSE_T(close1_t, 0x206f92e3, 0x206f9282, (int32_t)edx < (int32_t)esi, onto_x_low_t, stage2_t)
-CLOSE_T(close2_t, 0x206f92e5, 0x206f92ca, (int32_t)ecx > (int32_t)eax, onto_y_high_t, stage3_t)
-CLOSE_T(close3_t, 0x206f92e2, 0x206f9252, (int32_t)ecx < (int32_t)esi, onto_y_low_t, emit_t)
+CLOSE_T(close0_t, 0x206f92e4, 0x206f929a, (int32_t)vertex.x > (int32_t)vertex.depth, onto_x_high_t, stage1_t)
+CLOSE_T(close1_t, 0x206f92e3, 0x206f9282, (int32_t)vertex.x < (int32_t)(0u - vertex.depth), onto_x_low_t, stage2_t)
+CLOSE_T(close2_t, 0x206f92e5, 0x206f92ca, (int32_t)vertex.y > (int32_t)vertex.depth, onto_y_high_t, stage3_t)
+CLOSE_T(close3_t, 0x206f92e2, 0x206f9252, (int32_t)vertex.y < (int32_t)(0u - vertex.depth), onto_y_low_t, emit_t)
 
 /* 0x206ee09a -- close the textured polygon (its first vertex's u and v at
  * 0x206f922f/0x206f9233) and draw it unless GLOBAL +0x2f0 counts past
@@ -3940,22 +3945,16 @@ static void textured_close(void)
 {
     /* RETAIL BUG (kept): G3D-9 -- the unclipped path, taken only with 0x206f90f6 at 2, which G3D never writes. */
     if (M16(V(0x206f90f6)) != 2) {
-        LOAD_VERTEX(0x206f90e4);
-        ebx = M32(V(0x206f922f));
-        ebp = M32(V(0x206f9233));
-        close0_t();
+        close0_t(load_textured(0x206f90e4, 0x206f922f));
         if (first_bit(V(0x206f9237)))
             goto done;
-        LOAD_TEXTURED(0x206f926a);
-        close1_t();
+        close1_t(load_textured_slot(0x206f926a));
         if (first_bit(V(0x206f9238)))
             goto done;
-        LOAD_TEXTURED(0x206f92b2);
-        close2_t();
+        close2_t(load_textured_slot(0x206f92b2));
         if (first_bit(V(0x206f9239)))
             goto done;
-        LOAD_TEXTURED(0x206f923a);
-        close3_t();
+        close3_t(load_textured_slot(0x206f923a));
     }
     edi = G;                                    /* 0x206ee160 */
     M32(edi + 0x2f0) -= 1;
@@ -3963,10 +3962,15 @@ static void textured_close(void)
         goto done;
     edi = M32(edi + 0x1194);
     edi += 0x80;
-    HG2D_TEXTURED_POLYGON(edi);
+#if defined(FS98_RETAIL_ABI)
+    eax = IMP1(HG2D, 0x4c, edi);
+#else
+    ((fs98_hg2d_textured_close)(uintptr_t)M32(HG2D + 0x4c))(edi);
+#endif
 done:
     eax = G;
     M16(eax + 0x2f4) = 0;
+    observe_textured(TEXTURED_CLOSED, 0, 0);
 }
 
 /* ---- textured facets: .text+0xf850..+0xfd6d ----------------------------------------- */
@@ -3989,41 +3993,32 @@ static void textured_start(void)
     ecx = keep_ecx, esi = keep_esi;
 }
 
-/* A textured facet's vertex (index, u, v at esi): u and v plus the texture
- * offsets GLOBAL +0xc96/+0xc9e, as 16.16, to 0x206f921f/0x206f9223 (and
- * the first's to 0x206f922f/0x206f9233 for the close); the table point's
- * x, y and z a word at a time. */
-static void textured_uv(int first)
+/* Indexed UV offsets add in words before conversion to 16.16. */
+struct textured_uv_pair {
+    uint32_t u, v;
+};
+
+static struct textured_uv_pair textured_uv(uint32_t cursor)
 {
-    SET_BX(M16(esi + 2));
-    SET_BP(M16(esi + 4));
+    SET_BX(M16(cursor + 2));
+    SET_BP(M16(cursor + 4));
     edi = G;
     SET_BX(BX + M16(edi + 0xc96));
     SET_BP(BP + M16(edi + 0xc9e));
-    M16(V(0x206f921f)) = 0;
-    M16(V(0x206f9221)) = BX;
-    M16(V(0x206f9223)) = 0;
-    M16(V(0x206f9225)) = BP;
-    if (first) {
-        M16(V(0x206f922f)) = 0;
-        M16(V(0x206f9231)) = BX;
-        M16(V(0x206f9233)) = 0;
-        M16(V(0x206f9235)) = BP;
-    }
+    return (struct textured_uv_pair){(uint32_t)BX << 16, (uint32_t)BP << 16};
 }
 
-/* 0x206f0a01 -- the first vertex; the index times 16 after zero-extending. */
-static void textured_vertex_first(void)
+/* 0x206f0a01: the first index scales in a dword. */
+static void textured_vertex_first(uint32_t cursor, uint32_t count)
 {
-    uint32_t keep_esi = esi, keep_ecx = ecx, i;
+    struct textured_uv_pair uv = textured_uv(cursor);
 
-    textured_uv(1);
-    lods16();
-    eax = AX;
-    eax <<= 4;
+    M32(V(0x206f921f)) = M32(V(0x206f922f)) = uv.u;
+    M32(V(0x206f9223)) = M32(V(0x206f9233)) = uv.v;
+    eax = (uint32_t)M16(cursor) << 4;
     eax += M32(V(0x206f912a));
     esi = eax;
-    for (i = 0; i < 6; i++) {
+    for (uint32_t i = 0; i < 6; i++) {
         lods16();
         M16(V(0x206f90c0) + 2 * i) = AX;
         M16(V(0x206f90e4) + 2 * i) = AX;
@@ -4032,22 +4027,21 @@ static void textured_vertex_first(void)
         polygon_first();
     else
         textured_first();
-    esi = keep_esi, ecx = keep_ecx;
+    esi = cursor;
+    ecx = count;
 }
 
-/* 0x206f0ade -- a next vertex; the index times 16 in a word (shl ax,4),
- * so an index from 0x1000 wraps where the first's does not. */
-static void textured_vertex_next(void)
+/* 0x206f0ade: the next index scales in AX before zero-extension. */
+static void textured_vertex_next(uint32_t cursor, uint32_t count)
 {
-    uint32_t keep_esi = esi, keep_ecx = ecx, i;
+    struct textured_uv_pair uv = textured_uv(cursor);
 
-    textured_uv(0);
-    lods16();
-    SET_AX(AX << 4);
-    eax = AX;
+    M32(V(0x206f921f)) = uv.u;
+    M32(V(0x206f9223)) = uv.v;
+    eax = (uint16_t)(M16(cursor) << 4);
     eax += M32(V(0x206f912a));
     esi = eax;
-    for (i = 0; i < 6; i++) {
+    for (uint32_t i = 0; i < 6; i++) {
         lods16();
         M16(V(0x206f90c0) + 2 * i) = AX;
     }
@@ -4055,7 +4049,8 @@ static void textured_vertex_next(void)
         polygon_next();
     else
         textured_next();
-    esi = keep_esi, ecx = keep_ecx;
+    esi = cursor;
+    ecx = count;
 }
 
 /* 0x206f0b78 -- the close: the flat one in the map. */
@@ -4268,7 +4263,7 @@ static void fast_quad(uint16_t depth, const struct fast_vertex *v)
  * harness keeps clear of it.
  * RETAIL BUG (fixed, not kept): G3D-11 -- retail's 0x60 triangle pushes edi once a vertex and never pops it;
  * here the triangle is pushed and popped as the other three are. */
-static void textured_fast_shape(uint32_t n)
+static void textured_fast_shape(uint32_t cursor, uint32_t n)
 {
     struct fast_vertex v[4];
     uint32_t i;
@@ -4277,7 +4272,7 @@ static void textured_fast_shape(uint32_t n)
     for (i = 0; i < n; i++) {
         uint32_t slot = n - 1 - i;
 
-        eax = M16(esi);
+        eax = M16(cursor);
         eax <<= 4;
         eax += M32(V(0x206f912a));
         edi = eax;
@@ -4287,16 +4282,18 @@ static void textured_fast_shape(uint32_t n)
         v[slot].c[4] = eax;
         v[slot].c[3] = ebx;
         v[slot].c[2] = edx;
-        SET_BX(M16(esi + 2));
-        SET_BP(M16(esi + 4));
+        SET_BX(M16(cursor + 2));
+        SET_BP(M16(cursor + 4));
         SET_BX(BX + M16(G + 0xc96));
         SET_BP(BP + M16(G + 0xc9e));
         ebx <<= 16;
         ebp <<= 16;
         v[slot].c[1] = ebx;
         v[slot].c[0] = ebp;
-        esi += 6;
+        cursor += 6;
+        esi = cursor;
     }
+    observe_textured(TEXTURED_FAST_DEPTH, 0, 0);
     if (n == 3)
         fast_triangle(0, v);
     else
@@ -4305,36 +4302,43 @@ static void textured_fast_shape(uint32_t n)
 
 /* The general path's vertices: dec ecx then loop again, so a facet of one
  * vertex walks four billion. */
-static void textured_vertices(void)
+static void textured_vertices(uint32_t cursor, uint32_t count)
 {
     TRACE(0x206f08bf);
     textured_start();
-    textured_vertex_first();
-    esi += 6;
-    ecx--;
+    textured_vertex_first(cursor, count);
+    cursor += 6;
+    esi = cursor;
+    ecx = --count;
     do {
-        textured_vertex_next();
-        esi += 6;
-    } while (--ecx != 0);
+        observe_textured(TEXTURED_LOOP_EDGE, 1, 0);
+        textured_vertex_next(cursor, count);
+        cursor += 6;
+        esi = cursor;
+        uint32_t restored = count;
+        ecx = --count;
+        observe_textured(TEXTURED_LOOP, restored, count != 0);
+    } while (count != 0);
+    observe_textured(TEXTURED_LOOP_EDGE, 0, 0);
     textured_end();
 }
 
 /* The fast path's test (0x206f0886 / 0x206f0c02): with 0x206f90f4 set
  * outside the map GLOBAL +0x12a2 goes to 1, and with +0x12a4 bit 3 clear a
  * triangle or quad takes the fast routine. */
-static int textured_fast(uint32_t count)
+static int textured_fast(uint32_t cursor, uint32_t count)
 {
     TRACE(0x206f0886);
     edi = G;
-    if (M16(V(0x206f90f4)) == 0 || M16(edi + 0xdca) != 0)
-        return 0;
-    M16(edi + 0x12a2) = 1;
-    if (M32(edi + 0x12a4) & 8)
-        return 0;
-    if (count == 3 || count == 4) {
-        textured_fast_shape(count);
-        return 1;
+    if (M16(V(0x206f90f4)) != 0 && M16(edi + 0xdca) == 0) {
+        M16(edi + 0x12a2) = 1;
+        if (!(M32(edi + 0x12a4) & 8) && (count == 3 || count == 4)) {
+            observe_textured(TEXTURED_ROUTE, count, 0);
+            textured_fast_shape(cursor, count);
+            return 1;
+        }
     }
+    observe_textured(TEXTURED_ROUTE, 0, 0);
     return 0;
 }
 
@@ -4365,10 +4369,12 @@ static void op_textured_facet(void)
             shade();
             shade_colour();
         }
-        esi += 0xa;
+        uint32_t cursor = esi + 0xa;
+
+        esi = cursor;
         ecx = count;
-        if (!textured_fast(ecx))
-            textured_vertices();
+        if (!textured_fast(cursor, count))
+            textured_vertices(cursor, count);
     }
     {
         uint32_t p = (uint32_t)(uint16_t)count * 6;   /* 0x206f08dc */
@@ -4402,10 +4408,12 @@ static void op_textured_face(void)
             shade_colour();
             esi -= 6;
         }
-        esi += 0xc;
+        uint32_t cursor = esi + 0xc;
+
+        esi = cursor;
         ecx = count;
-        if (!textured_fast(ecx))
-            textured_vertices();
+        if (!textured_fast(cursor, count))
+            textured_vertices(cursor, count);
     }
     {
         uint32_t p = (uint32_t)(uint16_t)count * 6;   /* 0x206f0c58 */
@@ -4431,6 +4439,13 @@ static void op_textured_face(void)
 #define HG2D_SHADED_TEXTURED_VERTEX(rec, x, y, w, u, v, shade) \
     (eax = import_call(M32(HG2D + 0x50), (const uint32_t[]){ rec, x, y, w, u, v, shade }, 7, HG2D))
 #define HG2D_SHADED_TEXTURED_POLYGON(s) (eax = IMP1(HG2D, 0x54, s))
+
+#define LOAD_TEXTURED(at)                                                     \
+    (LOAD_VERTEX(at), ebx = M32(V((at) + 0xc)), ebp = M32(V((at) + 0x10)))
+#define STORE_TEXTURED(at)                                                    \
+    (STORE_VERTEX(at), M32(V((at) + 0xc)) = ebx, M32(V((at) + 0x10)) = ebp)
+#define LOAD_TEXTURED_CROSSING                                                \
+    (LOAD_VERTEX(0x206f90c0), ebx = M32(V(0x206f921f)), ebp = M32(V(0x206f9223)))
 
 #define LOAD_ST(at)                                                           \
     (LOAD_TEXTURED(at), edi = M32(V((at) + 0x14)))
@@ -12525,18 +12540,6 @@ static int tile_facing(uint16_t a, uint16_t x, uint16_t b, uint16_t y, uint16_t 
 /* A textured triangle's vertices go on the machine stack (0x206ea3aa and
  * 0x206ea456 return over them) for the fast triangle; the first pushed is
  * the last of the three. */
-static struct {
-    struct fast_vertex v[3];
-    uint32_t n;
-} tile_tri;
-
-/* 0x206ea396 */
-static void tile_triangle_start(void)
-{
-    textured_start();
-    tile_tri.n = 0;
-}
-
 /* 0x206ea3aa (first) / 0x206ea456 -- the grid's vertex at index (from the
  * block at 0x206fdc16) with texture u, v at uv: its position, outcode and
  * texture word; with a texture onto the stack, its u and v plus the
@@ -12544,7 +12547,8 @@ static void tile_triangle_start(void)
  * 0x206fd968 as retail pops it there (`ret`, retail's); else the shaded
  * polygon's.  The first's u, v (0x206f922f), position (0x206f90e4) and
  * word (0x206f921b) are kept too. */
-static void tile_vertex(int first, uint16_t index, uint32_t uv, uint32_t ret)
+static void tile_vertex(int first, uint16_t index, uint32_t uv, uint32_t ret,
+                        struct fast_vertex *vertex)
 {
     uint32_t g;
 
@@ -12586,30 +12590,28 @@ static void tile_vertex(int first, uint16_t index, uint32_t uv, uint32_t ret)
         return;
     }
     M32(V(0x206fd968)) = ret;
+    observe_textured(TEXTURED_TILE_RETURN, 0, 0);
     g = G;
     edi = g;
-    {
-        struct fast_vertex *v = &tile_tri.v[2 - tile_tri.n++];
-
-        v->c[4] = M32(V(0x206f90c0));
-        v->c[3] = M32(V(0x206f90c4));
-        v->c[2] = M32(V(0x206f90c8));
-        v->c[1] = M32(V(0x206f921f)) + M32(g + 0xc94);
-        v->c[0] = eax = M32(V(0x206f9223)) + M32(g + 0xc9c);
-    }
+    vertex->c[4] = M32(V(0x206f90c0));
+    vertex->c[3] = M32(V(0x206f90c4));
+    vertex->c[2] = M32(V(0x206f90c8));
+    vertex->c[1] = M32(V(0x206f921f)) + M32(g + 0xc94);
+    vertex->c[0] = eax = M32(V(0x206f9223)) + M32(g + 0xc9c);
 }
 
 /* 0x206ea4d3 -- close it: the fast textured triangle (depth 0), or the
  * shaded polygon's close. */
-static void tile_triangle_close(uint32_t ret)
+static void tile_triangle_close(uint32_t ret, const struct fast_vertex vertices[3])
 {
     if (M16(V(0x206fdc31)) == 0) {
         shaded_close();
         return;
     }
     M32(V(0x206fd968)) = ret;
+    observe_textured(TEXTURED_TILE_RETURN, 0, 0);
     SET_AX(0);
-    fast_triangle(0, tile_tri.v);
+    fast_triangle(0, vertices);
 }
 
 /* 0x206ea1b4, 0x206ea227, 0x206ea2a5, 0x206ea31c -- a cell's triangles:
@@ -12622,7 +12624,9 @@ static void tile_triangle(int corner0, int corner1, int corner2, const uint32_t 
     const int corner[3] = { corner0, corner1, corner2 };
     uint32_t i;
 
-    tile_triangle_start();
+    struct fast_vertex vertices[3];
+
+    textured_start();
     for (i = 0; i < 3; i++) {
         uint16_t index = M16(V(0x206fd93a));
 
@@ -12630,9 +12634,9 @@ static void tile_triangle(int corner0, int corner1, int corner2, const uint32_t 
             index = (uint16_t)(index + 1);
         if (corner[i] & 2)
             index = (uint16_t)(index + M16(V(0x206fd92e)));
-        tile_vertex(i == 0, index, V(uv[corner[i]]), ret[i]);
+        tile_vertex(i == 0, index, V(uv[corner[i]]), ret[i], &vertices[2 - i]);
     }
-    tile_triangle_close(ret[3]);
+    tile_triangle_close(ret[3], vertices);
 }
 
 /* 0x206e9e2f -- a tile's cell (bx the column, cx the row): its u, v with a

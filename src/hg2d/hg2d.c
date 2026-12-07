@@ -293,8 +293,13 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
         WORD(0x38 + 0x44) = ADDRESS(polygon_vertex_native);
 #endif
 #undef SOFTWARE_ENTRY
+#if defined(FS98_RETAIL_ABI)
         WORD(0x38 + 0x48) = ADDRESS(textured_vertex);
         WORD(0x38 + 0x4c) = ADDRESS(affine_close);
+#else
+        WORD(0x38 + 0x48) = ADDRESS(textured_vertex_native);
+        WORD(0x38 + 0x4c) = ADDRESS(affine_close_native);
+#endif
         WORD(0x38 + 0x50) = ADDRESS(perspective_vertex);
         WORD(0x38 + 0x54) = ADDRESS(perspective_close);
         WORD(0x38 + 0x58) = ADDRESS(resource_palette_default);

@@ -315,6 +315,32 @@ continuations after the initial vertex. The 32-vector directed lane stops those
 vectors at the first continuation branch. Facing away still advances by
 the sign-extended, wrapped word `2 * count + 0xe`.
 
+Story 1.9g2e carries one explicit textured vertex through each plane, with X,
+Y, depth and both full 16.16 texture coordinates. The first and previous
+vertices and crossing scratch stay in the image. A crossing uses the signed
+host-repaired quotient and the high dword of each doubled signed product.
+The retail mirror in EBP holds the quotient during interpolation, the input V
+when the crossing wrapper restores its registers, and the intersection V when
+the scratch vertex is loaded. A re-entry submits the intersection downstream
+before reloading and submitting the current vertex.
+
+Under the retail ABI, HG2D `+0x48` receives the clamped X/Y, depth and full U/V.
+The clipped emitter leaves U in ESI. The G3D-9 raw bypass submits the input
+coordinates and leaves minus depth in ESI. HG2D `+0x4c` receives the last
+closer's loaded Y/X or its renderer return if that closer crosses. The raw
+close goes directly to the counter gate with the incoming ECX/EDX. The count
+cutoff and first-bit exits clear GLOBAL `+0x2f4` and leave GLOBAL in EAX.
+
+Opcodes `0x20` and `0x60` keep their operand cursor and full-width count in
+locals. Their first and fast indices scale in dwords, their general next
+index scales in a word, and indexed UV adds wrapped word offsets. The wrapped
+PC increment is `6 * encoded_count + 0xe` or `+ 0x10` respectively. The
+directed lane stops counts 0 and 1 on the first `loop` branch. It exercises
+the fixed G3D-11 face triangle on both rebuilt trees. The tile packer fills a
+local triangle in reverse order and retains the dword UV offsets and four
+literal return-address writes per textured triangle. The dead compare at
+`206ea396` is omitted. Both tile paths still call `textured_start`.
+
 ## Divides into the host's repair
 
 G3D divides by zero and into overflow and relies on the host's filter

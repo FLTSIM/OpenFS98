@@ -345,6 +345,16 @@ tools/ofs main-dialogs                    # 47 menu commands and dialog steps in
 # At N=20000 the added HG2D gates are gouraud 1,821,250 operations (0 faults),
 # device_vertices 7,700,000, device_commit 1,920,000 and device_scene 6,880,000, all 0 differ.
 # The queue records shaded vertex and close totals separately for each tree under 1.9g's layout decision.
+# Story 1.9g2e adds 53 directed textured programs and preserves the 15 facet, 19 row and 32 shaded vectors.
+# The bounded programs stop after the first loop branch reaches its destination. Two 0x8000 count programs check the wrapped PC.
+# The fixed 0x60 fast triangle runs on both rebuilt trees.
+# The full queue records the two textured submission totals and runs 42 baseline and 56 candidate mutations at N=2000, with 14 new named witnesses.
+# The inherited textured-cross-v break removes the V product's doubling and must be caught on both trees.
+# The new textured-cross-v2 break drops the V fraction and is checked independently.
+# Added N=20000 HG2D gates: textured 1,336,250, affine 3,120,000 and optimized 4,120,000 operations, each with 0 faults or differences.
+# The mixed PE32 probe checks software, device and restored software state, typed entry cleanup, fallback register rotation and the fallback and optimized stack-relative writes.
+# Full run 2026-12-06 (run.IrbG8h): all gates pass; G3D breaks baseline 41/42, candidate 55/56 (the miss is plane-facet-skip's historical crash on both).
+# The queue is ~/openfs98-verify/p19g2e/queue.sh. P19G2E_PREPARE_ONLY=1 runs identity, lints and build checks without Wine.
 tools/ofs hostdiff-run N=20000            # HOST (id 1, FLTSIM98.EXE) slices 1-28, all 194 services, real files in bin/difftest/hostfs -> 0 differ (~11 min)
 tools/ofs host-breaks                     # HOST broken on purpose -> 505 breaks (498 ran until the 2026-11-24 anchor repair), 467 caught, 15 proven equivalent, 21 crash, 2 rare display paths missed at N=2000 (caught at N=3000) (~5 h)
 python3 tools/check_raw_dumps.py  # no raw retail dump in git beyond tools/raw_dumps_allowed.txt (may only shrink, bar an entry newly detected by a stricter rule, with its reason on its line; Story 1.4; the shrink rule is enforced against `git show HEAD:` of the allowlist, pending edits only, skipped with a note when HEAD has none; (c) also follows the `tools/*.sh` wrappers' own `python3 tools/x.py` lines; `--self-test` covers the ratchet and the wrappers) -> raw dumps: 2 allowed dump files, 48 scripts reading orig/ (1 gen, 17 resource, 30 oracle), none new, exit 0

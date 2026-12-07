@@ -369,4 +369,9 @@ static void STDCALL affine_close(void *surface)
     }
     affine_close_body(surface, registers, 0);
 }
+
+static void FS98_STDCALL affine_close_native(fs98_addr surface)
+{
+    affine_close(POINTER(surface));
+}
 #endif

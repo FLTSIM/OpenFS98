@@ -5326,12 +5326,667 @@ static unsigned check_shaded_polygons(unsigned *faults)
     return differ;
 }
 
+/* Fixed textured bytecode, separate from the random generator. */
+enum {
+    TEXTURED_QUOTIENT = 1, TEXTURED_RESTORED, TEXTURED_SUBMIT, TEXTURED_CLOSED,
+    TEXTURED_LOOP, TEXTURED_ROUTE, TEXTURED_TILE_RETURN, TEXTURED_FAST_DEPTH,
+    TEXTURED_INTERSECTION, TEXTURED_LOOP_EDGE
+};
+enum {
+    TEX_FACE = 1, TEX_FAST = 2, TEX_BLOCK = 4, TEX_MAP = 8, TEX_AWAY = 16,
+    TEX_RAW = 32, TEX_RELOAD = 64, TEX_WRAP = 128, TEX_INDEX_WRAP = 256,
+    TEX_FIXED_TRI = 512, TEX_GRID = 1024, TEX_TILE = 2048, TEX_TILE_OFF = 4096
+};
+enum { TEX_MARKER = 0x481e4c, TEX_CANARY = 0x9d };
+struct textured_vector {
+    const char *name;
+    unsigned flags;
+    uint16_t count;
+    int32_t points[4][3];
+};
+
+static const struct textured_vector textured_vectors[] = {
+    {"x-high-equal", 0, 3, {{128,7,128},{18,27,128},{128,-17,128}}},
+    {"x-low-equal", 0, 3, {{-128,7,128},{18,27,128},{-128,-17,128}}},
+    {"y-high-equal", 0, 3, {{7,128,128},{18,27,128},{-17,128,128}}},
+    {"y-low-equal", 0, 3, {{7,-128,128},{18,27,128},{-17,-128,128}}},
+    {"x-high-first-bit", 0, 2, {{129,7,128},{180,27,128}}},
+    {"x-low-first-bit", 0, 2, {{-129,7,128},{-180,27,128}}},
+    {"y-high-first-bit", 0, 2, {{7,129,128},{27,180,128}}},
+    {"y-low-repeat-reject", 0, 2, {{7,-129,128},{27,-180,128}}},
+    {"x-high-early-close-crossing", 0, 2, {{4,7,128},{180,27,128}}},
+    {"x-low-exit", 0, 2, {{4,7,128},{-180,27,128}}},
+    {"y-high-exit", 0, 2, {{7,4,128},{27,180,128}}},
+    {"y-low-close-crossing", 0, 2, {{7,4,128},{27,-180,128}}},
+    {"reentry-accept", 0, 3, {{129,170,128},{150,169,128},{9,17,128}}},
+    {"reentry-reject", 0, 3, {{127,0,128},{129,200,128},{0,256,128}}},
+    {"x-high-reentry-reload", TEX_RELOAD, 2, {{180,7,128},{4,27,128}}},
+    {"reentry-both-y-high", 0, 4, {{0,0,128},{200,0,128},{200,300,128},{0,0,128}}},
+    {"fractional-crossings", 0, 3, {{20,10,127},{249,251,129},{16,-149,131}}},
+    {"positive-repair", 0, 2, {{127,0,1},{INT32_MIN,0,1}}},
+    {"negative-repair", 0, 2, {{2147483646,0,1},{INT32_MIN,0,127}}},
+    {"zero-divisor", 0, 2, {{0,0,-1},{INT32_MIN,0,INT32_MAX}}},
+    {"zero-depth", 0, 2, {{0,0,0},{0,0,0}}},
+    {"signed-clamp", 0, 2, {{-128,0,128},{-129,130,129}}},
+    {"signed-clamp-min", 0, 2, {{INT32_MIN,INT32_MIN,INT32_MIN},{INT32_MIN,INT32_MIN,INT32_MIN}}},
+    {"close-count-wrap", TEX_WRAP, 2, {{4,7,128},{18,27,128}}},
+    {"raw-indexed", TEX_RAW, 2, {{191,7,128},{-200,-180,128}}},
+    {"facet-count-two", 0, 2, {{4,7,128},{18,27,128}}},
+    {"facet-count-zero", 0, 0, {{4,7,128},{18,27,128}}},
+    {"facet-count-one", 0, 1, {{4,7,128},{18,27,128}}},
+    {"face-count-two", TEX_FACE, 2, {{4,7,128},{18,27,128}}},
+    {"face-count-zero", TEX_FACE, 0, {{4,7,128},{18,27,128}}},
+    {"face-count-one", TEX_FACE, 1, {{4,7,128},{18,27,128}}},
+    {"facet-index-wrap", TEX_INDEX_WRAP, 2, {{4,7,128},{18,27,128}}},
+    {"face-index-wrap", TEX_FACE | TEX_INDEX_WRAP, 2, {{4,7,128},{18,27,128}}},
+    {"facet-high-count-index", TEX_INDEX_WRAP, 0x8000, {{4,7,128},{18,27,128}}},
+    {"face-high-count-index", TEX_FACE | TEX_INDEX_WRAP, 0x8000, {{4,7,128},{18,27,128}}},
+    {"facet-high-count-pc", TEX_AWAY, 0x8000, {{0}}},
+    {"face-high-count-pc", TEX_FACE | TEX_AWAY, 0x8000, {{0}}},
+    {"facet-facing-away", TEX_AWAY, 0xffff, {{0}}},
+    {"face-facing-away", TEX_FACE | TEX_AWAY, 0xffff, {{0}}},
+    {"facet-flat-map", TEX_MAP | TEX_FAST | TEX_RAW, 2, {{160,7,128},{18,27,128}}},
+    {"face-flat-map", TEX_FACE | TEX_MAP | TEX_FAST | TEX_RAW, 2, {{160,7,128},{18,27,128}}},
+    {"fast-gate-count-two", TEX_FAST, 2, {{4,7,128},{18,27,128}}},
+    {"fast-gate-bit-three", TEX_FAST | TEX_BLOCK, 3, {{4,7,128},{18,27,128},{29,-13,128}}},
+    {"fast-facet-triangle", TEX_FAST, 3, {{4,7,128},{18,27,128},{29,-13,128}}},
+    {"fast-facet-quad", TEX_FAST, 4, {{4,7,128},{18,27,128},{29,-13,128},{-47,-21,128}}},
+    {"fast-face-quad", TEX_FACE | TEX_FAST, 4, {{4,7,128},{18,27,128},{29,-13,128},{-47,-21,128}}},
+    {"fast-face-triangle", TEX_FACE | TEX_FAST | TEX_FIXED_TRI, 3, {{4,7,128},{18,27,128},{29,-13,128}}},
+    {"grid-diagonals", TEX_GRID, 0, {{0}}},
+    {"tile-textured", TEX_TILE, 0x1022, {{0}}},
+    {"tile-untextured", TEX_TILE | TEX_TILE_OFF, 0x1022, {{0}}},
+    {"tile-lit-88", TEX_TILE, 0x8811, {{0}}},
+    {"tile-lit-89", TEX_TILE, 0x8955, {{0}}},
+    {"tile-oversized-flat", TEX_TILE | TEX_TILE_OFF, 0x1122, {{0}}},
+};
+
+struct textured_observation {
+    uint32_t calls[256][9], events[768][8];
+    unsigned ncalls, nevents, nsteps, stopped, overflow;
+    uint32_t pc, marker, repairs, flat_log;
+    uint8_t clip[0x131], global_state[GLOBAL_SIZE];
+};
+
+static struct textured_observation textured_seen;
+static uint8_t *textured_program;
+static const uint32_t *textured_register[7];
+static int textured_stop, textured_rewrite, textured_wrap;
+static uint32_t textured_repaired_before;
+static uint32_t textured_tile_kind;
+
+/* Register order is EAX, ECX, EDX, EBX, ESI, EDI, EBP. */
+static void textured_event(unsigned type, const uint32_t regs[7], uint32_t first, uint32_t second)
+{
+    if (type == TEXTURED_LOOP_EDGE && (!textured_stop || !textured_seen.nsteps))
+        return;
+
+    unsigned i = textured_seen.nevents++;
+    uint32_t *event;
+
+    if (i >= sizeof textured_seen.events / sizeof *textured_seen.events) {
+        textured_seen.overflow = 1;
+        return;
+    }
+    event = textured_seen.events[i];
+    event[0] = type;
+    switch (type) {
+    case TEXTURED_QUOTIENT:
+        event[1] = regs[6];
+        event[2] = first;
+        event[3] = second;
+        if (!second || (int64_t)(int32_t)first * INT64_C(0x80000000) /
+            (int32_t)second > INT32_MAX ||
+            (int64_t)(int32_t)first * INT64_C(0x80000000) / (int32_t)second < INT32_MIN)
+            textured_seen.repairs++;
+        break;
+    case TEXTURED_RESTORED:
+        memcpy(event + 1, regs, 5 * sizeof *regs);
+        event[6] = regs[6];
+        break;
+    case TEXTURED_SUBMIT:
+        memcpy(event + 1, regs, 7 * sizeof *regs);
+        event[6] -= (uint32_t)(uintptr_t)window_rec;
+        break;
+    case TEXTURED_CLOSED:
+        event[1] = regs[0] - (uint32_t)(uintptr_t)global;
+        event[2] = regs[1];
+        event[3] = regs[2];
+        event[4] = r32(global + 0x2f4);
+        break;
+    case TEXTURED_LOOP:
+        textured_seen.nsteps++;
+        event[1] = first;
+        event[2] = regs[1];
+        event[3] = second;
+        event[4] = regs[4] - (uint32_t)(uintptr_t)textured_program;
+        break;
+    case TEXTURED_ROUTE:
+        event[1] = first;
+        event[2] = r16(global + 0x12a2);
+        break;
+    case TEXTURED_TILE_RETURN:
+        event[1] = r32(cur->image + 0x4968);
+        break;
+    case TEXTURED_FAST_DEPTH:
+    case TEXTURED_INTERSECTION:
+        event[1] = first;
+        break;
+    case TEXTURED_LOOP_EDGE:
+        event[1] = first;
+        event[2] = regs[1];
+        event[3] = regs[4] - (uint32_t)(uintptr_t)textured_program;
+        /* Record second-iteration entry (1) or the exit to the close (2). */
+        textured_seen.stopped = first ? 1 : 2;
+        break;
+    }
+}
+
+static void textured_observer(unsigned type, uint32_t first, uint32_t second)
+{
+    uint32_t regs[7];
+    for (unsigned i = 0; i < 7; i++)
+        regs[i] = *textured_register[i];
+    textured_event(type, regs, first, second);
+    if (textured_seen.stopped)
+        fault_land();
+}
+
+static LONG WINAPI textured_breakpoint(EXCEPTION_POINTERS *exception)
+{
+    CONTEXT *c = exception->ContextRecord;
+    uint32_t address = (uint32_t)(uintptr_t)exception->ExceptionRecord->ExceptionAddress;
+    const uint8_t *stack = (const uint8_t *)(uintptr_t)c->Esp;
+    uint32_t regs[] = {c->Eax, c->Ecx, c->Edx, c->Ebx, c->Esi, c->Edi, c->Ebp};
+
+    if (!in_g3d || cur != &retail ||
+        exception->ExceptionRecord->ExceptionCode != EXCEPTION_BREAKPOINT)
+        return EXCEPTION_CONTINUE_SEARCH;
+    switch (address) {
+    case 0x206ed71a: {
+        uint32_t caller = r32(stack);
+        unsigned y = caller == 0x206ed79f || caller == 0x206ed7e5;
+        unsigned low = caller == 0x206ed79f || caller == 0x206ed829;
+        uint32_t coordinate = r32(cur->image + 0xc0 + 4 * y);
+        uint32_t depth = r32(cur->image + 0xc8);
+
+        textured_event(TEXTURED_QUOTIENT, regs, low ? depth + coordinate : depth - coordinate, c->Ebx);
+        c->Eax = r32(cur->image + 0x227);
+        c->Eip = address + 5;
+        break;
+    }
+    case 0x206edf76: case 0x206edfd7: case 0x206ee038: case 0x206ee099:
+        textured_event(TEXTURED_RESTORED, regs, 0, 0);
+        /* Retail keeps the intersection V in scratch across the wrapper return. */
+        textured_event(TEXTURED_INTERSECTION, regs, r32(cur->image + 0x223), 0);
+        c->Eip = r32(stack);
+        c->Esp += 4;
+        break;
+    case 0x206edf02:
+        textured_event(TEXTURED_SUBMIT, regs, 0, 0);
+        /* Execute push ebp, above the already allocated alignment word. */
+        c->Esp -= 4;
+        w32((uint8_t *)(uintptr_t)c->Esp, c->Ebp);
+        c->Eip = address + 1;
+        break;
+    case 0x206ee1ab:
+        textured_event(TEXTURED_CLOSED, regs, 0, 0);
+        c->Eip = r32(stack);
+        c->Esp += 4;
+        break;
+    case 0x206f08d5: case 0x206f0c51:
+        regs[1] = --c->Ecx;
+        textured_event(TEXTURED_LOOP, regs, c->Ecx + 1, c->Ecx != 0);
+        c->Eip = c->Ecx ? address - 8 : address + 2;
+        break;
+    case 0x206f08cd: case 0x206f0c49: case 0x206f08d7: case 0x206f0c53: {
+        int entering = address == 0x206f08cd || address == 0x206f0c49;
+        textured_event(TEXTURED_LOOP_EDGE, regs, entering, 0);
+        if (textured_seen.stopped) {
+            c->Eip = (uint32_t)(uintptr_t)fault_land;
+            c->Esp = saved_esp - 64;
+        } else {
+            /* Replay the next-vertex or close call at the reached address. */
+            c->Esp -= 4;
+            w32((uint8_t *)(uintptr_t)c->Esp, address + 5);
+            c->Eip = entering ? 0x206f0ade : 0x206f0b78;
+        }
+        break;
+    }
+    case 0x206f08bf: case 0x206f0c3b:
+        textured_event(TEXTURED_ROUTE, regs, 0, 0);
+        c->Esp -= 4;
+        w32((uint8_t *)(uintptr_t)c->Esp, address + 5);
+        c->Eip = 0x206f09c6;
+        break;
+    case 0x206f0970: case 0x206f091a: case 0x206f0c96:
+        if (!textured_seen.nevents)
+            textured_event(TEXTURED_ROUTE, regs, address == 0x206f0970 ? 3 : 4, 0);
+        c->Eax = r16((const uint8_t *)(uintptr_t)c->Esi);
+        c->Eip = address + 3;
+        break;
+    case 0x206f0d71: case 0x206f127a:
+        if (!textured_tile_kind && r16((const uint8_t *)(uintptr_t)c->Ebp + 8) == 0)
+            textured_event(TEXTURED_FAST_DEPTH, regs, r16((const uint8_t *)(uintptr_t)c->Ebp + 8), 0);
+        /* Both prologues load the depth word from [ebp+8]. */
+        c->Eax = (c->Eax & 0xffff0000u) | r16((const uint8_t *)(uintptr_t)c->Ebp + 8);
+        c->Eip = address + 4;
+        break;
+    case 0x206ea419: case 0x206ea496: case 0x206ea4e3:
+        textured_event(TEXTURED_TILE_RETURN, regs, 0, 0);
+        if (address == 0x206ea4e3) {
+            c->Eax &= 0xffff0000u;
+            c->EFlags = (c->EFlags & ~0x8d5u) | 0x44u;
+            c->Eip = address + 3;
+        } else {
+            c->Esp -= 4;
+            w32((uint8_t *)(uintptr_t)c->Esp, r32(cur->image + 0xc0));
+            c->Eip = address + 6;
+        }
+        break;
+    default:
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static void textured_call(unsigned slot, const uint32_t *args, uint32_t ecx, uint32_t edx)
+{
+    unsigned index = textured_seen.ncalls++;
+    if (index >= sizeof textured_seen.calls / sizeof *textured_seen.calls) {
+        textured_seen.overflow = 1;
+        return;
+    }
+    uint32_t *call = textured_seen.calls[index];
+    call[0] = slot;
+    call[1] = ecx;
+    call[2] = edx;
+    memcpy(call + 3, args, (slot == 0x48 ? 6 : 1) * sizeof *args);
+    call[3] -= (uint32_t)(uintptr_t)window_rec;
+}
+
+static void STDCALL __attribute__((used)) textured_vertex_log(const uint32_t *args, uint32_t ecx, uint32_t edx)
+{
+    textured_call(0x48, args, ecx, edx);
+    w32(global + 0x2f0, r32(global + 0x2f0) + 1);
+    if (textured_seen.ncalls == 1 && textured_rewrite)
+        w32(cur->image + 0x29a, 8);
+    if (textured_seen.ncalls == 2 && textured_wrap)
+        w32(global + 0x2f0, 0x80000000u);
+}
+
+static void STDCALL __attribute__((used)) textured_close_log(const uint32_t *args, uint32_t ecx, uint32_t edx)
+{
+    textured_call(0x4c, args, ecx, edx);
+}
+
+void textured_vertex_entry(void), textured_close_entry(void);
+__asm__(".text\n_textured_vertex_entry:\n\t"
+        "leal 4(%esp),%eax\n\tpushl %edx\n\tpushl %ecx\n\tpushl %eax\n\t"
+        "call _textured_vertex_log@12\n\tmovl $0x67430048,%ecx\n\t"
+        "movl $0x58ab0048,%edx\n\txorl %eax,%eax\n\tret $24\n"
+        "_textured_close_entry:\n\t"
+        "leal 4(%esp),%eax\n\tpushl %edx\n\tpushl %ecx\n\tpushl %eax\n\t"
+        "call _textured_close_log@12\n\tmovl $0x4127004c,%ecx\n\t"
+        "movl $0x5bc0004c,%edx\n\txorl %eax,%eax\n\tret $4\n");
+
+static const uint16_t textured_uvs[4][2] = {
+    {0xf125, 0x2347}, {0x3861, 0xf923}, {0x6ca7, 0x85c1}, {0xab15, 0x0d59}
+};
+
+static unsigned build_textured_program(uint8_t *code, const struct textured_vector *v)
+{
+    unsigned at = 0;
+    if (v->flags & TEX_GRID) {
+        w16(code, 0x15);
+        w16(code + 2, 2);
+        w16(code + 4, 1);
+        w16(code + 6, 8);
+        w16(code + 8, 8);
+        w16(code + 10, -8);
+        w16(code + 12, 48);
+        w16(code + 14, -4);
+        w16(code + 16, 4);
+        for (unsigned i = 0; i < 6; i++) {
+            w16(code + 18 + 4 * i, 0x1234 + 0x123 * i);
+            w16(code + 20 + 4 * i, i & 1);
+        }
+        return 42;
+    }
+    if (v->flags & TEX_TILE) {
+        unsigned size = !strcmp(v->name, "tile-oversized-flat") ? 0x2000 : 0x100;
+        w16(code, 0x3d);
+        w16(code + 2, 0x1000 | (v->count >> 8));
+        w16(code + 4, (uint8_t)v->count);
+        w16(code + 6, size);
+        w16(code + 10, size);
+        return 24;
+    }
+    if (v->flags & TEX_FAST) {
+        w16(code, 0x7d);
+        at = 2;
+    }
+    w16(code + at, v->flags & TEX_FACE ? 0x60 : 0x20);
+    w16(code + at + 2, v->count);
+    if (v->flags & TEX_FACE) {
+        w16(code + at + 4, (v->flags & TEX_AWAY) ? 1 : -1);
+        w16(code + at + 10, 1);
+        if (v->flags & TEX_MAP)
+            w16(code + at + 14, 1);
+    } else {
+        w32(code + at + 10, (v->flags & TEX_AWAY) != 0);
+    }
+    unsigned header = v->flags & TEX_FACE ? 16 : 14;
+    unsigned index = v->flags & TEX_INDEX_WRAP ? (v->count & 0x8000 ? 0x8000 : 0x1000) : 0;
+    for (unsigned i = 0; i < 4; i++) {
+        uint8_t *operand = code + at + header + 6 * i;
+        w16(operand, index && i < 2 ? index : i);
+        w16(operand + 2, textured_uvs[i][0]);
+        w16(operand + 4, textured_uvs[i][1]);
+    }
+    return at + (uint16_t)(header + 6 * v->count);
+}
+
+static void seed_textured_fixture(struct side *side, const struct textured_vector *v,
+                                  uint8_t *points, uint8_t *tile_points)
+{
+    memset(global, 0, sizeof global);
+    memset(window_rec, TEX_CANARY, sizeof window_rec);
+    memcpy(side->image, side->pristine, IMAGE_SIZE);
+    side->length = 0;
+    w32(side->image + 0x12a, (uint32_t)(uintptr_t)points);
+    w32(side->image + 0x161, (uint32_t)(uintptr_t)window_rec);
+    w16(side->image + 0xf6, v->flags & TEX_RAW ? 2 : 0);
+    w32(global + 0x2f4, 0xbeef0001);
+    w16(global + 0xcb6, 1);
+    w16(global + 0xdca, !!(v->flags & TEX_MAP));
+    w16(global + 0x12a4, v->flags & TEX_BLOCK ? 8 : 0);
+    w32(global + 0x1194, (uint32_t)(uintptr_t)window_rec);
+    w32(global + 0xc94, 0xf23451a3);
+    w32(global + 0xc9c, 0x351faae7);
+    if (v->flags & (TEX_GRID | TEX_TILE | TEX_MAP)) {
+        w32(global + 0x320, 0x10000);
+        w16(global + 0xce8, 0x4000);
+        w16(global + 0xcf0, 0x4000);
+        w16(global + 0xcf8, 0x4000);
+    }
+    if (v->flags & TEX_MAP)
+        w16(global + 0xb32, 1);
+    if (v->flags & TEX_GRID)
+        w32(global + 0xce0, 0x40000);
+    if (v->flags & TEX_TILE) {
+        w32(side->image + 0x12a, (uint32_t)(uintptr_t)(side->image + 0x31e));
+        w32(side->image + 0x4c16, (uint32_t)(uintptr_t)(tile_points + 8));
+        w16(side->image + 0x4c1a, 5);
+        w16(side->image + 0x17c, 1);
+        w32(side->image + 0x4968, 0xda301392);
+        w32(global + 0x30c, 300);
+        w32(global + 0x318, (uint32_t)-500);
+        w16(global + 0x39c, !(v->flags & TEX_TILE_OFF));
+    }
+}
+
+static unsigned count_textured_events(unsigned type)
+{
+    unsigned count = 0;
+    for (unsigned i = 0; i < textured_seen.nevents; i++)
+        count += textured_seen.events[i][0] == type;
+    return count;
+}
+
+static int check_textured_vector(const struct textured_vector *v, struct side *side,
+                                unsigned end, unsigned bounded)
+{
+    const uint32_t (*calls)[9] = textured_seen.calls;
+    unsigned ncalls = textured_seen.ncalls;
+    int bad = textured_seen.marker != (bounded ? 0 : TEX_MARKER) ||
+              textured_seen.stopped != bounded ||
+              (!bounded && textured_seen.pc != end + 8) ||
+              r16(global + 0x12a2) != 0;
+    unsigned flags = v->flags;
+    if ((flags & TEX_AWAY) && v->count == 0x8000) {
+        unsigned pc_advance = flags & TEX_FACE ? 0x0010 : 0x000e;
+        bad |= textured_seen.pc != pc_advance + 8; /* Marker and terminator consume 8 bytes. */
+    }
+    if (side == &retail)
+        bad |= textured_seen.repairs != cover_divfix - textured_repaired_before;
+    for (unsigned i = 0; i < ncalls; i++)
+        bad |= calls[i][3] != (calls[i][0] == 0x4c ? 0x80 : 0);
+    if (!(flags & (TEX_AWAY | TEX_GRID | TEX_TILE))) {
+        unsigned route = (flags & TEX_FAST) && !(flags & TEX_MAP);
+        unsigned fast = route && !(flags & TEX_BLOCK) && (v->count == 3 || v->count == 4);
+        bad |= count_textured_events(TEXTURED_ROUTE) != 1 ||
+               textured_seen.events[0][1] != (fast ? v->count : 0) ||
+               textured_seen.events[0][2] != route ||
+               count_textured_events(TEXTURED_FAST_DEPTH) != fast;
+        if (!fast) {
+            unsigned header = flags & TEX_FACE ? 16 : 14;
+            unsigned start = !!(flags & TEX_FAST) * 2 + header;
+            uint32_t restored = (uint32_t)v->count - 1;
+            uint32_t decremented = restored - 1;
+            unsigned steps = bounded ? 1 : v->count - 1;
+
+            bad |= textured_seen.nsteps != steps;
+            for (unsigned i = 0, step = 0; i < textured_seen.nevents; i++) {
+                const uint32_t *event = textured_seen.events[i];
+                if (event[0] != TEXTURED_LOOP)
+                    continue;
+                bad |= event[1] != restored - step || event[2] != decremented - step ||
+                       event[3] != (decremented != step) || event[4] != start + 12 + 6 * step;
+                step++;
+            }
+        }
+        if (fast && !(flags & TEX_MAP)) {
+            bad |= ncalls != v->count + 1u || r16(side->image + 0x6948) != 0;
+            for (unsigned i = 0; i < v->count; i++) {
+                unsigned k = v->count - i - 1;
+                for (unsigned axis = 0; axis < 3; axis++)
+                    bad |= calls[i][4 + axis] != (uint32_t)v->points[k][axis];
+                bad |= calls[i][7] != (uint32_t)(uint16_t)(textured_uvs[k][0] + 0xf234) << 16 ||
+                       calls[i][8] != (uint32_t)(uint16_t)(textured_uvs[k][1] + 0x351f) << 16;
+            }
+        }
+    }
+    if (flags & TEX_RELOAD)
+        bad |= ncalls < 2 || calls[1][0] != 0x48 || calls[1][4] != 8;
+    if (flags & TEX_MAP)
+        bad |= ncalls || r32(global + 0x3c0) != 0x6800 || !side->length;
+    if (flags & TEX_RAW && !(flags & TEX_MAP))
+        bad |= ncalls != 3 || calls[0][4] != 191 || calls[1][4] != (uint32_t)-200 ||
+               calls[2][0] != 0x4c || calls[2][1] != 0 || calls[2][2] != 0x58ab0048;
+    if (flags & TEX_WRAP)
+        bad |= r32(global + 0x2f0) != 0x7fffffff;
+    if (flags & TEX_TILE_OFF)
+        bad |= count_textured_events(TEXTURED_TILE_RETURN) ||
+               r32(side->image + 0x4968) != 0xda301392;
+    if (!strcmp(v->name, "tile-textured"))
+        bad |= count_textured_events(TEXTURED_TILE_RETURN) != 8 || ncalls < 8;
+    if (!strcmp(v->name, "grid-diagonals"))
+        bad |= ncalls != 8;
+    if (!strcmp(v->name, "zero-depth"))
+        bad |= calls[0][4] || calls[0][5] || calls[0][6] != 0x10000;
+    if (!strcmp(v->name, "y-low-close-crossing"))
+        bad |= ncalls != 4 || calls[3][1] != 0x67430048 || calls[3][2] != 0x58ab0048;
+    if (!strcmp(v->name, "x-high-early-close-crossing"))
+        bad |= ncalls != 4 || calls[3][1] != 7 || calls[3][2] != 4;
+    if (!strcmp(v->name, "x-high-equal"))
+        bad |= ncalls != 4 || calls[3][1] != 7 || calls[3][2] != 128;
+    if (!strcmp(v->name, "positive-repair"))
+        bad |= textured_seen.repairs != 1 || ncalls != 5;
+    if (!strcmp(v->name, "negative-repair"))
+        bad |= textured_seen.repairs != 3 || ncalls != 5;
+    if (!strcmp(v->name, "zero-divisor"))
+        bad |= textured_seen.repairs != 4 || ncalls != 4;
+    return bad;
+}
+
+static unsigned check_textured_polygons(unsigned *faults)
+{
+    static const struct { uint32_t address; uint8_t opcode; } traps[] = {
+        {0x206ed71a, 0xa1}, {0x206edf76, 0xc3}, {0x206edfd7, 0xc3},
+        {0x206ee038, 0xc3}, {0x206ee099, 0xc3}, {0x206edf02, 0x55},
+        {0x206ee1ab, 0xc3}, {0x206f08d5, 0xe2}, {0x206f0c51, 0xe2},
+        {0x206f08cd, 0xe8}, {0x206f0c49, 0xe8}, {0x206f08d7, 0xe8}, {0x206f0c53, 0xe8},
+        {0x206f08bf, 0xe8}, {0x206f0c3b, 0xe8}, {0x206f0970, 0x0f},
+        {0x206f091a, 0x0f}, {0x206f0c96, 0x0f}, {0x206f0d71, 0x66},
+        {0x206f127a, 0x66}, {0x206ea419, 0xff}, {0x206ea496, 0xff}, {0x206ea4e3, 0x66},
+    };
+    static const char *reg_names[] = {
+        "_g3d_eax", "_g3d_ecx", "_g3d_edx", "_g3d_ebx", "_g3d_esi", "_g3d_edi", "_g3d_ebp"
+    };
+    static struct textured_observation reference;
+    DWORD protection[sizeof traps / sizeof *traps], old;
+    void (**observer)(unsigned, uint32_t, uint32_t) = ours_coff_symbol("_g3dtcb");
+    uint8_t *guard = VirtualAlloc(NULL, 0x84000, MEM_RESERVE, PAGE_NOACCESS);
+    unsigned differ = 0;
+    uint8_t tile_points[25 * 16 + 16];
+    void *handler = AddVectoredExceptionHandler(1, textured_breakpoint);
+
+    if (!observer || !guard || !handler ||
+        !VirtualAlloc(guard + 0x1000, 0x1000, MEM_COMMIT, PAGE_READWRITE) ||
+        !VirtualAlloc(guard + 0x3000, 0x1000, MEM_COMMIT, PAGE_READWRITE) ||
+        !VirtualAlloc(guard + 0x11000, 0x1000, MEM_COMMIT, PAGE_READWRITE) ||
+        !VirtualAlloc(guard + 0x81000, 0x1000, MEM_COMMIT, PAGE_READWRITE))
+        exit(2);
+    textured_program = guard + 0x4000 - 128;
+    uint8_t *points = guard + 0x2000 - 128;
+    for (unsigned i = 0; i < sizeof reg_names / sizeof *reg_names; i++) {
+        textured_register[i] = ours_coff_symbol(reg_names[i]);
+        if (!textured_register[i])
+            exit(2);
+    }
+    for (unsigned i = 0; i < sizeof traps / sizeof *traps; i++) {
+        uint8_t *address = (void *)(uintptr_t)traps[i].address;
+        if (*address != traps[i].opcode ||
+            !VirtualProtect(address, 1, PAGE_EXECUTE_READWRITE, &protection[i]))
+            exit(2);
+        *address = 0xcc;
+        FlushInstructionCache(GetCurrentProcess(), address, 1);
+    }
+    *observer = textured_observer;
+    SET_SLOT(hg2d, 0x48, textured_vertex_entry);
+    SET_SLOT(hg2d, 0x4c, textured_close_entry);
+    for (unsigned i = 0; i < sizeof textured_vectors / sizeof *textured_vectors; i++) {
+        const struct textured_vector *v = textured_vectors + i;
+        uint8_t code[128] = {0}, table[128] = {0};
+        int terrain = v->flags & (TEX_TILE | TEX_GRID);
+        int bounded = !terrain && !(v->flags & TEX_AWAY) && (v->count < 2 || v->count == 0x8000);
+        unsigned end = build_textured_program(code, v);
+        unsigned sides = 2, vector_faults = 0, vector_differ = 0;
+        uint8_t *full_pc = NULL;
+
+        textured_stop = bounded;
+        textured_rewrite = !!(v->flags & TEX_RELOAD);
+        textured_wrap = !!(v->flags & TEX_WRAP);
+        textured_tile_kind = terrain;
+        if (!bounded) {
+            w16(code + end, 0x8f);
+            w32(code + end + 2, TEX_MARKER);
+            w16(code + end + 6, 0);
+        }
+        /* Let a full-width PC advance complete for every facing-away vector. */
+        if (v->flags & TEX_AWAY) {
+            unsigned full_end = (v->flags & TEX_FAST ? 2 : 0) +
+                                (v->flags & TEX_FACE ? 16 : 14) + 6u * v->count;
+            if (full_end != end) {
+                full_pc = textured_program + full_end;
+                if (!VirtualAlloc(full_pc, 8, MEM_COMMIT, PAGE_READWRITE))
+                    exit(2);
+                memcpy(full_pc, code + end, 8);
+            }
+        }
+        code[127] = table[127] = TEX_CANARY;
+        for (unsigned j = 0; j < 4; j++)
+            memcpy(table + 16 * j, v->points[j], 12);
+
+        for (unsigned j = 0; j < sides; j++) {
+            struct side *side = j ? &ours : &retail;
+            uint8_t *high = points + (v->count == 0x8000 ? 0x80000 : 0x10000);
+            int bad;
+
+            if (!j && (v->flags & TEX_FIXED_TRI))
+                continue;   /* G3D-11: the CD stack is skewed on this path. */
+            memset(&textured_seen, 0, sizeof textured_seen);
+            memcpy(textured_program, code, sizeof code);
+            memcpy(points, table, sizeof table);
+            if (v->flags & TEX_INDEX_WRAP) {
+                memcpy(high, table, 16);
+                memcpy(points, table + 16, 16);
+            }
+            memset(tile_points, TEX_CANARY, sizeof tile_points);
+            seed_textured_fixture(side, v, points, tile_points);
+            textured_repaired_before = cover_divfix;
+            call_directed(side, 0x1c, 1, (uint32_t)(uintptr_t)textured_program);
+            if (faulted || textured_seen.overflow ||
+                (!textured_seen.stopped && esp_after != saved_esp) ||
+                memcmp(textured_program, code, sizeof code) ||
+                (full_pc && memcmp(full_pc, code + end, 8)) ||
+                points[127] != TEX_CANARY || window_rec[0x7f] != TEX_CANARY ||
+                window_rec[0x81] != TEX_CANARY || tile_points[7] != TEX_CANARY ||
+                tile_points[sizeof tile_points - 1] != TEX_CANARY ||
+                ((v->flags & TEX_INDEX_WRAP) && memcmp(high, table, 16))) {
+                printf("G3D textured fault or guard: %s %s\n", v->name, side->name);
+                vector_faults++;
+                continue;
+            }
+            textured_seen.pc = r32(side->image + 0x126) - (uint32_t)(uintptr_t)textured_program;
+            textured_seen.marker = r32(global + 0x1298);
+            textured_seen.flat_log = fnv((const uint8_t *)side->transcript, side->length);
+            memcpy(textured_seen.clip, side->image + 0xc0, 0x66);
+            memcpy(textured_seen.clip + 0x66, side->image + 0x21b, 0xcb);
+            memcpy(textured_seen.global_state, global, sizeof global);
+            /* This pointer is shared by both sides and process-specific. */
+            w32(textured_seen.global_state + 0x1194, 0);
+            bad = check_textured_vector(v, side, end, bounded);
+            if (!j)
+                reference = textured_seen;
+            else if (!vector_faults && !(v->flags & TEX_FIXED_TRI))
+                bad |= memcmp(&reference, &textured_seen, sizeof reference) != 0;
+            printf("G3D textured %s %s: calls %u events %u repairs %u pc %lu marker %08lx digest %08lx %s\n",
+                   v->name, side->name, textured_seen.ncalls, textured_seen.nevents, textured_seen.repairs,
+                   (unsigned long)textured_seen.pc, (unsigned long)textured_seen.marker,
+                   (unsigned long)fnv((const uint8_t *)&textured_seen, sizeof textured_seen),
+                   bad ? "DIFF" : "PASS");
+            if (bad && j && !(v->flags & TEX_FIXED_TRI)) {
+                const uint32_t *expected = (const uint32_t *)&reference;
+                const uint32_t *actual = (const uint32_t *)&textured_seen;
+                for (unsigned k = 0; k < sizeof reference / sizeof *actual; k++) {
+                    if (actual[k] != expected[k]) {
+                        printf("  textured observation +%#x: %08lx != %08lx\n", k * 4,
+                               (unsigned long)expected[k], (unsigned long)actual[k]);
+                        break;
+                    }
+                }
+            }
+            vector_differ |= !!bad;
+        }
+        *faults += vector_faults;
+        if (!vector_faults)
+            differ += vector_differ;
+    }
+    SET_SLOT(hg2d, 0x48, w_textured_vertex);
+    SET_SLOT(hg2d, 0x4c, w_textured_polygon);
+    *observer = NULL;
+    for (unsigned i = 0; i < sizeof traps / sizeof *traps; i++) {
+        uint8_t *address = (void *)(uintptr_t)traps[i].address;
+        *address = traps[i].opcode;
+        FlushInstructionCache(GetCurrentProcess(), address, 1);
+    }
+    for (unsigned i = sizeof traps / sizeof *traps; i > 0; i--)
+        VirtualProtect((void *)(uintptr_t)traps[i - 1].address, 1, protection[i - 1], &old);
+    RemoveVectoredExceptionHandler(handler);
+    VirtualFree(guard, 0, MEM_RELEASE);
+    printf("G3D textured directed: %u vectors, %u differ, %u faults\n",
+           (unsigned)(sizeof textured_vectors / sizeof *textured_vectors), differ, *faults);
+    return differ;
+}
+
 int main(int argc, char **argv)
 {
     uint32_t n = argc > 1 ? (uint32_t)arg_count(argv[1]) : 20000;
     uint32_t first = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 0) : 0;
     uint32_t i, differ = 0, c;
-    unsigned facet_faults = 0, row_faults = 0, shaded_faults = 0;
+    unsigned facet_faults = 0, row_faults = 0, shaded_faults = 0, textured_faults = 0;
 
     AddVectoredExceptionHandler(1, on_vectored);
     arena = VirtualAlloc(NULL, ARENA_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -5358,6 +6013,9 @@ int main(int argc, char **argv)
         return 2;
     differ += check_shaded_polygons(&shaded_faults);
     if (shaded_faults)
+        return 2;
+    differ += check_textured_polygons(&textured_faults);
+    if (textured_faults)
         return 2;
 
     for (i = first; i < first + n; i++) {

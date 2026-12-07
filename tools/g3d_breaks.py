@@ -216,16 +216,53 @@ BREAKS = [
      "    uint32_t shade = (uint16_t)vertex.shade;"),
     ("shaded-close-skip", "    close3_s(load_shaded_slot(0x206f923a));",
      "    mirror_shaded(load_shaded_slot(0x206f923a));"),
-    ("textured-cross-v", "    eax = M32(V(0x206f922b)) - M32(V(0x206f9223));\n    p = (int64_t)(int32_t)eax * (int32_t)ebp;\n    p = (int64_t)((uint64_t)p << 1);\n    eax = (uint32_t)p;\n    edx = (uint32_t)((uint64_t)p >> 32);\n    M32(V(0x206f9223)) += edx;\n    eax = ebp;",
-     "    eax = M32(V(0x206f922b)) - M32(V(0x206f9223));\n    p = (int64_t)(int32_t)eax * (int32_t)ebp;\n    eax = (uint32_t)p;\n    edx = (uint32_t)((uint64_t)p >> 32);\n    M32(V(0x206f9223)) += edx;\n    eax = ebp;"),
-    ("textured-offset", "    SET_BP(BP + M16(edi + 0xc9e));\n    M16(V(0x206f921f)) = 0;", "    SET_BP(BP + M16(edi + 0xc96));\n    M16(V(0x206f921f)) = 0;"),
-    ("textured-next-wrap", "    textured_uv(0);\n    lods16();\n    SET_AX(AX << 4);\n    eax = AX;", "    textured_uv(0);\n    lods16();\n    eax = AX;\n    eax <<= 4;"),
+    ("textured-cross-v", "    current.v += shaded_step(quotient, previous.v - current.v);",
+     "    current.v += (uint32_t)((uint64_t)((int64_t)(int32_t)quotient * "
+     "(int32_t)(previous.v - current.v)) >> 32);"),
+    ("textured-cross-u",
+     "    current.u += shaded_step(quotient, previous.u - current.u);",
+     "    current.u += shaded_step(quotient, previous.u - current.u) & 0xffff0000u;"),
+    ("textured-cross-v2",
+     "    current.v += shaded_step(quotient, previous.v - current.v);",
+     "    current.v += shaded_step(quotient, previous.v - current.v) & 0xffff0000u;"),
+    ("textured-reenter-reload", "            stage1_t(load_textured_slot(0x206f929a));",
+     "            stage1_t(vertex);"),
+    ("textured-close-input", "        close3_t(load_textured_slot(0x206f923a));",
+     "        close3_t(load_textured_slot(0x206f923a));\n        ecx = M32(V(0x206f923e));"),
+    ("textured-raw-clamp", "static void emit_raw_t(textured_vertex vertex)\n{\n    submit_textured(vertex);",
+     "static void emit_raw_t(textured_vertex vertex)\n{\n    uint32_t magnitude;\n"
+     "    vertex.x = clamp_shaded_axis(vertex.x, vertex.depth, &magnitude);\n    submit_textured(vertex);"),
+    ("textured-raw-close", "        close3_t(load_textured_slot(0x206f923a));\n    }\n    edi = G;",
+     "        close3_t(load_textured_slot(0x206f923a));\n    } else {\n        goto done;\n    }\n    edi = G;"),
+    ("textured-count-width", "        ecx = --count;\n        observe_textured(TEXTURED_LOOP, restored, count != 0);",
+     "        ecx = count = (uint16_t)(count - 1);\n        observe_textured(TEXTURED_LOOP, restored, count != 0);"),
+    ("textured-count-branch", "    } while (count != 0);\n    observe_textured(TEXTURED_LOOP_EDGE, 0, 0);",
+     "    } while ((int32_t)count > 0);\n    observe_textured(TEXTURED_LOOP_EDGE, 0, 0);"),
+    ("textured-pc-width",
+     "        uint32_t p = (uint32_t)(uint16_t)count * 6;   /* 0x206f08dc */\n\n"
+     "        SET_BX(6);\n        SET_AX(p);\n        SET_DX(p >> 16);\n"
+     "        SET_AX(AX + 0xe);\n        eax = AX;\n        M32(V(0x206f9126)) += eax;",
+     "        uint32_t p = (uint32_t)(uint16_t)count * 6;   /* 0x206f08dc */\n\n"
+     "        SET_BX(6);\n        SET_AX(p);\n        SET_DX(p >> 16);\n"
+     "        SET_AX(AX + 0xe);\n        eax = AX;\n        M32(V(0x206f9126)) += p + 0xe;"),
+    ("textured-fast-pack", "        uint32_t slot = n - 1 - i;\n\n        eax = M16(cursor);",
+     "        uint32_t slot = n == 3 ? i : n - 1 - i;\n\n        eax = M16(cursor);"),
+    ("textured-observer-ebp", "    ebp = quotient;\n    observe_textured(TEXTURED_QUOTIENT",
+     "    observe_textured(TEXTURED_QUOTIENT"),
+    ("textured-intersection-ebp", "    mirror_textured(intersection);\n    observe_textured(TEXTURED_INTERSECTION",
+     "    observe_textured(TEXTURED_INTERSECTION"),
+    ("textured-observer-esi", "    esi = vertex.u;\n    if (vertex.depth == 0)",
+     "    if (vertex.depth == 0)"),
+    ("textured-offset", "    SET_BP(BP + M16(edi + 0xc9e));\n    return (struct textured_uv_pair)",
+     "    SET_BP(BP + M16(edi + 0xc96));\n    return (struct textured_uv_pair)"),
+    ("textured-next-wrap", "    eax = (uint16_t)(M16(cursor) << 4);",
+     "    eax = (uint32_t)M16(cursor) << 4;"),
     ("fast-depth", "    M16(V(0x206ff948)) = depth;\n    if (M16(V(0x206ff948)) > 4)", "    M16(V(0x206ff948)) = depth;\n    if (M16(V(0x206ff948)) > 3)"),
     ("fast-ratio", "    if ((uint32_t)(((uint64_t)lo << 32) / hi) > M32(V(0x206f9178)))\n        return 1;\n    return 0;\n}\n\n/* 0x206f0d6e */",
      "    if ((uint32_t)(((uint64_t)lo << 32) / hi) >= M32(V(0x206f9178)))\n        return 1;\n    return 0;\n}\n\n/* 0x206f0d6e */"),
     ("fast-quad-order", "    for (i = 3; i >= 0; i--)\n        fast_quad(depth, q[i]);", "    for (i = 0; i < 4; i++)\n        fast_quad(depth, q[i]);"),
-    ("fast-12a4", "    M16(edi + 0x12a2) = 1;\n    if (M32(edi + 0x12a4) & 8)\n        return 0;\n    if (count == 3 || count == 4) {\n        textured_fast_shape(count);",
-     "    M16(edi + 0x12a2) = 1;\n    if (M32(edi + 0x12a4) & 4)\n        return 0;\n    if (count == 3 || count == 4) {\n        textured_fast_shape(count);"),
+    ("fast-12a4", "        if (!(M32(edi + 0x12a4) & 8) && (count == 3 || count == 4)) {",
+     "        if (!(M32(edi + 0x12a4) & 4) && (count == 3 || count == 4)) {"),
     ("plane-facet-c90", "    SET_AX(AX + AX);\n    M16(edi + 0xc90) = AX;\n    polygon_count();", "    M16(edi + 0xc90) = AX;\n    polygon_count();"),
     ("plane-facet-skip", "        SET_CX(CX + 0xe);\n        ecx = CX;", "        SET_CX(CX + 0xc);\n        ecx = CX;"),
     ("facet-high-mask",
@@ -319,11 +356,13 @@ BREAKS = [
     ("tile-floor-height", "            (int16_t)M16(edi + 0xce2) <= (int16_t)M16(V(0x206fdbfa))) {", "            (int16_t)M16(edi + 0xce2) < (int16_t)M16(V(0x206fdbfa))) {"),
     ("tile-vertex-word", "            SET_DX((p >> 16) + M16(V(0x206fdc14)));", "            SET_DX((p >> 16) + M16(V(0x206fdc12)));"),
     ("tile-facing-sign", "    return (int32_t)ecx < 0;\n}\n\n/* A textured triangle", "    return (int32_t)ecx <= 0;\n}\n\n/* A textured triangle"),
-    ("tile-uv-offset", "        v->c[1] = M32(V(0x206f921f)) + M32(g + 0xc94);", "        v->c[1] = M32(V(0x206f921f)) + M32(g + 0xc9c);"),
+    ("tile-uv-offset", "    vertex->c[1] = M32(V(0x206f921f)) + M32(g + 0xc94);", "    vertex->c[1] = M32(V(0x206f921f)) + M32(g + 0xc9c);"),
+    ("tile-uv-width", "    vertex->c[1] = M32(V(0x206f921f)) + M32(g + 0xc94);",
+     "    vertex->c[1] = M32(V(0x206f921f)) + M16(g + 0xc94);"),
     ("tile-first-word",
      "    if (first)\n        M16(V(0x206f921b)) = AX;\n    if (M16(V(0x206fdc31)) == 0)",
      "    if (first)\n        M16(V(0x206f921b)) = AX ^ 1;\n    if (M16(V(0x206fdc31)) == 0)"),
-    ("tile-ret", "    M32(V(0x206fd968)) = ret;\n    SET_AX(0);", "    M32(V(0x206fd968)) = ret + 1;\n    SET_AX(0);"),
+    ("tile-ret", "    M32(V(0x206fd968)) = ret;\n    observe_textured(TEXTURED_TILE_RETURN, 0, 0);\n    SET_AX(0);", "    M32(V(0x206fd968)) = ret + 1;\n    observe_textured(TEXTURED_TILE_RETURN, 0, 0);\n    SET_AX(0);"),
     ("tile-diag", "    SET_AX(AX ^ SI ^ DI);\n    base =", "    SET_AX(AX ^ SI);\n    base ="),
     ("tile-whole-one", "        SET_CL(BX == 0 ? 0xf0 : 0xf3);", "        SET_CL(BX == 0 ? 0xf0 : 0xfc);"),
     ("tile-fit", "    if (AX < M16(V(0x206fdc1a)))\n        tile_grid();", "    if (AX <= M16(V(0x206fdc1a)))\n        tile_grid();"),
@@ -457,6 +496,34 @@ BREAKS = [
 ]
 
 
+SHADED_WITNESSES = {
+    "shaded-cross": "fractional-crossings",
+    "shaded-count-width": "facet-count-two",
+    "shaded-prev-shade": "fractional-crossings",
+    "shaded-reenter-reload": "x-high-reentry-reload",
+    "shaded-emit-word": "x-high-equal",
+    "shaded-close-skip": "y-low-close-crossing",
+}
+
+TEXTURED_WITNESSES = {
+    "textured-cross-v": "fractional-crossings",
+    "textured-cross-u": "fractional-crossings",
+    "textured-cross-v2": "fractional-crossings",
+    "textured-reenter-reload": "x-high-reentry-reload",
+    "textured-close-input": "y-low-close-crossing",
+    "textured-raw-clamp": "raw-indexed",
+    "textured-raw-close": "raw-indexed",
+    "textured-count-width": "facet-count-one",
+    "textured-count-branch": "facet-count-zero",
+    "textured-pc-width": "facet-high-count-pc",
+    "textured-fast-pack": "fast-face-triangle",
+    "tile-uv-width": "tile-textured",
+    "textured-observer-ebp": "fractional-crossings",
+    "textured-intersection-ebp": "fractional-crossings",
+    "textured-observer-esi": "x-high-equal",
+}
+
+
 # bin/ paths a worker copies (BREAK_JOBS): the harness and its staged retail DLLs (difftest/, with WINDOW_retail.dll),
 # and what g3d-break-build links: G3D.DLL (its prerequisite) and g3d.res.
 POOL_BIN = ["difftest", "G3D.DLL", "g3d.res"]
@@ -502,23 +569,19 @@ def one(entry, w):
         rec.update(exit=run.returncode, summary=last[-1] if last else None, differ=break_pool.first_differ(run.stdout))
         # only a finished comparison that reports differences is a catch: a crash, a load failure
         # or a harness guard (exit 2-6) is not, as main_breaks.py learnt from 27 hidden misses
-        lane_fault = re.search(r"^G3D (?:facet fault|row fault or guard|shaded fault or guard):", run.stdout, re.M) is not None
+        lane_fault = re.search(r"^G3D (?:facet fault|row fault or guard|shaded fault or guard|textured fault or guard):", run.stdout, re.M) is not None
         witness = {
             "row-lookup-lost": "device-lookup",
             "row-step-tail": "step-after-lookup",
             "row-reject-tail": "reject-x-equality",
         }.get(name)
         witnessed = not witness or re.search(rf"^G3D row {witness} ours: .* DIFF$", run.stdout, re.M)
-        shaded_witness = {
-            "shaded-cross": "fractional-crossings",
-            "shaded-count-width": "facet-count-two",
-            "shaded-prev-shade": "fractional-crossings",
-            "shaded-reenter-reload": "x-high-reentry-reload",
-            "shaded-emit-word": "x-high-equal",
-            "shaded-close-skip": "y-low-close-crossing",
-        }.get(name)
+        shaded_witness = SHADED_WITNESSES.get(name)
         if shaded_witness:
             witnessed = re.search(rf"^G3D shaded {shaded_witness} ours: .* DIFF$", run.stdout, re.M)
+        textured_witness = TEXTURED_WITNESSES.get(name)
+        if textured_witness:
+            witnessed = re.search(rf"^G3D textured {textured_witness} ours: .* DIFF$", run.stdout, re.M)
         completed_difference = (run.returncode == 1 and bool(last) and
                                 re.search(r" [1-9][0-9]* differ$", last[-1]) is not None)
         caught = not lane_fault and completed_difference and bool(witnessed)

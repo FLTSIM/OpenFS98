@@ -36,6 +36,12 @@ void STDCALL hg2d_device_nop(uint32_t surface, uint32_t x, uint32_t y)
 #endif
 
 #if !defined(FS98_RETAIL_ABI)
+static void FS98_STDCALL device_textured_close_native(fs98_addr surface)
+{
+    (void)surface;
+    device_commit_body();
+}
+
 static void FS98_STDCALL device_shaded_close_native(fs98_addr surface)
 {
     (void)surface;

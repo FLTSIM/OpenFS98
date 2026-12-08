@@ -581,6 +581,20 @@ standalone fallback's preserved EBP, register rotation and
 each retail pair's pixels with its own optimized stack write at `+0x5e04`.
 ABI-off samples the retained sentinel and preserves both scratch cells.
 
+Story 1.9g2g binds `+0x40` as `fs98_hg2d_flat_close` with ABI off.
+The software entry takes a surface address and calls the same polygon
+close used by affine and perspective fallback. Device dispatch binds a
+typed entry that shares the public commit body. The retail adapters
+retain callee cleanup and their volatile results. The PE32 public commit
+export retains its four-byte callee cleanup with ABI off.
+
+The mixed probe checks the saved software table at `+0x28c00`, the
+device cache at `+0x28880`, and full-table switching keyed by the
+`+0x40` cell. It checks capacity after positive and negative signed
+cursor deltas and verifies direct ordinary and flat matrix scratch
+against entry ESP minus 64 and 68 bytes respectively. ABI-off retains
+the scratch sentinel.
+
 ## Slice 8: Gouraud vertices and fill
 
 `src/hg2d/hg2d_gouraud.inc` implements +0x74 (`0x20785375`, five arguments)

@@ -3552,7 +3552,7 @@ enum { FACET_RETURN = 0x206f1a0d, FACET_LOOP = 0x206f1a10,
        FACET_AGAIN = 0x206f1a02, FACET_EXIT = 0x206f1a12 };
 enum { FACET_Y = 0, FACET_GLOBAL = 1 };
 struct facet_step {
-    uint32_t continuation, merged, counter, target, vertices;
+    uint32_t continuation, merged, counter, target, vertices, cursor, loop_sp_delta;
 };
 
 struct facet_observation {
@@ -3566,7 +3566,11 @@ static uint32_t facet_returns[12];
 static unsigned facet_budget;
 static int facet_has_following;
 static uint32_t facet_returned, facet_merged, facet_trap;
-static uint8_t facet_bytes[2];
+static uint8_t facet_bytes[3];
+static uint32_t facet_header_sp, facet_program, facet_return_cursor;
+static const uint32_t *facet_esi, *facet_ecx;
+static int facet_has_edges;
+typedef void (*flat_observer_fn)(uint32_t, uint32_t, uint32_t);
 
 static uint32_t STDCALL __attribute__((used)) facet_vertex(const uint32_t *args, uint32_t ecx_in)
 {
@@ -3597,26 +3601,52 @@ static void __attribute__((fastcall)) facet_close(uint32_t ecx_in, uint32_t edx_
     facet_seen.closes += surface == (uint32_t)(uintptr_t)(window_rec + 0x80) ? 1 : 2;
 }
 
-static int facet_record(uint32_t continuation, uint32_t merged, uint32_t counter, uint32_t target)
+static int facet_record(uint32_t continuation, uint32_t merged, uint32_t counter, uint32_t target,
+                        uint32_t cursor, uint32_t sp)
 {
     unsigned index = facet_seen.nsteps++;
 
     if (index < sizeof facet_seen.steps / sizeof *facet_seen.steps)
         facet_seen.steps[index] = (struct facet_step){continuation, merged, counter, target,
-                                                      facet_seen.nvertices};
+                                                      facet_seen.nvertices, cursor - facet_program,
+                                                      sp - facet_header_sp};
     /* The following opcode is present only at the expected loop exit. */
     if (target == FACET_EXIT)
         facet_seen.stopped = !facet_has_following || facet_seen.nsteps != facet_budget;
     else
         facet_seen.stopped = facet_seen.nsteps >= facet_budget;
+    facet_seen.stopped |= sp != facet_header_sp;
     return facet_seen.stopped;
 }
 
 typedef void (*facet_observer)(uint32_t, uint32_t, uint32_t);
 static void facet_c_boundary(uint32_t continuation, uint32_t merged, uint32_t counter)
 {
-    if (facet_record(continuation, merged, counter, counter ? FACET_AGAIN : FACET_EXIT))
+    if (facet_record(continuation, merged, counter, counter ? FACET_AGAIN : FACET_EXIT,
+                     facet_return_cursor, facet_header_sp))
         fault_land();
+}
+
+static void facet_edge_observer(uint32_t at, uint32_t first, uint32_t second)
+{
+    (void)second;
+    switch (at) {
+    case FACET_AGAIN:
+        facet_header_sp = first;
+        break;
+    case FACET_RETURN:
+        facet_returned = first;
+        break;
+    case FACET_LOOP:
+        facet_merged = first;
+        break;
+    case FACET_AGAIN + 1:
+    case FACET_EXIT:
+        if (facet_record(facet_returned, facet_merged, *facet_ecx,
+                         at == FACET_EXIT ? FACET_EXIT : FACET_AGAIN, *facet_esi, first))
+            fault_land();
+        break;
+    }
 }
 
 static LONG WINAPI facet_breakpoint(EXCEPTION_POINTERS *exception)
@@ -3627,10 +3657,12 @@ static LONG WINAPI facet_breakpoint(EXCEPTION_POINTERS *exception)
 
     if (!in_g3d || cur != &retail)
         return EXCEPTION_CONTINUE_SEARCH;
-    if (code == EXCEPTION_BREAKPOINT && (address == FACET_RETURN || address == FACET_LOOP)) {
-        unsigned index = address == FACET_LOOP;
+    if (code == EXCEPTION_BREAKPOINT && (address == FACET_RETURN || address == FACET_LOOP || address == FACET_AGAIN)) {
+        unsigned index = address == FACET_AGAIN ? 2 : address == FACET_LOOP;
 
-        if (index)
+        if (index == 2)
+            facet_header_sp = context->Esp;
+        else if (index)
             facet_merged = context->Ecx;
         else
             facet_returned = context->Ecx;
@@ -3647,7 +3679,8 @@ static LONG WINAPI facet_breakpoint(EXCEPTION_POINTERS *exception)
         facet_trap = 0;
         context->EFlags &= ~0x100u;
         if (stepped == FACET_LOOP &&
-            facet_record(facet_returned, facet_merged, context->Ecx, context->Eip)) {
+            facet_record(facet_returned, facet_merged, context->Ecx, context->Eip,
+                         facet_has_edges ? context->Esi : facet_return_cursor, context->Esp)) {
             context->Eip = (DWORD)(uintptr_t)fault_land;
             context->Esp = saved_esp - 64;
         }
@@ -3671,7 +3704,7 @@ static unsigned check_flat_facets(unsigned *faults)
     enum { CANARY = 0x5a, MARKER = 0x19781a10 };
     static const struct facet_vector vectors[] = {
         {"safe-signed-index", 2, 0, 0, 1, {{0,7,128},{1,11,128}},
-         {0xabcd1234}, {1}, {2}, 1, 0},
+         {0xabcd1234,0x1234}, {1}, {2}, 1, 0},
         {"facing-away", 2, 0, 1, 0, {{0}}, {0}, {0}, {0}, 0, 0},
         {"count-zero", 0, 0, 0, 1, {{0,7,128},{1,11,128}}, {0}, {0xffff}, {2}, 0, 0},
         {"count-one", 1, 0, 0, 2, {{0,7,128},{1,0x10000,0x20000},{2,11,128}},
@@ -3699,15 +3732,22 @@ static unsigned check_flat_facets(unsigned *faults)
         {"reenter-crossing-then-reject", 3, 0, 0, 2, {{127,0,128},{129,200,128},{0,256,128}},
          {0,0,0x67890000}, {2,1}, {2,3}, 1, 0},
         {"facing-away-wrapped", 0x8002, 0, 1, 0, {{0}}, {0}, {0}, {0}, 0, 0},
+        {"count-one-zero-high", 1, 0, 0, 1, {{0,7,128},{1,11,128}},
+         {0}, {0}, {2}, 0, 0},
     };
-    static const uint32_t traps[] = {FACET_RETURN, FACET_LOOP};
+    static const uint32_t traps[] = {FACET_RETURN, FACET_LOOP, FACET_AGAIN};
     DWORD protection, old;
-    void *trap_span = (void *)(uintptr_t)FACET_RETURN;
-    size_t trap_size = FACET_LOOP - FACET_RETURN + 1;
+    void *trap_span = (void *)(uintptr_t)FACET_AGAIN;
+    size_t trap_size = FACET_LOOP - FACET_AGAIN + 1;
     uint8_t *guard = VirtualAlloc(NULL, 0x5000, MEM_RESERVE, PAGE_NOACCESS);
     uint8_t *points, *program;
     struct facet_observation reference;
     facet_observer *observer = ours_coff_symbol("_g3dfcb");
+    flat_observer_fn *edges = ours_coff_symbol("_g3dflb");
+
+    facet_has_edges = edges != NULL;
+    facet_esi = ours_coff_symbol("_g3d_esi");
+    facet_ecx = ours_coff_symbol("_g3d_ecx");
     void *handler;
     unsigned differ = 0;
 
@@ -3722,7 +3762,7 @@ static unsigned check_flat_facets(unsigned *faults)
     handler = AddVectoredExceptionHandler(1, facet_breakpoint);
     if (!handler) exit(2);
     if (!VirtualProtect(trap_span, trap_size, PAGE_EXECUTE_READWRITE, &protection)) exit(2);
-    for (unsigned i = 0; i < 2; i++) {
+    for (unsigned i = 0; i < sizeof traps / sizeof *traps; i++) {
         uint8_t *address = (uint8_t *)(uintptr_t)traps[i];
 
         facet_bytes[i] = *address;
@@ -3730,6 +3770,10 @@ static unsigned check_flat_facets(unsigned *faults)
     }
     FlushInstructionCache(GetCurrentProcess(), trap_span, trap_size);
     *observer = facet_c_boundary;
+    if (edges)
+        *edges = facet_edge_observer;
+    facet_program = (uint32_t)(uintptr_t)program;
+    facet_return_cursor = facet_program;
     SET_SLOT(hg2d, 0x40, facet_close);
     SET_SLOT(hg2d, 0x44, facet_vertex_entry);
 
@@ -3805,7 +3849,8 @@ static unsigned check_flat_facets(unsigned *faults)
 
                 bad |= step[k].merged != expected || step[k].counter != expected - 1u ||
                        step[k].target != (expected == 1 ? FACET_EXIT : FACET_AGAIN) ||
-                       step[k].vertices != vector->submissions[k];
+                       step[k].vertices != vector->submissions[k] || step[k].loop_sp_delta != 0 ||
+                       (facet_has_edges && step[k].cursor != 18 + 2 * k);
             }
             if (vector->terminal_is_crossing)
                 bad |= step[0].continuation == vector->points[1][1] ||
@@ -3828,10 +3873,25 @@ static unsigned check_flat_facets(unsigned *faults)
             printf("G3D facet %s %s: steps %u vertices %u close %u stop %u",
                    vector->name, side->name, facet_seen.nsteps, facet_seen.nvertices,
                    facet_seen.closes, facet_seen.stopped);
-            for (unsigned k = 0; k < facet_seen.nsteps && k < 2; k++)
+            for (unsigned k = 0; k < facet_seen.nsteps && k < 2; k++) {
                 printf(" %08x/%08x/%08x/%08x", step[k].continuation, step[k].merged,
                        step[k].counter, step[k].target);
+                if (facet_has_edges)
+                    printf("/%08x/%08x", step[k].cursor, step[k].loop_sp_delta);
+            }
             printf(" %s\n", bad ? "FAIL" : "PASS");
+            for (unsigned k = 0; j && k < facet_seen.nsteps && k < reference.nsteps && k < 2; k++) {
+                if (reference.steps[k].continuation != step[k].continuation)
+                    printf("G3D facet %s ours terminal ECX event %u: %08x != %08x\n",
+                           vector->name, k, reference.steps[k].continuation, step[k].continuation);
+                if (reference.steps[k].target != step[k].target)
+                    printf("G3D facet %s ours target event %u: %08x != %08x\n",
+                           vector->name, k, reference.steps[k].target, step[k].target);
+                if (step[k].loop_sp_delta)
+                    printf("G3D facet %s ours %s loop_sp_delta event %u: %08x != %08x\n",
+                           vector->name, step[k].target == FACET_AGAIN ? "taken" : "exit",
+                           k, reference.steps[k].loop_sp_delta, step[k].loop_sp_delta);
+            }
             vector_differ |= !!bad;
         }
         *faults += vector_faults;
@@ -3842,7 +3902,9 @@ static unsigned check_flat_facets(unsigned *faults)
     SET_SLOT(hg2d, 0x40, w_polygon);
     SET_SLOT(hg2d, 0x44, w_vertex);
     *observer = NULL;
-    for (unsigned i = 0; i < 2; i++)
+    if (edges)
+        *edges = NULL;
+    for (unsigned i = 0; i < sizeof traps / sizeof *traps; i++)
         *(uint8_t *)(uintptr_t)traps[i] = facet_bytes[i];
     VirtualProtect(trap_span, trap_size, protection, &old);
     FlushInstructionCache(GetCurrentProcess(), trap_span, trap_size);
@@ -6064,7 +6126,7 @@ static struct st_observation st_seen;
 static const struct textured_vector *st_vector;
 static const uint32_t *st_register[7];
 static uint8_t *st_program;
-static unsigned st_baseline_tail, st_retail_loop, st_fast_depth_seen;
+static unsigned st_retail_loop, st_fast_depth_seen;
 static uint32_t st_loop_sp, st_observer_sp __attribute__((used));
 
 static struct st_trap {
@@ -6158,7 +6220,6 @@ static void st_event(unsigned type, const uint32_t regs[7], uint32_t first, uint
         event[1] = r32(cur->image + 0x126) - program;
         event[2] = (uint16_t)regs[3];
         event[3] = (uint16_t)regs[2];
-        st_baseline_tail = first;
         break;
     }
 }
@@ -6492,7 +6553,7 @@ static unsigned check_st_polygons(unsigned *faults)
             uint32_t expected_marker = n < 2 ? 0 : TEX_MARKER;
 
             memset(&st_seen, 0, sizeof st_seen);
-            st_baseline_tail = st_retail_loop = st_fast_depth_seen = st_loaded_intersection = 0;
+            st_retail_loop = st_fast_depth_seen = st_loaded_intersection = 0;
             memcpy(st_program, code, sizeof code);
             memcpy(points, table, sizeof table);
             if (short_end != end)
@@ -6522,10 +6583,6 @@ static unsigned check_st_polygons(unsigned *faults)
                 vector_faults++;
                 continue;
             }
-            if (st_baseline_tail && short_end != end) {
-                expected_end = short_end + 8;
-                expected_marker = short_marker;
-            }
             st_seen.pc = r32(side->image + 0x126) - (uint32_t)(uintptr_t)st_program;
             st_seen.marker = r32(global + 0x1298);
             st_seen.flat_log = fnv((const uint8_t *)side->transcript, side->length);
@@ -6537,14 +6594,6 @@ static unsigned check_st_polygons(unsigned *faults)
             bad = check_st_vector(v, expected_end, expected_marker);
             bad |= cover_divfix - repairs != (j ? 0 : st_seen.repairs);
             unsigned actual_pc = st_seen.pc, actual_marker = st_seen.marker;
-            if (st_baseline_tail && short_end != end && !bad) {
-                st_seen.pc = end + 8;
-                st_seen.marker = TEX_MARKER;
-                w32(st_seen.global_state + 0x1298, TEX_MARKER);
-                for (unsigned k = 0; k < st_seen.nevents; k++)
-                    if (st_seen.events[k][0] == ST_PC)
-                        st_seen.events[k][1] = end;
-            }
             if (!j)
                 reference = st_seen;
             else if (!vector_faults && !(flags & TEX_FIXED_TRI))
@@ -6589,6 +6638,744 @@ static unsigned check_st_polygons(unsigned *faults)
     return differ;
 }
 
+/* Directed flat clipping uses the actual BGL entries and HG2D stack slots.
+ * The rebuilt callback sees model registers, while the breakpoint lane sees
+ * hardware registers and the stubs see actual import arguments on both sides. */
+enum {
+    FLAT_ENTRY = 1, FLAT_RESTORED, FLAT_INTERSECTION, FLAT_REENTER,
+    FLAT_LINE_PLANE, FLAT_LINE_OUTCODE, FLAT_CLOSE_START, FLAT_Y_HIGH_DECISION,
+    FLAT_CLOSE_BIT_X_HIGH = 0x206e1fff, FLAT_CLOSE_BIT_X_LOW = 0x206e2025,
+    FLAT_CLOSE_BIT_Y_HIGH = 0x206e204b,
+    FLAT_DIVIDE = 0x206e18c8, FLAT_QUOTIENT = 0x206e18ca,
+    FLAT_SUBMIT = 0x206e1eaa, FLAT_CLOSE_IN = 0x206e20ea,
+    FLAT_CLOSE_OUT = 0x206e20ed, FLAT_CLOSED = 0x206e20fe,
+};
+enum {
+    FLAT_RAW = 1, FLAT_REWRITE = 2, FLAT_CUTOFF = 4, FLAT_WRAP = 8,
+    FLAT_LINE = 16, FLAT_ST = 32, FLAT_TEX = 64, FLAT_SHADED = 128,
+    FLAT_STREAM = 256, FLAT_PROCEDURAL = 512, FLAT_MESH = 1024,
+    FLAT_TAIL_X_HIGH = 2048, FLAT_TAIL_X_LOW = 4096, FLAT_TAIL_Y_HIGH = 8192,
+    FLAT_LINE_FRACTIONAL = 16384,
+};
+enum { FLAT_MARKER = 0x19f1a733, FLAT_CANARY = 0x5a };
+
+struct flat_vector {
+    const char *name;
+    unsigned flags, count;
+    unsigned writes, closes, repairs;
+    uint32_t points[4][3];
+};
+static const struct flat_vector flat_vectors[] = {
+    {"flat-x-high-odd", 0, 3, 4, 1, 0, {{7,13,129},{178,79,131},{0,21,166}}},
+    {"flat-x-high-equality", 0, 2, 2, 1, 0, {{128,3,128},{1,7,128}}},
+    {"flat-x-low-equality", 0, 2, 2, 1, 0, {{-128,3,128},{1,7,128}}},
+    {"flat-y-high-equality", 0, 2, 2, 1, 0, {{3,128,128},{7,128,128}}},
+    {"flat-y-low-equality", 0, 2, 2, 1, 0, {{3,-128,128},{7,-128,128}}},
+    {"flat-x-low-crossing", 0, 3, 4, 1, 0, {{3,11,127},{-180,27,127},{5,17,128}}},
+    {"flat-y-high-crossing", 0, 3, 4, 1, 0, {{3,11,127},{27,180,127},{5,17,128}}},
+    {"flat-y-low-crossing", 0, 3, 4, 1, 0, {{3,11,127},{27,-180,127},{5,17,128}}},
+    {"flat-reenter-reload", FLAT_REWRITE, 2, 3, 1, 0, {{3,171,128},{11,17,128}}},
+    {"flat-reenter-reject", FLAT_REWRITE, 2, 3, 1, 1, {{3,171,128},{11,17,128}}},
+    {"flat-close-first-x-high", 0, 2, 0, 0, 0, {{129,7,128},{130,11,128}}},
+    {"flat-close-first-x-low", 0, 2, 0, 0, 0, {{-129,7,128},{-130,11,128}}},
+    {"flat-close-first-y-high", 0, 2, 0, 0, 0, {{7,129,128},{11,130,128}}},
+    {"flat-close-first-x-high-after-reject", FLAT_TAIL_X_HIGH, 2, 0, 0, 0, {{7,180,128},{200,200,128}}},
+    {"flat-close-first-x-low-after-submit", FLAT_TAIL_X_LOW, 2, 3, 0, 0, {{7,11,128},{-200,19,128}}},
+    {"flat-close-first-y-high-after-submit", FLAT_TAIL_Y_HIGH, 2, 3, 0, 0, {{7,11,128},{19,200,128}}},
+    {"flat-y-low-repeat", 0, 2, 0, 0, 0, {{7,-129,128},{11,-130,128}}},
+    {"flat-close-cutoff", FLAT_CUTOFF, 2, 2, 0, 0, {{0,7,128},{1,11,128}}},
+    {"flat-close-wrap", FLAT_WRAP, 2, 2, 1, 0, {{0,7,128},{1,11,128}}},
+    {"flat-close-last-reload", 0, 2, 3, 1, 0, {{7,11,128},{200,19,128}}},
+    {"flat-close-y-low", 0, 2, 3, 1, 0, {{7,11,128},{27,-180,128}}},
+    {"flat-close-ordered", 0, 3, 5, 1, 0, {{7,11,128},{-180,19,128},{0,-180,128}}},
+    {"flat-clamped-zero", 0, 2, 2, 1, 0, {{0,0,0},{0,0,0}}},
+    {"flat-raw-zero", FLAT_RAW, 2, 2, 1, 0, {{4,7,0},{9,11,0}}},
+    {"flat-clamp-negative-x", 0, 2, 3, 1, 0, {{-128,0,128},{-129,130,129}}},
+    {"flat-clamp-int-min", 0, 2, 2, 1, 0, {{INT32_MIN,INT32_MIN,INT32_MIN},{0,0,128}}},
+    {"flat-positive-repair", 0, 2, 4, 1, 1, {{127,0,1},{INT32_MIN,0,1}}},
+    {"flat-negative-repair", 0, 2, 4, 1, 3, {{2147483646,0,1},{INT32_MIN,0,127}}},
+    {"flat-zero-divisor", 0, 2, 3, 1, 4, {{0,0,-1},{INT32_MIN,0,INT32_MAX}}},
+    {"flat-line-a", FLAT_LINE, 2, 0, 0, 0, {{0x60000,0x3400,0x20000},{0,0x1200,0x40000}}},
+    {"flat-line-b", FLAT_LINE, 2, 0, 0, 0, {{0,0x1200,0x40000},{0x60000,0x3400,0x20000}}},
+    {"flat-line-x-low-a", FLAT_LINE | FLAT_LINE_FRACTIONAL, 2, 0, 0, 0, {{-0x60009,0x3401,0x20000},{0,0x1200,0x40007}}},
+    {"flat-line-x-low-b", FLAT_LINE | FLAT_LINE_FRACTIONAL, 2, 0, 0, 0, {{0,0x1200,0x40007},{-0x60009,0x3401,0x20000}}},
+    {"flat-line-y-high-a", FLAT_LINE | FLAT_LINE_FRACTIONAL, 2, 0, 0, 0, {{0x3401,0x60009,0x20000},{0x1200,0,0x40007}}},
+    {"flat-line-y-high-b", FLAT_LINE | FLAT_LINE_FRACTIONAL, 2, 0, 0, 0, {{0x1200,0,0x40007},{0x3401,0x60009,0x20000}}},
+    {"flat-line-y-low-a", FLAT_LINE | FLAT_LINE_FRACTIONAL, 2, 0, 0, 0, {{0x3401,-0x60009,0x20000},{0x1200,0,0x40007}}},
+    {"flat-line-y-low-b", FLAT_LINE | FLAT_LINE_FRACTIONAL, 2, 0, 0, 0, {{0x1200,0,0x40007},{0x3401,-0x60009,0x20000}}},
+    {"flat-producer-stream", FLAT_STREAM, 3, 3, 1, 0, {{3,11,128},{11,-20,128},{-11,-20,128}}},
+    {"flat-producer-indexed", 0, 3, 3, 1, 0, {{3,11,128},{11,-20,128},{-11,-20,128}}},
+    {"flat-producer-shaded-map", FLAT_SHADED, 3, 3, 1, 0, {{3,11,128},{11,-20,128},{-11,-20,128}}},
+    {"flat-producer-textured-map", FLAT_TEX, 3, 3, 1, 0, {{3,11,128},{11,-20,128},{-11,-20,128}}},
+    {"flat-producer-st-map", FLAT_ST, 3, 3, 1, 0, {{3,11,128},{11,-20,128},{-11,-20,128}}},
+    {"flat-producer-mesh", FLAT_MESH, 3, 3, 1, 0, {{3,11,128},{11,-20,128},{-11,-20,128}}},
+    {"flat-producer-tile", FLAT_PROCEDURAL, 0, 6, 1, 0, {{0}}},
+};
+_Static_assert(sizeof flat_vectors / sizeof *flat_vectors == 44, "flat vector inventory");
+
+struct flat_event {
+    uint32_t type, values[8];
+};
+struct flat_observation {
+    struct flat_event events[192];
+    unsigned nevents, writes, closes, repairs, overflow, invalid;
+    uint32_t pc, marker;
+    uint8_t clip[0x231], globals[GLOBAL_SIZE];
+};
+static struct flat_observation flat_seen, flat_reference;
+static const struct flat_vector *flat_vector;
+static const uint32_t *flat_regs[7];
+static uint32_t flat_numerator, flat_divisor;
+static uint32_t flat_submitted_x, flat_submitted_y, flat_submitted_depth;
+static uint32_t flat_close_start;
+static unsigned flat_retail_repairs;
+
+struct flat_trap {
+    uint32_t address, event, argument;
+    DWORD protection;
+    uint8_t original;
+};
+#define FLAT_TRAP(address, event, argument) {address, event, argument, 0, 0}
+static struct flat_trap flat_traps[] = {
+    FLAT_TRAP(0x206e1a45, FLAT_ENTRY, 0), FLAT_TRAP(0x206e1b45, FLAT_ENTRY, 0),
+    FLAT_TRAP(0x206e18c0, 0, 0), FLAT_TRAP(FLAT_DIVIDE, FLAT_DIVIDE, 0),
+    FLAT_TRAP(FLAT_QUOTIENT, FLAT_QUOTIENT, 0),
+    FLAT_TRAP(0x206e1f12, FLAT_RESTORED, 0x206f929a),
+    FLAT_TRAP(0x206e1f51, FLAT_RESTORED, 0x206f9282),
+    FLAT_TRAP(0x206e1f90, FLAT_RESTORED, 0x206f92ca),
+    FLAT_TRAP(0x206e1fcf, FLAT_RESTORED, 0x206f9252),
+    FLAT_TRAP(0x206e1bbe, FLAT_INTERSECTION, 0), FLAT_TRAP(0x206e1c0c, FLAT_INTERSECTION, 0),
+    FLAT_TRAP(0x206e1c84, FLAT_INTERSECTION, 0), FLAT_TRAP(0x206e1cd2, FLAT_INTERSECTION, 0),
+    FLAT_TRAP(0x206e1d4a, FLAT_INTERSECTION, 0), FLAT_TRAP(0x206e1d98, FLAT_INTERSECTION, 0),
+    FLAT_TRAP(0x206e1e10, FLAT_INTERSECTION, 0), FLAT_TRAP(0x206e1e5e, FLAT_INTERSECTION, 0),
+    FLAT_TRAP(0x206e1bd8, FLAT_REENTER, 0x206f929a), FLAT_TRAP(0x206e1c9e, FLAT_REENTER, 0x206f9282),
+    FLAT_TRAP(0x206e1d64, FLAT_REENTER, 0x206f92ca), FLAT_TRAP(0x206e1e2a, FLAT_REENTER, 0x206f9252),
+    FLAT_TRAP(0x206e212c, FLAT_INTERSECTION, 0), FLAT_TRAP(0x206e215e, FLAT_INTERSECTION, 0),
+    FLAT_TRAP(0x206e2190, FLAT_INTERSECTION, 0), FLAT_TRAP(0x206e21c2, FLAT_INTERSECTION, 0),
+    FLAT_TRAP(0x206e21db, FLAT_LINE_PLANE, 0), FLAT_TRAP(0x206e21e6, FLAT_LINE_PLANE, 0),
+    FLAT_TRAP(0x206e21f5, FLAT_LINE_PLANE, 0), FLAT_TRAP(0x206e2200, FLAT_LINE_PLANE, 0),
+    FLAT_TRAP(0x206e224a, FLAT_LINE_PLANE, 1), FLAT_TRAP(0x206e2285, FLAT_LINE_PLANE, 1),
+    FLAT_TRAP(0x206e22c4, FLAT_LINE_PLANE, 1), FLAT_TRAP(0x206e22ff, FLAT_LINE_PLANE, 1),
+    FLAT_TRAP(0x206e21e0, FLAT_LINE_OUTCODE, 0), FLAT_TRAP(0x206e21eb, FLAT_LINE_OUTCODE, 0),
+    FLAT_TRAP(0x206e21fa, FLAT_LINE_OUTCODE, 0), FLAT_TRAP(0x206e2205, FLAT_LINE_OUTCODE, 0),
+    FLAT_TRAP(0x206e227f, FLAT_LINE_OUTCODE, 1), FLAT_TRAP(0x206e22ba, FLAT_LINE_OUTCODE, 1),
+    FLAT_TRAP(0x206e22f9, FLAT_LINE_OUTCODE, 1), FLAT_TRAP(0x206e2334, FLAT_LINE_OUTCODE, 1),
+    FLAT_TRAP(0x206e1cfd, FLAT_Y_HIGH_DECISION, 0), FLAT_TRAP(0x206e1d6d, FLAT_Y_HIGH_DECISION, 0),
+    FLAT_TRAP(FLAT_CLOSE_BIT_X_HIGH, FLAT_CLOSE_BIT_X_HIGH, 0),
+    FLAT_TRAP(FLAT_CLOSE_BIT_X_LOW, FLAT_CLOSE_BIT_X_LOW, 0),
+    FLAT_TRAP(FLAT_CLOSE_BIT_Y_HIGH, FLAT_CLOSE_BIT_Y_HIGH, 0),
+    FLAT_TRAP(FLAT_SUBMIT, FLAT_SUBMIT, 0),
+    FLAT_TRAP(0x206e1fd0, FLAT_CLOSE_START, 0), FLAT_TRAP(FLAT_CLOSE_IN, FLAT_CLOSE_IN, 0),
+    FLAT_TRAP(FLAT_CLOSE_OUT, FLAT_CLOSE_OUT, 0), FLAT_TRAP(FLAT_CLOSED, FLAT_CLOSED, 0),
+    FLAT_TRAP(FACET_RETURN, FACET_RETURN, 0),
+};
+#undef FLAT_TRAP
+static struct flat_trap *flat_pending;
+static unsigned flat_load_pending;
+static const unsigned flat_flags[] = {0x2e4, 0x2e3, 0x2e5, 0x2e2};
+
+static struct flat_event *flat_event(uint32_t type)
+{
+    if (flat_seen.nevents == sizeof flat_seen.events / sizeof *flat_seen.events) {
+        flat_seen.overflow = 1;
+        return NULL;
+    }
+    struct flat_event *event = &flat_seen.events[flat_seen.nevents++];
+    event->type = type;
+    return event;
+}
+
+static uint32_t flat_pointer(uint32_t bits)
+{
+    if (bits == (uint32_t)(uintptr_t)window_rec)
+        return 1;
+    if (bits == (uint32_t)(uintptr_t)(window_rec + 0x80))
+        return 2;
+    if (bits == (uint32_t)(uintptr_t)global)
+        return 3;
+    return bits;
+}
+
+static void flat_record(uint32_t type, const uint32_t regs[7], uint32_t first, uint32_t second)
+{
+    struct flat_event *event;
+    uint32_t *value;
+
+    if (type == FLAT_CLOSE_START) {
+        flat_close_start = flat_seen.writes + 1;
+        return;
+    }
+    if (type == FLAT_CLOSE_BIT_X_HIGH || type == FLAT_CLOSE_BIT_X_LOW || type == FLAT_CLOSE_BIT_Y_HIGH) {
+        unsigned plane = type == FLAT_CLOSE_BIT_X_HIGH ? 0 : type == FLAT_CLOSE_BIT_X_LOW ? 1 : 2;
+
+        if (!(flat_vector->flags & (FLAT_TAIL_X_HIGH << plane)))
+            return;
+        /* Force the carry after the closer has run. A crossing entering a
+         * downstream stage can consume that stage's first bit itself. */
+        cur->image[0x237 + plane] |= 1;
+    }
+    if (type == 0 || type == FACET_AGAIN || type == FACET_AGAIN + 1 ||
+        type == FACET_LOOP || type == FACET_EXIT)
+        return;
+    event = flat_event(type);
+    if (!event)
+        return;
+    value = event->values;
+    switch (type) {
+    case FLAT_ENTRY: case FLAT_INTERSECTION: case FLAT_REENTER:
+        value[0] = regs[2]; value[1] = regs[1]; value[2] = regs[0]; value[3] = regs[4];
+        value[4] = first;
+        if (type == FLAT_ENTRY)
+            for (unsigned plane = 0; plane < 4; plane++)
+                value[5] |= (uint32_t)cur->image[flat_flags[plane]] << (8 * plane);
+        break;
+    case FLAT_DIVIDE:
+        value[0] = first; value[1] = second;
+        break;
+    case FLAT_QUOTIENT: {
+        int64_t dividend = (int64_t)(int32_t)first * INT64_C(0x80000000);
+        int64_t quotient = second ? dividend / (int32_t)second : 0;
+        value[0] = regs[6]; value[1] = first; value[2] = second;
+        if (!second || quotient > INT32_MAX || quotient < INT32_MIN) {
+            const uint32_t repaired = (first ^ second) >> 31 ? 0x80000001u : 0x7fffffffu;
+
+            flat_seen.repairs++;
+            value[3] = repaired;
+            flat_seen.invalid |= flat_seen.nevents < 2 || event[-1].type != FLAT_DIVIDE ||
+                                 event[-1].values[0] != repaired || event[-1].values[1] != 0x7fffffffu ||
+                                 regs[6] != repaired;
+        }
+        break;
+    }
+    case FLAT_RESTORED:
+        memcpy(value, regs, 5 * sizeof *value);
+        value[5] = regs[6]; value[6] = first;
+        break;
+    case FLAT_LINE_PLANE: case FLAT_LINE_OUTCODE:
+        memcpy(value, regs, 5 * sizeof *value);
+        value[5] = regs[6]; value[6] = first;
+        if (type == FLAT_LINE_PLANE)
+            value[7] = cur->image[first ? 0x11e : 0x11c];
+        break;
+    case FLAT_Y_HIGH_DECISION:
+        value[0] = cur->image[flat_flags[2]];
+        break;
+    case FLAT_CLOSE_BIT_X_HIGH: case FLAT_CLOSE_BIT_X_LOW: case FLAT_CLOSE_BIT_Y_HIGH:
+        value[0] = regs[1]; value[1] = regs[2]; value[2] = flat_pointer(regs[5]);
+        value[3] = flat_seen.writes + 1 - flat_close_start;
+        break;
+    case FLAT_SUBMIT:
+        value[0] = regs[2]; value[1] = regs[1]; value[2] = regs[3];
+        value[3] = flat_pointer(regs[5]); value[4] = regs[4];
+        flat_submitted_x = value[0]; flat_submitted_y = value[1]; flat_submitted_depth = value[2];
+        break;
+    case FLAT_CLOSE_IN: case FLAT_CLOSE_OUT: case FLAT_CLOSED:
+        value[0] = regs[1]; value[1] = regs[2]; value[2] = flat_pointer(regs[5]);
+        value[3] = r32(global + 0x2f0); value[4] = r16(global + 0x2f4);
+        value[5] = window_rec[0];
+        if (type == FLAT_CLOSED)
+            value[6] = regs[0] == (uint32_t)(uintptr_t)global;
+        if (type == FLAT_CLOSE_OUT)
+            value[6] = regs[0];
+        if (type == FLAT_CLOSE_IN)
+            value[7] = flat_pointer(regs[3]);
+        break;
+    case FACET_RETURN:
+        value[0] = first;
+        break;
+    }
+}
+
+static void flat_observer(uint32_t type, uint32_t first, uint32_t second)
+{
+    uint32_t regs[7];
+    for (unsigned i = 0; i < 7; i++)
+        regs[i] = *flat_regs[i];
+    flat_record(type, regs, first, second);
+}
+
+static LONG WINAPI flat_breakpoint(EXCEPTION_POINTERS *exception)
+{
+    CONTEXT *c = exception->ContextRecord;
+    uint32_t at = (uint32_t)(uintptr_t)exception->ExceptionRecord->ExceptionAddress;
+    DWORD code = exception->ExceptionRecord->ExceptionCode;
+    uint32_t regs[] = {c->Eax, c->Ecx, c->Edx, c->Ebx, c->Esi, c->Edi, c->Ebp};
+    if (!in_g3d || cur != &retail)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (at == 0x206e18c6 &&
+        (code == EXCEPTION_INT_DIVIDE_BY_ZERO || code == EXCEPTION_INT_OVERFLOW))
+        flat_retail_repairs++;
+    if (code == EXCEPTION_SINGLE_STEP && flat_pending) {
+        *(uint8_t *)(uintptr_t)flat_pending->address = 0xcc;
+        flat_pending = NULL;
+        c->EFlags &= ~0x100u;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    if (code != EXCEPTION_BREAKPOINT)
+        return EXCEPTION_CONTINUE_SEARCH;
+    for (unsigned i = 0; i < sizeof flat_traps / sizeof *flat_traps; i++) {
+        struct flat_trap *trap = &flat_traps[i];
+        uint32_t first = trap->argument, second = 0;
+        if (at != trap->address)
+            continue;
+        switch (trap->event) {
+        case 0:
+            flat_numerator = c->Edx;
+            flat_divisor = c->Ebx;
+            break;
+        case FLAT_DIVIDE:
+            first = c->Eax; second = c->Edx;
+            break;
+        case FLAT_QUOTIENT:
+            first = flat_numerator; second = flat_divisor;
+            break;
+        case FLAT_RESTORED:
+            flat_load_pending = 1;
+            break;
+        case FLAT_INTERSECTION:
+            if (!flat_load_pending)
+                goto restore;
+            flat_load_pending = 0;
+            break;
+        case FACET_RETURN:
+            first = c->Ecx;
+            break;
+        }
+        flat_record(trap->event, regs, first, second);
+restore:
+        *(uint8_t *)(uintptr_t)at = trap->original;
+        flat_pending = trap;
+        c->Eip = at;
+        c->EFlags |= 0x100;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static uint32_t STDCALL __attribute__((used)) flat_vertex_log(const uint32_t *args, uint32_t y,
+                                                             uint32_t x, uint32_t linkage)
+{
+    struct flat_event *event = flat_event(0x44);
+    unsigned write = ++flat_seen.writes;
+    uint32_t count = r32(global + 0x2f0) + 1;
+    if (event) {
+        memcpy(event->values, args, 4 * sizeof *args);
+        event->values[0] = flat_pointer(args[0]);
+        event->values[4] = x;
+        event->values[5] = y;
+        event->values[6] = !!flat_close_start;
+    }
+    flat_seen.invalid |= linkage != (uint32_t)(uintptr_t)hg2d ||
+                         args[0] != (uint32_t)(uintptr_t)window_rec ||
+                         args[1] != x || args[2] != y || args[3] != flat_submitted_depth ||
+                         flat_submitted_x != x || flat_submitted_y != y;
+    if (flat_vector->flags & FLAT_REWRITE && write == 1) {
+        w32(cur->image + 0x2ca, 43);
+        int reject = !strcmp(flat_vector->name, "flat-reenter-reject");
+
+        w32(cur->image + 0x2ce, reject ? 200 : 31);
+        if (!reject)
+            w32(cur->image + 0x2d2, 149);
+    }
+    if (write == 2 && (flat_vector->flags & (FLAT_CUTOFF | FLAT_WRAP)))
+        count = flat_vector->flags & FLAT_WRAP ? 0x80000000u : 0;
+    w32(global + 0x2f0, count);
+    return 0x7400u + (write << 8) + (x & 0xff);
+}
+
+static void STDCALL __attribute__((used)) flat_close_log(const uint32_t *args, uint32_t y,
+                                                         uint32_t x, uint32_t linkage)
+{
+    struct flat_event *event = flat_event(0x40);
+    flat_seen.closes++;
+    flat_seen.invalid |= linkage != (uint32_t)(uintptr_t)hg2d ||
+                         args[0] != (uint32_t)(uintptr_t)(window_rec + 0x80);
+    if (event) {
+        event->values[0] = flat_pointer(args[0]);
+        event->values[1] = y;
+        event->values[2] = x;
+    }
+}
+
+void flat_vertex_entry(void), flat_close_entry(void);
+__asm__(".text\n_flat_vertex_entry:\n\t"
+        "pushl %eax\n\tleal 8(%esp),%eax\n\tpushl %edx\n\tpushl %ecx\n\tpushl %eax\n\t"
+        "call _flat_vertex_log@16\n\tmovl %eax,%ecx\n\tmovl $0x28440044,%edx\n\t"
+        "movl $0x31440044,%eax\n\tret $16\n"
+        "_flat_close_entry:\n\t"
+        "pushl %eax\n\tleal 8(%esp),%eax\n\tpushl %edx\n\tpushl %ecx\n\tpushl %eax\n\t"
+        "call _flat_close_log@16\n\tmovl $0x27400040,%ecx\n\tmovl $0x28400040,%edx\n\t"
+        "movl $0x31400040,%eax\n\tret $4\n");
+
+static unsigned flat_build_program(uint8_t *program, const struct flat_vector *v)
+{
+    unsigned at = 0, stride = 2;
+    if (v->flags & FLAT_LINE) {
+        w16(program, 0x0f); w16(program + 4, 0x10); w16(program + 6, 1);
+        return 8;
+    }
+    if (v->flags & FLAT_MESH) {
+        w16(program, 0x90);
+        w16(program + 2, 3);
+        program[15] = 0x80;
+        program[16] = 1;
+        program[17] = 2;
+        return 18;
+    }
+    if (v->flags & FLAT_PROCEDURAL) {
+        struct textured_vector tile = {"tile-oversized-flat", TEX_TILE | TEX_TILE_OFF, 0x1122, {{0}}};
+        return build_textured_program(program, &tile);
+    }
+    if (!(v->flags & (FLAT_LINE | FLAT_STREAM | FLAT_SHADED | FLAT_TEX | FLAT_ST | FLAT_REWRITE | FLAT_RAW))) {
+        w16(program, 0x05);
+        at = 2;
+        for (unsigned i = 0; i < v->count; i++, at += 4) {
+            w16(program + at, i ? 0x10 : 0x0f);
+            w16(program + at + 2, i);
+        }
+        w16(program + at, 0x08);
+        return at + 2;
+    }
+    if (v->flags & FLAT_STREAM) {
+        w16(program, 0x05);
+        at = 2;
+        for (unsigned i = 0; i < v->count; i++) {
+            w16(program + at, i ? 0x07 : 0x06);
+            at += 2;
+            for (unsigned j = 0; j < 3; j++, at += 2)
+                w16(program + at, (uint16_t)v->points[i][j]);
+        }
+        w16(program + at, 0x08);
+        return at + 2;
+    }
+    unsigned op = v->flags & FLAT_SHADED ? 0x2a : v->flags & FLAT_TEX ? 0x20 :
+                  v->flags & FLAT_ST ? 0x7a : 0x27;
+    w16(program, op);
+    w16(program + 2, v->count);
+    if (op == 0x20 || op == 0x7a)
+        stride = 6;
+    at = 14;
+    for (unsigned i = 0; i < v->count; i++, at += stride)
+        w16(program + at, i);
+    return at;
+}
+
+static const char *flat_field(uint32_t type, unsigned index)
+{
+    static const char *const xyz[] = {"X", "Y", "depth", "ESI"};
+    if ((type == FLAT_SUBMIT || type == FLAT_REENTER || type == FLAT_INTERSECTION) && index < 4)
+        return xyz[index];
+    if (type == FLAT_Y_HIGH_DECISION && index == 0)
+        return "Y-high_flag";
+    if (type == FLAT_QUOTIENT && index == 0)
+        return "EBP";
+    if ((type == FLAT_CLOSE_IN || type == FLAT_CLOSE_OUT || type == FLAT_CLOSED) && index < 4) {
+        static const char *const close[] = {"ECX", "EDX", "EDI", "count"};
+        return close[index];
+    }
+    if (type == FACET_RETURN && index == 0)
+        return "terminal_ECX";
+    return "value";
+}
+
+static int flat_line_registers_match(const struct flat_vector *v)
+{
+    /* The outside endpoint has the smaller depth. Its axis and sign
+     * select the expected single plane and clipped end. */
+    unsigned end = v->points[1][2] == 0x20000;
+    uint32_t x = v->points[end][0], y = v->points[end][1];
+    int x_plane = x != 0x3401;
+    int low = (int32_t)(x_plane ? x : y) < 0;
+    uint32_t depth = 0x30003, axis = 0x2300;
+    uint32_t constrained = low ? 0u - depth : depth;
+    uint32_t code = (low ? 2 : 1) << (x_plane ? 2 : 0);
+    const struct flat_event plane = {
+        FLAT_LINE_PLANE, {0xbffcdff2, 0x7bc02402, constrained, 0xfff7fff0,
+                          axis, 0x40000fff, end, code},
+    };
+    const struct flat_event outcode = {
+        FLAT_LINE_OUTCODE, {end ? depth & ~0xffu : 0xbffcdf00,
+                            x_plane ? axis : constrained, depth,
+                            x_plane ? constrained : axis, 0u - depth,
+                            0x40000fff, end, 0},
+    };
+    return flat_seen.nevents == 4 &&
+           memcmp(&flat_seen.events[2], &plane, sizeof plane) == 0 &&
+           memcmp(&flat_seen.events[3], &outcode, sizeof outcode) == 0;
+}
+
+static int flat_close_tail_matches(unsigned flags)
+{
+    static const struct {
+        uint32_t checkpoint, ecx, edx, edi, count, writes;
+        struct flat_event downstream;
+    } tails[] = {
+        {FLAT_CLOSE_BIT_X_HIGH, 0xc0, 0x80, 3, UINT32_MAX, 0,
+         {FLAT_INTERSECTION, {0x80, 0xc0, 0x80, 0xffffff80}}},
+        {FLAT_CLOSE_BIT_X_LOW, 0x7780, 0x28440044, 1, 2, 1,
+         {0x44, {1, 0xffffff80, 0x10, 0x80, 0xffffff80, 0x10, 1}}},
+        {FLAT_CLOSE_BIT_Y_HIGH, 0x770e, 0x28440044, 1, 2, 1,
+         {0x44, {1, 0xe, 0x80, 0x80, 0xe, 0x80, 1}}},
+    };
+    unsigned plane = flags & FLAT_TAIL_X_HIGH ? 0 : flags & FLAT_TAIL_X_LOW ? 1 : 2;
+    const struct flat_event gate = {
+        tails[plane].checkpoint, {tails[plane].ecx, tails[plane].edx, tails[plane].edi, tails[plane].writes},
+    };
+    const struct flat_event closed = {
+        FLAT_CLOSED, {tails[plane].ecx, tails[plane].edx, tails[plane].edi, tails[plane].count, 0, 0x8b, 1},
+    };
+    const struct flat_event *end = flat_seen.events + flat_seen.nevents;
+    return flat_seen.nevents >= 3 && !flat_seen.clip[0x237 + plane - 0xc0] &&
+           memcmp(end - 3, &tails[plane].downstream, sizeof gate) == 0 &&
+           memcmp(end - 2, &gate, sizeof gate) == 0 &&
+           memcmp(end - 1, &closed, sizeof closed) == 0;
+}
+
+static int flat_reload_matches(void)
+{
+    unsigned reloads = 0, returns = 0;
+    for (unsigned i = 0; i < flat_seen.nevents; i++) {
+        const struct flat_event *event = &flat_seen.events[i];
+
+        if (event->type == FLAT_REENTER && event->values[4] == 0x206f92ca &&
+            event->values[0] == 43 && event->values[1] == 31 && event->values[2] == 149)
+            reloads++;
+        if (event->type == FACET_RETURN && event->values[0] == 0x762b)
+            returns++;
+    }
+    return reloads == 1 && returns == 1;
+}
+
+static void flat_report(const char *name)
+{
+    for (unsigned i = 0; i < flat_reference.nevents; i++) {
+        const struct flat_event *expected = flat_reference.events + i;
+        unsigned occurrence = 0;
+        for (unsigned k = 0; k < i; k++)
+            occurrence += flat_reference.events[k].type == expected->type;
+
+        uint32_t actual_type = i < flat_seen.nevents ? flat_seen.events[i].type : 0;
+        if (expected->type != actual_type)
+            printf("G3D flat %s ours sequence event %u: %08x != %08x\n",
+                   name, i, expected->type, actual_type);
+
+        unsigned actual_index = 0, seen = 0;
+        for (; actual_index < flat_seen.nevents; actual_index++)
+            if (flat_seen.events[actual_index].type == expected->type && seen++ == occurrence)
+                break;
+        if (actual_index == flat_seen.nevents)
+            continue;
+        const struct flat_event *actual = flat_seen.events + actual_index;
+        if (expected->type == FLAT_ENTRY)
+            for (unsigned plane = 0; plane < 4; plane++) {
+                unsigned before = (expected->values[5] >> (8 * plane)) & 0xffu;
+                unsigned after = (actual->values[5] >> (8 * plane)) & 0xffu;
+                if (before != after)
+                    printf("G3D flat %s ours flags plane %u event %u: %02x != %02x\n",
+                           name, plane, occurrence, before, after);
+            }
+        for (unsigned k = 0; k < 8; k++)
+            if (expected->values[k] != actual->values[k])
+                printf("G3D flat %s ours %08x %s event %u: %08x != %08x\n",
+                       name, expected->type, flat_field(expected->type, k), occurrence,
+                       expected->values[k], actual->values[k]);
+    }
+    if (flat_reference.writes != flat_seen.writes) {
+        unsigned event = flat_reference.writes < flat_seen.writes ? flat_reference.writes : flat_seen.writes;
+        printf("G3D flat %s ours 00000044 order event %u: %08x != %08x\n",
+               name, event, flat_reference.writes, flat_seen.writes);
+    }
+    /* A missing submission is identified by its position and payload.
+     * Require the prefix to match so losing an earlier writer gets no credit. */
+    unsigned submission = 0, matched = 0;
+    for (unsigned i = 0; i < flat_reference.nevents; i++) {
+        const struct flat_event *expected = flat_reference.events + i;
+        if (expected->type != 0x44)
+            continue;
+        if (submission == flat_seen.writes && matched == submission) {
+            printf("G3D flat %s ours missing submission %u: phase %u XYZ %08x/%08x/%08x\n",
+                   name, submission, expected->values[6],
+                   expected->values[1], expected->values[2], expected->values[3]);
+            break;
+        }
+        unsigned seen = 0;
+        for (unsigned k = 0; k < flat_seen.nevents; k++) {
+            const struct flat_event *actual = flat_seen.events + k;
+            if (actual->type == 0x44 && seen++ == submission) {
+                matched += memcmp(expected->values + 1, actual->values + 1,
+                                  3 * sizeof *expected->values) == 0 &&
+                           expected->values[6] == actual->values[6];
+                break;
+            }
+        }
+        submission++;
+    }
+}
+
+static unsigned check_flat_clipper(unsigned *faults)
+{
+    static const char *const reg_names[] = {"_g3d_eax", "_g3d_ecx", "_g3d_edx", "_g3d_ebx",
+                                            "_g3d_esi", "_g3d_edi", "_g3d_ebp"};
+    flat_observer_fn *observer = ours_coff_symbol("_g3dflb");
+    uint8_t *guard;
+    void *handler;
+    unsigned differs = 0, producers = 0, early_closes = 0, repairs_seen = 0;
+    if (!observer)
+        return 0; /* Ordinary DLL builds omit the extra checkpoints. */
+    guard = VirtualAlloc(NULL, 0x5000, MEM_RESERVE, PAGE_NOACCESS);
+    if (!guard || !VirtualAlloc(guard + 0x1000, 0x1000, MEM_COMMIT, PAGE_READWRITE) ||
+        !VirtualAlloc(guard + 0x3000, 0x1000, MEM_COMMIT, PAGE_READWRITE))
+        exit(2);
+    uint8_t *points = guard + 0x2000 - 128, *program = guard + 0x4000 - 128;
+    for (unsigned i = 0; i < sizeof reg_names / sizeof *reg_names; i++) {
+        flat_regs[i] = ours_coff_symbol(reg_names[i]);
+        if (!flat_regs[i])
+            exit(2);
+    }
+    handler = AddVectoredExceptionHandler(1, flat_breakpoint);
+    if (!handler)
+        exit(2);
+    for (unsigned i = 0; i < sizeof flat_traps / sizeof *flat_traps; i++) {
+        struct flat_trap *trap = &flat_traps[i];
+        uint8_t *at = (void *)(uintptr_t)trap->address;
+        if (!VirtualProtect(at, 1, PAGE_EXECUTE_READWRITE, &trap->protection))
+            exit(2);
+        trap->original = *at;
+        *at = 0xcc;
+    }
+    FlushInstructionCache(GetCurrentProcess(), NULL, 0);
+    *observer = flat_observer;
+    SET_SLOT(hg2d, 0x40, flat_close_entry);
+    SET_SLOT(hg2d, 0x44, flat_vertex_entry);
+    for (unsigned i = 0; i < sizeof flat_vectors / sizeof *flat_vectors; i++) {
+        const struct flat_vector *v = flat_vector = flat_vectors + i;
+        unsigned flags = v->flags;
+        uint8_t code[128] = {0}, table[128], tile_points[0x4000 + 16];
+        unsigned end = flat_build_program(code, v);
+        memset(table, FLAT_CANARY, sizeof table);
+        for (unsigned j = 0; j < v->count; j++) {
+            memcpy(table + 16 * j, v->points[j], 12);
+            w32(table + 16 * j + 12, 0);
+        }
+        w16(code + end, 0x8f);
+        w32(code + end + 2, FLAT_MARKER);
+        code[127] = FLAT_CANARY;
+        unsigned vector_differ = 0;
+        for (unsigned j = 0; j < 2; j++) {
+            struct side *side = j ? &ours : &retail;
+            unsigned long repairs = cover_divfix;
+            memset(&flat_seen, 0, sizeof flat_seen);
+            flat_close_start = flat_load_pending = 0;
+            flat_retail_repairs = 0;
+            memcpy(points, table, sizeof table);
+            memcpy(program, code, sizeof code);
+            memset(global, 0, sizeof global);
+            memcpy(side->image, side->pristine, IMAGE_SIZE);
+            side->length = 0;
+            w32(side->image + 0x12a, (uint32_t)(uintptr_t)points);
+            w32(side->image + 0x161, (uint32_t)(uintptr_t)window_rec);
+            if (flags & FLAT_PROCEDURAL) {
+                struct textured_vector tile = {"tile-oversized-flat", TEX_TILE | TEX_TILE_OFF, 0x1122, {{0}}};
+                memset(tile_points, FLAT_CANARY, sizeof tile_points);
+                seed_textured_fixture(side, &tile, points, tile_points);
+            }
+            memset(window_rec, FLAT_CANARY, sizeof window_rec);
+            window_rec[0] = 0x8b;
+            w16(side->image + 0x159, 0);
+            w16(side->image + 0xf6, flags & FLAT_RAW ? 2 : 0);
+            w32(global + 0x1194, (uint32_t)(uintptr_t)window_rec);
+            w16(global + 0xcb6, 0x8000);
+            w16(global + 0x2f4, 0x17);
+            w16(global + 0xdca, !!(flags & (FLAT_SHADED | FLAT_TEX | FLAT_ST)));
+            w32(global + 0x2ec, 0x6900);
+            w32(global + 0x1198, (uint32_t)(uintptr_t)(global + 0x100));
+            w32(global + 0x100, 16);
+            w32(global + 0x108, 16);
+            w32(global + 0x320, 0x10000);
+            w16(global + 0xce8, 0x4000);
+            w16(global + 0xcf0, 0x4000);
+            w16(global + 0xcf8, 0x4000);
+            w16(global + 0xb32, 1);
+            call_directed(side, 0x1c, 1, (uint32_t)(uintptr_t)program);
+            if (faulted || flat_seen.overflow || flat_pending || esp_after != saved_esp ||
+                memcmp(points, table, sizeof table) || memcmp(program, code, sizeof code) ||
+                window_rec[0x7f] != FLAT_CANARY || window_rec[0x81] != FLAT_CANARY ||
+                ((flags & FLAT_PROCEDURAL) &&
+                 (tile_points[7] != FLAT_CANARY || tile_points[sizeof tile_points - 1] != FLAT_CANARY))) {
+                printf("G3D flat fault or guard: %s %s (fault %u overflow %u pending %u, "
+                       "ESP delta %ld, point table %d, program %d, surface %02x/%02x, %u events)\n",
+                       v->name, side->name, faulted, flat_seen.overflow, flat_pending != NULL,
+                       (long)(int32_t)(esp_after - saved_esp), memcmp(points, table, sizeof table),
+                       memcmp(program, code, sizeof code), window_rec[0x7f], window_rec[0x81],
+                       flat_seen.nevents);
+                (*faults)++;
+                continue;
+            }
+            memcpy(flat_seen.clip, side->image + 0xc0, sizeof flat_seen.clip);
+            /* Ignore pointers in the captured image when comparing relocation. */
+            w32(flat_seen.clip + 0x126 - 0xc0, 0);
+            w32(flat_seen.clip + 0x12a - 0xc0, 0);
+            memcpy(flat_seen.globals, global, sizeof global);
+            flat_seen.pc = r32(side->image + 0x126) - (uint32_t)(uintptr_t)program;
+            flat_seen.marker = r32(global + 0x1298);
+            unsigned bad = flat_seen.invalid || flat_seen.marker != FLAT_MARKER || flat_seen.pc != end + 8 ||
+                           flat_seen.writes != v->writes || flat_seen.closes != v->closes ||
+                           flat_seen.repairs != v->repairs ||
+                           cover_divfix - repairs != flat_retail_repairs ||
+                           flat_retail_repairs != (j ? 0u : v->repairs);
+            if (!j) {
+                unsigned entries = 0;
+                for (unsigned k = 0; k < flat_seen.nevents; k++)
+                    entries += flat_seen.events[k].type == FLAT_ENTRY;
+                if (!strncmp(v->name, "flat-producer-", 14)) {
+                    unsigned reached = entries != 0 && flat_seen.writes && flat_close_start;
+                    producers += reached;
+                    bad |= !reached;
+                }
+                early_closes += flat_close_start && !flat_seen.closes;
+                repairs_seen += flat_seen.repairs;
+            }
+            if (!j)
+                flat_reference = flat_seen;
+            else {
+                unsigned different = memcmp(&flat_reference, &flat_seen, sizeof flat_seen) != 0;
+                if (different)
+                    flat_report(v->name);
+                bad |= different;
+            }
+            if (flags & FLAT_LINE_FRACTIONAL)
+                bad |= !flat_line_registers_match(v);
+            if (flags & (FLAT_TAIL_X_HIGH | FLAT_TAIL_X_LOW | FLAT_TAIL_Y_HIGH))
+                bad |= !flat_close_tail_matches(flags);
+            if (!strcmp(v->name, "flat-reenter-reload"))
+                bad |= !flat_reload_matches();
+            vector_differ |= !!bad;
+            printf("G3D flat %s %s: writes %u closes %u repairs %u events %u pc %u marker %08x %s\n",
+                   v->name, side->name, flat_seen.writes, flat_seen.closes, flat_seen.repairs,
+                   flat_seen.nevents, flat_seen.pc, flat_seen.marker, bad ? "DIFF" : "PASS");
+        }
+        differs += vector_differ;
+    }
+    SET_SLOT(hg2d, 0x40, w_polygon);
+    SET_SLOT(hg2d, 0x44, w_vertex);
+    *observer = NULL;
+    for (unsigned i = sizeof flat_traps / sizeof *flat_traps; i-- > 0;) {
+        struct flat_trap *trap = &flat_traps[i];
+        uint8_t *at = (void *)(uintptr_t)trap->address;
+        DWORD old;
+        *at = trap->original;
+        VirtualProtect(at, 1, trap->protection, &old);
+    }
+    FlushInstructionCache(GetCurrentProcess(), NULL, 0);
+    RemoveVectoredExceptionHandler(handler);
+    VirtualFree(guard, 0, MEM_RELEASE);
+    printf("G3D flat directed: %u vectors, %u differ, %u faults\n",
+           (unsigned)(sizeof flat_vectors / sizeof *flat_vectors), differs, *faults);
+    printf("G3D flat witnesses: %u producers, %u early closes, %u repairs\n",
+           producers, early_closes, repairs_seen);
+    return differs;
+}
+
 int main(int argc, char **argv)
 {
     uint32_t n = argc > 1 ? (uint32_t)arg_count(argv[1]) : 20000;
@@ -6624,6 +7411,10 @@ int main(int argc, char **argv)
         return 2;
     differ += check_textured_polygons(&textured_faults);
     if (textured_faults)
+        return 2;
+    unsigned flat_faults = 0;
+    differ += check_flat_clipper(&flat_faults);
+    if (flat_faults)
         return 2;
     unsigned st_faults = 0;
     differ += check_st_polygons(&st_faults);

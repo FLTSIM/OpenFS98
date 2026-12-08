@@ -101,7 +101,9 @@ and `+0x88` stores 1 as the size on a header mismatch. FACIL, which only tests f
 every row Story 1.9h1 traced; the raw eax and that size differ.
 
 The typed ABI-off software `+0x44` returns the submitted Y to the
-`0x27` continuation. ABI-off software and device `+0x74` and `+0x78`
+`0x27` continuation. ABI-off software and device `+0x40` use typed
+void entries. The retail flat close retains its volatile results and
+entry-relative matrix scratch. ABI-off software and device `+0x74` and `+0x78`
 use typed void entries. The retail adapters still return their
 path-dependent volatile values. ABI-off software and device `+0x48` and
 `+0x4c` also use typed void entries. The retail G3D bridge captures
@@ -119,7 +121,8 @@ and can produce different pixels.
 truncated after adding the `0x7a`/`0x7b` header and advanced count
 `0x2aaa` by `0xa`/`0xc`. Both ABIs now add the header as a dword after the
 word multiply and advance by the CD's `0x1000a`/`0x1000c`. The directed
-proof allows the exact old PC and short marker on the g2e baseline.
+g2f proof allowed the exact old PC and short marker on the g2e baseline.
+The g2g queue requires CD PC and marker parity on both trees.
 HG2D `+0x50` and `+0x54` use typed void entries with ABI off. The retail
 G3D bridge still captures ECX/EDX and the software fallback's hardware
 EBX/ESI/EDI rotation remains a standalone HG2D contract.

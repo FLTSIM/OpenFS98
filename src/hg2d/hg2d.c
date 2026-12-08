@@ -286,10 +286,11 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
         WORD(0x38 + 0x34) = ADDRESS(SOFTWARE_ENTRY(draw_line));
         WORD(0x38 + 0x38) = ADDRESS(SOFTWARE_ENTRY(draw_fixed_line));
         WORD(0x38 + 0x3c) = ADDRESS(SOFTWARE_ENTRY(draw_frame));
-        WORD(0x38 + 0x40) = ADDRESS(polygon_close);
 #if defined(FS98_RETAIL_ABI)
+        WORD(0x38 + 0x40) = ADDRESS(polygon_close);
         WORD(0x38 + 0x44) = ADDRESS(polygon_vertex);
 #else
+        WORD(0x38 + 0x40) = ADDRESS(polygon_close_native);
         WORD(0x38 + 0x44) = ADDRESS(polygon_vertex_native);
 #endif
 #undef SOFTWARE_ENTRY

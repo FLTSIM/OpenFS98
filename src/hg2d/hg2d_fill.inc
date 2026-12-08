@@ -267,9 +267,14 @@ __asm__(".text\n_polygon_close:\n\tpushl %eax\n\tpushl %ecx\n\tpushl %edx\n\t"
         "movl $0,_hg2d_draw_colour_used\n\tpushl 20(%esp)\n\t"
         "call _polygon_close_body@8\n\tpopl %edx\n\tpopl %ecx\n\tpopl %eax\n\tret $4\n");
 #else
-static void STDCALL polygon_close(void *surface)
+static void polygon_close(void *surface)
 {
     hg2d_draw_colour_used = 0;
     polygon_close_body(surface, 0);
+}
+
+static void FS98_STDCALL polygon_close_native(fs98_addr surface)
+{
+    polygon_close(POINTER(surface));
 }
 #endif

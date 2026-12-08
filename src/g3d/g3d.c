@@ -89,11 +89,10 @@ uint32_t g3d_eax, g3d_ebx, g3d_ecx, g3d_edx, g3d_esi, g3d_edi, g3d_ebp;
 /* A trace build (-DG3D_TRACE) logs the registers at points named by their
  * retail addresses, to compare with the harness's retail tracer. */
 #ifdef G3D_TRACE
-static void trace(uint32_t at)
+static void trace(const uint32_t v[8])
 {
     static HANDLE f = INVALID_HANDLE_VALUE;
     static const char hex[] = "0123456789abcdef";
-    const uint32_t v[8] = { at, eax, ebx, ecx, edx, esi, edi, ebp };
     static const char *const name[8] = { "", " eax ", " ebx ", " ecx ", " edx ", " esi ",
                                          " edi ", " ebp " };
     char line[128];
@@ -112,7 +111,7 @@ static void trace(uint32_t at)
     line[k++] = '\n';
     WriteFile(f, line, (DWORD)k, &n, 0);
 }
-#define TRACE(at) trace(at)
+#define TRACE(at) trace((const uint32_t[8]){at, eax, ebx, ecx, edx, esi, edi, ebp})
 #else
 #define TRACE(at) ((void)0)
 #endif
@@ -1681,103 +1680,89 @@ done:                                           /* 0x206e173a */
 
 /* 0x206e1742..0x206e1773: call/ret wrappers nothing reaches, left out. */
 
-/* 0x206e18c0 -- the crossing of an edge with a clip plane: q = edx * 2^31 /
- * ebx (the host's repair saturating a degenerate edge), then the other
- * coordinate (ecx - esi) and z ([0x206f90d4] - [0x206f90c8]) moved by q,
- * 2 * the 64-bit product's high half added to esi and to z. */
-static void crossing(void)
-{
-    int64_t p;
+typedef struct {
+    uint32_t x, y, depth;
+} flat_vertex;
 
-    TRACE(0x206e18c0);
-    eax = 0;
-    eax = (edx & 1) << 31;                      /* sar edx,1 / rcr eax,1 */
-    edx = sar32(edx, 1);
-    idiv32(ebx);
-    ebp = eax;
-    ecx -= esi;
-    p = (int64_t)(int32_t)eax * (int32_t)ecx;
-    p = (int64_t)((uint64_t)p << 1);            /* add eax,eax / adc edx,edx */
-    eax = (uint32_t)p;
-    edx = (uint32_t)((uint64_t)p >> 32);
-    esi += edx;
-    ecx = eax;
-    eax = M32(V(0x206f90d4)) - M32(V(0x206f90c8));
-    p = (int64_t)(int32_t)eax * (int32_t)ebp;
-    p = (int64_t)((uint64_t)p << 1);
-    eax = (uint32_t)p;
-    edx = (uint32_t)((uint64_t)p >> 32);
-    edx += M32(V(0x206f90c8));
+static flat_vertex load_flat(uint32_t slot)
+{
+    return (flat_vertex){M32(V(slot)), M32(V(slot + 4)), M32(V(slot + 8))};
 }
 
-/* 0x206e18ee, 0x206e1934, 0x206e1978, 0x206e19be -- the vertex at
- * 0x206f90c0 moved along its edge to 0x206f90cc onto the plane y = -z,
- * y = z, x = -z or x = z. */
-static void onto_y_low(void)
+static void store_flat(uint32_t slot, flat_vertex vertex)
 {
-    ebx = M32(V(0x206f90c4));
-    edx = M32(V(0x206f90c8));
-    ebx += edx;
-    ebx -= M32(V(0x206f90d0));
-    ebx -= M32(V(0x206f90d4));
-    edx += M32(V(0x206f90c4));
-    ecx = M32(V(0x206f90cc));
-    esi = M32(V(0x206f90c0));
-    crossing();
-    M32(V(0x206f90c8)) = edx;
-    M32(V(0x206f90c0)) = esi;
-    edx = (uint32_t)-(int32_t)edx;
-    M32(V(0x206f90c4)) = edx;
+    M32(V(slot)) = vertex.x;
+    M32(V(slot + 4)) = vertex.y;
+    M32(V(slot + 8)) = vertex.depth;
 }
 
-static void onto_y_high(void)
+static void mirror_flat(flat_vertex vertex)
 {
-    ebx = M32(V(0x206f90d0));
-    edx = M32(V(0x206f90c8));
-    ebx += edx;
-    ebx -= M32(V(0x206f90c4));
-    ebx -= M32(V(0x206f90d4));
-    edx -= M32(V(0x206f90c4));
-    ecx = M32(V(0x206f90cc));
-    esi = M32(V(0x206f90c0));
-    crossing();
-    M32(V(0x206f90c8)) = edx;
-    M32(V(0x206f90c0)) = esi;
-    M32(V(0x206f90c4)) = edx;
+    edx = vertex.x;
+    ecx = vertex.y;
+    eax = vertex.depth;
+    esi = 0u - vertex.depth;
 }
 
-static void onto_x_low(void)
+typedef struct {
+    uint32_t axis, depth;
+} flat_crossing;
+
+/* 0x206e18c0: the signed dividend is numerator * 2^31. The host's
+ * divide repair saturates the quotient on overflow or a zero divisor. */
+static flat_crossing crossing(uint32_t numerator, uint32_t divisor,
+                              flat_crossing current, flat_crossing previous)
 {
-    ebx = M32(V(0x206f90c0));
-    edx = M32(V(0x206f90c8));
-    ebx += edx;
-    ebx -= M32(V(0x206f90cc));
-    ebx -= M32(V(0x206f90d4));
-    edx += M32(V(0x206f90c0));
-    ecx = M32(V(0x206f90d0));
-    esi = M32(V(0x206f90c4));
-    crossing();
-    M32(V(0x206f90c8)) = edx;
-    M32(V(0x206f90c4)) = esi;
-    edx = (uint32_t)-(int32_t)edx;
-    M32(V(0x206f90c0)) = edx;
+#ifdef G3D_TRACE
+    const uint32_t entry[8] = {0x206e18c0, eax, divisor, previous.axis,
+                                numerator, current.axis, edi, ebp};
+    trace(entry);
+#endif
+    uint32_t quotient = fs98_idiv32(sar32(numerator, 1), numerator << 31, divisor, NULL);
+    ebp = quotient;
+    uint64_t axis_product = (uint64_t)((int64_t)(int32_t)quotient *
+                                      (int32_t)(previous.axis - current.axis)) << 1;
+    uint64_t depth_product = (uint64_t)((int64_t)(int32_t)quotient *
+                                       (int32_t)(previous.depth - current.depth)) << 1;
+    flat_crossing intersection = {
+        current.axis + (uint32_t)(axis_product >> 32),
+        current.depth + (uint32_t)(depth_product >> 32),
+    };
+
+    ebx = divisor;
+    ecx = (uint32_t)axis_product;
+    eax = (uint32_t)depth_product;
+    esi = intersection.axis;
+    return intersection;
 }
 
-static void onto_x_high(void)
-{
-    ebx = M32(V(0x206f90cc));
-    edx = M32(V(0x206f90c8));
-    ebx += edx;
-    ebx -= M32(V(0x206f90c0));
-    ebx -= M32(V(0x206f90d4));
-    edx -= M32(V(0x206f90c0));
-    ecx = M32(V(0x206f90d0));
-    esi = M32(V(0x206f90c4));
-    crossing();
-    M32(V(0x206f90c8)) = edx;
-    M32(V(0x206f90c4)) = esi;
-    M32(V(0x206f90c0)) = edx;
+/* 0x206e18ee, 0x206e1934, 0x206e1978, 0x206e19be. Direct line calls
+ * retain the interpolation registers. Polygon wrappers restore the inputs. */
+#define ONTO_FLAT(name, constrained, free_axis, free_slot, axis_slot, low, numerator_op, sign) \
+static flat_vertex name(flat_vertex current, flat_vertex previous) \
+{ \
+    uint32_t first = low ? current.constrained : previous.constrained; \
+    uint32_t second = low ? previous.constrained : current.constrained; \
+    uint32_t numerator = current.depth numerator_op current.constrained; \
+    uint32_t divisor = first + current.depth - second - previous.depth; \
+    flat_crossing result = crossing(numerator, divisor, \
+        (flat_crossing){current.free_axis, current.depth}, \
+        (flat_crossing){previous.free_axis, previous.depth}); \
+    current.depth = result.depth; \
+    M32(V(0x206f90c8)) = current.depth; \
+    current.free_axis = result.axis; \
+    M32(V(free_slot)) = current.free_axis; \
+    current.constrained = sign result.depth; \
+    edx = current.constrained; \
+    M32(V(axis_slot)) = current.constrained; \
+    return current; \
 }
+
+ONTO_FLAT(onto_y_low, y, x, 0x206f90c0, 0x206f90c4, 1, +, -)
+ONTO_FLAT(onto_y_high, y, x, 0x206f90c0, 0x206f90c4, 0, -, +)
+ONTO_FLAT(onto_x_low, x, y, 0x206f90c4, 0x206f90c0, 1, +, -)
+ONTO_FLAT(onto_x_high, x, y, 0x206f90c4, 0x206f90c0, 0, -, +)
+#undef ONTO_FLAT
 
 /* The polygon clipper, 0x206e1a1f..0x206e1ed2: four stages, one per plane
  * (x <= z, x >= -z, y <= z, y >= -z, in that order), each keeping its
@@ -1788,17 +1773,11 @@ static void onto_x_high(void)
  * tail call.  The bytes at 0x206f9237..0x206f9239 say a stage has not had
  * its first vertex yet (sar shifts the bit into the carry, and clears it). */
 
-static uint32_t stage1(uint32_t y);
-static uint32_t stage2(uint32_t y);
-static uint32_t stage3(uint32_t y);
-static uint32_t emit(uint32_t y);
-static uint32_t emit_raw(uint32_t y);
-
-#define LOAD_VERTEX(at)                                                       \
-    (edx = M32(V(at)), ecx = M32(V((at) + 4)), eax = M32(V((at) + 8)),        \
-     esi = (uint32_t)-(int32_t)eax)
-#define STORE_VERTEX(at)                                                      \
-    (M32(V(at)) = edx, M32(V((at) + 4)) = ecx, M32(V((at) + 8)) = eax)
+static uint32_t stage1(flat_vertex vertex);
+static uint32_t stage2(flat_vertex vertex);
+static uint32_t stage3(flat_vertex vertex);
+static uint32_t emit(flat_vertex vertex);
+static uint32_t emit_raw(flat_vertex vertex);
 
 /* sar byte [m],1: the bit out in the carry */
 static uint32_t first_bit(uint32_t m)
@@ -1813,253 +1792,225 @@ static uint32_t first_bit(uint32_t m)
  * the stage's first and the next stage's previous, the next stage's
  * outside flag set by the next plane's test.  Entered at +7 (0x206e1a7e,
  * ...) from a stage whose bit was set, with the clear already done. */
-static uint32_t first0(uint32_t y)                        /* 0x206e1a7e */
+static uint32_t first2(flat_vertex vertex)                /* 0x206e1af6 */
 {
-    STORE_VERTEX(0x206f926a);
-    STORE_VERTEX(0x206f9282);
+    store_flat(0x206f923a, vertex);
+    store_flat(0x206f9252, vertex);
+    M8(V(0x206f92e2)) = 0;
+    if ((int32_t)vertex.y < (int32_t)(0u - vertex.depth)) {
+        M8(V(0x206f92e2)) = 1;
+        return vertex.y;
+    }
+    return emit(vertex);
+}
+
+static uint32_t first1(flat_vertex vertex)                /* 0x206e1aba */
+{
+    store_flat(0x206f92b2, vertex);
+    store_flat(0x206f92ca, vertex);
+    M8(V(0x206f92e5)) = 0;
+    if ((int32_t)vertex.y > (int32_t)vertex.depth) {
+        M8(V(0x206f92e5)) = 1;
+        return vertex.y;
+    }
+    M8(V(0x206f9239)) = 0;
+    return first2(vertex);
+}
+
+static uint32_t first0(flat_vertex vertex)                /* 0x206e1a7e */
+{
+    store_flat(0x206f926a, vertex);
+    store_flat(0x206f9282, vertex);
     M8(V(0x206f92e3)) = 0;
-    if ((int32_t)edx < (int32_t)esi) {
+    if ((int32_t)vertex.x < (int32_t)(0u - vertex.depth)) {
         M8(V(0x206f92e3)) = 1;
-        return y;
+        return vertex.y;
     }
     M8(V(0x206f9238)) = 0;
-    /* 0x206e1aba */
-    STORE_VERTEX(0x206f92b2);
-    STORE_VERTEX(0x206f92ca);
-    M8(V(0x206f92e5)) = 0;
-    if ((int32_t)y > (int32_t)eax) {
-        M8(V(0x206f92e5)) = 1;
-        return y;
-    }
-    M8(V(0x206f9239)) = 0;
-    /* 0x206e1af6 */
-    STORE_VERTEX(0x206f923a);
-    STORE_VERTEX(0x206f9252);
-    M8(V(0x206f92e2)) = 0;
-    if ((int32_t)y < (int32_t)esi) {
-        M8(V(0x206f92e2)) = 1;
-        return y;
-    }
-    return emit(y);
-}
-
-static uint32_t first1(uint32_t y)                        /* 0x206e1aba */
-{
-    STORE_VERTEX(0x206f92b2);
-    STORE_VERTEX(0x206f92ca);
-    M8(V(0x206f92e5)) = 0;
-    if ((int32_t)y > (int32_t)eax) {
-        M8(V(0x206f92e5)) = 1;
-        return y;
-    }
-    M8(V(0x206f9239)) = 0;
-    STORE_VERTEX(0x206f923a);
-    STORE_VERTEX(0x206f9252);
-    M8(V(0x206f92e2)) = 0;
-    if ((int32_t)y < (int32_t)esi) {
-        M8(V(0x206f92e2)) = 1;
-        return y;
-    }
-    return emit(y);
-}
-
-static uint32_t first2(uint32_t y)                        /* 0x206e1af6 */
-{
-    STORE_VERTEX(0x206f923a);
-    STORE_VERTEX(0x206f9252);
-    M8(V(0x206f92e2)) = 0;
-    if ((int32_t)y < (int32_t)esi) {
-        M8(V(0x206f92e2)) = 1;
-        return y;
-    }
-    return emit(y);
+    return first1(vertex);
 }
 
 /* 0x206e1a1f -- the polygon's first vertex (0x206f90c0). */
 static void polygon_first(void)
 {
+    flat_vertex vertex;
+
     SET_AL(1);
     M8(V(0x206f9237)) = AL;
     M8(V(0x206f9238)) = AL;
     M8(V(0x206f9239)) = AL;
-    LOAD_VERTEX(0x206f90c0);
+    vertex = load_flat(0x206f90c0);
+    mirror_flat(vertex);
     /* RETAIL BUG (kept): G3D-9 -- the unclipped path, taken only with 0x206f90f6 at 2, which G3D never writes. */
     if (M16(V(0x206f90f6)) == 2) {
-        (void)emit_raw(ecx);
+        (void)emit_raw(vertex);
         return;
     }
-    STORE_VERTEX(0x206f929a);
+    store_flat(0x206f929a, vertex);
     M8(V(0x206f92e4)) = 0;
-    if ((int32_t)edx > (int32_t)eax) {
+    if ((int32_t)vertex.x > (int32_t)vertex.depth) {
         M8(V(0x206f92e4)) = 1;
         return;
     }
     M8(V(0x206f9237)) = 0;
-    (void)first0(ecx);
+    (void)first0(vertex);
 }
 
-/* 0x206e1ed4, 0x206e1f13, 0x206e1f52, 0x206e1f91 -- the crossing of the
- * edge from a stage's previous vertex to (edx, ecx, eax) with its plane,
- * left at 0x206f90c0; the registers come back as they went in. */
-static void cross_with(uint32_t prev, void (*onto)(void))
+/* 0x206e1ed4, 0x206e1f13, 0x206e1f52, 0x206e1f91. Keep both
+ * endpoints in scratch and restore the input mirrors except for EBP. */
+static flat_vertex cross_with(flat_vertex vertex, uint32_t previous_slot,
+                              flat_vertex (*onto)(flat_vertex, flat_vertex))
 {
     uint32_t d = edx, c = ecx, a = eax, s = esi, b = ebx;
+    flat_vertex previous, intersection;
 
-    STORE_VERTEX(0x206f90c0);
-    M32(V(0x206f90cc)) = M32(V(prev));
-    M32(V(0x206f90d0)) = M32(V(prev + 4));
-    M32(V(0x206f90d4)) = M32(V(prev + 8));
-    onto();
+    store_flat(0x206f90c0, vertex);
+    previous = load_flat(previous_slot);
+    store_flat(0x206f90cc, previous);
+#ifdef G3D_TRACE
+    /* The CD wrapper loads the previous depth into EAX as it fills scratch. */
+    eax = previous.depth;
+#endif
+    intersection = onto(vertex, previous);
     ebx = b, esi = s, eax = a, ecx = c, edx = d;
+    return intersection;
 }
 
-/* One stage: test the vertex against the plane (`out` when outside);
- * an edge that crosses is cut, the crossing passed on before the vertex
- * when coming in, alone when going out. */
-#define STAGE(name, flag_first, first, flag_out, prev, out_test, onto, next)  \
-static uint32_t name(uint32_t y)                                              \
-{                                                                             \
-    TRACE(name##_at);                                                         \
-    if (first_bit(V(flag_first)))                                             \
-        return first(y);                                                      \
-    if (M8(V(flag_out)) == 1) {                                               \
-        if (out_test) {                                                       \
-            STORE_VERTEX(prev);                                               \
-            return y;                                                         \
-        }                                                                     \
-        M8(V(flag_out)) = 0;                                                  \
-        cross_with(prev, onto);                                               \
-        STORE_VERTEX(prev);                                                   \
-        LOAD_VERTEX(0x206f90c0);                                              \
-        (void)next(ecx);                                                      \
-        LOAD_VERTEX(prev);                                                    \
-        return next(ecx);                                                     \
-    }                                                                         \
-    if (out_test) {                                                           \
-        M8(V(flag_out)) = 1;                                                  \
-        cross_with(prev, onto);                                               \
-        STORE_VERTEX(prev);                                                   \
-        LOAD_VERTEX(0x206f90c0);                                              \
-        return next(ecx);                                                     \
-    }                                                                         \
-    STORE_VERTEX(prev);                                                       \
-    return next(y);                                                           \
+/* A crossing leaves its intersection in scratch. On re-entry send the
+ * intersection first and reload the saved vertex after that call returns. */
+#define STAGE(name, flag_first, first, flag_out, prev, out_test, onto, next) \
+static uint32_t name(flat_vertex vertex) \
+{ \
+    TRACE(name##_at); \
+    if (first_bit(V(flag_first))) \
+        return first(vertex); \
+    if (M8(V(flag_out)) == 1) { \
+        if (out_test) { \
+            store_flat(prev, vertex); \
+            return vertex.y; \
+        } \
+        M8(V(flag_out)) = 0; \
+        flat_vertex intersection = cross_with(vertex, prev, onto); \
+        store_flat(prev, vertex); \
+        mirror_flat(intersection); \
+        (void)next(intersection); \
+        vertex = load_flat(prev); \
+        mirror_flat(vertex); \
+        return next(vertex); \
+    } \
+    if (out_test) { \
+        M8(V(flag_out)) = 1; \
+        flat_vertex intersection = cross_with(vertex, prev, onto); \
+        store_flat(prev, vertex); \
+        mirror_flat(intersection); \
+        return next(intersection); \
+    } \
+    store_flat(prev, vertex); \
+    return next(vertex); \
 }
 
-/* 0x206e1c0c, 0x206e1cd2, 0x206e1d98 */
 #define stage1_at 0x206e1c0c
 #define stage2_at 0x206e1cd2
 #define stage3_at 0x206e1d98
 STAGE(stage1, 0x206f9237, first0, 0x206f92e3, 0x206f9282,
-      (int32_t)edx < (int32_t)esi, onto_x_low, stage2)
+      (int32_t)vertex.x < (int32_t)(0u - vertex.depth), onto_x_low, stage2)
 STAGE(stage2, 0x206f9238, first1, 0x206f92e5, 0x206f92ca,
-      (int32_t)y > (int32_t)eax, onto_y_high, stage3)
+      (int32_t)vertex.y > (int32_t)vertex.depth, onto_y_high, stage3)
 STAGE(stage3, 0x206f9239, first2, 0x206f92e2, 0x206f9252,
-      (int32_t)y < (int32_t)esi, onto_y_low, emit)
+      (int32_t)vertex.y < (int32_t)(0u - vertex.depth), onto_y_low, emit)
+#undef STAGE
 
 /* 0x206e1b30 -- the polygon's next vertex (0x206f90c0), into stage 0
  * (x <= z), whose previous vertex is at 0x206f929a. */
 static uint32_t polygon_next(void)
 {
-    uint32_t y;
-
     TRACE(0x206e1b30);
-    LOAD_VERTEX(0x206f90c0);
-    y = ecx;
+    flat_vertex vertex = load_flat(0x206f90c0);
+
+    mirror_flat(vertex);
     /* RETAIL BUG (kept): G3D-9 -- the unclipped path, taken only with 0x206f90f6 at 2, which G3D never writes. */
-    if (M16(V(0x206f90f6)) == 2) {
-        return emit_raw(y);
-    }
+    if (M16(V(0x206f90f6)) == 2)
+        return emit_raw(vertex);
+
     if (M8(V(0x206f92e4)) == 1) {
-        if ((int32_t)edx > (int32_t)eax) {
-            STORE_VERTEX(0x206f929a);
-            return y;
+        if ((int32_t)vertex.x > (int32_t)vertex.depth) {
+            store_flat(0x206f929a, vertex);
+            return vertex.y;
         }
         M8(V(0x206f92e4)) = 0;
-        cross_with(0x206f929a, onto_x_high);
-        STORE_VERTEX(0x206f929a);
-        LOAD_VERTEX(0x206f90c0);
-        (void)stage1(ecx);
-        LOAD_VERTEX(0x206f929a);
-        return stage1(ecx);
+        flat_vertex intersection = cross_with(vertex, 0x206f929a, onto_x_high);
+
+        store_flat(0x206f929a, vertex);
+        mirror_flat(intersection);
+        (void)stage1(intersection);
+        vertex = load_flat(0x206f929a);
+        mirror_flat(vertex);
+        return stage1(vertex);
     }
-    if ((int32_t)edx > (int32_t)eax) {
+    if ((int32_t)vertex.x > (int32_t)vertex.depth) {
         M8(V(0x206f92e4)) = 1;
-        cross_with(0x206f929a, onto_x_high);
-        STORE_VERTEX(0x206f929a);
-        LOAD_VERTEX(0x206f90c0);
-        return stage1(ecx);
+        flat_vertex intersection = cross_with(vertex, 0x206f929a, onto_x_high);
+
+        store_flat(0x206f929a, vertex);
+        mirror_flat(intersection);
+        return stage1(intersection);
     }
-    STORE_VERTEX(0x206f929a);
-    return stage1(y);
+    store_flat(0x206f929a, vertex);
+    return stage1(vertex);
 }
 
 /* 0x206e1e60 -- a surviving vertex to HG2D +0x44 (x, y, w), x and y
  * clamped to the w they must lie within (a w of 0 is 0x10000 at 0, 0). */
-static uint32_t emit(uint32_t y)
+static uint32_t emit(flat_vertex vertex)
 {
     TRACE(0x206e1e60);
-    if (eax == 0) {
-        eax = 0x10000;                          /* 0x206e1eb1 */
-        edx = 0;
-        ecx = 0;
-        return emit_raw(0);
-    }
-    ebx = edx;
-    if ((int32_t)ebx < 0)
-        ebx = 0u - ebx;
-    if ((int32_t)ebx > (int32_t)eax) {          /* 0x206e1ebc */
-        uint32_t neg = (int32_t)edx < 0;
+    if (vertex.depth == 0)
+        return emit_raw((flat_vertex){0, 0, 0x10000});
 
-        edx = eax;
-        if (neg)
-            edx = 0u - edx;
-    }
-    ebx = y;                                    /* 0x206e1e70 */
-    if ((int32_t)ebx < 0)
-        ebx = 0u - ebx;
-    if ((int32_t)ebx > (int32_t)eax) {          /* 0x206e1ec8 */
-        uint32_t neg = (int32_t)y < 0;
+    uint32_t abs_x = (int32_t)vertex.x < 0 ? 0u - vertex.x : vertex.x;
+    uint32_t abs_y = (int32_t)vertex.y < 0 ? 0u - vertex.y : vertex.y;
 
-        ecx = eax;
-        if (neg)
-            ecx = 0u - ecx;
-    }
-    return emit_raw(ecx);
+    if ((int32_t)abs_x > (int32_t)vertex.depth)
+        vertex.x = (int32_t)vertex.x < 0 ? 0u - vertex.depth : vertex.depth;
+    if ((int32_t)abs_y > (int32_t)vertex.depth)
+        vertex.y = (int32_t)vertex.y < 0 ? 0u - vertex.depth : vertex.depth;
+    return emit_raw(vertex);
 }
 
-static uint32_t emit_raw(uint32_t y)                      /* 0x206e1e7c */
+static uint32_t emit_raw(flat_vertex vertex)               /* 0x206e1e7c */
 {
-    ebx = eax;
-    edi = G;
-    edi = M32(edi + 0x1194);
+    eax = vertex.depth;
+    edx = vertex.x;
+    ecx = vertex.y;
+    ebx = vertex.depth;
+    edi = M32(G + 0x1194);
 #if defined(FS98_RETAIL_ABI)
-    HG2D_VERTEX(edi, edx, y, ebx);
+    HG2D_VERTEX(edi, vertex.x, vertex.y, vertex.depth);
 #else
     fs98_hg2d_flat_vertex submit = (fs98_hg2d_flat_vertex)(uintptr_t)M32(HG2D + 0x44);
 
-    ecx = submit(edi, edx, y, ebx);
+    ecx = submit(edi, vertex.x, vertex.y, vertex.depth);
 #endif
     return ecx;
 }
 
-/* 0x206e20ff, 0x206e2131, 0x206e2163, 0x206e2195 -- closing a stage: the
- * edge back to its first vertex cut when it crosses, the crossing passed
- * on. */
-#define CLOSE(name, flag_out, prev, out_test, onto, next)                     \
-static void name(void)                                                        \
-{                                                                             \
-    if (M8(V(flag_out)) == 1 ? (out_test) : !(out_test))                      \
-        return;                                                               \
-    cross_with(prev, onto);                                                   \
-    LOAD_VERTEX(0x206f90c0);                                                  \
-    (void)next(ecx);                                                          \
+/* 0x206e20ff, 0x206e2131, 0x206e2163, 0x206e2195: send the closing
+ * intersection downstream when the last-to-first edge crosses the plane. */
+#define CLOSE(name, flag_out, prev, out_test, onto, next) \
+static void name(flat_vertex vertex) \
+{ \
+    if ((M8(V(flag_out)) == 1) == (out_test)) \
+        return; \
+    flat_vertex intersection = cross_with(vertex, prev, onto); \
+    mirror_flat(intersection); \
+    (void)next(intersection); \
 }
 
-CLOSE(close0, 0x206f92e4, 0x206f929a, (int32_t)edx > (int32_t)eax, onto_x_high, stage1)
-CLOSE(close1, 0x206f92e3, 0x206f9282, (int32_t)edx < (int32_t)esi, onto_x_low, stage2)
-CLOSE(close2, 0x206f92e5, 0x206f92ca, (int32_t)ecx > (int32_t)eax, onto_y_high, stage3)
-CLOSE(close3, 0x206f92e2, 0x206f9252, (int32_t)ecx < (int32_t)esi, onto_y_low, emit)
+CLOSE(close0, 0x206f92e4, 0x206f929a, (int32_t)vertex.x > (int32_t)vertex.depth, onto_x_high, stage1)
+CLOSE(close1, 0x206f92e3, 0x206f9282, (int32_t)vertex.x < (int32_t)(0u - vertex.depth), onto_x_low, stage2)
+CLOSE(close2, 0x206f92e5, 0x206f92ca, (int32_t)vertex.y > (int32_t)vertex.depth, onto_y_high, stage3)
+CLOSE(close3, 0x206f92e2, 0x206f9252, (int32_t)vertex.y < (int32_t)(0u - vertex.depth), onto_y_low, emit)
+#undef CLOSE
 
 /* 0x206e1fd0 -- close the polygon: each stage that had a vertex closes
  * back to its first; then, unless GLOBAL +0x2f0 counts down past zero,
@@ -2069,21 +2020,25 @@ static void polygon_close(void)
 {
     /* RETAIL BUG (kept): G3D-9 -- the unclipped path, taken only with 0x206f90f6 at 2, which G3D never writes. */
     if (M16(V(0x206f90f6)) != 2) {
-        LOAD_VERTEX(0x206f90e4);
+        flat_vertex vertex = load_flat(0x206f90e4);
+        mirror_flat(vertex);
         M8(V(0x206f9125)) = 0;
-        close0();
+        close0(vertex);
         if (first_bit(V(0x206f9237)))
             goto skip;
-        LOAD_VERTEX(0x206f926a);
-        close1();
+        vertex = load_flat(0x206f926a);
+        mirror_flat(vertex);
+        close1(vertex);
         if (first_bit(V(0x206f9238)))
             goto skip;
-        LOAD_VERTEX(0x206f92b2);
-        close2();
+        vertex = load_flat(0x206f92b2);
+        mirror_flat(vertex);
+        close2(vertex);
         if (first_bit(V(0x206f9239)))
             goto skip;
-        LOAD_VERTEX(0x206f923a);
-        close3();
+        vertex = load_flat(0x206f923a);
+        mirror_flat(vertex);
+        close3(vertex);
     }
     edi = G;                                    /* 0x206e2071 */
     M32(edi + 0x2f0) -= 1;
@@ -2100,7 +2055,13 @@ static void polygon_close(void)
     }
     edi = M32(edi + 0x1194);
     edi += 0x80;
+#if defined(FS98_RETAIL_ABI)
     HG2D_POLYGON(edi);
+#else
+    fs98_hg2d_flat_close close = (fs98_hg2d_flat_close)(uintptr_t)M32(HG2D + 0x40);
+
+    close(edi);
+#endif
 skip:                                           /* 0x206e20f0 */
     eax = G;
     M16(eax + 0x2f4) = 0;
@@ -2113,14 +2074,14 @@ static void clip_line_a(void)
     SET_AL(M8(V(0x206f911c)));
     if ((int8_t)AL <= 3) {
         if (AL & 1)
-            onto_y_high();
+            (void)onto_y_high(load_flat(0x206f90c0), load_flat(0x206f90cc));
         else
-            onto_y_low();
+            (void)onto_y_low(load_flat(0x206f90c0), load_flat(0x206f90cc));
     } else {
         if (AL & 4)
-            onto_x_high();
+            (void)onto_x_high(load_flat(0x206f90c0), load_flat(0x206f90cc));
         else
-            onto_x_low();
+            (void)onto_x_low(load_flat(0x206f90c0), load_flat(0x206f90cc));
     }
     outcode_a();
 }
@@ -2144,14 +2105,14 @@ static void clip_line_b(void)
     SET_AL(M8(V(0x206f911e)));
     if ((int8_t)AL <= 3) {
         if (AL & 1)
-            onto_y_high();
+            (void)onto_y_high(load_flat(0x206f90c0), load_flat(0x206f90cc));
         else
-            onto_y_low();
+            (void)onto_y_low(load_flat(0x206f90c0), load_flat(0x206f90cc));
     } else {
         if (AL & 4)
-            onto_x_high();
+            (void)onto_x_high(load_flat(0x206f90c0), load_flat(0x206f90cc));
         else
-            onto_x_low();
+            (void)onto_x_low(load_flat(0x206f90c0), load_flat(0x206f90cc));
     }
     swap_ends();
     outcode_b();

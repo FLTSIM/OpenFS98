@@ -365,6 +365,11 @@ tools/ofs main-dialogs                    # 47 menu commands and dialog steps in
 # The st-intersection-ebp and st-intersection-edi verdicts require their named register to differ at ST_INTERSECTION on st-fractional-crossings.
 # Full run 2026-12-07 (run.8MxobA): all gates pass; G3D breaks baseline 80/81, candidate 82/83 (the miss is plane-facet-skip's historical crash on both).
 # The queue is ~/openfs98-verify/p19g2f/queue.sh. P19G2F_PREPARE_ONLY=1 builds and checks identity, hashes and lints without Wine.
+# Story 1.9g2g adds 44 flat vectors and one new count case to the 15 inherited facet vectors, with 19 row, 32 shaded, 53 textured and 52 shaded-textured vectors.
+# The frozen manifest requires 89 of 90 catches per tree at N=2000, with plane-facet-skip as the sole historical crash. The landed g2f PC and marker are strict on both trees.
+# The N=20000 HG2D gates add polygons 1,576,250, fills 7,720,000, matrix_vertices 1,256,250, matrix_fills 4,600,000 and device_projected 4,820,000 operations to the inherited suites.
+# Full run 2026-12-08 (run.yMGB6e): all gates pass; G3D breaks 89/90 on both trees (the miss is plane-facet-skip's historical crash).
+# The queue is ~/openfs98-verify/p19g2g/queue.sh. P19G2G_PREPARE_ONLY=1 builds the observed trees and PE32 probe variants and checks identity, hashes, lints and mutation anchors without Wine.
 tools/ofs hostdiff-run N=20000            # HOST (id 1, FLTSIM98.EXE) slices 1-28, all 194 services, real files in bin/difftest/hostfs -> 0 differ (~11 min)
 tools/ofs host-breaks                     # HOST broken on purpose -> 505 breaks (498 ran until the 2026-11-24 anchor repair), 467 caught, 15 proven equivalent, 21 crash, 2 rare display paths missed at N=2000 (caught at N=3000) (~5 h)
 python3 tools/check_raw_dumps.py  # no raw retail dump in git beyond tools/raw_dumps_allowed.txt (may only shrink, bar an entry newly detected by a stricter rule, with its reason on its line; Story 1.4; the shrink rule is enforced against `git show HEAD:` of the allowlist, pending edits only, skipped with a note when HEAD has none; (c) also follows the `tools/*.sh` wrappers' own `python3 tools/x.py` lines; `--self-test` covers the ratchet and the wrappers) -> raw dumps: 2 allowed dump files, 48 scripts reading orig/ (1 gen, 17 resource, 30 oracle), none new, exit 0

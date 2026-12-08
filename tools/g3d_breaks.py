@@ -137,27 +137,6 @@ BREAKS = [
     ("line-tries", "    M8(V(0x206f9167)) = 5;\nclip_b:", "    M8(V(0x206f9167)) = 4;\nclip_b:"),
     ("line-cached", "    if (M8(V(0x206f9120)) & 1)\n        line_project();\n    else\n        line_cached();",
      "    line_project();"),
-    ("crossing-carry", '    TRACE(0x206e18c0);\n    eax = 0;\n    eax = (edx & 1) << 31;',
-     '    TRACE(0x206e18c0);\n    eax = 0;\n    eax = 0;'),
-    ("crossing-double", "    p = (int64_t)((uint64_t)p << 1);            /* add eax,eax / adc edx,edx */\n    eax = (uint32_t)p;\n    edx = (uint32_t)((uint64_t)p >> 32);\n    esi += edx;",
-     "    eax = (uint32_t)p;\n    edx = (uint32_t)((uint64_t)p >> 32);\n    esi += edx;"),
-    ("onto-y-low-neg", "    M32(V(0x206f90c0)) = esi;\n    edx = (uint32_t)-(int32_t)edx;\n    M32(V(0x206f90c4)) = edx;",
-     "    M32(V(0x206f90c0)) = esi;\n    M32(V(0x206f90c4)) = edx;"),
-    ("onto-x-high-sub", "    ebx -= M32(V(0x206f90c0));\n    ebx -= M32(V(0x206f90d4));\n    edx -= M32(V(0x206f90c0));\n    ecx = M32(V(0x206f90d0));",
-     "    ebx -= M32(V(0x206f90c0));\n    ebx -= M32(V(0x206f90d4));\n    edx += M32(V(0x206f90c0));\n    ecx = M32(V(0x206f90d0));"),
-    ("first-outside", '    STORE_VERTEX(0x206f929a);\n    M8(V(0x206f92e4)) = 0;\n    if ((int32_t)edx > (int32_t)eax) {',
-     '    STORE_VERTEX(0x206f929a);\n    M8(V(0x206f92e4)) = 0;\n    if ((int32_t)edx >= (int32_t)eax) {'),
-    ("stage-reenter", '    if (M8(V(flag_out)) == 1) {                                               \\\n        if (out_test) {                                                       \\\n            STORE_VERTEX(prev);',
-     '    if (M8(V(flag_out)) == 2) {                                               \\\n        if (out_test) {                                                       \\\n            STORE_VERTEX(prev);'),
-    ("stage2-plane", "STAGE(stage2, 0x206f9238, first1, 0x206f92e5, 0x206f92ca,\n      (int32_t)y > (int32_t)eax,",
-     "STAGE(stage2, 0x206f9238, first1, 0x206f92e5, 0x206f92ca,\n      (int32_t)y >= (int32_t)eax,"),
-    ("emit-zero-w", "        eax = 0x10000;                          /* 0x206e1eb1 */", "        eax = 0x8000;                           /* 0x206e1eb1 */"),
-    ("emit-clamp-sign",
-     "    if ((int32_t)ebx > (int32_t)eax) {          /* 0x206e1ebc */\n        uint32_t neg = (int32_t)edx < 0;",
-     "    if ((int32_t)ebx > (int32_t)eax) {          /* 0x206e1ebc */\n        uint32_t neg = 0;"),
-    ("close-count", '    edi = G;                                    /* 0x206e2071 */\n    M32(edi + 0x2f0) -= 1;\n',
-     '    edi = G;                                    /* 0x206e2071 */\n'),
-    ("close-stage3", "        LOAD_VERTEX(0x206f923a);\n        close3();\n", ""),
     ("project-inc", "    ecx++;\n    idiv32(ecx);\n    ebp <<= 16;", "    idiv32(ecx);\n    ebp <<= 16;"),
     ("line-cache-y", "    M32(V(0x206f92ea)) = edx;\n    eax = G;", "    M32(V(0x206f92ea)) = ecx;\n    eax = G;"),
     ("point-cone", "    eax = ebx;\n    cdq();\n    eax ^= edx;\n    if ((int32_t)eax >= (int32_t)ebp)\n        return ebx;",
@@ -271,12 +250,6 @@ BREAKS = [
     ("facet-full-count",
      "merged = (continuation & 0xffff0000u) | (uint16_t)counter;",
      "merged = (continuation & 0xffff0000u) | counter;"),
-    ("facet-software-y",
-     "    HG2D_VERTEX(edi, edx, y, ebx);",
-     "    HG2D_VERTEX(edi, edx, y, ebx);\n    return y;"),
-    ("facet-reenter-result",
-     "        (void)stage1(ecx);\n        LOAD_VERTEX(0x206f929a);\n        return stage1(ecx);",
-     "        uint32_t crossing = stage1(ecx);\n        LOAD_VERTEX(0x206f929a);\n        (void)stage1(ecx);\n        return crossing;"),
     ("row-lookup-lost", '"movl %ebx,%eax\\n\\t"',
      '"movl 16(%ebp),%eax\\n\\t"'),
     ("row-step-tail", "            tail = row_next();",
@@ -532,6 +505,255 @@ BREAKS = [
 ]
 
 
+# Focused flat cases use separately built checkpoint instrumentation.
+LEGACY_FLAT_BREAKS = [('crossing-carry',
+  '    TRACE(0x206e18c0);\n    eax = 0;\n    eax = (edx & 1) << 31;',
+  '    TRACE(0x206e18c0);\n    eax = 0;\n    eax = 0;'),
+ ('crossing-double',
+  '    p = (int64_t)((uint64_t)p << 1);            /* add eax,eax / adc edx,edx */\n'
+  '    eax = (uint32_t)p;\n'
+  '    edx = (uint32_t)((uint64_t)p >> 32);\n'
+  '    esi += edx;',
+  '    eax = (uint32_t)p;\n    edx = (uint32_t)((uint64_t)p >> 32);\n    esi += edx;'),
+ ('onto-y-low-neg',
+  '    M32(V(0x206f90c0)) = esi;\n    edx = (uint32_t)-(int32_t)edx;\n    M32(V(0x206f90c4)) = edx;',
+  '    M32(V(0x206f90c0)) = esi;\n    M32(V(0x206f90c4)) = edx;'),
+ ('onto-x-high-sub',
+  '    ebx -= M32(V(0x206f90c0));\n'
+  '    ebx -= M32(V(0x206f90d4));\n'
+  '    edx -= M32(V(0x206f90c0));\n'
+  '    ecx = M32(V(0x206f90d0));',
+  '    ebx -= M32(V(0x206f90c0));\n'
+  '    ebx -= M32(V(0x206f90d4));\n'
+  '    edx += M32(V(0x206f90c0));\n'
+  '    ecx = M32(V(0x206f90d0));'),
+ ('first-outside',
+  '    STORE_VERTEX(0x206f929a);\n    M8(V(0x206f92e4)) = 0;\n    if ((int32_t)edx > (int32_t)eax) {',
+  '    STORE_VERTEX(0x206f929a);\n    M8(V(0x206f92e4)) = 0;\n    if ((int32_t)edx >= (int32_t)eax) {'),
+ ('stage-reenter',
+  '    if (M8(V(flag_out)) == 1) {                                               \\\n'
+  '        if (out_test) {                                                       \\\n'
+  '            STORE_VERTEX(prev);',
+  '    if (M8(V(flag_out)) == 2) {                                               \\\n'
+  '        if (out_test) {                                                       \\\n'
+  '            STORE_VERTEX(prev);'),
+ ('stage2-plane',
+  'STAGE(stage2, 0x206f9238, first1, 0x206f92e5, 0x206f92ca,\n      (int32_t)y > (int32_t)eax,',
+  'STAGE(stage2, 0x206f9238, first1, 0x206f92e5, 0x206f92ca,\n      (int32_t)y >= (int32_t)eax,'),
+ ('emit-zero-w',
+  '        eax = 0x10000;                          /* 0x206e1eb1 */',
+  '        eax = 0x8000;                           /* 0x206e1eb1 */'),
+ ('emit-clamp-sign',
+  '    if ((int32_t)ebx > (int32_t)eax) {          /* 0x206e1ebc */\n'
+  '        uint32_t neg = (int32_t)edx < 0;',
+  '    if ((int32_t)ebx > (int32_t)eax) {          /* 0x206e1ebc */\n        uint32_t neg = 0;'),
+ ('close-count',
+  '    edi = G;                                    /* 0x206e2071 */\n    M32(edi + 0x2f0) -= 1;\n',
+  '    edi = G;                                    /* 0x206e2071 */\n'),
+ ('close-stage3', '        LOAD_VERTEX(0x206f923a);\n        close3();\n', ''),
+ ('facet-software-y',
+  '    HG2D_VERTEX(edi, edx, y, ebx);',
+  '    HG2D_VERTEX(edi, edx, y, ebx);\n    return y;'),
+ ('facet-reenter-result',
+  '        (void)stage1(ecx);\n        LOAD_VERTEX(0x206f929a);\n        return stage1(ecx);',
+  '        uint32_t crossing = stage1(ecx);\n'
+  '        LOAD_VERTEX(0x206f929a);\n'
+  '        (void)stage1(ecx);\n'
+  '        return crossing;')]
+FLAT_BREAKS = [('crossing-carry',
+  'sar32(numerator, 1), numerator << 31, divisor, &remainder',
+  'sar32(numerator, 1), 0, divisor, &remainder'),
+ ('crossing-double',
+  '(int32_t)(previous.axis - current.axis)) << 1;',
+  '(int32_t)(previous.axis - current.axis));'),
+ ('onto-y-low-neg',
+  'ONTO_FLAT(onto_y_low, y, x, 0x206f90c0, 0x206f90c4, 1, +, -)',
+  'ONTO_FLAT(onto_y_low, y, x, 0x206f90c0, 0x206f90c4, 1, +, +)'),
+ ('onto-x-high-sub',
+  'ONTO_FLAT(onto_x_high, x, y, 0x206f90c4, 0x206f90c0, 0, -, +)',
+  'ONTO_FLAT(onto_x_high, x, y, 0x206f90c4, 0x206f90c0, 0, +, +)'),
+ ('first-outside',
+  '    store_flat(0x206f929a, vertex);\n'
+  '    M8(V(0x206f92e4)) = 0;\n'
+  '    if ((int32_t)vertex.x > (int32_t)vertex.depth)',
+  '    store_flat(0x206f929a, vertex);\n'
+  '    M8(V(0x206f92e4)) = 0;\n'
+  '    if ((int32_t)vertex.x >= (int32_t)vertex.depth)'),
+ ('stage-reenter',
+  '    if (M8(V(flag_out)) == 1) { \\\n'
+  '        if (out_test) { \\\n'
+  '            store_flat(prev, vertex);',
+  '    if (M8(V(flag_out)) == 2) { \\\n'
+  '        if (out_test) { \\\n'
+  '            store_flat(prev, vertex);'),
+ ('stage2-plane',
+  'STAGE(stage2, 0x206f9238, first1, 0x206f92e5, 0x206f92ca,\n'
+  '      (int32_t)vertex.y > (int32_t)vertex.depth,',
+  'STAGE(stage2, 0x206f9238, first1, 0x206f92e5, 0x206f92ca,\n'
+  '      (int32_t)vertex.y >= (int32_t)vertex.depth,'),
+ ('emit-zero-w',
+  '        return emit_raw((flat_vertex){0, 0, 0x10000});',
+  '        return emit_raw((flat_vertex){0, 0, 0x8000});'),
+ ('emit-clamp-sign',
+  'vertex.x = (int32_t)vertex.x < 0 ? 0u - vertex.depth : vertex.depth;',
+  'vertex.x = vertex.depth;'),
+ ('close-count',
+  '    edi = G;                                    /* 0x206e2071 */\n    M32(edi + 0x2f0) -= 1;\n',
+  '    edi = G;                                    /* 0x206e2071 */\n'),
+ ('close-stage3',
+  '        vertex = load_flat(0x206f923a);\n        mirror_flat(vertex);\n        close3(vertex);\n',
+  ''),
+ ('facet-software-y',
+  '    HG2D_VERTEX(edi, vertex.x, vertex.y, vertex.depth);',
+  '    HG2D_VERTEX(edi, vertex.x, vertex.y, vertex.depth);\n    return vertex.y;'),
+ ('facet-reenter-result',
+  '        (void)stage1(intersection);\n'
+  '        vertex = load_flat(0x206f929a);\n'
+  '        mirror_flat(vertex); observe_flat(4, 0x206f929a, 0);\n'
+  '        return stage1(vertex);',
+  '        uint32_t first_result = stage1(intersection);\n'
+  '        vertex = load_flat(0x206f929a);\n'
+  '        mirror_flat(vertex); observe_flat(4, 0x206f929a, 0);\n'
+  '        (void)stage1(vertex);\n'
+  '        return first_result;'),
+ ('flat-quotient-ebp',
+  '    ebp = quotient;\n    observe_flat(0x206e18ca',
+  '    observe_flat(0x206e18ca'),
+ ('flat-reenter-stale', '        vertex = load_flat(prev);', '        vertex = intersection;'),
+ ('flat-raw-clamp',
+  '        (void)emit_raw(vertex);\n        return;',
+  '        (void)emit(vertex);\n        return;'),
+ ('flat-close-stale-pair',
+  '    observe_flat(0x206e20ea, 0, 0);',
+  '    ecx = flat_writer_ecx; edx = flat_writer_edx;\n    observe_flat(0x206e20ea, 0, 0);'),
+ ('flat-close-skip-y-low', '        close3(vertex);', '        (void)close3;'),
+ ('flat-loop-stack-leak',
+  '        FLAT_EDGE(0x206f1a03, 0);',
+  '        FLAT_EDGE(0x206f1a03, 4);'),
+ ('flat-loop-signed-branch',
+  '    } while (counter != 0);\n    FLAT_EDGE(0x206f1a12, 0);',
+  '    } while ((int32_t)counter > 0);\n    FLAT_EDGE(0x206f1a12, 0);')]
+
+LEGACY_REENTER_CALL = (
+    "        (void)next(ecx);".ljust(78) + "\\\n"
+    "        LOAD_VERTEX(prev); observe_flat(4, prev, 0);"
+)
+
+LEGACY_FLAT_OVERRIDES = [
+    ("facet-reenter-result",
+     "        (void)stage1(ecx);\n"
+     "        LOAD_VERTEX(0x206f929a); observe_flat(4, 0x206f929a, 0);\n"
+     "        return stage1(ecx);",
+     "        uint32_t first_result = stage1(ecx);\n"
+     "        LOAD_VERTEX(0x206f929a); observe_flat(4, 0x206f929a, 0);\n"
+     "        (void)stage1(ecx);\n"
+     "        return first_result;"),
+    ("flat-quotient-ebp",
+     "    ebp = eax;\n"
+     "    observe_flat(0x206e18ca, numerator, ebx);\n"
+     "    ecx -= esi;\n"
+     "    p = (int64_t)(int32_t)eax * (int32_t)ecx;\n"
+     "    p = (int64_t)((uint64_t)p << 1);            /* add eax,eax / adc edx,edx */\n"
+     "    eax = (uint32_t)p;\n"
+     "    edx = (uint32_t)((uint64_t)p >> 32);\n"
+     "    esi += edx;\n"
+     "    ecx = eax;\n"
+     "    eax = M32(V(0x206f90d4)) - M32(V(0x206f90c8));\n"
+     "    p = (int64_t)(int32_t)eax * (int32_t)ebp;",
+     "    uint32_t quotient = eax;\n"
+     "    observe_flat(0x206e18ca, numerator, ebx);\n"
+     "    ecx -= esi;\n"
+     "    p = (int64_t)(int32_t)eax * (int32_t)ecx;\n"
+     "    p = (int64_t)((uint64_t)p << 1);            /* add eax,eax / adc edx,edx */\n"
+     "    eax = (uint32_t)p;\n"
+     "    edx = (uint32_t)((uint64_t)p >> 32);\n"
+     "    esi += edx;\n"
+     "    ecx = eax;\n"
+     "    eax = M32(V(0x206f90d4)) - M32(V(0x206f90c8));\n"
+     "    p = (int64_t)(int32_t)eax * (int32_t)quotient;"),
+    ("flat-reenter-stale",
+     LEGACY_REENTER_CALL,
+     "".join(line + " \\\n" for line in (
+         "        uint32_t stale_x = edx, stale_y = ecx, stale_depth = eax, stale_esi = esi;",
+         "        (void)next(ecx);",
+     )) + "        edx = stale_x; ecx = stale_y; eax = stale_depth; esi = stale_esi; observe_flat(4, prev, 0);"),
+    ("flat-raw-clamp",
+     "        (void)emit_raw(ecx);\n        return;",
+     "        (void)emit(ecx);\n        return;"),
+    ("flat-close-skip-y-low", "        close3();", "        (void)close3;"),
+]
+
+# The ordinary broad suite has no extra flat instrumentation. Keep the
+# inherited mutations callable there as well as in the focused manifest.
+for name, before, after in FLAT_BREAKS:
+    if not name.startswith("flat-"):
+        BREAKS.append((name, before.replace("&remainder", "NULL").replace(
+            " observe_flat(4, 0x206f929a, 0);", ""), after.replace("&remainder", "NULL").replace(
+            " observe_flat(4, 0x206f929a, 0);", "")))
+
+
+def entries_for_source(source_text):
+    if "_g3dflb" not in source_text:
+        return BREAKS
+    flat = {entry[0]: entry for entry in FLAT_BREAKS}
+    if "static void crossing(void)" in source_text:
+        flat.update((entry[0], entry) for entry in LEGACY_FLAT_BREAKS + LEGACY_FLAT_OVERRIDES)
+    return [entry for entry in BREAKS if entry[0] not in flat] + list(flat.values())
+
+
+# The first odd X-high and Y-low crossings are outbound. The saved-slot
+# witness is the second pass of the inbound Y-high crossing.
+# Each field pins its occurrence and the retail/mutant values.
+FLAT_WITNESSES = {
+    "crossing-carry": ("flat-x-high-odd", ("206e18ca EBP event 0", 0x2398FE7C, 0x245AE338)),
+    "crossing-double": ("flat-x-high-odd", ("00000003 Y event 0", 0x3C, 0x45)),
+    "onto-x-high-sub": ("flat-x-high-odd", ("206e18ca EBP event 0", 0x2398FE7C, 0x80000001)),
+    "onto-y-low-neg": ("flat-y-low-crossing", ("00000003 Y event 0", 0xFFFFFF81, 0x7F)),
+    "first-outside": ("flat-x-high-equality", ("flags plane 0 event 1", 0, 1)),
+    "stage2-plane": ("flat-y-high-equality", ("00000008 Y-high_flag event 0", 0, 1)),
+    "stage-reenter": ("flat-reenter-reload", ("00000044 order event 1", 3, 1)),
+    "emit-zero-w": ("flat-clamped-zero", ("206e1eaa depth event 0", 0x10000, 0x8000)),
+    "emit-clamp-sign": ("flat-clamp-negative-x", ("206e1eaa X event 1", 0xFFFFFF80, 0x80)),
+    "close-count": ("flat-close-cutoff", ("206e20fe count event 0", 0xFFFFFFFF, 0)),
+    "facet-software-y": ("safe-signed-index", ("terminal ECX event 0", 0x1234, 0xB)),
+    "facet-reenter-result": ("reenter-accept", ("terminal ECX event 0", 0xB, 0x67890000)),
+    "flat-quotient-ebp": ("flat-x-high-odd", ("206e18ca EBP event 0", 0x2398FE7C, 0x77777777)),
+    "flat-reenter-stale": ("flat-reenter-reload", ("00000004 X event 0", 0x2B, 5),
+                           ("00000004 Y event 0", 0x1F, 0x80),
+                           ("00000004 depth event 0", 149, 128),
+                           ("206f1a0d terminal_ECX event 0", 0x762B, 0x7605)),
+    "flat-raw-clamp": ("flat-raw-zero", ("206e1eaa X event 0", 4, 0),
+                       ("206e1eaa Y event 0", 7, 0), ("206e1eaa depth event 0", 0, 0x10000)),
+    "flat-close-stale-pair": ("flat-close-last-reload", ("206e20ea ECX event 0", 0xB, 0x7780),
+                              ("206e20ea EDX event 0", 7, 0x28440044)),
+    "flat-loop-stack-leak": ("count-one", ("taken loop_sp_delta event 0", 0, 0xFFFFFFFC)),
+    "flat-loop-signed-branch": ("count-one-zero-high", ("target event 0", 0x206F1A02, 0x206F1A12)),
+}
+
+
+FLAT_MISSING_SUBMISSIONS = {
+    "close-stage3": ("flat-close-y-low", 2, 1, 21, 0xFFFFFF80, 128),
+    "flat-close-skip-y-low": ("flat-close-y-low", 2, 1, 21, 0xFFFFFF80, 128),
+}
+
+
+def flat_witness(name, output):
+    if name in FLAT_MISSING_SUBMISSIONS:
+        vector, position, phase, x, y, depth = FLAT_MISSING_SUBMISSIONS[name]
+        witness = f"G3D flat {vector} ours missing submission {position}: phase {phase} XYZ {x:08x}/{y:08x}/{depth:08x}"
+        return output.splitlines().count(witness) == 1
+    if name not in FLAT_WITNESSES:
+        return True
+    vector, *fields = FLAT_WITNESSES[name]
+    lane = "flat" if vector.startswith("flat-") else "facet"
+    for field, before, after in fields:
+        values = re.findall(rf"^G3D {lane} {vector} ours {re.escape(field)}: "
+                            r"([0-9a-f]{2,8}) != ([0-9a-f]{2,8})$", output, re.M)
+        if [(int(old, 16), int(new, 16)) for old, new in values] != [(before, after)]:
+            return False
+    return True
+
+
 SHADED_WITNESSES = {
     "shaded-cross": "fractional-crossings",
     "shaded-count-width": "facet-count-two",
@@ -596,6 +818,23 @@ ST_INTERSECTION_FIELDS = {
 }
 
 
+ST_PC_MARKER_WITNESSES = {
+    "st-face-skip": ((36, "00481e4c"), (28, "00000000")),
+}
+
+
+def st_pc_marker_witness(name, output):
+    if name not in ST_PC_MARKER_WITNESSES:
+        return True
+    vector = ST_WITNESSES[name]
+    for dll, verdict, (pc, marker) in zip(("retail", "ours"), ("PASS", "DIFF"), ST_PC_MARKER_WITNESSES[name]):
+        rows = re.findall(rf"^G3D st {vector} {dll}: .* pc (\d+) marker ([0-9a-f]{{8}}) "
+                          rf"digest [0-9a-f]{{8}} {verdict}$", output, re.M)
+        if rows != [(str(pc), marker)]:
+            return False
+    return True
+
+
 # bin/ paths a worker copies (BREAK_JOBS): the harness and its staged retail DLLs (difftest/, with WINDOW_retail.dll),
 # and what g3d-break-build links: G3D.DLL (its prerequisite) and g3d.res.
 POOL_BIN = ["difftest", "G3D.DLL", "g3d.res"]
@@ -612,7 +851,7 @@ def one(entry, w):
     name, old, new = entry[:3]
     rec = dict(name=name, unit="g3d.c", build_exit=None, exit=None, summary=None, differ=None)
     w.rec = rec
-    if source.count(old) != 1:
+    if old == new or source.count(old) != 1:
         return (name, "unapplied"), "%-20s cannot apply: %d matches\n" % (name, source.count(old))
     open(os.path.join(w.root, TMP), "w").write(source.replace(old, new))
     ours = os.path.join(w.root, "bin/difftest/G3D_ours.dll")
@@ -641,7 +880,7 @@ def one(entry, w):
         rec.update(exit=run.returncode, summary=last[-1] if last else None, differ=break_pool.first_differ(run.stdout))
         # only a finished comparison that reports differences is a catch: a crash, a load failure
         # or a harness guard (exit 2-6) is not, as main_breaks.py learnt from 27 hidden misses
-        lane_fault = re.search(r"^G3D (?:facet fault|row fault or guard|shaded fault or guard|textured fault or guard|st fault or guard):", run.stdout, re.M) is not None
+        lane_fault = re.search(r"^G3D (?:facet fault|row fault or guard|shaded fault or guard|textured fault or guard|st fault or guard|flat fault or guard):", run.stdout, re.M) is not None
         witness = {
             "row-lookup-lost": "device-lookup",
             "row-step-tail": "step-after-lookup",
@@ -665,7 +904,9 @@ def one(entry, w):
                 witnessed = witnessed and any(expected != actual for expected, actual in values)
         completed_difference = (run.returncode == 1 and bool(last) and
                                 re.search(r" [1-9][0-9]* differ$", last[-1]) is not None)
-        caught = not lane_fault and completed_difference and bool(witnessed)
+        flat_fields = flat_witness(name, run.stdout) if "_g3dflb" in source or name.startswith("facet-") else True
+        caught = (not lane_fault and completed_difference and bool(witnessed) and bool(flat_fields) and
+                  st_pc_marker_witness(name, run.stdout))
     except subprocess.TimeoutExpired:
         if w.pooled:
             w.kill_hang()
@@ -677,6 +918,13 @@ def one(entry, w):
     same = last and last[-1] == f"{prefix}: {N} scenarios, 0 differ"
     verdict = ("caught" if caught else "CRASHED (exit %d)" % run.returncode if crashed
                else "equivalent" if len(entry) > 3 and same else "MISSED")
+    evidence = w.env.get("P19G_BREAK_EVIDENCE")
+    if evidence:
+        evidence = os.path.join(evidence, "fields")
+        os.makedirs(evidence, exist_ok=True)
+        for suffix, contents in (("log", run.stdout), ("err", run.stderr), ("status", f"{run.returncode}\n")):
+            with open(os.path.join(evidence, f"{name}.{suffix}"), "w") as report:
+                report.write(contents)
     return (name, verdict.lower()), "%-20s %s  %s%s\n" % (name, verdict, last[0] if last else run.stdout.strip()[-200:],
                                                           "  (" + entry[3] + ")" if len(entry) > 3 and not caught else "")
 
@@ -776,8 +1024,13 @@ def main():
         return portable_main()
     # its own copy, so a hang can be killed without touching other runs
     shutil.copy("bin/difftest/g3ddiff.exe", "bin/difftest/g3ddiff_break.exe")
-    source = open(SRC).read()
-    entries = [e for e in BREAKS if not ONLY or e[0] in ONLY]
+    with open(os.environ.get("G3D_PROBE_SOURCE") or SRC) as source_file:
+        source = source_file.read()
+    available = entries_for_source(source)
+    missing = sorted(set(ONLY) - {entry[0] for entry in available})
+    if missing:
+        sys.exit("Unavailable G3D mutation(s): " + ", ".join(missing))
+    entries = [entry for entry in available if not ONLY or entry[0] in ONLY]
     prereq = PREREQ
     if any(entry[0] == "native-drop-destination" for entry in entries):
         main_files = ["bin/difftest/" + file for file in

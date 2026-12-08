@@ -365,6 +365,22 @@ The 52-vector directed lane checks both count tails, the first loop edges,
 renderer arguments and close inputs. Full proof runs from
 `~/openfs98-verify/p19g2f/queue.sh`.
 
+Story 1.9g2g carries X, Y and depth explicitly through the flat clipper.
+The four crossings still mirror retail's wrapper and direct-line results,
+including repaired divides and wrapped negative depth. Inbound re-entry
+reloads the previous slot after its first downstream pass. The final pass
+supplies the continuation used by `0x27`, which restores only CX before
+decrementing full ECX. The close path keeps the first-bit skips, signed
+count cutoff and raw route. A called close passes `record+0x80` to HG2D
+`+0x40`. The retail bridge forwards the live register pair and ABI-off
+uses the typed void close.
+
+The directed lane adds 44 flat vectors and `count-one-zero-high` to the
+15 inherited facet vectors. It checks actual loop edges and their ESP
+deltas, seven producer routes, eight early closes and nine divide repairs.
+The bounded runs on both trees had zero differences. Full evidence runs
+from `~/openfs98-verify/p19g2g/queue.sh`.
+
 ## Divides into the host's repair
 
 G3D divides by zero and into overflow and relies on the host's filter

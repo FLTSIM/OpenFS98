@@ -301,3 +301,6 @@
 - source_spec: `docs/implementation/spec-1-9g2g-g3d-flat-clipper-explicit.md`
   summary: RESOLVED. Story 1.9g2g carries flat vertices and intersections explicitly through G3D and binds HG2D's typed ABI-off `+0x40` software and device closes.
   evidence: Full proof passed 2026-12-08 (`~/openfs98-verify/p19g2g/run.yMGB6e`): identity, g3ddiff N=20000 with 44 flat and 16 facet vectors, all sixteen HG2D suites, the mixed PE32 probe, G3D breaks 89/90 on both trees (the one miss is plane-facet-skip's historical crash; all new cases caught on their named witnesses), flights, Direct3D and G3D register contracts.
+- source_spec: `docs/implementation/spec-1-9g2h-g3d-flat-surfaces-explicit.md`
+  summary: RESOLVED. Story 1.9g2h carries G3D's flat surface producers, indexed helpers, facing, shade and face loops (`0x1d/3e/27`) explicitly, reusing HG2D's `+0x40`/`+0x44` entries.
+  evidence: Full proof passed 2026-12-09 (`~/openfs98-verify/p19g2h/run.DOnqqN`): identity, g3ddiff N=20000 with 51 surface cases and all inherited lanes, all sixteen HG2D suites, the mixed PE32 probe, G3D breaks 117/118 on both trees (the one miss is plane-facet-skip's historical crash; all new cases caught on their named witnesses), flights, Direct3D and G3D register contracts.

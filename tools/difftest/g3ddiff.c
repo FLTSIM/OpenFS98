@@ -3739,8 +3739,9 @@ static unsigned check_flat_facets(unsigned *faults)
     DWORD protection, old;
     void *trap_span = (void *)(uintptr_t)FACET_AGAIN;
     size_t trap_size = FACET_LOOP - FACET_AGAIN + 1;
-    uint8_t *guard = VirtualAlloc(NULL, 0x5000, MEM_RESERVE, PAGE_NOACCESS);
-    uint8_t *points, *program;
+    enum { FACET_WIDE_SKIP = 0x10012 };
+    uint8_t *guard = VirtualAlloc(NULL, 0x15000, MEM_RESERVE, PAGE_NOACCESS);
+    uint8_t *points, *program, *wide_target;
     struct facet_observation reference;
     facet_observer *observer = ours_coff_symbol("_g3dfcb");
     flat_observer_fn *edges = ours_coff_symbol("_g3dflb");
@@ -3759,6 +3760,13 @@ static unsigned check_flat_facets(unsigned *faults)
     }
     points = guard + 0x2000 - 64;
     program = guard + 0x4000 - 64;
+    wide_target = program + FACET_WIDE_SKIP;
+    if (!VirtualAlloc(guard + 0x13000, 0x1000, MEM_COMMIT, PAGE_READWRITE))
+        exit(2);
+    /* The unwrapped 0x8002 skip has its own valid, distinguishable successor. */
+    w16(wide_target, 0x8f);
+    w32(wide_target + 2, MARKER ^ 0x01010101);
+    w16(wide_target + 6, 0);
     handler = AddVectoredExceptionHandler(1, facet_breakpoint);
     if (!handler) exit(2);
     if (!VirtualProtect(trap_span, trap_size, PAGE_EXECUTE_READWRITE, &protection)) exit(2);
@@ -6952,6 +6960,10 @@ restore:
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
+static uint32_t surface_writer_tag;
+static uint32_t surface_writer_marker;
+static unsigned surface_writer_marker_at;
+
 static uint32_t STDCALL __attribute__((used)) flat_vertex_log(const uint32_t *args, uint32_t y,
                                                              uint32_t x, uint32_t linkage)
 {
@@ -6980,7 +6992,9 @@ static uint32_t STDCALL __attribute__((used)) flat_vertex_log(const uint32_t *ar
     if (write == 2 && (flat_vector->flags & (FLAT_CUTOFF | FLAT_WRAP)))
         count = flat_vector->flags & FLAT_WRAP ? 0x80000000u : 0;
     w32(global + 0x2f0, count);
-    return 0x7400u + (write << 8) + (x & 0xff);
+    if (write == surface_writer_marker_at)
+        w32(global + 0x1298, surface_writer_marker);
+    return surface_writer_tag | (0x7400u + (write << 8) + (x & 0xff));
 }
 
 static void STDCALL __attribute__((used)) flat_close_log(const uint32_t *args, uint32_t y,
@@ -7212,10 +7226,19 @@ static void flat_report(const char *name)
     }
 }
 
-static unsigned check_flat_clipper(unsigned *faults)
+static void bind_flat_registers(void)
 {
     static const char *const reg_names[] = {"_g3d_eax", "_g3d_ecx", "_g3d_edx", "_g3d_ebx",
                                             "_g3d_esi", "_g3d_edi", "_g3d_ebp"};
+    for (unsigned i = 0; i < sizeof reg_names / sizeof *reg_names; i++) {
+        flat_regs[i] = ours_coff_symbol(reg_names[i]);
+        if (!flat_regs[i])
+            exit(2);
+    }
+}
+
+static unsigned check_flat_clipper(unsigned *faults)
+{
     flat_observer_fn *observer = ours_coff_symbol("_g3dflb");
     uint8_t *guard;
     void *handler;
@@ -7227,11 +7250,7 @@ static unsigned check_flat_clipper(unsigned *faults)
         !VirtualAlloc(guard + 0x3000, 0x1000, MEM_COMMIT, PAGE_READWRITE))
         exit(2);
     uint8_t *points = guard + 0x2000 - 128, *program = guard + 0x4000 - 128;
-    for (unsigned i = 0; i < sizeof reg_names / sizeof *reg_names; i++) {
-        flat_regs[i] = ours_coff_symbol(reg_names[i]);
-        if (!flat_regs[i])
-            exit(2);
-    }
+    bind_flat_registers();
     handler = AddVectoredExceptionHandler(1, flat_breakpoint);
     if (!handler)
         exit(2);
@@ -7376,6 +7395,1695 @@ static unsigned check_flat_clipper(unsigned *faults)
     return differs;
 }
 
+/* Part 1 runs these rows. The pending inventory reserves the Part 2 names
+ * without counting them as executed cases. */
+enum surface_fixture {
+    SURFACE_STREAM, SURFACE_SHORT, SURFACE_COUNT, SURFACE_SIGNED, SURFACE_ALIAS,
+    SURFACE_LINE_MAP, SURFACE_LINE_INDEX, SURFACE_SHADED, SURFACE_FACET,
+    SURFACE_TEXTURE, SURFACE_MESH, SURFACE_STRIP, SURFACE_GRID, SURFACE_TILE,
+    SURFACE_OVERFLOW, SURFACE_FACE_SCALE, SURFACE_PLANE_SCALE, SURFACE_FACE_MAP,
+    SURFACE_ALT_MAP, SURFACE_MAP_CARRY, SURFACE_SHADE_WRAP, SURFACE_SHADE_AMBIENT,
+    SURFACE_SEPARATION, SURFACE_ORDINARY_LOOP, SURFACE_AWAY, SURFACE_MAP_CLOSE,
+    SURFACE_PLANE_GATE, SURFACE_WRAPPER_SEPARATION, SURFACE_WRAPPER_SHADE,
+    SURFACE_MESH_FACING
+};
+
+struct surface_case {
+    const char *name;
+    enum surface_fixture fixture;
+    unsigned opcode, variants;
+};
+
+static unsigned surface_loop_count(const struct surface_case *test)
+{
+    if (!strcmp(test->name, "face-count-two") || !strcmp(test->name, "facet-count-two"))
+        return 2;
+    return strstr(test->name, "-one-edge") != NULL;
+}
+
+static const struct surface_case surface_cases[] = {
+    {"stream-start-next", SURFACE_STREAM, 0, 2},
+    {"stream-forced-two-word", SURFACE_SHORT, 0, 1},
+    {"surface-modifier-count", SURFACE_COUNT, 0, 3},
+    {"indexed-negative-first-next", SURFACE_SIGNED, 0, 3},
+    {"indexed-overlap", SURFACE_ALIAS, 0, 1},
+    {"line-map-return", SURFACE_LINE_MAP, 0, 2},
+    {"line-index-exchange", SURFACE_LINE_INDEX, 0, 2},
+    {"wrapper-0a", SURFACE_SHADED, 0x0a, 1},
+    {"wrapper-0b", SURFACE_SHADED, 0x0b, 1},
+    {"wrapper-2a", SURFACE_FACET, 0x2a, 4},
+    {"wrapper-20", SURFACE_TEXTURE, 0x20, 5},
+    {"wrapper-60", SURFACE_TEXTURE, 0x60, 5},
+    {"wrapper-7a", SURFACE_TEXTURE, 0x7a, 5},
+    {"wrapper-7b", SURFACE_TEXTURE, 0x7b, 5},
+    {"wrapper-mesh_triangle", SURFACE_MESH, 0x90, 2},
+    {"wrapper-mesh_vertex", SURFACE_MESH, 0x90, 1},
+    {"wrapper-strip_segment", SURFACE_STRIP, 0x6a, 2},
+    {"wrapper-op_grid", SURFACE_GRID, 0x15, 2},
+    {"wrapper-tile_grid", SURFACE_TILE, 0x3d, 2},
+    {"wrapper-tile_flat", SURFACE_TILE, 0x3d, 1},
+    {"face-scale-sign", SURFACE_FACE_SCALE, 0x1d, 6}, {"plane-scale-sign", SURFACE_PLANE_SCALE, 0x25, 5},
+    {"face-map-low-borrow", SURFACE_FACE_MAP, 0x1d, 3}, {"plane-map-alt-vector", SURFACE_ALT_MAP, 0x25, 4},
+    {"map-dot-carry", SURFACE_MAP_CARRY, 0x25, 2}, {"facing-overflow", SURFACE_OVERFLOW, 0x25, 2},
+    {"shade-word-wrap", SURFACE_SHADE_WRAP, 0x84, 3}, {"shade-ambient-twice", SURFACE_SHADE_AMBIENT, 0x84, 2},
+    {"separation-skip-pc", SURFACE_SEPARATION, 0x25, 2},
+    {"face-count-zero-edge", SURFACE_ORDINARY_LOOP, 0x1d, 1}, {"face-count-one-edge", SURFACE_ORDINARY_LOOP, 0x1d, 1},
+    {"face-count-two", SURFACE_ORDINARY_LOOP, 0x1d, 1}, {"facet-count-zero-edge", SURFACE_ORDINARY_LOOP, 0x3e, 1},
+    {"facet-count-one-edge", SURFACE_ORDINARY_LOOP, 0x3e, 1}, {"facet-count-two", SURFACE_ORDINARY_LOOP, 0x3e, 1},
+    {"face-away-wide-pc", SURFACE_AWAY, 0x1d, 2}, {"facet-away-wide-pc", SURFACE_AWAY, 0x3e, 2},
+    {"face-map-close", SURFACE_MAP_CLOSE, 0x1d, 2}, {"facet-map-no-close", SURFACE_MAP_CLOSE, 0x3e, 4},
+    {"plane-facet-shade-gate", SURFACE_PLANE_GATE, 0x27, 5}, {"plane-facet-wrap-pc", SURFACE_AWAY, 0x27, 1},
+    {"wrapper-25", SURFACE_WRAPPER_SEPARATION, 0x25, 3},
+    {"wrapper-29", SURFACE_WRAPPER_SHADE, 0x29, 2},
+    {"wrapper-2d", SURFACE_WRAPPER_SHADE, 0x2d, 1},
+    {"wrapper-30", SURFACE_WRAPPER_SHADE, 0x30, 2},
+    {"wrapper-68", SURFACE_WRAPPER_SHADE, 0x68, 2},
+    {"wrapper-69", SURFACE_WRAPPER_SHADE, 0x69, 2},
+    {"wrapper-6b", SURFACE_WRAPPER_SHADE, 0x6b, 2},
+    {"wrapper-6e", SURFACE_WRAPPER_SHADE, 0x6e, 2},
+    {"wrapper-84", SURFACE_WRAPPER_SHADE, 0x84, 2},
+    {"wrapper-mesh_facing", SURFACE_MESH_FACING, 0x90, 6},
+};
+_Static_assert(sizeof surface_cases / sizeof *surface_cases == 51, "surface case inventory");
+
+enum {
+    SURFACE_OP_IN = 0x206e25ee, SURFACE_OP_OUT = 0x206e25f0,
+    SURFACE_SHADED_IN = 0x206e105e, SURFACE_SHADED_OUT = 0x206e1068,
+    SURFACE_LONG_PC = 0x206e123f, SURFACE_SHORT_PC = 0x206e125b,
+    SURFACE_START_PC = 0x206e37f0, SURFACE_NEXT_PC = 0x206e388c,
+    SURFACE_START_CLIP = 0x206e3822, SURFACE_NEXT_CLIP = 0x206e38a0,
+    SURFACE_INDEX_FIRST_PC = 0x206e3a52, SURFACE_INDEX_NEXT_PC = 0x206e3aad,
+    SURFACE_INDEX_FIRST = 0x206e3a6e, SURFACE_INDEX_NEXT = 0x206e3aef,
+    SURFACE_INDEX_FIRST_CLIP = 0x206e3aa1, SURFACE_INDEX_NEXT_CLIP = 0x206e3b13,
+    SURFACE_INDEX_RETURN = 0x206e3b18, SURFACE_EXCHANGE = 0x206e3ae9,
+    SURFACE_MODIFIER_STORE = 0x206e37c8, SURFACE_COUNT_STORE = 0x206e3960,
+    SURFACE_CLOSE_IN = 0x206e391f, SURFACE_CLOSE_PC = 0x206e3945,
+    SURFACE_PLANE_RETURN = 0x206e7ca3, SURFACE_PLANE_SCALED = 0x206e7ce4,
+    SURFACE_MAP_SUN = 0x206e744e, SURFACE_MAP_ALT = 0x206e747e,
+    SURFACE_PLANE_MAP = 0x206e7c62, SURFACE_FACE_MAP_RET = 0x206e7d0a,
+    SURFACE_FACE_RETURN = 0x206e7d63, SURFACE_FACE_SCALED = 0x206e7dcd,
+    SURFACE_SHADE_RETURN = 0x206e6caa, SURFACE_SHADE_COLOUR = 0x206e6cda,
+    SURFACE_FACE_HEADER = 0x206e40e8, SURFACE_FACET_HEADER = 0x206e42da,
+    SURFACE_FACE_NEXT_RET = 0x206e40f2, SURFACE_FACET_NEXT_RET = 0x206e42e4,
+    SURFACE_FACE_LOOP = 0x206e40f4, SURFACE_FACET_LOOP = 0x206e42e6,
+    SURFACE_FACE_EXIT = 0x206e40f6, SURFACE_FACET_EXIT = 0x206e42e8,
+    SURFACE_FACE_SKIP = 0x206e4122, SURFACE_FACET_SKIP = 0x206e4344,
+    SURFACE_TEXTURE_FACET_FIRST = 0x206f08bf, SURFACE_TEXTURE_FACE_FIRST = 0x206f0c3b,
+    SURFACE_ST_FACET_FIRST = 0x206ec387, SURFACE_ST_FACE_FIRST = 0x206ec5b1,
+    SURFACE_PLANE_CX = 0x206f1986,
+    SURFACE_PLANE_SKIP = 0x206f1a3e, SURFACE_PLANE_MODE = 0x206f19e3,
+    SURFACE_FACE_CLOSE = 0x206e4117, SURFACE_FACET_CLOSE = 0x206e4315,
+    SURFACE_PLANE_CLOSE = 0x206f1a18,
+    SURFACE_POINT_SHADE = 0x206e6e6c,
+    SURFACE_MESH_FACING_IN = 0x206e4492, SURFACE_MESH_FACING_OUT = 0x206e44ef,
+    SURFACE_AFTER = 0x80000000u,
+};
+
+#define SURFACE_TRAP(at) {at, 0, 0, 0, 0}
+#define SURFACE_STORE(at, after) {at, 0, after, 0, 0}
+static struct flat_trap surface_traps[] = {
+    SURFACE_TRAP(SURFACE_MAP_SUN), SURFACE_TRAP(SURFACE_MAP_ALT),
+    SURFACE_TRAP(SURFACE_PLANE_MAP), SURFACE_TRAP(SURFACE_FACE_MAP_RET),
+    SURFACE_TRAP(SURFACE_FACE_RETURN), SURFACE_TRAP(SURFACE_FACE_SCALED),
+    SURFACE_TRAP(SURFACE_SHADE_RETURN), SURFACE_TRAP(SURFACE_SHADE_COLOUR),
+    SURFACE_TRAP(SURFACE_PLANE_RETURN), SURFACE_TRAP(SURFACE_PLANE_SCALED),
+    SURFACE_TRAP(SURFACE_OP_IN), SURFACE_TRAP(SURFACE_OP_OUT),
+    SURFACE_TRAP(SURFACE_SHADED_IN), SURFACE_TRAP(SURFACE_SHADED_OUT),
+    SURFACE_STORE(SURFACE_LONG_PC, 1), SURFACE_STORE(SURFACE_SHORT_PC, 1),
+    SURFACE_STORE(SURFACE_START_PC, 1), SURFACE_STORE(SURFACE_NEXT_PC, 1),
+    SURFACE_TRAP(SURFACE_START_CLIP), SURFACE_TRAP(SURFACE_NEXT_CLIP),
+    SURFACE_STORE(SURFACE_INDEX_FIRST_PC, 1), SURFACE_STORE(SURFACE_INDEX_NEXT_PC, 1),
+    SURFACE_TRAP(SURFACE_INDEX_FIRST), SURFACE_TRAP(SURFACE_INDEX_NEXT),
+    SURFACE_TRAP(0x206e3a84), SURFACE_TRAP(0x206e3a8f), SURFACE_TRAP(0x206e3a9a),
+    SURFACE_TRAP(0x206e3b00), SURFACE_TRAP(0x206e3b06), SURFACE_TRAP(0x206e3b0c),
+    SURFACE_TRAP(SURFACE_INDEX_FIRST_CLIP), SURFACE_TRAP(SURFACE_INDEX_NEXT_CLIP),
+    SURFACE_TRAP(SURFACE_INDEX_RETURN), SURFACE_TRAP(SURFACE_EXCHANGE),
+    SURFACE_STORE(SURFACE_MODIFIER_STORE, 1), SURFACE_STORE(SURFACE_COUNT_STORE, 1),
+    SURFACE_TRAP(SURFACE_CLOSE_IN), SURFACE_STORE(SURFACE_CLOSE_PC, 1),
+    SURFACE_TRAP(SURFACE_FACE_HEADER), SURFACE_TRAP(SURFACE_FACET_HEADER),
+    SURFACE_TRAP(SURFACE_FACE_NEXT_RET), SURFACE_TRAP(SURFACE_FACET_NEXT_RET),
+    SURFACE_STORE(SURFACE_FACE_LOOP, 1), SURFACE_STORE(SURFACE_FACET_LOOP, 1),
+    SURFACE_STORE(SURFACE_FACE_SKIP, 1), SURFACE_STORE(SURFACE_FACET_SKIP, 1),
+    SURFACE_STORE(SURFACE_PLANE_SKIP, 1), SURFACE_STORE(SURFACE_PLANE_MODE, 1),
+    SURFACE_TRAP(SURFACE_FACE_CLOSE), SURFACE_TRAP(SURFACE_FACET_CLOSE),
+    SURFACE_TRAP(SURFACE_PLANE_CLOSE),
+    SURFACE_TRAP(SURFACE_POINT_SHADE), SURFACE_TRAP(SURFACE_PLANE_CX),
+    SURFACE_TRAP(SURFACE_TEXTURE_FACET_FIRST), SURFACE_TRAP(SURFACE_TEXTURE_FACE_FIRST),
+    SURFACE_TRAP(SURFACE_ST_FACET_FIRST), SURFACE_TRAP(SURFACE_ST_FACE_FIRST),
+    SURFACE_TRAP(SURFACE_MESH_FACING_IN), SURFACE_TRAP(SURFACE_MESH_FACING_OUT),
+};
+#undef SURFACE_TRAP
+#undef SURFACE_STORE
+
+struct surface_trace {
+    struct flat_event events[256];
+    unsigned count, overflow;
+};
+static struct surface_trace surface_seen, surface_reference;
+static struct flat_trap *surface_pending;
+static const uint8_t *surface_program;
+static unsigned surface_program_size;
+static unsigned surface_opcode, surface_opcode_offset;
+static unsigned surface_track_opcode, surface_track_part2;
+static unsigned surface_track_alias, surface_track_texture, surface_track_tagged_close, surface_track_plane_cx;
+static unsigned surface_track_loop, surface_bounded_loop, surface_stopped, surface_track_exits;
+static unsigned surface_bound_face, surface_bound_separation;
+static unsigned surface_stop_at, surface_facet_vertex_end;
+static uint32_t surface_header_sp;
+static uint32_t surface_mesh_ebx, surface_mesh_esi, surface_mesh_edi;
+
+static void surface_shaded_count(uint32_t restored, uint32_t decremented,
+                                 uint32_t again, uint32_t cursor)
+{
+    (void)restored;
+    (void)decremented;
+    /* Stop a perturbed loop before it reads the successor as a vertex index. */
+    if (surface_facet_vertex_end && again &&
+        cursor - (uint32_t)(uintptr_t)surface_program >= surface_facet_vertex_end) {
+        surface_stop_at = SHADED_COUNT_BRANCH;
+        fault_land();
+    }
+}
+
+static int surface_loop_event(uint32_t at, const uint32_t regs[7],
+                              uint32_t sp, uint32_t destination)
+{
+    if (!surface_track_loop)
+        return 0;
+    if (at == SURFACE_FACE_HEADER || at == SURFACE_FACET_HEADER) {
+        surface_header_sp = sp;
+        return 0;
+    }
+    if (surface_seen.count == sizeof surface_seen.events / sizeof *surface_seen.events) {
+        surface_seen.overflow = 1;
+        return 1;
+    }
+    struct flat_event *event = &surface_seen.events[surface_seen.count++];
+    event->type = at;
+    event->values[0] = regs[1];
+    if (at != SURFACE_FACE_NEXT_RET && at != SURFACE_FACET_NEXT_RET)
+        event->values[1] = regs[4] - (uint32_t)(uintptr_t)surface_program;
+    if (at & SURFACE_AFTER) {
+        event->values[2] = destination;
+        event->values[3] = sp - surface_header_sp;
+        surface_stopped = surface_bounded_loop || destination != (at & ~SURFACE_AFTER) + 2 ||
+                          sp != surface_header_sp;
+    }
+    return surface_stopped;
+}
+static const struct flat_vector surface_flat = {"surface", 0, 0, 0, 0, 0, {{0}}};
+
+static void surface_record(uint32_t at, const uint32_t regs[7], unsigned sign)
+{
+    uint32_t pc = r32(cur->image + 0x126) - (uint32_t)(uintptr_t)surface_program;
+    uint32_t address = at & ~SURFACE_AFTER;
+    if (address == SURFACE_OP_IN) {
+        surface_track_opcode = pc < surface_program_size;
+        if (surface_track_opcode) {
+            surface_opcode_offset = pc;
+            surface_opcode = r16(surface_program + pc);
+        }
+    }
+    if (!surface_track_opcode || (address == SURFACE_PLANE_CX && !surface_track_plane_cx))
+        return;
+    /* 0x105e also serves flat next. These rows are specifically the shaded adapter. */
+    if ((address == SURFACE_SHADED_IN || address == SURFACE_SHADED_OUT) &&
+        surface_opcode != 0x0a && surface_opcode != 0x0b)
+        return;
+    switch (address) {
+    case SURFACE_MAP_SUN: case SURFACE_MAP_ALT: case SURFACE_PLANE_MAP:
+    case SURFACE_FACE_MAP_RET: case SURFACE_PLANE_RETURN: case SURFACE_PLANE_SCALED:
+    case SURFACE_FACE_RETURN: case SURFACE_FACE_SCALED:
+    case SURFACE_SHADE_RETURN: case SURFACE_SHADE_COLOUR:
+        if (!surface_track_part2 && !surface_track_texture)
+            return;
+        break;
+    }
+    switch (address) {
+    case SURFACE_FACE_SKIP: case SURFACE_FACET_SKIP: case SURFACE_PLANE_SKIP: case SURFACE_PLANE_MODE:
+    case SURFACE_FACE_CLOSE: case SURFACE_FACET_CLOSE: case SURFACE_PLANE_CLOSE:
+        if (!surface_track_exits)
+            return;
+        break;
+    }
+    if (surface_seen.count == sizeof surface_seen.events / sizeof *surface_seen.events) {
+        surface_seen.overflow = 1;
+        return;
+    }
+    struct flat_event *event = &surface_seen.events[surface_seen.count++];
+    uint32_t *v = event->values;
+    event->type = at;
+    v[0] = pc;
+    switch (address) {
+    case SURFACE_MAP_SUN: case SURFACE_MAP_ALT: case SURFACE_PLANE_MAP:
+    case SURFACE_FACE_MAP_RET: case SURFACE_PLANE_RETURN: case SURFACE_PLANE_SCALED:
+    case SURFACE_FACE_RETURN: case SURFACE_FACE_SCALED:
+        v[1] = sign;
+        v[2] = regs[0]; v[3] = regs[1]; v[4] = regs[2]; v[5] = regs[3];
+        v[6] = regs[4] - (uint32_t)(uintptr_t)surface_program;
+        v[7] = flat_pointer(regs[5]);
+        break;
+    case SURFACE_SHADE_RETURN: case SURFACE_SHADE_COLOUR:
+        v[1] = regs[0]; v[2] = regs[1]; v[3] = regs[2]; v[4] = regs[3];
+        v[5] = regs[4] - (uint32_t)(uintptr_t)surface_program;
+        v[6] = flat_pointer(regs[5]); v[7] = r16(global + 0xcc8);
+        break;
+    case SURFACE_FACE_SKIP: case SURFACE_PLANE_SKIP:
+        v[1] = regs[1];
+        break;
+    case SURFACE_FACET_SKIP:
+        v[1] = regs[0] - (uint32_t)(uintptr_t)surface_program;
+        break;
+    case SURFACE_PLANE_MODE:
+        v[1] = r16(global + 0xc90);
+        v[2] = (uint16_t)regs[0];
+        v[3] = r32(cur->image + 0x1ab);
+        v[4] = r32(cur->image + 0x1af);
+        v[5] = r16(cur->image + 0x1b3);
+        break;
+    case SURFACE_FACE_CLOSE: case SURFACE_FACET_CLOSE: case SURFACE_PLANE_CLOSE:
+        v[1] = r32(global + 0x3c0);
+        v[2] = regs[1];
+        v[3] = regs[2];
+        v[4] = r32(global + 0x1298);
+        v[5] = r16(global + 0xc90);
+        break;
+    case SURFACE_OP_IN:
+    case SURFACE_OP_OUT:
+        v[1] = surface_opcode;
+        v[2] = surface_opcode_offset;
+        if (address == SURFACE_OP_OUT && (surface_opcode == 5 || surface_opcode == 9 || surface_opcode == 8)) {
+            v[3] = regs[0];
+            v[4] = flat_pointer(regs[5]);
+            v[5] = r32(global + 0xc14);
+            v[6] = r32(global + 0x2f0);
+            v[7] = r16(global + 0x2f4);
+        }
+        if (address == SURFACE_OP_OUT && (surface_track_part2 || surface_track_texture)) {
+            v[3] = r16(global + 0xcc8);
+            v[4] = r16(global + 0xcc2);
+            v[5] = r16(global + 0xc96);
+        }
+        if (address == SURFACE_OP_OUT && surface_track_exits &&
+            (surface_opcode == 0x1d || surface_opcode == 0x3e || surface_opcode == 0x27)) {
+            v[4] = regs[0];
+            v[5] = r16(global + 0xc90) | ((uint32_t)cur->image[0x125] << 16);
+            v[6] = r16(cur->image + 0xf4) | ((uint32_t)r16(cur->image + 0x46c8) << 16);
+            v[7] = r16(global + 0x2f4);
+        }
+        if (address == SURFACE_OP_OUT && surface_opcode == 0x25)
+            v[6] = regs[0];
+        if (address == SURFACE_OP_OUT && surface_opcode == 0x2d) {
+            v[6] = r32(global + 0x3c0);
+            v[7] = r32(global + 0xcca) & 0xffffff;
+        }
+        if (address == SURFACE_OP_OUT &&
+            (surface_opcode == 0x69 || surface_opcode == 0x6b || surface_opcode == 0x6e)) {
+            v[4] = r16(cur->image + 0x17aa4) | ((uint32_t)r16(cur->image + 0x17ab2) << 16);
+            v[5] = r16(cur->image + 0x17aa8);
+            v[6] = r32(cur->image + 0x17abe);
+            v[7] = r16(cur->image + 0x17ac2);
+        }
+        if (address == SURFACE_OP_OUT) {
+            if (surface_track_alias && surface_opcode == 0x0f) {
+                /* The record at +0xbc overlaps the three destination words. */
+                w32(cur->image + 0xbc, 0x20080);
+                w32(cur->image + 0xc0, 0x2345);
+                w32(cur->image + 0xc4, 0x6789);
+                w32(cur->image + 0xc8, 0xabcd);
+            }
+            if (surface_opcode == 0x2a && surface_opcode_offset == 32)
+                v[6] = regs[0];
+            surface_track_opcode = 0;
+        }
+        break;
+    case SURFACE_START_PC: case SURFACE_NEXT_PC:
+    case SURFACE_LONG_PC: case SURFACE_SHORT_PC:
+    case SURFACE_SHADED_IN:
+        v[1] = regs[3] - (uint32_t)(uintptr_t)surface_program;
+        v[2] = cur->image[0x156];
+        if (address == SURFACE_SHADED_IN)
+            v[3] = r32(cur->image + 0xf0);
+        if (address == SURFACE_LONG_PC || address == SURFACE_SHORT_PC) {
+            v[3] = regs[6]; v[4] = regs[5]; v[5] = regs[2];
+        }
+        break;
+    case SURFACE_INDEX_FIRST_PC: case SURFACE_INDEX_NEXT_PC:
+        v[1] = regs[0];
+        v[2] = regs[4] - (uint32_t)(uintptr_t)surface_program;
+        break;
+    case SURFACE_INDEX_FIRST: case SURFACE_INDEX_NEXT:
+        v[1] = regs[0];
+        break;
+    case SURFACE_INDEX_RETURN:
+        v[1] = regs[1];
+        v[2] = flat_seen.writes;
+        break;
+    case SURFACE_POINT_SHADE:
+        v[1] = regs[5] - r32(cur->image + 0x12a);
+        v[2] = (uint16_t)regs[2];
+        v[3] = r16((const void *)(uintptr_t)(regs[5] + 0xe));
+        v[4] = regs[4] - (uint32_t)(uintptr_t)surface_program;
+        break;
+    case SURFACE_MESH_FACING_IN:
+        surface_mesh_ebx = regs[3];
+        surface_mesh_esi = regs[4];
+        surface_mesh_edi = regs[5];
+        v[1] = sign - (uint32_t)(uintptr_t)surface_program;
+        break;
+    case SURFACE_MESH_FACING_OUT:
+        v[1] = regs[0];
+        v[2] = regs[3] == surface_mesh_ebx;
+        v[3] = regs[4] == surface_mesh_esi;
+        v[4] = regs[5] == surface_mesh_edi;
+        v[5] = r32(global + 0x3c0);
+        v[6] = r16(global + 0xcc8);
+        break;
+    case SURFACE_EXCHANGE:
+        v[1] = regs[0]; v[2] = regs[3]; v[3] = r16(cur->image + 0x46ca);
+        break;
+    case SURFACE_MODIFIER_STORE: case SURFACE_COUNT_STORE:
+        v[1] = r16(global + 0x2f4);
+        v[2] = cur->image[0x125];
+        v[3] = r16(cur->image + 0x46c8);
+        break;
+    case SURFACE_TEXTURE_FACET_FIRST: case SURFACE_TEXTURE_FACE_FIRST:
+    case SURFACE_ST_FACET_FIRST: case SURFACE_ST_FACE_FIRST:
+        v[1] = regs[4] - (uint32_t)(uintptr_t)surface_program;
+        v[2] = r16(global + 0xcc8);
+        break;
+    case SURFACE_PLANE_CX:
+        v[1] = regs[1];
+        break;
+    case SURFACE_CLOSE_IN: case SURFACE_CLOSE_PC:
+        v[1] = regs[0]; v[2] = flat_pointer(regs[5]);
+        v[3] = r32(global + 0x3c0);
+        v[4] = r16(global + 0xc90);
+        v[5] = r16(global + 0x2f4);
+        v[6] = cur->image[0x125]; v[7] = r16(cur->image + 0x46c8);
+        if (address == SURFACE_CLOSE_IN)
+            v[1] = 0; /* Incoming EAX is unused by a clipped close. */
+        else if (surface_track_tagged_close && !(at & SURFACE_AFTER)) {
+            v[1] = regs[1];
+            v[2] = regs[2];
+        }
+        break;
+    default:
+        memcpy(v + 1, cur->image + 0xc0, 12);
+        memcpy(v + 4, cur->image + 0xe4, 12);
+        v[7] = cur->image[0x11c];
+        if (address == SURFACE_INDEX_FIRST_CLIP || address == SURFACE_INDEX_NEXT_CLIP) {
+            v[4] = regs[0];
+            v[5] = regs[4] - r32(cur->image + 0x12a);
+        }
+        break;
+    }
+}
+
+static void surface_observer(uint32_t at, uint32_t first, uint32_t second)
+{
+    uint32_t regs[7];
+    for (unsigned i = 0; i < 7; i++)
+        regs[i] = *flat_regs[i];
+    switch (at) {
+    case SURFACE_FACE_HEADER: case SURFACE_FACET_HEADER:
+    case SURFACE_FACE_NEXT_RET: case SURFACE_FACET_NEXT_RET:
+    case SURFACE_FACE_LOOP: case SURFACE_FACET_LOOP:
+    case SURFACE_FACE_LOOP | SURFACE_AFTER: case SURFACE_FACET_LOOP | SURFACE_AFTER:
+        if (surface_loop_event(at, regs, first, second))
+            fault_land();
+        break;
+    default:
+        surface_record(at, regs, first);
+        if ((surface_bound_face && at == (SURFACE_FACE_SKIP | SURFACE_AFTER)) ||
+            (surface_bound_separation && at == SURFACE_OP_OUT && surface_opcode == 0x25)) {
+            surface_stop_at = at;
+            fault_land();
+        }
+        break;
+    }
+}
+
+static LONG WINAPI surface_breakpoint(EXCEPTION_POINTERS *exception)
+{
+    CONTEXT *c = exception->ContextRecord;
+    uint32_t at = (uint32_t)(uintptr_t)exception->ExceptionRecord->ExceptionAddress;
+    DWORD code = exception->ExceptionRecord->ExceptionCode;
+    uint32_t regs[] = {c->Eax, c->Ecx, c->Edx, c->Ebx, c->Esi, c->Edi, c->Ebp};
+
+    if (!in_g3d || cur != &retail)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (code == EXCEPTION_SINGLE_STEP && surface_pending) {
+        struct flat_trap *trap = surface_pending;
+        *(uint8_t *)(uintptr_t)trap->address = 0xcc;
+        surface_pending = NULL;
+        c->EFlags &= ~0x100u;
+        if (trap->address == SURFACE_FACE_LOOP || trap->address == SURFACE_FACET_LOOP) {
+            if (surface_loop_event(trap->address | SURFACE_AFTER, regs, c->Esp, c->Eip)) {
+                c->Eip = (DWORD)(uintptr_t)fault_land;
+                c->Esp = saved_esp - 64;
+            }
+        } else if (trap->argument) {
+            surface_record(trap->address | SURFACE_AFTER, regs, (c->EFlags >> 7) & 1);
+            if (surface_bound_face && trap->address == SURFACE_FACE_SKIP)
+                surface_stop_at = SURFACE_FACE_SKIP | SURFACE_AFTER;
+        }
+        if (surface_stop_at) {
+            c->Eip = (DWORD)(uintptr_t)fault_land;
+            c->Esp = saved_esp - 64;
+        }
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    if (code != EXCEPTION_BREAKPOINT)
+        return EXCEPTION_CONTINUE_SEARCH;
+    for (unsigned i = 0; i < sizeof surface_traps / sizeof *surface_traps; i++) {
+        struct flat_trap *trap = &surface_traps[i];
+        if (at != trap->address)
+            continue;
+        switch (at) {
+        case SURFACE_FACE_HEADER: case SURFACE_FACET_HEADER:
+        case SURFACE_FACE_NEXT_RET: case SURFACE_FACET_NEXT_RET:
+        case SURFACE_FACE_LOOP: case SURFACE_FACET_LOOP:
+            surface_loop_event(at, regs, c->Esp, 0);
+            break;
+        case SURFACE_MESH_FACING_IN:
+            surface_record(at, regs, r32((const void *)(uintptr_t)(c->Esp + 4)));
+            break;
+        default:
+            surface_record(at, regs, (c->EFlags >> 7) & 1);
+            break;
+        }
+        if (surface_bound_separation && at == SURFACE_OP_OUT && surface_opcode == 0x25) {
+            surface_stop_at = at;
+            c->Eip = (DWORD)(uintptr_t)fault_land;
+            c->Esp = saved_esp - 64;
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+        *(uint8_t *)(uintptr_t)at = trap->original;
+        surface_pending = trap;
+        c->Eip = at;
+        c->EFlags |= 0x100;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void surface_trap_page(struct flat_trap *traps, unsigned count, int install)
+{
+    if (install) {
+        for (unsigned i = 0; i < count; i++) {
+            struct flat_trap *trap = &traps[i];
+            uint8_t *at = (void *)(uintptr_t)trap->address;
+            if (*at == 0xcc || !VirtualProtect(at, 1, PAGE_EXECUTE_READWRITE, &trap->protection))
+                exit(2);
+            trap->original = *at;
+            *at = 0xcc;
+        }
+    } else {
+        while (count) {
+            struct flat_trap *trap = &traps[--count];
+            uint8_t *at = (void *)(uintptr_t)trap->address;
+            DWORD old;
+            *at = trap->original;
+            VirtualProtect(at, 1, trap->protection, &old);
+        }
+    }
+    FlushInstructionCache(GetCurrentProcess(), NULL, 0);
+}
+
+static unsigned surface_stream(uint8_t *code, unsigned opcode, int x, int y, int z, int short_form)
+{
+    w16(code, opcode);
+    w16(code + 2, (uint16_t)x);
+    w16(code + 4, (uint16_t)(short_form ? z : y));
+    if (!short_form)
+        w16(code + 6, (uint16_t)z);
+    return short_form ? 6 : 8;
+}
+
+static unsigned surface_program_bytes(const struct surface_case *test, unsigned variant,
+                                     uint8_t *code, struct textured_vector *texture)
+{
+    unsigned at = 0, op = test->opcode;
+    switch (test->fixture) {
+    case SURFACE_STREAM: case SURFACE_SHORT:
+        w16(code, 5);
+        at = 2 + surface_stream(code + 2, 6, 3, 11, 128, test->fixture == SURFACE_SHORT);
+        at += surface_stream(code + at, 7, variant ? 180 : 11, -20, 128,
+                             test->fixture == SURFACE_SHORT);
+        w16(code + at, 8);
+        return at + 2;
+    case SURFACE_COUNT:
+        w16(code, 0x38); /* Supply the pending modifier through its producer. */
+        w16(code + 2, 5);
+        w16(code + 4, 9);
+        w16(code + 6, 0x0f);
+        w16(code + 10, 0x10);
+        w16(code + 12, 1);
+        w16(code + 14, 0x38); /* Leave another pending modifier for close to clear. */
+        w16(code + 16, 8);
+        return 18;
+    case SURFACE_SIGNED: case SURFACE_ALIAS:
+        w16(code, 5);
+        w16(code + 2, 0x0f);
+        w16(code + 4, test->fixture == SURFACE_ALIAS ? 0 : 0xfffe);
+        w16(code + 6, 0x10);
+        w16(code + 8, test->fixture == SURFACE_ALIAS ? 0 : 0xffff);
+        w16(code + 10, 8);
+        return 12;
+    case SURFACE_LINE_MAP:
+        if (!variant) {
+            code[0] = 7; /* A terminator begins at opcode+1. */
+            return 1;
+        }
+        w16(code, 0x0f);
+        w16(code + 2, 1);
+        w16(code + 4, 0x10);
+        w16(code + 6, 0xffff);
+        return 8;
+    case SURFACE_LINE_INDEX:
+        w16(code, 0x0f);
+        w16(code + 2, variant ? 0xffff : 1);
+        w16(code + 4, 0x10);
+        w16(code + 6, variant ? 1 : 0xffff);
+        return 8;
+    case SURFACE_SHADED:
+        w16(code, 5);
+        w16(code + 2, 0x0a);
+        w16(code + 4, 0xc123);
+        w16(code + 6, 3); w16(code + 8, 11); w16(code + 10, 128);
+        if (op == 0x0b) {
+            w16(code + 12, 0x0b);
+            w16(code + 14, 0x4321);
+            w16(code + 16, 18); w16(code + 18, 27); w16(code + 20, 128);
+            w16(code + 22, 0x0c);
+            return 24;
+        }
+        return 12;
+    case SURFACE_FACET:
+        if (variant == 3) {
+            w16(code, 0x16);
+            w16(code + 2, 32);
+            w16(code + 32, op);
+            w16(code + 34, 0x7ff5); /* 2 * count + 0x0e wraps to -8. */
+            w32(code + 42, 1);
+            w16(code + 0x10018, 0x8f);
+            w32(code + 0x1001a, FLAT_MARKER ^ 0x01010101);
+            return 24;
+        }
+        w16(code, op); w16(code + 2, 2);
+        if (variant == 2)
+            w32(code + 10, 1);
+        w16(code + 16, 1);
+        return 18;
+    case SURFACE_TEXTURE:
+        texture->flags = ((op == 0x60 || op == 0x7b) ? TEX_FACE : 0) |
+                         (variant == 0 ? TEX_MAP : variant == 2 || variant == 4 ? TEX_AWAY : 0);
+        texture->count = 2;
+        at = build_textured_program(code, texture);
+        w16(code, op);
+        if (variant >= 3)
+            w16(code + (texture->flags & TEX_FACE ? 10 : 4), 0x4000);
+        return at;
+    case SURFACE_MESH: {
+        const struct flat_vector mesh = {"mesh", FLAT_MESH, 0, 0, 0, 0, {{0}}};
+        at = flat_build_program(code, &mesh);
+        if (variant)
+            code[17] = 0; /* Degenerate fan triangle still exercises the adapters. */
+        return at;
+    }
+    case SURFACE_STRIP:
+        w16(code, 0x69); w16(code + 2, 1);
+        w16(code + 4, (uint16_t)-2); w16(code + 8, 12);
+        w16(code + 10, 0x6a);
+        w16(code + 12, 2); w16(code + 16, 14);
+        return 18;
+    case SURFACE_GRID:
+        texture->flags = TEX_GRID;
+        return build_textured_program(code, texture);
+    case SURFACE_TILE:
+        texture->flags = TEX_TILE | TEX_TILE_OFF;
+        texture->count = !strcmp(test->name, "wrapper-tile_flat") ? 0x1122 : 0x1022;
+        texture->name = texture->count == 0x1122 ? "tile-oversized-flat" : "tile-untextured";
+        return build_textured_program(code, texture);
+    case SURFACE_FACE_SCALE: case SURFACE_FACE_MAP:
+        w16(code, op); w16(code + 2, 2);
+        w16(code + 4, test->fixture == SURFACE_FACE_MAP ? 0 : 0xfffa);
+        w16(code + 6, 9); w16(code + 8, 5);
+        w16(code + 10, test->fixture == SURFACE_FACE_MAP ? (variant == 2 ? 0xffff : variant) : 0x1234);
+        w16(code + 12, test->fixture == SURFACE_FACE_MAP ? 0 : 0x0067);
+        w16(code + 14, test->fixture == SURFACE_FACE_MAP ? 0 : 0xcafe);
+        w16(code + 18, 1);
+        return 20;
+    case SURFACE_SHADE_WRAP: case SURFACE_SHADE_AMBIENT:
+        w16(code, op);
+        for (unsigned axis = 0; axis < 3; axis++)
+            w16(code + 2 + 2 * axis, test->fixture == SURFACE_SHADE_WRAP ? 0x8000 : (axis ? 0 : 0x4000));
+        return 8;
+    case SURFACE_PLANE_SCALE: case SURFACE_ALT_MAP: case SURFACE_MAP_CARRY:
+    case SURFACE_SEPARATION: {
+        unsigned skip = 18;
+        w16(code, op); w16(code + 2, skip);
+        if (test->fixture == SURFACE_PLANE_SCALE) {
+            w16(code + 4, 0x4000); w16(code + 6, 0xffff); w16(code + 8, 0x2000);
+            w32(code + 10, 0x00020000);
+            return variant == 2 ? 14 : skip;
+        }
+        if (test->fixture == SURFACE_ALT_MAP) {
+            w16(code + 4, 2); w16(code + 6, 3); w16(code + 8, 4);
+            return variant == 2 ? skip : 14;
+        }
+        if (test->fixture == SURFACE_MAP_CARRY) {
+            w16(code + 4, 0x7fff); w16(code + 6, 0x7fff); w16(code + 8, 0x7fff);
+            return variant ? skip : 14;
+        }
+        w32(code + 10, variant);
+        return variant ? skip : 14;
+    }
+    case SURFACE_OVERFLOW:
+        w16(code, op);
+        w16(code + 2, 18);
+        for (unsigned axis = 0; axis < 3; axis++)
+            w16(code + 4 + 2 * axis, 0x8000);
+        /* Keep both possible successors executable so a changed SF is a difference. */
+        return 18;
+    case SURFACE_ORDINARY_LOOP:
+        at = op == 0x1d ? 16 : 14;
+        w16(code, op);
+        w16(code + 2, surface_loop_count(test));
+        if (op == 0x1d)
+            w16(code + 10, 1);
+        w16(code + at + 2, 1);
+        return at + 4;
+    case SURFACE_AWAY:
+        w16(code, op);
+        w16(code + 2, op == 0x27 ? 0x8002 : variant ? 0x7fff : 0xffff);
+        if (op != 0x1d)
+            w16(code + 4, 0xffff);
+        at = op == 0x27 ? 18 : (op == 0x1d ? 16 : 14) + (variant ? 0xfffe : -2);
+        if (op == 0x27 || variant) {
+            unsigned wrapped = op == 0x27 ? at + 0x10000 : at - 0x10000;
+
+            w16(code + wrapped, 0x8f);
+            w32(code + wrapped + 2, FLAT_MARKER ^ 0x01010101);
+            w16(code + wrapped + 6, 0);
+        }
+        return at;
+    case SURFACE_MAP_CLOSE:
+    case SURFACE_PLANE_GATE:
+        at = op == 0x1d ? 16 : 14;
+        w16(code, op);
+        w16(code + 2, 2);
+        if (op == 0x1d)
+            w16(code + 10, 1);
+        if (test->fixture == SURFACE_PLANE_GATE) {
+            w16(code + 4, 0x4000); w16(code + 6, 2); w16(code + 8, 3);
+            w32(code + 10, 0x00001234);
+        }
+        w16(code + at + 2, 1);
+        return at + 4;
+    case SURFACE_WRAPPER_SEPARATION:
+        if (variant == 2) {
+            w16(code, 0x16);
+            w16(code + 2, 32);
+            at = 32;
+        }
+        w16(code + at, op);
+        w16(code + at + 2, variant == 2 ? 0xffe8 : 18);
+        w32(code + at + 10, variant != 0);
+        return variant == 2 ? 8 : variant ? 18 : 14;
+    case SURFACE_WRAPPER_SHADE:
+        w16(code, op);
+        switch (op) {
+        case 0x29:
+            w16(code + 2, 1);
+            w16(code + 4, 1);
+            w16(code + 6, 3); w16(code + 8, 11); w16(code + 10, 128);
+            w16(code + 12, 0x4000);
+            return 18;
+        case 0x2d:
+            code[2] = 0x12; code[3] = 0x56; code[4] = 0x9a;
+            return 6;
+        case 0x30:
+            w16(code + 2, 0x4000);
+            return 4;
+        case 0x68: case 0x84:
+            w16(code + 2, 0x4000);
+            return 8;
+        case 0x69: case 0x6b: case 0x6e:
+            w16(code + 2, variant ? 0xffed : 0x13);
+            w16(code + 4, 0x2bcd); w16(code + 6, 0x3456); w16(code + 8, 0x4789);
+            return 10;
+        }
+        break;
+    case SURFACE_MESH_FACING: {
+        const struct flat_vector mesh = {"mesh facing", FLAT_MESH, 0, 0, 0, 0, {{0}}};
+
+        at = flat_build_program(code, &mesh);
+        if (variant && variant != 2 && variant != 3)
+            w16(code + 4, variant == 5 ? 0xc000 : 0x4000);
+        if (variant == 4)
+            w32(code + 10, 1);
+        return at;
+    }
+    }
+    abort();
+}
+
+static void surface_point(uint8_t *at, uint32_t x, uint32_t y, uint32_t depth, uint16_t metadata)
+{
+    w32(at, x); w32(at + 4, y); w32(at + 8, depth); w32(at + 12, metadata);
+}
+
+static void surface_seed(struct side *side, const struct surface_case *test, unsigned variant,
+                         const struct textured_vector *texture, uint8_t *points, uint8_t *tile)
+{
+    seed_textured_fixture(side, texture, points, tile);
+    memset(window_rec, FLAT_CANARY, sizeof window_rec);
+    window_rec[0] = 0x8b;
+    w32(global + 0x1198, (uint32_t)(uintptr_t)(global + 0x100));
+    w32(global + 0x100, 16); w32(global + 0x108, 16);
+    w32(global + 0x320, 0x10000);
+    w16(global + 0xce8, 0x4000); w16(global + 0xcf0, 0x4000); w16(global + 0xcf8, 0x4000);
+    w32(global + 0x2ec, 0x6900);
+    w32(global + 0x3c0, 0x1234);
+    w32(global + 0xc10, 0x1234abcd);
+    w16(global + 0xcb6, 0x8000);
+    surface_point(points, 3, 11, 128, 0);
+    surface_point(points + 16, 18, 27, 128, 0);
+    surface_point(points + 32, 29, 13, 128, 0);
+    if (test->fixture == SURFACE_FACE_SCALE) {
+        static const uint16_t scales[] = {0, 1, 16, 32, 0x12ff, 1};
+        static const uint32_t eye_x[] = {0, 0x00100004, 0, 0xffdf0011, 0, 0x000b971c};
+
+        w16(side->image + 0x159, scales[variant]);
+        w32(global + 0xcdc, eye_x[variant]);
+        w32(global + 0xce0, 0x00030013);
+        w32(global + 0xce4, 0x00070027);
+    }
+    if (test->fixture == SURFACE_PLANE_SCALE) {
+        static const uint16_t scales[] = {0, 1, 16, 32, 0x12ff};
+
+        w16(side->image + 0x159, scales[variant]);
+        w32(global + 0xcdc, variant == 4 ? 0xffe00000 : 0x00040002);
+        w32(global + 0xce0, 0x00020004);
+        w32(global + 0xce4, 0xfffe0008);
+    }
+    if (test->fixture == SURFACE_FACE_MAP || test->fixture == SURFACE_ALT_MAP ||
+        test->fixture == SURFACE_MAP_CARRY) {
+        w16(global + 0xdca, 1);
+        w16(global + 0xb2a, test->fixture == SURFACE_MAP_CARRY ? (variant ? 0xffff : 1) : 1);
+        if (test->fixture == SURFACE_ALT_MAP) {
+            w16(global + 0xb2e, 3); w16(global + 0xb32, 5);
+            w16(side->image + 0x1bd, variant == 3 ? 0x0100 : variant != 0);
+            w16(side->image + 0x4901, 6);
+            w16(side->image + 0x4905, variant == 2 ? 0xfff6 : 8);
+            w16(side->image + 0x4909, 2);
+        } else if (test->fixture == SURFACE_MAP_CARRY) {
+            w16(global + 0xb2e, variant ? 0xffff : 1);
+            w16(global + 0xb32, variant ? 0xffff : 1);
+        }
+    }
+    if (test->fixture == SURFACE_SHADE_WRAP || test->fixture == SURFACE_SHADE_AMBIENT) {
+        uint16_t sun = test->fixture == SURFACE_SHADE_WRAP ?
+                       (variant == 0 ? 0x8000 : variant == 1 ? 0x5556 : 0) : 0xc000;
+
+        for (unsigned axis = 0; axis < 3; axis++)
+            w16(global + 0xb2a + 4 * axis, sun);
+        w16(side->image + 0x1bb, test->fixture == SURFACE_SHADE_AMBIENT && variant ? 0xf123 : 0x0123);
+    }
+    if (test->fixture == SURFACE_WRAPPER_SHADE || test->fixture == SURFACE_MESH_FACING) {
+        w16(side->image + 0x1bb, 0x0123);
+        w16(global + 0xcc8, 0x789a);
+        w16(global + 0xcc2, 0x2468);
+        if (test->fixture == SURFACE_WRAPPER_SHADE) {
+            w16(global + 0xb2a, variant ? 0x4000 : 0xc000);
+            w16(global + 0xb2e, variant ? 0xc000 : 0x4000);
+            if (test->opcode == 0x29)
+                w16(points + 16 + 0xe, 0x9abc);
+            w16(side->image + 0x17aa8, 0x9753);
+        } else {
+            w16(global + 0xdca, variant == 2 || variant == 3 || variant == 5);
+            w32(global + 0x1298, variant == 3 ? 0x10000 : 0);
+            w16(global + 0xb2a, variant == 5 ? 1 : 0xc000);
+        }
+    }
+    if (test->fixture == SURFACE_OVERFLOW) {
+        for (unsigned axis = 0; axis < 3; axis++)
+            w32(global + 0xcdc + 4 * axis, 0x80000000);
+        w16(side->image + 0x159, variant ? 32 : 0);
+    }
+    if (test->fixture == SURFACE_ORDINARY_LOOP)
+        w32(global + 0xcdc, 0x10000);
+    if (test->fixture == SURFACE_AWAY || test->fixture == SURFACE_MAP_CLOSE ||
+        test->fixture == SURFACE_PLANE_GATE) {
+        w32(global + 0xcdc, 0x10000);
+        w16(side->image + 0xf4, 0x4812);
+    }
+    if (test->fixture == SURFACE_MAP_CLOSE) {
+        w16(global + 0xdca, 1);
+        w16(global + 0xb2a, 1);
+        if (test->opcode == 0x1d && variant)
+            w16(side->image + 0xf6, 2);
+        if (test->opcode == 0x3e && variant == 3)
+            w32(global + 0x1298, 0x10000);
+    }
+    if (test->fixture == SURFACE_PLANE_GATE) {
+        w16(global + 0xcb6, variant == 1 ? 0x8001 : 0);
+        w16(global + 0xcb8, variant == 2 || variant == 3 ? 0x1234 : 0);
+        w16(global + 0xb2a, 0xc000);
+        w16(side->image + 0x1bb, 0x0123);
+        w16(global + 0xcc8, 0x4321);
+        if (variant == 3)
+            w16(side->image + 0xf6, 2);
+        if (variant == 4) {
+            w16(side->image + 0x159, 1);
+            w32(global + 0xcdc, 0x00010135);
+        }
+    }
+    if (test->fixture == SURFACE_SHORT) {
+        side->image[0x156] = 3; /* Shift twice, selecting the stored Y both times. */
+        w16(side->image + 0x157, 23);
+    }
+    if (test->fixture == SURFACE_COUNT) {
+        w16(global + 0xdca, variant == 1);
+        if (variant == 2)
+            w16(side->image + 0xf6, 2);
+    }
+    if (test->fixture == SURFACE_SIGNED) {
+        surface_point(points - 32, variant == 1 ? 180 : 7, 11, 0x00010080, 0xa503);
+        surface_point(points - 16, variant ? 190 : 18, 27, 0x00020080, 0xb604);
+        if (variant) {
+            surface_point(points - 32, variant == 1 ? 180 : 7, 11, 128, 0xa503);
+            surface_point(points - 16, 190, 27, 128, 0xb604);
+        } else {
+            w16(side->image + 0xf6, 2);
+        }
+        surface_point(points + 0x100000 - 32, 51, 61, 151, 0xe702);
+        surface_point(points + 0x100000 - 16, 52, 62, 152, 0xf803);
+    }
+    if (test->fixture == SURFACE_ALIAS) {
+        w32(side->image + 0x12a, (uint32_t)(uintptr_t)(side->image + 0xbc));
+        surface_point(side->image + 0xbc, 0x10080, 0x1234, 0x5678, 0x9abc);
+        w16(side->image + 0xf6, 2);
+    }
+    if (test->fixture == SURFACE_LINE_MAP) {
+        w16(global + 0xdca, 1);
+        w32(global + 0x2ec, 0x1234);
+    }
+    if (test->fixture == SURFACE_LINE_INDEX) {
+        surface_point(points - 0x100000 + 16, 0x2000, 0x1200, 0x40000, 0);
+        surface_point(points + 0x100000 - 16, 0x6000, 0x3400, 0x20000, 0);
+        surface_point(points + 16, 0x2000, 0x1200, 0x40000, 0);
+    }
+    if (test->fixture == SURFACE_TEXTURE && variant >= 3) {
+        w16(global + 0xcb6, 0);
+        w16(global + 0xb2a, variant == 3 ? 0xc000 : 0xa000);
+        w16(side->image + 0x1bb, 0x0123);
+        w16(global + 0xcc8, 0x789a);
+    }
+    if (test->fixture == SURFACE_FACET) {
+        w16(global + 0xdca, variant == 0);
+        w16(side->image + 0x48eb, 0x1000);
+        w16(side->image + 0x48ed, 0xe0ff);
+    }
+    if (test->fixture == SURFACE_MESH && !strcmp(test->name, "wrapper-mesh_triangle"))
+        w16(global + 0x12a4, 0x10);
+    if (test->fixture == SURFACE_GRID ||
+        (test->fixture == SURFACE_TILE && texture->count == 0x1022)) {
+        /* Look down on the grid so its bounding vertices stay in front of
+         * the eye even when the eye is inside the world X/Z bounds. */
+        w16(global + 0xcf0, 0);
+        w16(global + 0xcf8, 0);
+        w16(global + 0xcf6, 0xc000);
+        w16(global + 0xcf2, 0x4000);
+        if (test->fixture == SURFACE_GRID) {
+            w32(global + 0xcdc, (variant ? 17u : 0u) << 16);
+            w32(global + 0xce0, (uint32_t)-64 << 16);
+            w32(global + 0xce4, 52u << 16);
+        } else {
+            /* op_tile rebuilds the eye from offsets before tile_grid. */
+            w32(global + 0x300, variant ? 129 : 0);
+            w32(global + 0x30c, (uint32_t)-256);
+            w32(global + 0x318, 0);
+        }
+    }
+    if (test->fixture == SURFACE_STRIP) {
+        w16(global + 0x1172, 1);
+        if (variant)
+            w16(global + 0xd4d, 0x3a98);
+    }
+}
+
+static const struct flat_event *surface_occurrence(uint32_t type, unsigned occurrence)
+{
+    for (unsigned i = 0; i < surface_seen.count; i++)
+        if (surface_seen.events[i].type == type && occurrence-- == 0)
+            return &surface_seen.events[i];
+    return NULL;
+}
+
+static int surface_expect(const struct surface_case *test, const struct side *side,
+                          unsigned variant, uint32_t type, unsigned occurrence,
+                          unsigned field, uint32_t expected)
+{
+    const struct flat_event *event = surface_occurrence(type, occurrence);
+    if (event && event->values[field] == expected)
+        return 0;
+    printf("G3D surface %s variant %u %s checkpoint %08x occurrence %u field %u expected %08x, %s %08x\n",
+           test->name, variant, side->name, type, occurrence, field, expected,
+           event ? "got" : "missing", event ? event->values[field] : 0);
+    return 1;
+}
+
+static int surface_witness(const struct surface_case *test, const struct side *side,
+                           unsigned variant, unsigned end)
+{
+    int bad = 0;
+#define EXPECT(at, occurrence, field, value) \
+    (bad |= surface_expect(test, side, variant, at, occurrence, field, value))
+    switch (test->fixture) {
+    case SURFACE_STREAM: case SURFACE_SHORT: {
+        unsigned size = test->fixture == SURFACE_SHORT ? 6 : 8;
+        uint32_t store = size == 6 ? SURFACE_SHORT_PC : SURFACE_LONG_PC;
+        EXPECT(SURFACE_START_PC, 0, 0, 2);
+        EXPECT(SURFACE_START_PC | SURFACE_AFTER, 0, 0, 3);
+        EXPECT(SURFACE_NEXT_PC, 0, 0, 2 + size);
+        EXPECT(SURFACE_NEXT_PC | SURFACE_AFTER, 0, 0, 3 + size);
+        for (unsigned i = 0; i < 2; i++) {
+            EXPECT(store, i, 0, 3 + i * size);
+            EXPECT(store | SURFACE_AFTER, i, 0, 2 + (i + 1) * size);
+            EXPECT(store | SURFACE_AFTER, i, 2, size == 6 ? 1 - i : 0);
+        }
+        if (size == 6)
+            EXPECT(store, 0, 4, 23u << 16);
+        const struct flat_event *first = surface_occurrence(SURFACE_START_CLIP, 0);
+        if (!first) {
+            EXPECT(SURFACE_START_CLIP, 0, 0, 2 + size);
+            break;
+        }
+        for (unsigned i = 0; i < 3; i++)
+            EXPECT(SURFACE_START_CLIP, 0, 4 + i, first->values[1 + i]);
+        EXPECT(SURFACE_NEXT_CLIP, 0, 0, end - 2);
+        EXPECT(SURFACE_NEXT_CLIP, 0, 7, first->values[7]);
+        break;
+    }
+    case SURFACE_COUNT:
+        EXPECT(SURFACE_MODIFIER_STORE, 0, 0, 2);
+        EXPECT(SURFACE_MODIFIER_STORE, 0, 2, 1);
+        EXPECT(SURFACE_MODIFIER_STORE, 0, 3, 0);
+        EXPECT(SURFACE_MODIFIER_STORE | SURFACE_AFTER, 0, 1, 0);
+        EXPECT(SURFACE_COUNT_STORE, 0, 0, 6);
+        EXPECT(SURFACE_COUNT_STORE | SURFACE_AFTER, 0, 1, 1);
+        EXPECT(SURFACE_CLOSE_IN, 0, 3, variant == 1 ? 0x6800 : 0x1234);
+        EXPECT(SURFACE_CLOSE_IN, 0, 7, 0xffff);
+        EXPECT(SURFACE_CLOSE_PC, 0, 0, end - 2);
+        EXPECT(SURFACE_CLOSE_PC | SURFACE_AFTER, 0, 0, end);
+        for (unsigned i = 4; i < 8; i++)
+            EXPECT(SURFACE_CLOSE_PC, 0, i, 0);
+        if (variant == 2) {
+            EXPECT(SURFACE_CLOSE_PC, 0, 1, 0x27400040);
+            EXPECT(SURFACE_CLOSE_PC, 0, 2, 0x28400040);
+            bad |= flat_seen.closes != 1;
+        }
+        break;
+    case SURFACE_SIGNED: case SURFACE_ALIAS: {
+        unsigned alias = test->fixture == SURFACE_ALIAS;
+        EXPECT(SURFACE_INDEX_FIRST_PC, 0, 0, 2);
+        EXPECT(SURFACE_INDEX_FIRST_PC | SURFACE_AFTER, 0, 0, 6);
+        EXPECT(SURFACE_INDEX_NEXT_PC, 0, 0, 6);
+        EXPECT(SURFACE_INDEX_NEXT_PC | SURFACE_AFTER, 0, 0, 10);
+        EXPECT(SURFACE_INDEX_FIRST, 0, 1, alias ? 0 : 0xfffffffeu);
+        EXPECT(SURFACE_INDEX_NEXT, 0, 1, alias ? 0 : 0xffffffffu);
+        EXPECT(SURFACE_INDEX_FIRST_CLIP, 0, 5, alias ? 14 : (uint32_t)-18);
+        EXPECT(SURFACE_INDEX_NEXT_CLIP, 0, 5, alias ? 14 : (uint32_t)-2);
+        EXPECT(SURFACE_INDEX_FIRST_CLIP, 0, 4, alias ? 0x10080 : variant ? 0xa503 : 0x1a503);
+        EXPECT(SURFACE_INDEX_NEXT_CLIP, 0, 4, alias ? 0x20080 : variant ? 0xb604 : 0x2b604);
+        if (alias)
+            for (unsigned i = 1; i <= 3; i++) {
+                EXPECT(SURFACE_INDEX_FIRST_CLIP, 0, i, 0x10080);
+                EXPECT(SURFACE_INDEX_NEXT_CLIP, 0, i, 0x20080);
+            }
+        else
+            EXPECT(SURFACE_INDEX_FIRST_CLIP, 0, 1, variant == 1 ? 180 : 7);
+        EXPECT(SURFACE_INDEX_RETURN, 0, 0, 10);
+        break;
+    }
+    case SURFACE_LINE_MAP:
+        EXPECT(variant ? SURFACE_INDEX_NEXT_PC | SURFACE_AFTER : SURFACE_NEXT_PC | SURFACE_AFTER,
+               0, 0, end);
+        bad |= surface_occurrence(SURFACE_EXCHANGE, 0) != NULL ||
+               surface_occurrence(SURFACE_LONG_PC, 0) != NULL;
+        break;
+    case SURFACE_LINE_INDEX:
+        EXPECT(SURFACE_EXCHANGE, 0, 0, end);
+        EXPECT(SURFACE_EXCHANGE, 0, 1, variant ? 0xffff : 0xffff0001);
+        EXPECT(SURFACE_EXCHANGE, 0, 2, variant ? 1 : 0xffff);
+        EXPECT(SURFACE_EXCHANGE, 0, 3, variant ? 1 : 0xffff);
+        break;
+    case SURFACE_SHADED:
+        EXPECT(SURFACE_SHADED_IN, test->opcode == 0x0b, 1, test->opcode == 0x0b ? 15 : 5);
+        EXPECT(SURFACE_SHADED_IN, test->opcode == 0x0b, 3,
+               test->opcode == 0x0b ? 0x4321 : 0xffffc123);
+        EXPECT(SURFACE_SHADED_OUT, test->opcode == 0x0b, 0, test->opcode == 0x0b ? 22 : 12);
+        break;
+    case SURFACE_FACET:
+        if (variant == 3) {
+            EXPECT(SURFACE_OP_IN, 1, 1, 0x2a);
+            EXPECT(SURFACE_OP_IN, 1, 2, 32);
+            EXPECT(SURFACE_OP_OUT, 1, 0, end);
+            EXPECT(SURFACE_OP_OUT, 1, 6, 0xfffffff8);
+            bad |= flat_seen.closes || flat_seen.writes || side->length;
+            break;
+        }
+        /* fall through */
+    case SURFACE_TEXTURE:
+        if (test->fixture == SURFACE_TEXTURE) {
+            unsigned face = !!(test->opcode & 1) || test->opcode == 0x60;
+            unsigned away = variant == 2 || variant == 4;
+            uint32_t ret = variant == 0 ? (face ? SURFACE_FACE_MAP_RET : SURFACE_PLANE_MAP) :
+                                        (face ? SURFACE_FACE_RETURN : SURFACE_PLANE_RETURN);
+            uint32_t first = test->opcode == 0x20 ? SURFACE_TEXTURE_FACET_FIRST :
+                             test->opcode == 0x60 ? SURFACE_TEXTURE_FACE_FIRST :
+                             test->opcode == 0x7a ? SURFACE_ST_FACET_FIRST : SURFACE_ST_FACE_FIRST;
+
+            EXPECT(ret, 0, 1, face ? !away : away);
+            EXPECT(ret, 0, 6, 4);
+            if (away)
+                bad |= surface_occurrence(first, 0) != NULL;
+            else
+                EXPECT(first, 0, 1, face ? 16 : 14);
+            if (variant == 3) {
+                const struct flat_event *raw = surface_occurrence(SURFACE_SHADE_RETURN, 0);
+
+                if (raw)
+                    EXPECT(SURFACE_SHADE_RETURN, 0, 1, (raw->values[1] & 0xffff0000u) | 0x2000);
+                else
+                    bad = 1;
+                EXPECT(SURFACE_SHADE_COLOUR, 0, 7, 0x41b4);
+                EXPECT(first, 0, 2, 0x41b4);
+                bad |= surface_occurrence(SURFACE_SHADE_COLOUR, 1) != NULL || side->length == 0;
+            } else {
+                bad |= surface_occurrence(SURFACE_SHADE_RETURN, 0) != NULL ||
+                       surface_occurrence(SURFACE_SHADE_COLOUR, 0) != NULL;
+            }
+            if (variant >= 3)
+                EXPECT(SURFACE_OP_OUT, 0, 3, away ? 0x789a : 0x41b4);
+            if (away)
+                bad |= flat_seen.writes || flat_seen.closes || side->length;
+        }
+        if (variant == 0)
+            bad |= flat_seen.writes == 0 || flat_seen.closes != 1;
+        if (variant == 1)
+            bad |= flat_seen.writes != 0 || side->length == 0;
+        if (variant == 2)
+            bad |= flat_seen.writes != 0 || side->length != 0;
+        break;
+    case SURFACE_GRID: case SURFACE_TILE:
+        if (variant) {
+            bad |= surface_occurrence(SURFACE_INDEX_FIRST, 0) != NULL ||
+                   surface_occurrence(SURFACE_INDEX_NEXT, 0) != NULL ||
+                   flat_seen.writes != 0 || flat_seen.closes != 0;
+            break;
+        }
+        EXPECT(SURFACE_INDEX_FIRST, 0, 1, 0);
+        for (unsigned i = 0; i < 3; i++)
+            EXPECT(SURFACE_INDEX_NEXT, i, 1, i + 1);
+        bad |= surface_occurrence(SURFACE_INDEX_FIRST, 1) != NULL ||
+               surface_occurrence(SURFACE_INDEX_NEXT, 3) != NULL;
+        if (test->fixture == SURFACE_TILE && !strcmp(test->name, "wrapper-tile_flat")) {
+            bad |= flat_seen.writes != 6;
+        } else {
+            for (unsigned i = 0; i < 3; i++)
+                EXPECT(SURFACE_INDEX_RETURN, i, 2, i + 2);
+            bad |= flat_seen.writes != 4;
+        }
+        bad |= flat_seen.closes != 1;
+        break;
+    case SURFACE_MESH: case SURFACE_STRIP:
+        if (!(test->fixture == SURFACE_STRIP && variant)) {
+            EXPECT(SURFACE_INDEX_FIRST, 0, 1, 0);
+            EXPECT(SURFACE_INDEX_NEXT, 0, 1, 1);
+            bad |= flat_seen.writes == 0;
+        }
+        break;
+    case SURFACE_FACE_SCALE: {
+        uint32_t ret = variant ? SURFACE_FACE_SCALED : SURFACE_FACE_RETURN;
+        static const uint32_t high[] = {0xffffff3e, 0xffffaf9c, 0x15fad, 0x257f0, 0x15fad, 0xffffffe2};
+        static const uint32_t low[] = {0x0ba90000, 0xc2d90000, 0x0ba90000, 0xd6350000, 0x0ba90000, 0x61f90000};
+        static const uint32_t third_high[] = {0x6a0c, 0x10912, 0x17316, 0x6a0c, 0x17316, 0x10912};
+        unsigned sign = high[variant] >> 31;
+
+        EXPECT(ret, 0, 1, sign);
+        EXPECT(ret, 0, 2, 0x134e0000);
+        EXPECT(ret, 0, 4, third_high[variant]);
+        EXPECT(ret, 0, 5, low[variant]);
+        EXPECT(ret, 0, variant ? 7 : 3, high[variant]);
+        EXPECT(ret, 0, 6, 4);
+        if (!surface_stop_at)
+            EXPECT(SURFACE_OP_OUT, 0, 0, end);
+        if (variant == 5) {
+            EXPECT(SURFACE_INDEX_FIRST, 0, 1, 0);
+            EXPECT(SURFACE_INDEX_NEXT, 0, 1, 1);
+            EXPECT(SURFACE_FACE_CLOSE, 0, 0, end);
+            bad |= flat_seen.writes == 0;
+        }
+        bad |= flat_seen.closes != sign;
+        break;
+    }
+    case SURFACE_PLANE_SCALE: {
+        uint32_t ret = variant ? SURFACE_PLANE_SCALED : SURFACE_PLANE_RETURN;
+        static const uint32_t distance[] = {0, 0x10000, 2, 0x20000, 0};
+        static const uint32_t high[] = {0xfffebfff, 0xffffbfff, 0xbffd, 0xfffebfff, 0xfff7bffe};
+        static const uint32_t low_with_scale[] = {0, 0x7ffc0001, 0x7ffc0010, 0x7ffc0020, 0xfffc12ff};
+
+        EXPECT(ret, 0, 1, end == 18);
+        EXPECT(ret, 0, 6, 4);
+        if (variant) {
+            EXPECT(ret, 0, 2, distance[variant]);
+            EXPECT(ret, 0, 3, low_with_scale[variant]);
+            EXPECT(ret, 0, 4, 0xffffc001);
+            EXPECT(ret, 0, 5, high[variant]);
+        } else {
+            EXPECT(ret, 0, 2, 0x7ffc0000);
+            EXPECT(ret, 0, 4, high[variant]);
+        }
+        EXPECT(SURFACE_OP_OUT, 0, 0, end);
+        break;
+    }
+    case SURFACE_FACE_MAP: case SURFACE_ALT_MAP: case SURFACE_MAP_CARRY: {
+        static const uint32_t face[] = {0, 1, 0xffffffff};
+        static const uint32_t alt[] = {31, 44, 0xfffffff6, 44};
+        static const uint32_t carry[] = {0x17ffd, 0xfffe8003};
+        uint32_t map = (test->fixture == SURFACE_ALT_MAP && variant) ? SURFACE_MAP_ALT : SURFACE_MAP_SUN;
+        uint32_t dot = test->fixture == SURFACE_FACE_MAP ? face[variant] :
+                       test->fixture == SURFACE_ALT_MAP ? alt[variant] : carry[variant];
+        uint32_t ret = test->fixture == SURFACE_FACE_MAP ? SURFACE_FACE_MAP_RET : SURFACE_PLANE_MAP;
+        uint32_t outer = test->fixture == SURFACE_FACE_MAP ? 0u - dot : dot;
+
+        EXPECT(map, 0, 1, dot >> 31);
+        const struct flat_event *map_event = surface_occurrence(map, 0);
+        const struct flat_event *ret_event = surface_occurrence(ret, 0);
+        if (map_event) {
+            EXPECT(map, 0, 2, (map_event->values[2] & 0xffff0000u) | (uint16_t)dot);
+            EXPECT(map, 0, 4, (map_event->values[4] & 0xffff0000u) | (dot >> 16));
+        }
+        EXPECT(ret, 0, 1, outer >> 31);
+        if (ret_event) {
+            EXPECT(ret, 0, 2, (ret_event->values[2] & 0xffff0000u) | (uint16_t)outer);
+            EXPECT(ret, 0, 4, (ret_event->values[4] & 0xffff0000u) | (outer >> 16));
+        }
+        if (!surface_stop_at)
+            EXPECT(SURFACE_OP_OUT, 0, 0, end);
+        break;
+    }
+    case SURFACE_SHADE_WRAP: case SURFACE_SHADE_AMBIENT: {
+        uint16_t sum = test->fixture == SURFACE_SHADE_AMBIENT ? 0xf000 :
+                       variant == 0 ? 0xc000 : variant == 1 ? 0x7fff : 0;
+        uint16_t light = test->fixture == SURFACE_SHADE_AMBIENT ? 0x2000 :
+                         variant == 0 ? 0x8000 : variant == 1 ? 2 : 0;
+        uint16_t ambient = r16(side->image + 0x1bb);
+        uint16_t range = (uint16_t)(2u * (0x7fffu - ambient));
+        uint32_t product = (uint32_t)(uint16_t)(2u * light) * range;
+        uint16_t shade = (uint16_t)((product >> 16) + 2u * ambient);
+        const struct flat_event *raw = surface_occurrence(SURFACE_SHADE_RETURN, 0);
+        const struct flat_event *colour = surface_occurrence(SURFACE_SHADE_COLOUR, 0);
+
+        EXPECT(SURFACE_SHADE_COLOUR, 0, 7, shade);
+        EXPECT(SURFACE_OP_OUT, 0, 4, shade);
+        if (!raw || !colour) {
+            bad = 1;
+            break;
+        }
+        EXPECT(SURFACE_SHADE_RETURN, 0, 1, (raw->values[1] & 0xffff0000u) | light);
+        EXPECT(SURFACE_SHADE_RETURN, 0, 2, (raw->values[2] & 0xffff0000u) | sum);
+        EXPECT(SURFACE_SHADE_COLOUR, 0, 1, (raw->values[1] & 0xffff0000u) | (uint16_t)product);
+        EXPECT(SURFACE_SHADE_COLOUR, 0, 4, (raw->values[4] & 0xffff0000u) | range);
+        EXPECT(SURFACE_SHADE_COLOUR, 0, 3, (raw->values[3] & 0xffff0000u) | shade);
+        break;
+    }
+    case SURFACE_SEPARATION:
+        EXPECT(SURFACE_PLANE_RETURN, 0, 1, variant);
+        EXPECT(SURFACE_PLANE_RETURN, 0, 4, 0u - variant);
+        EXPECT(SURFACE_OP_OUT, 0, 0, end);
+        break;
+    case SURFACE_OVERFLOW: {
+        uint32_t ret = variant ? SURFACE_PLANE_SCALED : SURFACE_PLANE_RETURN;
+
+        EXPECT(ret, 0, 1, 1);          /* SF */
+        EXPECT(ret, 0, 2, 0);          /* EAX */
+        EXPECT(ret, 0, 3, variant ? 32 : 0x80000000); /* ECX */
+        EXPECT(ret, 0, 4, variant ? 0x40000000 : 0xc0000000); /* EDX */
+        EXPECT(ret, 0, 5, variant ? 0xc0000000 : 0); /* EBX */
+        EXPECT(ret, 0, 6, 4);          /* ESI offset */
+        EXPECT(SURFACE_OP_OUT, 0, 0, end);
+        if (getenv("G3D_SURFACE_OVERFLOW_REPORT")) {
+            const struct flat_event *event = surface_occurrence(ret, 0);
+            if (event)
+                printf("G3D surface overflow %s variant %u: return %08lx SF %lu EAX %08lx ECX %08lx EDX %08lx EBX %08lx ESI offset %lu next PC %u\n",
+                       side->name, variant, (unsigned long)ret,
+                       (unsigned long)event->values[1], (unsigned long)event->values[2],
+                       (unsigned long)event->values[3], (unsigned long)event->values[4],
+                       (unsigned long)event->values[5], (unsigned long)event->values[6], end);
+        }
+        break;
+    }
+    case SURFACE_ORDINARY_LOOP: {
+        unsigned count = surface_loop_count(test);
+        int face = test->opcode == 0x1d;
+        uint32_t ret = face ? SURFACE_FACE_NEXT_RET : SURFACE_FACET_NEXT_RET;
+        uint32_t loop = face ? SURFACE_FACE_LOOP : SURFACE_FACET_LOOP;
+        uint32_t target = count == 2 ? (face ? SURFACE_FACE_EXIT : SURFACE_FACET_EXIT) :
+                                      (face ? SURFACE_FACE_HEADER : SURFACE_FACET_HEADER);
+
+        EXPECT(ret, 0, 0, 0x12347612);
+        EXPECT(loop, 0, 0, count - 1u);
+        EXPECT(loop, 0, 1, end);
+        EXPECT(loop | SURFACE_AFTER, 0, 0, count - 2u);
+        EXPECT(loop | SURFACE_AFTER, 0, 1, end);
+        EXPECT(loop | SURFACE_AFTER, 0, 2, target);
+        EXPECT(loop | SURFACE_AFTER, 0, 3, 0);
+        bad |= surface_occurrence(ret, 1) != NULL || flat_seen.closes != (count == 2);
+        break;
+    }
+    case SURFACE_AWAY: {
+        unsigned op = test->opcode;
+        uint32_t skip = op == 0x1d ? SURFACE_FACE_SKIP :
+                        op == 0x3e ? SURFACE_FACET_SKIP : SURFACE_PLANE_SKIP;
+
+        EXPECT(skip, 0, 0, 0);
+        EXPECT(skip, 0, 1, end);
+        EXPECT(skip | SURFACE_AFTER, 0, 0, end);
+        if (!surface_stop_at)
+            EXPECT(SURFACE_OP_OUT, 0, 0, end);
+        if (!surface_stop_at) {
+            EXPECT(SURFACE_OP_OUT, 0, 4, op == 0x3e ? ((uint32_t)(uintptr_t)(surface_program + end) & 0xffff0000u) : 0);
+            EXPECT(SURFACE_OP_OUT, 0, 5, 0);
+            EXPECT(SURFACE_OP_OUT, 0, 6, op == 0x3e ? 0 : 0x4812);
+            EXPECT(SURFACE_OP_OUT, 0, 7, 1);
+        }
+        bad |= flat_seen.closes || flat_seen.writes;
+        break;
+    }
+    case SURFACE_MAP_CLOSE: {
+        int face = test->opcode == 0x1d;
+        unsigned closes = face || variant == 0 || variant == 3;
+        uint32_t close = face ? SURFACE_FACE_CLOSE : SURFACE_FACET_CLOSE;
+
+        if (closes) {
+            EXPECT(close, 0, 0, end);
+            EXPECT(close, 0, 1, 0x6800);
+            EXPECT(close, 0, 2, 0);
+            EXPECT(close, 0, 4, 0);
+        } else {
+            bad |= surface_occurrence(close, 0) != NULL;
+        }
+        EXPECT(SURFACE_OP_OUT, 0, 0, end);
+        /* Suppression retains the writer's high EAX half when cleanup clears AX. */
+        EXPECT(SURFACE_OP_OUT, 0, 4, face ? (uint32_t)(uintptr_t)global :
+               closes ? (uint32_t)(uintptr_t)global & 0xffff0000u : 0x31440000);
+        EXPECT(SURFACE_OP_OUT, 0, 5, face && variant ? 0x10000 : 0);
+        EXPECT(SURFACE_OP_OUT, 0, 6, face ? 0x00004812 : 0);
+        EXPECT(SURFACE_OP_OUT, 0, 7, closes ? 0 : 1);
+        bad |= flat_seen.closes != closes || r32(global + 0x3c0) != (closes ? 0x6800 : 0x1234);
+        break;
+    }
+    case SURFACE_PLANE_GATE:
+        if (variant == 4)
+            EXPECT(SURFACE_PLANE_CX, 0, 1, 0x40000002);
+        if (variant == 1) {
+            bad |= surface_occurrence(SURFACE_SHADE_RETURN, 0) != NULL ||
+                   surface_occurrence(SURFACE_SHADE_COLOUR, 0) != NULL;
+        } else {
+            EXPECT(SURFACE_SHADE_COLOUR, 0, 7, 0x41b4);
+            bad |= surface_occurrence(SURFACE_SHADE_COLOUR, 1) != NULL;
+        }
+        EXPECT(SURFACE_PLANE_MODE, 0, 1, 0);
+        EXPECT(SURFACE_PLANE_MODE | SURFACE_AFTER, 0, 1, variant == 1 ? 2 : 0);
+        EXPECT(SURFACE_PLANE_MODE, 0, 2, variant == 1 ? 2 : 0);
+        EXPECT(SURFACE_PLANE_MODE, 0, 3, 0x00024000);
+        EXPECT(SURFACE_PLANE_MODE, 0, 4, 0x12340003);
+        EXPECT(SURFACE_PLANE_MODE, 0, 5, 0);
+        EXPECT(SURFACE_PLANE_CLOSE, 0, 0, end);
+        EXPECT(SURFACE_PLANE_CLOSE, 0, 5, variant == 1 ? 2 : 0);
+        EXPECT(SURFACE_OP_OUT, 0, 3, variant == 1 ? 0x4321 : 0x41b4);
+        EXPECT(SURFACE_OP_OUT, 0, 5, 0);
+        EXPECT(SURFACE_OP_OUT, 0, 6, 0x4812);
+        EXPECT(SURFACE_OP_OUT, 0, 7, 0);
+        bad |= flat_seen.closes != 1;
+        break;
+    case SURFACE_WRAPPER_SEPARATION: {
+        unsigned occurrence = variant == 2;
+
+        EXPECT(SURFACE_OP_IN, occurrence, 1, 0x25);
+        EXPECT(SURFACE_OP_IN, occurrence, 2, variant == 2 ? 32 : 0);
+        EXPECT(SURFACE_PLANE_RETURN, 0, 1, variant != 0);
+        EXPECT(SURFACE_PLANE_RETURN, 0, 6, variant == 2 ? 36 : 4);
+        EXPECT(SURFACE_OP_OUT, occurrence, 0, end);
+        EXPECT(SURFACE_OP_OUT, occurrence, 6, variant == 2 ? 0xffffffe8 : variant ? 18 : 14);
+        break;
+    }
+    case SURFACE_WRAPPER_SHADE: {
+        unsigned op = test->opcode;
+        uint16_t light = 0, ambient = 0x0123;
+        unsigned normal = op == 0x29 || op == 0x68 || op == 0x84;
+
+        EXPECT(SURFACE_OP_IN, 0, 1, op);
+        EXPECT(SURFACE_OP_OUT, 0, 0, end);
+        if (normal) {
+            const struct flat_event *raw = surface_occurrence(SURFACE_SHADE_RETURN, 0);
+
+            light = variant ? 0 : 0x2000;
+            if (raw)
+                EXPECT(SURFACE_SHADE_RETURN, 0, 1, (raw->values[1] & 0xffff0000u) | light);
+            else
+                bad = 1;
+        }
+        if (op == 0x29) {
+            uint16_t point_shade = (2u * light * (0x7fffu - ambient) >> 16) + ambient;
+            const uint8_t *points = (const void *)(uintptr_t)r32(side->image + 0x12a);
+
+            EXPECT(SURFACE_POINT_SHADE, 0, 1, 16);
+            EXPECT(SURFACE_POINT_SHADE, 0, 2, point_shade);
+            EXPECT(SURFACE_POINT_SHADE, 0, 3, point_shade);
+            EXPECT(SURFACE_POINT_SHADE, 0, 4, 12);
+            EXPECT(SURFACE_OP_OUT, 0, 3, 0x789a);
+            bad |= r16(points + 16 + 0xe) != point_shade ||
+                   surface_occurrence(SURFACE_SHADE_COLOUR, 0) != NULL;
+            break;
+        }
+        if (op == 0x30)
+            light = variant ? 0x1fff : 0x2000;
+        if (op == 0x69 || op == 0x6b || op == 0x6e) {
+            light = variant ? 0x3fff : 0x4000;
+            EXPECT(SURFACE_OP_OUT, 0, 4, variant ? 0x80000013 : 0x13);
+            EXPECT(SURFACE_OP_OUT, 0, 5, 0);
+            EXPECT(SURFACE_OP_OUT, 0, 6, 0x34562bcd);
+            EXPECT(SURFACE_OP_OUT, 0, 7, 0x4789);
+        }
+        uint32_t product = (uint32_t)(2u * light) * (2u * (0x7fffu - ambient));
+        uint16_t shade = (uint16_t)((product >> 16) + 2u * ambient);
+
+        EXPECT(SURFACE_SHADE_COLOUR, 0, 7, shade);
+        EXPECT(SURFACE_OP_OUT, 0, 3, shade);
+        EXPECT(SURFACE_OP_OUT, 0, 4, (op == 0x30 || op == 0x84) ? shade :
+               (op == 0x69 || op == 0x6b || op == 0x6e) ? (variant ? 0x80000013 : 0x13) : 0x2468);
+        if (op == 0x68)
+            EXPECT(SURFACE_OP_OUT, 0, 5, (~(uint32_t)shade >> 8) & 0xe0);
+        if (op == 0x2d) {
+            EXPECT(SURFACE_OP_OUT, 0, 6, 0xe000);
+            EXPECT(SURFACE_OP_OUT, 0, 7, 0x9a5612);
+        }
+        bad |= surface_occurrence(SURFACE_SHADE_COLOUR, 1) != NULL;
+        break;
+    }
+    case SURFACE_MESH_FACING: {
+        unsigned draw = variant < 3;
+
+        EXPECT(SURFACE_MESH_FACING_IN, 0, 1, 4);
+        EXPECT(SURFACE_MESH_FACING_OUT, 0, 1, draw);
+        EXPECT(SURFACE_MESH_FACING_OUT, 0, 2, 1);
+        EXPECT(SURFACE_MESH_FACING_OUT, 0, 3, 1);
+        EXPECT(SURFACE_MESH_FACING_OUT, 0, 4, 1);
+        EXPECT(SURFACE_MESH_FACING_OUT, 0, 5, variant == 2 ? 0x6800 : 0x1234);
+        EXPECT(SURFACE_MESH_FACING_OUT, 0, 6, variant == 1 ? 0x41b4 : 0x789a);
+        if (variant == 1 || variant == 4)
+            EXPECT(SURFACE_PLANE_RETURN, 0, 1, variant == 4);
+        else if (variant == 5)
+            EXPECT(SURFACE_PLANE_MAP, 0, 1, 1);
+        else
+            bad |= surface_occurrence(SURFACE_PLANE_RETURN, 0) != NULL ||
+                   surface_occurrence(SURFACE_PLANE_MAP, 0) != NULL;
+        if (variant == 1)
+            EXPECT(SURFACE_SHADE_COLOUR, 0, 7, 0x41b4);
+        else
+            bad |= surface_occurrence(SURFACE_SHADE_COLOUR, 0) != NULL;
+        EXPECT(SURFACE_OP_OUT, 0, 0, end);
+        bad |= flat_seen.closes != draw;
+        break;
+    }
+    }
+#undef EXPECT
+    return bad;
+}
+
+static void surface_report_event(const struct surface_case *test, unsigned variant,
+                                 const char *kind, unsigned position, const struct flat_event *event)
+{
+    printf("G3D surface %s variant %u ours %s event %u phase %08x payload",
+           test->name, variant, kind, position, event->type);
+    for (unsigned i = 0; i < 8; i++)
+        printf(" %08x", event->values[i]);
+    putchar('\n');
+}
+
+static int surface_compare_trace(const struct surface_case *test, unsigned variant)
+{
+    const struct surface_trace *a = &surface_reference, *b = &surface_seen;
+    enum { LIMIT = sizeof surface_seen.events / sizeof *surface_seen.events };
+    static uint16_t common[LIMIT + 1][LIMIT + 1];
+    unsigned i = 0, j = 0;
+    int bad = 0, align = 0;
+
+    /* Align the phases before reporting insertions and deletions. Payload
+     * changes in the same phase are still reported as checkpoint fields. */
+    while (i < a->count || j < b->count) {
+        if (i == a->count || j == b->count || a->events[i].type != b->events[j].type) {
+            if (!align) {
+                for (unsigned x = i; x <= a->count; x++)
+                    common[x][b->count] = 0;
+                for (unsigned y = j; y <= b->count; y++)
+                    common[a->count][y] = 0;
+                for (unsigned x = a->count; x-- > i;)
+                    for (unsigned y = b->count; y-- > j;)
+                        common[x][y] = a->events[x].type == b->events[y].type ?
+                            1 + common[x + 1][y + 1] :
+                            (common[x + 1][y] > common[x][y + 1] ?
+                             common[x + 1][y] : common[x][y + 1]);
+                align = 1;
+            }
+            if (j == b->count || (i < a->count && common[i + 1][j] >= common[i][j + 1])) {
+                surface_report_event(test, variant, "missing", i, &a->events[i]);
+                i++;
+            } else {
+                surface_report_event(test, variant, "extra", j, &b->events[j]);
+                j++;
+            }
+            bad = 1;
+            continue;
+        }
+        if (memcmp(&a->events[i], &b->events[j], sizeof a->events[i])) {
+            uint32_t type = a->events[i].type;
+            unsigned occurrence = 0;
+            for (unsigned k = 0; k < i; k++)
+                occurrence += a->events[k].type == type;
+            for (unsigned k = 0; k < 8; k++)
+                if (a->events[i].values[k] != b->events[j].values[k])
+                    printf("G3D surface %s variant %u ours checkpoint %08x occurrence %u field %u: %08x != %08x\n",
+                           test->name, variant, type, occurrence, k,
+                           a->events[i].values[k], b->events[j].values[k]);
+            bad = 1;
+        }
+        i++;
+        j++;
+    }
+    return bad;
+}
+
+static unsigned check_surfaces(unsigned *faults, const char *focus)
+{
+    static uint8_t image[2][IMAGE_SIZE], globals[GLOBAL_SIZE], saved_points[0x5000];
+    static uint8_t output_points[sizeof saved_points], saved_tile[0x4010];
+    flat_observer_fn *observer = ours_coff_symbol("_g3dsfb");
+    flat_observer_fn *clip_observer = ours_coff_symbol("_g3dflb");
+    shaded_facet_observer *count_observer = ours_coff_symbol("_g3dshb");
+    void *handler = NULL, *clip_handler = NULL;
+    enum { WIDE_PROGRAM = 0x11000 };
+    static uint8_t code[WIDE_PROGRAM];
+    uint8_t *guard = VirtualAlloc(NULL, 0x215000, MEM_RESERVE, PAGE_NOACCESS);
+    unsigned cases = 0, differs = 0;
+    if (!guard || !VirtualAlloc(guard + 0x1000, 0x1000, MEM_COMMIT, PAGE_READWRITE) ||
+        !VirtualAlloc(guard + 0x100000, sizeof saved_points, MEM_COMMIT, PAGE_READWRITE) ||
+        !VirtualAlloc(guard + 0x201000, 0x1000, MEM_COMMIT, PAGE_READWRITE) ||
+        !VirtualAlloc(guard + 0x202000, WIDE_PROGRAM, MEM_COMMIT, PAGE_READWRITE))
+        exit(2);
+    uint8_t *points = guard + 0x100000 + 0x1000 + 0x80;
+    uint8_t *program_limit = guard + 0x202000 + WIDE_PROGRAM;
+    uint8_t *tile = VirtualAlloc(NULL, 0x7000, MEM_RESERVE, PAGE_NOACCESS);
+    if (!tile || !VirtualAlloc(tile + 0x1000, 0x5000, MEM_COMMIT, PAGE_READWRITE))
+        exit(2);
+    tile += 0x6000 - sizeof saved_tile;
+    if (observer) {
+        if (!clip_observer || !(handler = AddVectoredExceptionHandler(1, surface_breakpoint)) ||
+            !(clip_handler = AddVectoredExceptionHandler(1, flat_breakpoint)))
+            exit(2);
+        surface_trap_page(surface_traps, sizeof surface_traps / sizeof *surface_traps, 1);
+        surface_trap_page(flat_traps, sizeof flat_traps / sizeof *flat_traps, 1);
+        bind_flat_registers();
+        *observer = surface_observer;
+        *clip_observer = flat_observer;
+        SET_SLOT(hg2d, 0x40, flat_close_entry);
+        SET_SLOT(hg2d, 0x44, flat_vertex_entry);
+        flat_vector = &surface_flat;
+    }
+    surface_bound_face = focus && !strcmp(focus, "face-skip");
+    surface_bound_separation = focus && !strcmp(focus, "plane-distance");
+    if (count_observer)
+        *count_observer = surface_shaded_count;
+    for (unsigned i = 0; i < sizeof surface_cases / sizeof *surface_cases; i++) {
+        const struct surface_case *test = surface_cases + i;
+        int case_bad = 0;
+        if ((surface_bound_face && (test->fixture != SURFACE_AWAY || test->opcode != 0x1d)) ||
+            (surface_bound_separation && test->fixture != SURFACE_SEPARATION))
+            continue;
+        surface_track_loop = test->fixture == SURFACE_ORDINARY_LOOP;
+        surface_bounded_loop = surface_track_loop && surface_loop_count(test) < 2;
+        if (surface_bounded_loop && !observer)
+            continue;
+        cases++;
+        for (unsigned variant = 0; variant < test->variants; variant++) {
+            struct textured_vector texture = {test->name, 0, 0, {{0}}};
+            unsigned wrapped_facet = test->fixture == SURFACE_FACET && variant == 3;
+            unsigned code_size = test->fixture == SURFACE_AWAY || wrapped_facet ? WIDE_PROGRAM : 128;
+            uint8_t *program = program_limit - code_size;
+            memset(code, 0, code_size);
+            unsigned end = surface_program_bytes(test, variant, code, &texture);
+            surface_facet_vertex_end = test->fixture == SURFACE_FACET ? (wrapped_facet ? 32 + 18 : 18) : 0;
+            unsigned marker = test->fixture == SURFACE_LINE_MAP && variant == 0 ? 0 : FLAT_MARKER;
+            unsigned final_pc = end + (marker ? 8 : 2);
+            unsigned pair_faults = 0;
+            if (marker) {
+                w16(code + end, 0x8f);
+                w32(code + end + 2, marker);
+                w16(code + end + 6, 0);
+            }
+            code[code_size - 1] = FLAT_CANARY;
+            surface_program = program;
+            surface_program_size = test->fixture == SURFACE_WRAPPER_SEPARATION || wrapped_facet ?
+                                   code_size : final_pc;
+            for (unsigned j = 0; j < 2; j++) {
+                struct side *side = j ? &ours : &retail;
+                unsigned long repairs_before = cover_divfix;
+                memset(guard + 0x100000, FLAT_CANARY, sizeof saved_points);
+                memset(guard + 0x1000, FLAT_CANARY, 0x1000);
+                memset(guard + 0x201000, FLAT_CANARY, 0x1000);
+                memset(tile, FLAT_CANARY, sizeof saved_tile);
+                memcpy(program, code, code_size);
+                surface_seed(side, test, variant, &texture, points, tile);
+                memcpy(saved_points, guard + 0x100000, sizeof saved_points);
+                uint32_t decoys[] = {fnv(guard + 0x1000, 0x1000), fnv(guard + 0x201000, 0x1000)};
+                memset(&surface_seen, 0, sizeof surface_seen);
+                memset(&flat_seen, 0, sizeof flat_seen);
+                surface_track_part2 = test->fixture >= SURFACE_OVERFLOW;
+                surface_track_alias = test->fixture == SURFACE_ALIAS;
+                surface_track_texture = test->fixture == SURFACE_TEXTURE;
+                surface_track_tagged_close = test->fixture == SURFACE_COUNT && variant == 2;
+                surface_track_plane_cx = test->fixture == SURFACE_PLANE_GATE && variant == 4;
+                surface_track_exits = test->fixture == SURFACE_AWAY || test->fixture == SURFACE_MAP_CLOSE ||
+                                      test->fixture == SURFACE_PLANE_GATE ||
+                                      (test->fixture == SURFACE_FACE_SCALE && variant == 5);
+                surface_track_opcode = flat_close_start = flat_load_pending = flat_retail_repairs = 0;
+                surface_stopped = surface_stop_at = 0;
+                surface_header_sp = 0;
+                surface_writer_tag = surface_track_loop ? 0x12340000 : 0;
+                if (test->fixture == SURFACE_MAP_CLOSE && test->opcode == 0x3e) {
+                    static const uint32_t markers[] = {0, 1, 0x10000, 0};
+                    surface_writer_marker_at = 2;
+                    surface_writer_marker = markers[variant];
+                }
+                call_directed(side, 0x1c, 1, (uint32_t)(uintptr_t)program);
+                surface_writer_tag = surface_writer_marker_at = 0;
+                int shaded_point = test->fixture == SURFACE_WRAPPER_SHADE && test->opcode == 0x29;
+                int writable_points = test->fixture == SURFACE_GRID || test->fixture == SURFACE_STRIP || shaded_point;
+                if (shaded_point)
+                    memcpy(saved_points + (points - (guard + 0x100000)) + 16, points + 16, 16);
+                if (faulted || (!surface_stopped && !surface_stop_at && esp_after != saved_esp) || surface_pending || flat_pending ||
+                    surface_seen.overflow || flat_seen.overflow || memcmp(program, code, code_size) ||
+                    ((!writable_points || shaded_point) &&
+                     memcmp(saved_points, guard + 0x100000, sizeof saved_points)) ||
+                    decoys[0] != fnv(guard + 0x1000, 0x1000) || decoys[1] != fnv(guard + 0x201000, 0x1000) ||
+                    window_rec[0x7f] != FLAT_CANARY || window_rec[0x81] != FLAT_CANARY ||
+                    tile[7] != FLAT_CANARY || tile[sizeof saved_tile - 1] != FLAT_CANARY) {
+                    printf("G3D surface %s variant %u %s fault or guard (fault %u, ESP delta %ld)\n",
+                           test->name, variant, side->name, faulted,
+                           (long)(int32_t)(esp_after - saved_esp));
+                    pair_faults++;
+                    break;
+                }
+                uint32_t pc = r32(side->image + 0x126) - (uint32_t)(uintptr_t)program;
+                uint32_t actual_marker = r32(global + 0x1298);
+                int bad = surface_stop_at == SHADED_COUNT_BRANCH || surface_stopped != surface_bounded_loop ||
+                          pc != (surface_stopped ? 2 : surface_stop_at ? end : final_pc) ||
+                          actual_marker != (surface_stopped || surface_stop_at ? 0 : marker);
+                if (observer) {
+                    bad |= surface_witness(test, side, variant, end);
+                    if (flat_seen.invalid || cover_divfix - repairs_before != flat_retail_repairs)
+                        printf("G3D surface %s %s clip accounting differ: invalid %u, repairs %lu, clip repairs %u\n",
+                               test->name, side->name, flat_seen.invalid,
+                               cover_divfix - repairs_before, flat_retail_repairs);
+                    bad |= flat_seen.invalid || cover_divfix - repairs_before != flat_retail_repairs;
+                }
+                memcpy(image[j], side->image, IMAGE_SIZE);
+                memset(image[j] + LINKAGE + 4, 0, LINKAGE_END - LINKAGE - 4);
+                if (!j) {
+                    memcpy(globals, global, sizeof globals);
+                    memcpy(saved_tile, tile, sizeof saved_tile);
+                    if (writable_points)
+                        memcpy(output_points, guard + 0x100000, sizeof output_points);
+                    surface_reference = surface_seen;
+                    flat_reference = flat_seen;
+                } else {
+                    if (writable_points)
+                        bad |= memcmp(output_points, guard + 0x100000, sizeof output_points) != 0;
+                    unsigned offset = pair_differs(image[0], image[1], IMAGE_SIZE);
+                    if (offset < IMAGE_SIZE) {
+                        printf("G3D surface %s image +%#x: %02x != %02x\n",
+                               test->name, offset, image[0][offset], image[1][offset]);
+                        bad = 1;
+                    }
+                    bad |= pair_differs(globals, global, sizeof globals) != sizeof globals ||
+                           memcmp(saved_tile, tile, sizeof saved_tile) ||
+                           retail.length != ours.length || matching_length() != retail.length;
+                    if (observer) {
+                        bad |= surface_compare_trace(test, variant);
+                        if (memcmp(&flat_reference, &flat_seen, sizeof flat_seen)) {
+                            flat_report(test->name);
+                            bad = 1;
+                        }
+                    }
+                }
+                printf("G3D surface %s variant %u %s: events %u writes %u closes %u pc %u marker %08x %s\n",
+                       test->name, variant, side->name, surface_seen.count, flat_seen.writes,
+                       flat_seen.closes, pc, actual_marker, bad ? "DIFF" : "PASS");
+                if (bad && side->length)
+                    printf("  imports: %.*s\n", (int)side->length, side->transcript);
+                case_bad |= bad;
+            }
+            *faults += pair_faults;
+            if (pair_faults)
+                break;
+        }
+        differs += !!case_bad;
+        if (*faults)
+            break;
+    }
+    if (count_observer)
+        *count_observer = NULL;
+    if (observer) {
+        SET_SLOT(hg2d, 0x40, w_polygon);
+        SET_SLOT(hg2d, 0x44, w_vertex);
+        *observer = *clip_observer = NULL;
+        surface_trap_page(flat_traps, sizeof flat_traps / sizeof *flat_traps, 0);
+        surface_trap_page(surface_traps, sizeof surface_traps / sizeof *surface_traps, 0);
+        RemoveVectoredExceptionHandler(clip_handler);
+        RemoveVectoredExceptionHandler(handler);
+    }
+    VirtualFree(tile - (0x6000 - sizeof saved_tile), 0, MEM_RELEASE);
+    VirtualFree(guard, 0, MEM_RELEASE);
+    printf("G3D surface directed: %u cases, %u differ, %u faults\n", cases, differs, *faults);
+    return differs;
+}
+
 int main(int argc, char **argv)
 {
     uint32_t n = argc > 1 ? (uint32_t)arg_count(argv[1]) : 20000;
@@ -7398,6 +9106,19 @@ int main(int argc, char **argv)
     load_side(&ours, "G3D_ours.dll", "ours");
     find_variables();
     arm_breaks();
+    /* These edits can divert unrelated programs into vertex loops.
+     * Run only the matching fixture and stop before successor dispatch. */
+    const char *focus = argc > 3 ? argv[3] : NULL;
+    if (focus) {
+        unsigned faults = 0;
+
+        if ((strcmp(focus, "plane-distance") && strcmp(focus, "face-skip")) ||
+            !ours_coff_symbol("_g3dsfb"))
+            return 2;
+        differ = check_surfaces(&faults, focus);
+        printf("g3ddiff surface focus %s: %u differ\n", focus, differ);
+        return faults ? 2 : differ != 0;
+    }
     differ += check_point_table();
     differ += check_hg2d_scale();
     differ += check_flat_facets(&facet_faults);
@@ -7415,6 +9136,10 @@ int main(int argc, char **argv)
     unsigned flat_faults = 0;
     differ += check_flat_clipper(&flat_faults);
     if (flat_faults)
+        return 2;
+    unsigned surface_faults = 0;
+    differ += check_surfaces(&surface_faults, NULL);
+    if (surface_faults)
         return 2;
     unsigned st_faults = 0;
     differ += check_st_polygons(&st_faults);

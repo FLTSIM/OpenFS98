@@ -12,7 +12,8 @@ reported, and docs/modules/g3d.md says which.
 The list grows with the transliteration, a stage at a time.
 
 Usage: tools/g3d_breaks.py [N] [name...]       (from the repository root,
-       after tools/ofs g3ddiff)
+       after tools/ofs g3ddiff, with G3D_PROBE_SOURCE for focused checkpoints)
+       tools/g3d_breaks.py --broad [N] [name...]  include the historical catalogue
        tools/g3d_breaks.py --portable [N]      the same for the portable mesh compiler
        (src/g3d/g3d_mesh.c, FS98_PORTABLE_FP) that g3ddiff-meshc-run builds into G3D_ours.dll
 """
@@ -151,8 +152,6 @@ BREAKS = [
      "    if (M16(edi + 0xdca) != 0)\n        return;\n    if (M8(V(0x206f9120)) == 0) {"),
     ("continue-restore", "        SET_AL(M8(V(0x206f911d)));\n        M8(V(0x206f911c)) = AL;\n    }\n    vertex_b();",
      "    }\n    vertex_b();"),
-    ("close-map", '    face_vertices();\n    M32(V(0x206f9126)) = esi;\n    edi = G;\n    if (M16(edi + 0xdca) != 0)\n        M32(edi + 0x3c0) = 0x6800;\n    polygon_close();',
-     '    face_vertices();\n    M32(V(0x206f9126)) = esi;\n    edi = G;\n    polygon_close();'),
     ("index-swap", "    ebx = AX;\n    { uint16_t t = M16(V(0x206fd6ca)); M16(V(0x206fd6ca)) = AX; SET_AX(t); }",
      "    ebx = AX;\n    { uint16_t t = M16(V(0x206fd6ca)); SET_AX(t); }"),
     ("index-trivial", "    SET_AL(AL & M8(V(0x206f911e)));\n    if (AL != 0)\n        return;", "    SET_AL(AL & M8(V(0x206f911e)));\n    if (AL == 0xff)\n        return;"),
@@ -165,7 +164,9 @@ BREAKS = [
     ("reject-skip", "        if (in)\n            eax = 0xc;", "        if (in)\n            eax = 0xe;"),
     ("point-map", "    edi = G;\n    if (M16(edi + 0xdca) == 0) {\n        esi += 2;\n        edi = V(0x206f90c0);",
      "    edi = G;\n    if (1) {\n        esi += 2;\n        edi = V(0x206f90c0);"),
-    ("import-ecx", "        \"movl %ecx, _g3d_ecx\\n\\tmovl %edx, _g3d_edx\\n\\t\"",
+    ("import-ecx", '        "call *8(%ebp)\\n\\t"\n'
+     "        \"movl %ecx, _g3d_ecx\\n\\tmovl %edx, _g3d_edx\\n\\t\"",
+     '        "call *8(%ebp)\\n\\t"\n'
      "        \"movl %edx, _g3d_edx\\n\\t\""),
 
     # stage 4: backface tests, shading, the shaded, textured and shaded
@@ -692,13 +693,339 @@ for name, before, after in FLAT_BREAKS:
             " observe_flat(4, 0x206f929a, 0);", "")))
 
 
-def entries_for_source(source_text):
-    if "_g3dflb" not in source_text:
-        return BREAKS
+# Older and explicit producers have different spellings for some of the same
+# operations. Limit those anchors to the function that owns the operation.
+def surface_edit(source_text, name, function, before, after):
+    definition = re.search(rf"^static [^\n]*\b{function}\([^;{{}}]*\)\s*\{{", source_text, re.M)
+    if definition is None:
+        raise ValueError(f"{name}: missing definition of {function}")
+    end = source_text.index("\n}", definition.end())
+    body = source_text[definition.end():end]
+    if body.count(before) != 1:
+        raise ValueError(f"{name}: {body.count(before)} anchors in {function}")
+    if source_text.count(before) != 1:
+        prefix = source_text[definition.start():definition.end() + body.index(before)]
+        before, after = prefix + before, prefix + after
+    return name, before, after
+
+
+# Checkpoint pins contain (variant, retail value, mutant value).
+# Event and outcome pins below include the full record for the named variant.
+SURFACE_WITNESSES = {
+    "index-first-zext": ("indexed-negative-first-next",
+        (0x206e3a6e, 0, 1, ((0, 0xfffffffe, 0xfffe), (1, 0xfffffffe, 0xfffe), (2, 0xfffffffe, 0xfffe))),
+        (0x206e3aa1, 0, 1, ((0, 0x7, 0x33), (1, 0xb4, 0x33), (2, 0x7, 0x33))),
+    ),
+    "index-next-zext": ("indexed-negative-first-next",
+        (0x206e3aef, 0, 1, ((0, 0xffffffff, 0xffff), (1, 0xffffffff, 0xffff), (2, 0xffffffff, 0xffff))),
+        (0x206e3b13, 0, 4, ((0, 0x2b604, 0xf803), (1, 0xb604, 0xf803), (2, 0xb604, 0xf803))),
+    ),
+    "index-byte-metadata": ("indexed-negative-first-next",
+        (0x206e3b13, 0, 4, ((0, 0x2b604, 0x20004), (1, 0xb604, 0x4), (2, 0xb604, 0x4))),
+    ),
+    "stream-next-outcode": ("stream-start-next",
+        (0x206e38a0, 0, 7, ((1, 0x0, 0x4),)),
+    ),
+    "stream-first-copy": ("stream-start-next",
+        (0x206e3822, 0, 4, ((0, 0x300000, 0x0), (1, 0x300000, 0x0))),
+        (0x206e3822, 0, 5, ((0, 0xb00000, 0x0), (1, 0xb00000, 0x0))),
+        (0x206e3822, 0, 6, ((0, 0x8000000, 0x0), (1, 0x8000000, 0x0))),
+    ),
+    "face-loop-merge": ("face-count-two",
+        (0x206e40f4, 0, 0, ((0, 0x1, 0x12340001),)),
+        (0xa06e40f4, 0, 2, ((0, 0x206e40f6, 0x206e40e8),)),
+    ),
+    "face-loop-word": ("face-count-one-edge",
+        (0xa06e40f4, 0, 0, ((0, 0xffffffff, 0xffff),)),
+    ),
+    "face-loop-signed-branch": ("face-count-one-edge",
+        (0xa06e40f4, 0, 2, ((0, 0x206e40e8, 0x206e40f6),)),
+    ),
+    "face-loop-stack-leak": ("face-count-one-edge",
+        (0xa06e40f4, 0, 3, ((0, 0x0, 0xfffffffc),)),
+    ),
+    "face-skip-word": ("face-away-wide-pc",
+        (0x206e4122, 0, 1, ((1, 0x1000e, 0xe),)),
+    ),
+    "facet-skip-word": ("facet-away-wide-pc",
+        (0x206e4344, 0, 1, ((1, 0x1000c, 0xc),)),
+    ),
+    "plane-skip-dword": ("plane-facet-wrap-pc",
+        (0x206f1a3e, 0, 1, ((0, 0x12, 0x10012),)),
+        (0xa06f1a3e, 0, 0, ((0, 0x12, 0x10012),)),
+    ),
+    "map-dot-drop-carry": ("map-dot-carry",
+        (0x206e744e, 0, 4, ((0, 0x1b5c0001, 0x1b5c0000),)),
+    ),
+    "face-scale-dword": ("face-scale-sign",
+        (0x206e7dcd, 0, 1, ((5, 1, 0),)),
+        (0x206e7dcd, 0, 5, ((1, 0xc2d90000, 0x42d90000), (2, 0xba90000, 0xf480000),
+                            (5, 0x61f90000, 0xe1f90000))),
+        (0x206e7dcd, 0, 7, ((1, 0xffffaf9c, 0xffffafd0), (5, 0xffffffe2, 0x15))),
+    ),
+    "plane-shade-dword": ("plane-facet-shade-gate",),
+    "facet-gate-word": ("facet-map-no-close",
+        (0x206e25f0, 0, 4, ((2, 0x31440000, 0x670000),)),
+    ),
+    "surface-flag": ("surface-modifier-count",
+        (0xa06e37c8, 0, 1, ((0, 0x0, 0xffff), (1, 0x0, 0xffff), (2, 0x0, 0xffff))),
+        (0xa06e3960, 0, 1, ((0, 0x1, 0x0), (1, 0x1, 0x0), (2, 0x1, 0x0))),
+    ),
+    "shade-clamp": ("shade-word-wrap",
+        (0x206e6caa, 0, 1, ((0, 0x206e8000, 0x206e0000), (1, 0x206e0002, 0x206e0000))),
+    ),
+    "shade-ambient": ("shade-ambient-twice",
+        (0x206e6cda, 0, 3, ((0, 0x1b5c41b4, 0x1b5c4091), (1, 0x1b5ce9b4, 0x1b5cf891))),
+        (0x206e6cda, 0, 7, ((0, 0x41b4, 0x4091), (1, 0xe9b4, 0xf891))),
+    ),
+    "map-sun": ("plane-map-alt-vector",
+        (0x206e747e, 0, 2, ((1, 0x2c, 0x14), (2, 0xfff6, 0x14), (3, 0x2c, 0x14))),
+        (0x206e747e, 0, 4, ((2, 0x1b5cffff, 0x1b5c0000),)),
+    ),
+    "plane-distance": ("separation-skip-pc",
+        (0x206e7ca3, 0, 1, ((0, 0x0, 0x1),)),
+        (0x206e7ca3, 0, 4, ((0, 0x0, 0xffffffff), (1, 0xffffffff, 0xfffffffe))),
+        (0x206e25f0, 0, 0, ((0, 0xe, 0x12),)),
+    ),
+    "plane-scale": ("plane-scale-sign",
+        (0x206e7ce4, 0, 2, ((1, 0x10000, 0x8000), (2, 0x2, 0x1), (3, 0x20000, 0x10000), (4, 0x0, 0x20000))),
+    ),
+    "face-eye-y": ("face-scale-sign",
+        (0x206e7d63, 0, 3, ((0, 0xffffff3e, 0xfffffda2),)),
+        (0x206e7d63, 0, 5, ((0, 0xba90000, 0x39d0000),)),
+    ),
+    "face-map-sbb": ("face-map-low-borrow",
+        (0x206e7d0a, 0, 1, ((1, 0x1, 0x0),)),
+        (0x206e7d0a, 0, 4, ((1, 0x1b5cffff, 0x1b5c0000), (2, 0x1b5c0000, 0x1b5c0001))),
+    ),
+    "face-skip": ("face-away-wide-pc",
+        (0x206e4122, 0, 1, ((0, 0xe, 0xc), (1, 0x1000e, 0x1000c))),
+        (0xa06e4122, 0, 0, ((0, 0xe, 0xc), (1, 0x1000e, 0x1000c))),
+    ),
+    "facet-1298": ("facet-map-no-close",),
+    "separation-skip": ("separation-skip-pc",
+        (0x206e25f0, 0, 0, ((0, 0xe, 0x10),)),
+    ),
+    "face-map-close": ("face-map-close",
+        (0x206e4117, 0, 1, ((0, 0x6800, 0x1234), (1, 0x6800, 0x1234))),
+    ),
+}
+
+SURFACE_INHERITED_WITNESSES = {
+    "plane-facet-c90": ("plane-facet-shade-gate",
+        (0x206f19e3, 0, 2, ((1, 2, 0x8001),)),
+        (0xa06f19e3, 0, 1, ((1, 2, 0x8001),)),
+    ),
+}
+
+SURFACE_EVENT_WITNESSES = {
+    "plane-shade-dword": (
+        (2, "missing", 2, 0x206e6caa, (0, 0x2000, 0xf000, 0, 0, 4, 3, 0x4321)),
+        (2, "missing", 3, 0x206e6cda, (0, 0, 0xf000, 0x41b4, 0xfdb8, 4, 3, 0x41b4)),
+        (3, "missing", 2, 0x206e6caa, (0, 0x2000, 0xf000, 0, 0, 4, 3, 0x4321)),
+        (3, "missing", 3, 0x206e6cda, (0, 0, 0xf000, 0x41b4, 0xfdb8, 4, 3, 0x41b4)),
+    ),
+    "facet-gate-word": (
+        (2, "extra", 16, 0x206e4315, (0x12, 0x6800, 0, 0x28440044, 0x10000, 0, 0, 0)),
+    ),
+    "facet-1298": (
+        (0, "missing", 16, 0x206e4315, (0x12, 0x6800, 0, 0x28440044, 0, 0, 0, 0)),
+        (1, "extra", 16, 0x206e4315, (0x12, 0x6800, 0, 0x28440044, 1, 0, 0, 0)),
+        (2, "extra", 16, 0x206e4315, (0x12, 0x6800, 0, 0x28440044, 0x10000, 0, 0, 0)),
+        (3, "missing", 16, 0x206e4315, (0x12, 0x6800, 0, 0x28440044, 0, 0, 0, 0)),
+    ),
+}
+# Outcome pins can also require a vertex write count.
+SURFACE_OUTCOME_WITNESSES = {
+    "face-scale-dword": (
+        (5, "retail", 1, 28, 0x19f1a733, "PASS", 2),
+        (5, "ours", 0, 28, 0x19f1a733, "DIFF", 0),
+    ),
+    "facet-gate-word": (
+        (2, "retail", 0, 26, 0x19f1a733, "PASS"),
+        (2, "ours", 1, 26, 0x19f1a733, "DIFF"),
+    ),
+    "plane-skip-dword": (
+        (0, "retail", 0, 0x1a, 0x19f1a733, "PASS"),
+        (0, "ours", 0, 0x1001a, 0x18f0a632, "DIFF"),
+    ),
+    "face-skip": (
+        (0, "retail", 0, 0xe, 0, "PASS"),
+        (0, "ours", 0, 0xc, 0, "DIFF"),
+        (1, "retail", 0, 0x1000e, 0, "PASS"),
+        (1, "ours", 0, 0x1000c, 0, "DIFF"),
+    ),
+}
+
+# The harness bounds these control-flow edits at their PC checkpoints.
+SURFACE_FOCUS = {"face-skip", "plane-distance"}
+
+# Flat anchors without equivalent plain-source edits need the flat observer.
+FLAT_OBSERVER_ONLY = {"flat-close-stale-pair", "flat-loop-stack-leak"}
+ENTRY_OBSERVERS = dict.fromkeys(FLAT_OBSERVER_ONLY, ("_g3dflb",))
+ENTRY_OBSERVERS.update(dict.fromkeys(SURFACE_WITNESSES, ("_g3dflb", "_g3dsfb")))
+
+
+def surface_entries(source_text):
+    explicit = "static uint32_t face_facing_core(" in source_text
+    observed = "_g3dsfb" in source_text
+    entries = {}
+
+    def add(name, function, before, after):
+        entries[name] = surface_edit(source_text, name, function, before, after)
+
+    for kind, function in (("first", "op_start_index"), ("next", "op_continue_index")):
+        before = "(uint32_t)(int32_t)(int16_t)M16(operand)" if explicit else "(uint32_t)(int32_t)(int16_t)AX"
+        add(f"index-{kind}-zext", function, before, "M16(operand)" if explicit else "(uint32_t)AX")
+
+    if explicit:
+        add("index-byte-metadata", "load_indexed_flat",
+            "metadata = M16(entry + 12);\n"
+            "    eax = (vertex.depth & 0xffff0000u) | metadata;",
+            "metadata = first ? M16(entry + 12) : M8(entry + 12);\n"
+            "    eax = (vertex.depth & (first ? 0xffff0000u : 0xffffff00u)) | metadata;")
+        add("stream-next-outcode", "op_continue", "flat_stream_point point = decode_flat_stream(operand);",
+            "flat_stream_point point = decode_flat_stream(operand);\n\n        outcode_a();")
+        add("stream-first-copy", "op_start", "        store_flat(0x206f90e4, point.vertex);\n", "")
+        add("surface-flag", "op_surface", "(uint16_t)(modifier + 1u)", "modifier")
+    else:
+        add("index-byte-metadata", "table_next", "lods16();", "SET_AL(M8(esi));\n    esi += 2;")
+        add("stream-next-outcode", "op_continue", "vertex_a_only();", "vertex_a_only();\n        outcode_a();")
+        add("stream-first-copy", "op_start",
+            "        eax = M32(V(0x206f90c0));\n        M32(V(0x206f90e4)) = eax;\n"
+            "        eax = M32(V(0x206f90c4));\n        M32(V(0x206f90e8)) = eax;\n"
+            "        eax = M32(V(0x206f90c8));\n        M32(V(0x206f90ec)) = eax;",
+            "        eax = M32(V(0x206f90c8));")
+        add("surface-flag", "op_surface", "M16(edi + 0x2f4) = AX;",
+            "M16(edi + 0x2f4) = (uint16_t)(AX - 1u);")
+
+    # Restore the continuation high half only on the post-next restore.
+    if explicit:
+        next_call = "        indexed_flat_next(index);\n"
+        if observed:
+            next_call += "        observe_surface(loop_pc - 2);\n"
+        restore = next_call + "        esi = cursor;\n        ecx = count;"
+        add("face-loop-merge", "face_vertices", restore, next_call +
+            "        esi = cursor;\n        count = (ecx & 0xffff0000u) | (uint16_t)count;\n        ecx = count;")
+        decrement = "        ecx = --count;\n    } while (count != 0);"
+        add("face-loop-word", "face_vertices", decrement,
+            "        ecx = count = (uint16_t)(count - 1u);\n    } while (count != 0);")
+        add("face-loop-signed-branch", "face_vertices", "} while (count != 0);",
+            "} while ((int32_t)count > 0);")
+    else:
+        next_call = "        table_next();\n"
+        if observed:
+            next_call += "        observe_surface(loop_pc - 2);\n"
+        add("face-loop-merge", "face_vertices", next_call + "        esi = keep_esi, ecx = keep_ecx;",
+            next_call + "        esi = keep_esi;\n        ecx = (ecx & 0xffff0000u) | (uint16_t)keep_ecx;")
+        add("face-loop-word", "face_vertices", "} while (--ecx != 0);",
+            "} while ((ecx = (uint16_t)(ecx - 1u)) != 0);")
+        add("face-loop-signed-branch", "face_vertices", "} while (--ecx != 0);",
+            "} while ((int32_t)--ecx > 0);")
+
+    # Sample the taken edge with one extra stack word, then undo the push
+    # if the observer returns. The uninstrumented source has no edge probe.
+    name = "face-loop-stack-leak"
+    before = "        SURFACE_EDGE(loop_pc | 0x80000000u, loop_pc - 12);"
+    after = ('        __asm__ volatile("pushl $0" : : : "memory");\n' + before +
+             '\n        __asm__ volatile("addl $4, %%esp" : : : "cc", "memory");')
+    entries[name] = (name, before, after)
+
+    if explicit:
+        face_skip = "ecx = 2u * count + 0x10;"
+        facet_skip = "eax = cursor + 2u * count;"
+        plane_skip = "ecx = (uint16_t)(2u * count + 0xe);"
+        add("face-skip-word", "op_face", face_skip, "ecx = (uint16_t)(2u * count + 0x10);")
+        add("facet-skip-word", "op_facet", facet_skip, "eax = cursor - 0xa + (uint16_t)(0xau + 2u * count);")
+        add("plane-skip-dword", "op_plane_facet", plane_skip, "ecx = 2u * count + 0xe;")
+        add("face-skip", "op_face", face_skip, "ecx = 2u * count + 0xe;")
+        add("plane-facet-skip", "op_plane_facet", plane_skip, "ecx = (uint16_t)(2u * count + 0xc);")
+        add("shade-clamp", "shade_core", "(doubled & 0x8000) ?", "!(doubled & 0x8000) ?")
+        add("plane-distance", "plane_facing_core", "- M32(plane + 6);", "- (M32(plane + 6) + 1u);")
+        add("face-eye-y", "face_facing_core", "M32((scaled ? G : edi) + 0xce0)",
+            "M32((scaled ? G : edi) + (scaled ? 0xce0 : 0xce4))")
+        add("face-map-sbb", "face_facing_core", "SET_DX(0u - DX - borrow);", "(void)borrow;\n        SET_DX(0u - DX);")
+        add("face-scale-dword", "face_facing_core", "(uint32_t)sar16(M16(face + 2), shift) << 16",
+            "sar32((uint32_t)M16(face + 2) << 16, shift)")
+    else:
+        add("face-skip-word", "op_face", "ecx += 0x10;", "ecx = (uint16_t)(ecx + 0x10);")
+        add("face-skip", "op_face", "ecx += 0x10;", "ecx += 0xe;")
+        add("facet-skip-word", "op_facet", "eax = count;\n        eax += eax;\n        eax += esi;",
+            "eax = esi - 0xa + (uint16_t)(0xau + 2u * count);")
+        add("plane-skip-dword", "op_plane_facet", "ecx = CX;", "ecx = 2u * count + 0xe;")
+        add("plane-distance", "plane_facing", "edx -= M32(esi + 6);", "edx -= M32(esi + 6) + 1u;")
+        add("face-scale-dword", "face_facing", "SET_AX(sar16(M16(esi + 2), n));\n    eax <<= 16;",
+            "eax = sar32((uint32_t)M16(esi + 2) << 16, n);")
+
+    add("plane-scale", "plane_facing_core" if explicit else "plane_facing",
+        "eax = sar32(eax, CL);", "eax = sar32(eax, CL + 1);")
+    add("map-dot-drop-carry", "map_facing_core" if explicit else "map_facing",
+        "SET_DX(DX + CX + (s1 >> 16));", "SET_DX(DX + CX);")
+    add("plane-shade-dword", "op_plane_facet", "if (M16(edi + 0xcb6) == 0)",
+        "if (M32(edi + 0xcb6) == 0)")
+    add("facet-gate-word", "op_facet", "if (M32(edi + 0x1298) != 0)",
+        "if (M16(edi + 0x1298) != 0)")
+    # The surface observer sits between the doubling and its store.
+    if "observe_surface(0x206f19e3);" in source_text:
+        entries["plane-facet-c90"] = ("plane-facet-c90", "    SET_AX(AX + AX);\n    observe_surface(0x206f19e3);",
+                                      "    observe_surface(0x206f19e3);")
+    add("face-map-close", "op_face", "    if (M16(edi + 0xdca) != 0)\n        M32(edi + 0x3c0) = 0x6800;\n", "")
+    for entry in BREAKS:
+        if entry[0] in SURFACE_WITNESSES:
+            entries.setdefault(entry[0], entry)
+    return entries
+
+
+# Inherited entries selected by the focused checkpoint suite.
+FOCUSED_BREAKS = {
+    "close-count", "close-stage3", "crossing-carry", "crossing-double",
+    "emit-clamp-sign", "emit-zero-w", "facet-full-count", "facet-high-mask",
+    "facet-reenter-result", "facet-software-y", "fast-12a4", "fast-depth",
+    "fast-quad-order", "fast-ratio", "first-outside", "flat-close-skip-y-low",
+    "flat-close-stale-pair", "flat-loop-signed-branch", "flat-loop-stack-leak", "flat-quotient-ebp",
+    "flat-raw-clamp", "flat-reenter-stale", "highlight", "onto-x-high-sub",
+    "onto-y-low-neg", "plane-facet-c90", "plane-facet-skip", "point-cone",
+    "point-depth", "row-lookup-lost", "row-reject-tail", "row-step-tail",
+    "shaded-close-skip", "shaded-count-width", "shaded-cross", "shaded-emit-word",
+    "shaded-prev-shade", "shaded-reenter-reload", "st-close-input", "st-close-shade",
+    "st-count-branch", "st-count-width", "st-cross-shade", "st-cross-u",
+    "st-cross-v", "st-emit-offset", "st-emit-shade", "st-face-skip",
+    "st-fast-depth", "st-fast-gate", "st-fast-mid", "st-fast-order",
+    "st-fast-quad-pack", "st-fast-shade", "st-first-uv", "st-intersection-ebp",
+    "st-intersection-edi", "st-pc-header-carry-face", "st-pc-header-carry-facet", "st-pc-width",
+    "st-point-shade", "st-raw-clamp", "st-raw-close", "st-reenter-reload",
+    "st-stage2", "stage-reenter", "stage2-plane", "textured-close-input",
+    "textured-count-branch", "textured-count-width", "textured-cross-u", "textured-cross-v",
+    "textured-cross-v2", "textured-fast-pack", "textured-intersection-ebp", "textured-next-wrap",
+    "textured-observer-ebp", "textured-observer-esi", "textured-offset", "textured-pc-width",
+    "textured-raw-clamp", "textured-raw-close", "textured-reenter-reload", "tile-diag",
+    "tile-first-word", "tile-fit", "tile-lit", "tile-ret",
+    "tile-uv-offset", "tile-uv-width",
+}
+
+def entries_for_source(source_text, broad=False):
+    observed_flat = "_g3dflb" in source_text
     flat = {entry[0]: entry for entry in FLAT_BREAKS}
-    if "static void crossing(void)" in source_text:
-        flat.update((entry[0], entry) for entry in LEGACY_FLAT_BREAKS + LEGACY_FLAT_OVERRIDES)
-    return [entry for entry in BREAKS if entry[0] not in flat] + list(flat.values())
+    legacy = "static void crossing(void)" in source_text
+    if legacy:
+        flat.update((entry[0], entry) for entry in LEGACY_FLAT_BREAKS)
+        if observed_flat:
+            flat.update((entry[0], entry) for entry in LEGACY_FLAT_OVERRIDES)
+    if not observed_flat:
+        for name, before, after in flat.values():
+            flat[name] = (name, *(anchor.replace("&remainder", "NULL").replace(
+                " observe_flat(4, 0x206f929a, 0);", "") for anchor in (before, after)))
+        before = "    ebp = eax;\n" if legacy else "    ebp = quotient;\n"
+        flat["flat-quotient-ebp"] = surface_edit(source_text, "flat-quotient-ebp", "crossing", before, "")
+        flat["flat-loop-signed-branch"] = surface_edit(source_text, "flat-loop-signed-branch", "op_plane_facet",
+                                                       "} while (counter != 0);", "} while ((int32_t)counter > 0);")
+    surface = surface_entries(source_text)
+    available = {entry[0]: entry for entry in BREAKS}
+    available.update(flat)
+    available.update(surface)
+    return [entry for name, entry in available.items()
+            if all(observer in source_text for observer in ENTRY_OBSERVERS.get(name, ()))
+            and (broad or name in FOCUSED_BREAKS or name in surface)]
 
 
 # The first odd X-high and Y-low crossings are outbound. The saved-slot
@@ -752,6 +1079,128 @@ def flat_witness(name, output):
         if [(int(old, 16), int(new, 16)) for old, new in values] != [(before, after)]:
             return False
     return True
+
+
+SURFACE_VARIANTS = {
+    "stream-start-next": 2,
+    "stream-forced-two-word": 1,
+    "surface-modifier-count": 3,
+    "indexed-negative-first-next": 3,
+    "indexed-overlap": 1,
+    "line-map-return": 2,
+    "line-index-exchange": 2,
+    "wrapper-0a": 1,
+    "wrapper-0b": 1,
+    "wrapper-2a": 4,
+    "wrapper-20": 5,
+    "wrapper-60": 5,
+    "wrapper-7a": 5,
+    "wrapper-7b": 5,
+    "wrapper-mesh_triangle": 2,
+    "wrapper-mesh_vertex": 1,
+    "wrapper-strip_segment": 2,
+    "wrapper-op_grid": 2,
+    "wrapper-tile_grid": 2,
+    "wrapper-tile_flat": 1,
+    "face-scale-sign": 6,
+    "plane-scale-sign": 5,
+    "face-map-low-borrow": 3,
+    "plane-map-alt-vector": 4,
+    "map-dot-carry": 2,
+    "facing-overflow": 2,
+    "shade-word-wrap": 3,
+    "shade-ambient-twice": 2,
+    "separation-skip-pc": 2,
+    "face-count-zero-edge": 1,
+    "face-count-one-edge": 1,
+    "face-count-two": 1,
+    "facet-count-zero-edge": 1,
+    "facet-count-one-edge": 1,
+    "facet-count-two": 1,
+    "face-away-wide-pc": 2,
+    "facet-away-wide-pc": 2,
+    "face-map-close": 2,
+    "facet-map-no-close": 4,
+    "plane-facet-shade-gate": 5,
+    "plane-facet-wrap-pc": 1,
+    "wrapper-25": 3,
+    "wrapper-29": 2,
+    "wrapper-2d": 1,
+    "wrapper-30": 2,
+    "wrapper-68": 2,
+    "wrapper-69": 2,
+    "wrapper-6b": 2,
+    "wrapper-6e": 2,
+    "wrapper-84": 2,
+    "wrapper-mesh_facing": 6,
+}
+SURFACE_CASES = len(SURFACE_VARIANTS)
+# Without the observer the two sides cannot stop on these loop edges.
+SURFACE_BOUNDED_CASES = {
+    "face-count-zero-edge", "face-count-one-edge",
+    "facet-count-zero-edge", "facet-count-one-edge",
+}
+SURFACE_ROW_HEADER = r"^G3D surface \S+ variant \S+ \S+:"
+SURFACE_ROW = (
+    r"^G3D surface ([\w-]+) variant (\d+) (retail|ours): events (\d+) writes (\d+) "
+    r"closes (\d+) pc (\d+) marker ([0-9a-f]{8}) (PASS|DIFF)$"
+)
+
+
+def surface_witness(name, output, observed=True):
+    pins = SURFACE_WITNESSES.get(name)
+    if pins is None and observed:
+        pins = SURFACE_INHERITED_WITNESSES.get(name)
+    if pins is None:
+        return True
+    case, *rows = pins
+    who = rf"^G3D surface {re.escape(case)} variant (\d+) ours "
+    for at, occurrence, field, values in rows:
+        pattern = who + (rf"checkpoint {at:08x} occurrence {occurrence} field {field} "
+                         r"expected ([0-9a-f]{8}), got ([0-9a-f]{8})$")
+        found = [(int(variant), int(old, 16), int(new, 16))
+                 for variant, old, new in re.findall(pattern, output, re.M)]
+        if sorted(found) != sorted(values):
+            return False
+    events = SURFACE_EVENT_WITNESSES.get(name, ())
+    if events:
+        pattern = who + (r"(missing|extra) event (\d+) phase ([0-9a-f]{8}) "
+                         r"payload ((?:[0-9a-f]{8} ){7}[0-9a-f]{8})$")
+        found = [(int(variant), kind, int(position), int(phase, 16),
+                  tuple(int(word, 16) for word in payload.split()))
+                 for variant, kind, position, phase, payload in re.findall(pattern, output, re.M)]
+        if sorted(found) != sorted(events):
+            return False
+    for variant, side, closes, pc, marker, verdict, *writes in SURFACE_OUTCOME_WITNESSES.get(name, ()):
+        write_count = str(writes[0]) if writes else r"\d+"
+        if not re.search(rf"^G3D surface {re.escape(case)} variant {variant} {side}: events \d+ writes {write_count} "
+                         rf"closes {closes} pc {pc} marker {marker:08x} {verdict}$", output, re.M):
+            return False
+    return True
+
+
+def surface_lane(output, observed=True, focus=None):
+    """Check each case, variant and side once, plus the case-level summary."""
+    fault = re.search(r"^G3D surface [\w-]+ variant \d+ \w+ fault or guard", output, re.M) is not None
+    summary = re.findall(r"^G3D surface directed: (\d+) cases, (\d+) differ, (\d+) faults$", output, re.M)
+    if len(summary) != 1:
+        return False, fault
+    cases, differ, faults = map(int, summary[0])
+    inventory = {case: count for case, count in SURFACE_VARIANTS.items()
+                 if observed or case not in SURFACE_BOUNDED_CASES}
+    if focus in SURFACE_FOCUS:
+        case = SURFACE_WITNESSES[focus][0]
+        inventory = {case: inventory[case]}
+    expected = {(case, str(variant), side) for case, count in inventory.items()
+                for variant in range(count) for side in ("retail", "ours")}
+    rows = re.findall(SURFACE_ROW, output, re.M)
+    actual = {row[:3] for row in rows}
+    differences = {case for case, *_, verdict in rows if verdict == "DIFF"}
+    fault = fault or faults > 0
+    retail_passed = all(row[2] != "retail" or row[-1] == "PASS" for row in rows)
+    return (not fault and cases == len(inventory) and differ == len(differences)
+            and retail_passed and len(re.findall(SURFACE_ROW_HEADER, output, re.M)) == len(rows)
+            and len(rows) == len(actual) and actual == expected), fault
 
 
 SHADED_WITNESSES = {
@@ -864,9 +1313,16 @@ def one(entry, w):
         return (name, "unbuilt"), "%-20s does not build:\n%s\n" % (name, build.stderr[-2000:])
     # The destination break is compared through the real MAIN callback.
     dispatch = name == "native-drop-destination"
-    args = ["maindiff.exe", str(N), "natives"] if dispatch else ["g3ddiff_break.exe", str(N)]
-    prefix = "maindiff natives" if dispatch else "g3ddiff"
-    summary = rf"{prefix}: {N} scenarios, (\d+) differ"
+    if dispatch:
+        args = ["maindiff.exe", str(N), "natives"]
+        prefix = f"maindiff natives: {N} scenarios,"
+    elif name in SURFACE_FOCUS:
+        args = ["g3ddiff_break.exe", str(N), "0", name]
+        prefix = f"g3ddiff surface focus {name}:"
+    else:
+        args = ["g3ddiff_break.exe", str(N)]
+        prefix = f"g3ddiff: {N} scenarios,"
+    summary = rf"{prefix} (\d+) differ"
     # Wait in the runner so the Wine timeout starts only after acquiring the lock.
     lock_path = w.env.get("P19G_WINE_LOCK")
     try:
@@ -880,7 +1336,9 @@ def one(entry, w):
         rec.update(exit=run.returncode, summary=last[-1] if last else None, differ=break_pool.first_differ(run.stdout))
         # only a finished comparison that reports differences is a catch: a crash, a load failure
         # or a harness guard (exit 2-6) is not, as main_breaks.py learnt from 27 hidden misses
-        lane_fault = re.search(r"^G3D (?:facet fault|row fault or guard|shaded fault or guard|textured fault or guard|st fault or guard|flat fault or guard):", run.stdout, re.M) is not None
+        surface_consistent, surface_fault = ((True, False) if dispatch else
+                                             surface_lane(run.stdout, observed="_g3dsfb" in source, focus=name))
+        lane_fault = surface_fault or re.search(r"^G3D (?:facet fault|row fault or guard|shaded fault or guard|textured fault or guard|st fault or guard|flat fault or guard):", run.stdout, re.M) is not None
         witness = {
             "row-lookup-lost": "device-lookup",
             "row-step-tail": "step-after-lookup",
@@ -902,20 +1360,21 @@ def one(entry, w):
                     rf"^G3D st {st_witness} ours ST_INTERSECTION {field} event \d+: "
                     r"([0-9a-f]{8}) != ([0-9a-f]{8})$", run.stdout, re.M)
                 witnessed = witnessed and any(expected != actual for expected, actual in values)
-        completed_difference = (run.returncode == 1 and bool(last) and
+        completed_difference = (run.returncode == 1 and len(last) == 1 and
                                 re.search(r" [1-9][0-9]* differ$", last[-1]) is not None)
         flat_fields = flat_witness(name, run.stdout) if "_g3dflb" in source or name.startswith("facet-") else True
         caught = (not lane_fault and completed_difference and bool(witnessed) and bool(flat_fields) and
-                  st_pc_marker_witness(name, run.stdout))
+                  st_pc_marker_witness(name, run.stdout) and surface_consistent and
+                  surface_witness(name, run.stdout, observed="_g3dsfb" in source))
     except subprocess.TimeoutExpired:
         if w.pooled:
             w.kill_hang()
         run = subprocess.CompletedProcess([], 124, "hung past %d s" % LIMIT, "")
-        caught = lane_fault = completed_difference = False
+        caught = lane_fault = completed_difference = surface_consistent = False
         last = ["hung past %d s" % LIMIT]
         rec.update(exit=124, summary=last[0])
     crashed = lane_fault or (not completed_difference and run.returncode != 0)
-    same = last and last[-1] == f"{prefix}: {N} scenarios, 0 differ"
+    same = run.returncode == 0 and surface_consistent and len(last) == 1 and last[0].endswith(" 0 differ")
     verdict = ("caught" if caught else "CRASHED (exit %d)" % run.returncode if crashed
                else "equivalent" if len(entry) > 3 and same else "MISSED")
     evidence = w.env.get("P19G_BREAK_EVIDENCE")
@@ -1026,7 +1485,7 @@ def main():
     shutil.copy("bin/difftest/g3ddiff.exe", "bin/difftest/g3ddiff_break.exe")
     with open(os.environ.get("G3D_PROBE_SOURCE") or SRC) as source_file:
         source = source_file.read()
-    available = entries_for_source(source)
+    available = entries_for_source(source, broad="--broad" in sys.argv)
     missing = sorted(set(ONLY) - {entry[0] for entry in available})
     if missing:
         sys.exit("Unavailable G3D mutation(s): " + ", ".join(missing))

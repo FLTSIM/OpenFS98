@@ -294,7 +294,7 @@ static void cdq(void)
 
 /* ---- the transform core: .text+0x20..+0x535 ---------------------------------- */
 
-static void point_from_stream(void);
+static uint32_t point_from_stream(uint32_t operand);
 static void rotate_view(void);
 static void outcode_a(void);
 static void outcode_b(void);
@@ -305,7 +305,7 @@ static void normalise(void);
 static void vertex_a(void)
 {
     edi = V(0x206f90c0);
-    point_from_stream();
+    (void)point_from_stream(ebx);
     outcode_a();
 }
 
@@ -314,7 +314,7 @@ static void vertex_a(void)
 static void vertex_b(void)
 {
     edi = V(0x206f90cc);
-    point_from_stream();
+    (void)point_from_stream(ebx);
     eax = M32(V(0x206f90cc));
     M32(V(0x206f90d8)) = eax;
     eax = M32(V(0x206f90d0));
@@ -328,7 +328,7 @@ static void vertex_b(void)
 static void vertex_a_only(void)
 {
     edi = V(0x206f90c0);
-    point_from_stream();
+    (void)point_from_stream(ebx);
 }
 
 /* 0x206e1069 -- the vector in the words at 0x206f912e..0x206f9132 by the view
@@ -414,30 +414,33 @@ static void outcode_b(void) { outcode(V(0x206f90cc), V(0x206f911e)); }
  * never enabled; ours keeps the branch. */
 static void point_relative_into(uint32_t out);
 
-static void point_from_stream(void)
+static uint32_t point_from_stream(uint32_t operand)
 {
-    uint32_t keep_edi = edi, bit;
+    uint32_t keep_edi = edi, successor;
+    unsigned bit;
 
-    SET_BP(M16(ebx + 1));
+    SET_BP(M16(operand + 1));
     ebp <<= 16;
     bit = M8(V(0x206f9156)) & 1;
     M8(V(0x206f9156)) = M8(V(0x206f9156)) >> 1;
     if (!bit) {
-        SET_DI(M16(ebx + 3));
+        SET_DI(M16(operand + 3));
         edi <<= 16;
-        SET_DX(M16(ebx + 5));
+        SET_DX(M16(operand + 5));
         edx <<= 16;
-        ebx += 7;
-        M32(V(0x206f9126)) = ebx;
+        successor = operand + 7;
     } else {
         SET_DI(M16(V(0x206f9157)));
         edi <<= 16;
-        SET_DX(M16(ebx + 3));
+        SET_DX(M16(operand + 3));
         edx <<= 16;
-        ebx += 5;
-        M32(V(0x206f9126)) = ebx;
+        successor = operand + 5;
     }
+    /* 0x206e123f / 0x206e125b: publish before the transform reuses EBX. */
+    ebx = successor;
+    M32(V(0x206f9126)) = successor;
     point_relative_into(keep_edi);
+    return successor;
 }
 
 /* 0x206e1263 -- the same from three words at esi, which moves past them. */
@@ -1696,6 +1699,20 @@ static void store_flat(uint32_t slot, flat_vertex vertex)
     M32(V(slot + 8)) = vertex.depth;
 }
 
+typedef struct {
+    flat_vertex vertex;
+    uint32_t successor;
+} flat_stream_point;
+
+static flat_stream_point decode_flat_stream(uint32_t operand)
+{
+    uint32_t successor;
+
+    edi = V(0x206f90c0);
+    successor = point_from_stream(operand);
+    return (flat_stream_point){load_flat(0x206f90c0), successor};
+}
+
 static void mirror_flat(flat_vertex vertex)
 {
     edx = vertex.x;
@@ -1830,16 +1847,13 @@ static uint32_t first0(flat_vertex vertex)                /* 0x206e1a7e */
     return first1(vertex);
 }
 
-/* 0x206e1a1f -- the polygon's first vertex (0x206f90c0). */
-static void polygon_first(void)
+/* 0x206e1a1f -- the polygon's first vertex. */
+static void polygon_first_vertex(flat_vertex vertex)
 {
-    flat_vertex vertex;
-
     SET_AL(1);
     M8(V(0x206f9237)) = AL;
     M8(V(0x206f9238)) = AL;
     M8(V(0x206f9239)) = AL;
-    vertex = load_flat(0x206f90c0);
     mirror_flat(vertex);
     /* RETAIL BUG (kept): G3D-9 -- the unclipped path, taken only with 0x206f90f6 at 2, which G3D never writes. */
     if (M16(V(0x206f90f6)) == 2) {
@@ -1920,13 +1934,11 @@ STAGE(stage3, 0x206f9239, first2, 0x206f92e2, 0x206f9252,
       (int32_t)vertex.y < (int32_t)(0u - vertex.depth), onto_y_low, emit)
 #undef STAGE
 
-/* 0x206e1b30 -- the polygon's next vertex (0x206f90c0), into stage 0
- * (x <= z), whose previous vertex is at 0x206f929a. */
-static uint32_t polygon_next(void)
+/* 0x206e1b30 -- the polygon's next vertex, into stage 0 (x <= z),
+ * whose previous vertex is at 0x206f929a. */
+static uint32_t polygon_next_vertex(flat_vertex vertex)
 {
     TRACE(0x206e1b30);
-    flat_vertex vertex = load_flat(0x206f90c0);
-
     mirror_flat(vertex);
     /* RETAIL BUG (kept): G3D-9 -- the unclipped path, taken only with 0x206f90f6 at 2, which G3D never writes. */
     if (M16(V(0x206f90f6)) == 2)
@@ -1957,6 +1969,17 @@ static uint32_t polygon_next(void)
     }
     store_flat(0x206f929a, vertex);
     return stage1(vertex);
+}
+
+/* Map fallbacks publish their vertex in the image before entering the clipper. */
+static void polygon_first(void)
+{
+    polygon_first_vertex(load_flat(0x206f90c0));
+}
+
+static uint32_t polygon_next(void)
+{
+    return polygon_next_vertex(load_flat(0x206f90c0));
 }
 
 /* 0x206e1e60 -- a surviving vertex to HG2D +0x44 (x, y, w), x and y
@@ -2272,12 +2295,13 @@ static uint32_t point(void)
  * colour count reset. */
 static void op_surface(void)
 {
+    uint16_t modifier;
+
     edi = G;
     M8(V(0x206f9125)) = (uint8_t)(M8(V(0x206f9125)) + 1);
-    SET_AX(0);
-    { uint16_t t = M16(V(0x206fd6c8)); M16(V(0x206fd6c8)) = AX; SET_AX(t); }
-    SET_AX(AX + 1);
-    M16(edi + 0x2f4) = AX;
+    modifier = M16(V(0x206fd6c8));
+    M16(V(0x206fd6c8)) = 0;
+    M16(edi + 0x2f4) = (uint16_t)(modifier + 1u);
     eax = M32(edi + 0xc10);
     M32(edi + 0xc14) = eax;
     M32(edi + 0x2f0) = 0xffffffffu;
@@ -2289,18 +2313,17 @@ static void op_surface(void)
  * kept as point 0x3e7 of the table. */
 static void op_start(void)
 {
-    ebx = esi;
-    ebx++;
-    M32(V(0x206f9126)) = ebx;
+    uint32_t operand = esi + 1;
+
+    ebx = operand;
+    M32(V(0x206f9126)) = operand;
     if (M8(V(0x206f9125)) != 0) {
-        vertex_a();
-        eax = M32(V(0x206f90c0));
-        M32(V(0x206f90e4)) = eax;
-        eax = M32(V(0x206f90c4));
-        M32(V(0x206f90e8)) = eax;
-        eax = M32(V(0x206f90c8));
-        M32(V(0x206f90ec)) = eax;
-        polygon_first();
+        flat_stream_point point = decode_flat_stream(operand);
+
+        outcode_a();
+        store_flat(0x206f90e4, point.vertex);
+        eax = point.vertex.depth;
+        polygon_first_vertex(point.vertex);
         return;
     }
     vertex_a();                                 /* 0x206e3828 */
@@ -2330,12 +2353,14 @@ static void op_start(void)
  * (0x206f9120 clear) the last end comes back from 0x206f90d8. */
 static void op_continue(void)
 {
-    ebx = esi;
-    ebx++;
-    M32(V(0x206f9126)) = ebx;
+    uint32_t operand = esi + 1;
+
+    ebx = operand;
+    M32(V(0x206f9126)) = operand;
     if (M8(V(0x206f9125)) != 0) {
-        vertex_a_only();
-        polygon_next();
+        flat_stream_point point = decode_flat_stream(operand);
+
+        (void)polygon_next_vertex(point.vertex);
         return;
     }
     edi = G;
@@ -2415,53 +2440,73 @@ static void op_define_point(void)
     M32(V(0x206f9126)) += 0xa;
 }
 
-/* 0x206e3a6e -- table point eax as the polygon's first vertex. */
-static void table_first(void)
+/* The records can alias the image. Publish each component before reading
+ * the next one, including when publishing depth changes the metadata. */
+static flat_vertex load_indexed_flat(uint32_t entry, int first)
 {
-    eax <<= 4;
-    eax += M32(V(0x206f912a));
-    esi = eax;
-    lods32();
-    M32(V(0x206f90c0)) = eax;
-    M32(V(0x206f90e4)) = eax;
-    lods32();
-    M32(V(0x206f90c4)) = eax;
-    M32(V(0x206f90e8)) = eax;
-    lods32();
-    M32(V(0x206f90c8)) = eax;
-    M32(V(0x206f90ec)) = eax;
-    lods16();
-    M8(V(0x206f911c)) = AL;
-    polygon_first();
+    flat_vertex vertex;
+    uint16_t metadata;
+
+    vertex.x = M32(entry);
+    M32(V(0x206f90c0)) = vertex.x;
+    if (first)
+        M32(V(0x206f90e4)) = vertex.x;
+    vertex.y = M32(entry + 4);
+    M32(V(0x206f90c4)) = vertex.y;
+    if (first)
+        M32(V(0x206f90e8)) = vertex.y;
+    vertex.depth = M32(entry + 8);
+    M32(V(0x206f90c8)) = vertex.depth;
+    if (first)
+        M32(V(0x206f90ec)) = vertex.depth;
+
+    metadata = M16(entry + 12);
+    eax = (vertex.depth & 0xffff0000u) | metadata;
+    esi = entry + 14;
+    M8(V(0x206f911c)) = (uint8_t)metadata;
+    return vertex;
 }
 
-/* 0x206e3aef -- table point eax as the polygon's next vertex. */
+/* 0x206e3a6e and 0x206e3aef. The unsigned arithmetic wraps at 32 bits
+ * whether the caller supplies a signed word index or an entire EAX. */
+static void indexed_flat_first(uint32_t index)
+{
+    uint32_t entry = M32(V(0x206f912a)) + 16u * index;
+    flat_vertex vertex = load_indexed_flat(entry, 1);
+
+    polygon_first_vertex(vertex);
+}
+
+static uint32_t indexed_flat_next(uint32_t index)
+{
+    uint32_t entry = M32(V(0x206f912a)) + 16u * index;
+    flat_vertex vertex = load_indexed_flat(entry, 0);
+
+    return polygon_next_vertex(vertex);
+}
+
+static void table_first(void)
+{
+    indexed_flat_first(eax);
+}
+
 static uint32_t table_next(void)
 {
-    eax <<= 4;
-    eax += M32(V(0x206f912a));
-    esi = eax;
-    lods32();
-    M32(V(0x206f90c0)) = eax;
-    lods32();
-    M32(V(0x206f90c4)) = eax;
-    lods32();
-    M32(V(0x206f90c8)) = eax;
-    lods16();
-    M8(V(0x206f911c)) = AL;
-    return polygon_next();
+    return indexed_flat_next(eax);
 }
 
 /* 0x206e3a4c -- 0x0f, start at a table point: in a surface its first
  * vertex, else the line's next start (0x206fd6ca). */
 static void op_start_index(void)
 {
-    esi += 2;
-    lods16();
-    eax = (uint32_t)(int32_t)(int16_t)AX;
+    uint32_t operand = esi + 2;
+    uint32_t index = (uint32_t)(int32_t)(int16_t)M16(operand);
+
+    eax = index;
+    esi = operand + 2;
     M32(V(0x206f9126)) = esi;
     if (M8(V(0x206f9125)) != 0) {
-        table_first();
+        indexed_flat_first(index);
         return;
     }
     M16(V(0x206fd6ca)) = AX;
@@ -2503,12 +2548,14 @@ static void table_line(void)
  * or a line from the last index to this one (which becomes the last). */
 static void op_continue_index(void)
 {
-    esi += 2;
-    lods16();
-    eax = (uint32_t)(int32_t)(int16_t)AX;
+    uint32_t operand = esi + 2;
+    uint32_t index = (uint32_t)(int32_t)(int16_t)M16(operand);
+
+    eax = index;
+    esi = operand + 2;
     M32(V(0x206f9126)) = esi;
     if (M8(V(0x206f9125)) != 0) {
-        table_next();
+        (void)indexed_flat_next(index);
         return;
     }
     edi = G;
@@ -2699,38 +2746,42 @@ static uint16_t sar16(uint16_t v, uint32_t n)
 /* 0x206e6c6b -- the light on the normal at esi: minus twice the high words
  * of its products with GLOBAL +0xb2a..+0xb32 (the sun's direction), summed
  * as words, when that is negative; else 0. */
-static void shade(void)
+static uint16_t shade_core(uint32_t normal)
 {
     uint32_t keep = edi;
+    uint16_t doubled, light;
 
     edi = G;
-    SET_AX(M16(esi));
+    SET_AX(M16(normal));
     imul16(M16(edi + 0xb2a));
     SET_CX(DX);
-    SET_AX(M16(esi + 2));
+    SET_AX(M16(normal + 2));
     imul16(M16(edi + 0xb2e));
     SET_CX(CX + DX);
-    SET_AX(M16(esi + 4));
+    SET_AX(M16(normal + 4));
     imul16(M16(edi + 0xb32));
     SET_CX(CX + DX);
-    SET_AX(CX);
-    SET_AX(AX + AX);
-    if (!(AX & 0x8000))
-        SET_AX(0);
-    SET_AX(-AX);
+    doubled = (uint16_t)(2u * CX);
+    light = (doubled & 0x8000) ? (uint16_t)(0u - doubled) : 0;
+    SET_AX(light);
     edi = keep;
+    return light;
+}
+
+static void shade(void)
+{
+    shade_core(esi);
 }
 
 /* 0x206e6cab -- the light in ax to the face's shade, GLOBAL +0xcc8: the
  * ambient level (0x206f91bb) plus the light over the rest of the range. */
-static void shade_colour(void)
+static void shade_colour_core(uint16_t light)
 {
     uint32_t p;
 
     SET_BX(0x7fff - M16(V(0x206f91bb)));
     SET_BX(BX + BX);
-    SET_AX(AX + AX);
-    p = (uint32_t)AX * BX;
+    p = (uint32_t)(uint16_t)(2u * light) * BX;
     SET_AX(p);
     SET_DX(p >> 16);
     SET_DX(DX + M16(V(0x206f91bb)));
@@ -2739,10 +2790,15 @@ static void shade_colour(void)
     M16(edi + 0xcc8) = DX;
 }
 
+static void shade_colour(void)
+{
+    shade_colour_core(AX);
+}
+
 /* 0x206e740b -- in the map: the normal at esi against GLOBAL +0xb2a..+0xb32,
  * or against the words at 0x206fd901..0x206fd909 with 0x206f91bd set; the
  * 16x16 products summed in dx:ax, the sign of dx the answer. */
-static void map_facing(void)
+static uint32_t map_facing_core(uint32_t normal)
 {
     uint32_t s1, a0, a1, a2;
 
@@ -2753,167 +2809,160 @@ static void map_facing(void)
         a0 = edi + 0xb2a, a1 = edi + 0xb2e, a2 = edi + 0xb32;
     }
     SET_AX(M16(a0));
-    imul16(M16(esi));
+    imul16(M16(normal));
     SET_BX(AX);
     SET_CX(DX);
     SET_AX(M16(a1));
-    imul16(M16(esi + 2));
+    imul16(M16(normal + 2));
     s1 = (uint32_t)BX + AX;
     SET_BX(s1);
     SET_CX(CX + DX + (s1 >> 16));
     SET_AX(M16(a2));
-    imul16(M16(esi + 4));
+    imul16(M16(normal + 4));
     s1 = (uint32_t)AX + BX;
     SET_AX(s1);
     SET_DX(DX + CX + (s1 >> 16));
     sf = DX >> 15;
+    return sf;
 }
 
 /* 0x206e7c4c -- which side of the plane at esi (normal words, distance
  * dword at +6) the eye is on: the sign flag set when it is behind.  The
  * normal's words as 16.16 times the eye (GLOBAL +0xcdc..+0xce4), 64-bit,
  * less the distance from the high half; with the scale word 0x206f9159 set,
- * the distance scaled down by it.  In the map, map_facing() answers. */
-static void plane_facing(void)
+ * the distance scaled down by it. In the map, the normal is tested alone. */
+static uint32_t plane_facing_core(uint32_t plane)
 {
-    int64_t s1;
+    uint64_t first_two, dot;
+    int scaled;
 
     edi = G;
-    if (M16(edi + 0xdca) != 0) {
-        map_facing();
-        return;
-    }
-    SET_AX(M16(esi));
+    if (M16(edi + 0xdca) != 0)
+        return map_facing_core(plane);
+
+    scaled = M16(V(0x206f9159)) != 0;
+    SET_AX(M16(plane));
     eax <<= 16;
     imul32(M32(edi + 0xcdc));
-    s1 = (int64_t)(((uint64_t)edx << 32) | eax);
-    SET_AX(M16(esi + 2));
+    first_two = ((uint64_t)edx << 32) | eax;
+    SET_AX(M16(plane + 2));
     eax <<= 16;
     imul32(M32(edi + 0xce0));
-    s1 += (int64_t)(((uint64_t)edx << 32) | eax);
-    SET_AX(M16(esi + 4));
+    first_two += ((uint64_t)edx << 32) | eax;
+    SET_AX(M16(plane + 4));
     eax <<= 16;
     imul32(M32(edi + 0xce4));
-    s1 += (int64_t)(((uint64_t)edx << 32) | eax);
-    if (M16(V(0x206f9159)) == 0) {
-        ebx = (uint32_t)(s1 - (int64_t)(((uint64_t)edx << 32) | eax));
-        ecx = (uint32_t)((uint64_t)(s1 - (int64_t)(((uint64_t)edx << 32) | eax)) >> 32);
-        eax = (uint32_t)s1;
-        edx = (uint32_t)((uint64_t)s1 >> 32);
-        edx -= M32(esi + 6);
+    dot = first_two + (((uint64_t)edx << 32) | eax);
+    if (!scaled) {
+        ebx = (uint32_t)first_two;
+        ecx = (uint32_t)(first_two >> 32);
+        eax = (uint32_t)dot;
+        edx = (uint32_t)(dot >> 32) - M32(plane + 6);
         sf = edx >> 31;
-        return;
+        return sf;
     }
-    ecx = (uint32_t)s1;                         /* 0x206e7ca4 */
-    ebx = (uint32_t)((uint64_t)s1 >> 32);
-    eax = M32(esi + 6);
+    ecx = (uint32_t)dot;                        /* 0x206e7cd2 */
+    ebx = (uint32_t)(dot >> 32);
+    eax = M32(plane + 6);
     SET_CX(M16(V(0x206f9159)));
     eax = sar32(eax, CL);
     ebx -= eax;
     sf = ebx >> 31;
+    return sf;
+}
+
+static void plane_facing(void)
+{
+    plane_facing_core(esi);
 }
 
 /* 0x206e7ce5 -- whether the face whose point is at esi and normal at
  * esi+6 faces the eye: the sign flag set when it does.  (point << 16 - eye)
  * . (normal << 16), 64-bit, by the high half; with the scale word set the
  * point's words are scaled down first.  In the map, the negated sum of
- * map_facing() on the normal. */
-static void face_facing(void)
+ * the map dot product on the normal. */
+static uint32_t face_facing_core(uint32_t face)
 {
-    int64_t s1;
-    uint32_t n, c;
+    uint64_t dot;
+    uint32_t shift = 0;
+    int scaled;
 
     edi = G;
     if (M16(edi + 0xdca) != 0) {
         uint32_t keep = esi;
+        uint32_t borrow;
 
-        esi += 6;
-        map_facing();
-        c = AX != 0;
+        esi = face + 6;
+        map_facing_core(face + 6);
+        borrow = AX != 0;
         SET_AX(-AX);
-        SET_DX(~DX);
-        SET_DX(DX + 1 - c);                     /* sbb dx,0xffff */
+        SET_DX(0u - DX - borrow);
         sf = DX >> 15;
         esi = keep;
-        return;
+        return sf;
     }
-    if (M16(V(0x206f9159)) == 0) {
-        SET_AX(M16(esi));
-        eax <<= 16;
-        eax -= M32(edi + 0xcdc);
-        SET_DX(M16(esi + 6));
-        edx <<= 16;
-        imul32(edx);
-        s1 = (int64_t)(((uint64_t)edx << 32) | eax);
-        SET_AX(M16(esi + 2));
-        eax <<= 16;
-        eax -= M32(edi + 0xce0);
-        SET_DX(M16(esi + 8));
-        edx <<= 16;
-        imul32(edx);
-        s1 += (int64_t)(((uint64_t)edx << 32) | eax);
-        SET_AX(M16(esi + 4));
-        eax <<= 16;
-        eax -= M32(edi + 0xce4);
-        SET_DX(M16(esi + 0xa));
-        edx <<= 16;
-        imul32(edx);
-        s1 += (int64_t)(((uint64_t)edx << 32) | eax);
-        ebx = (uint32_t)s1;
-        ecx = (uint32_t)((uint64_t)s1 >> 32);
-        sf = ecx >> 31;
-        return;
+
+    scaled = M16(V(0x206f9159)) != 0;
+    if (scaled) {
+        uint16_t scale = M16(V(0x206f9159));
+
+        SET_CX(scale);                          /* 0x206e7d64 */
+        shift = (uint8_t)scale;
     }
-    SET_CX(M16(V(0x206f9159)));                 /* 0x206e7d64 */
-    n = CL;
-    SET_AX(sar16(M16(esi), n));
-    eax <<= 16;
+    eax = (uint32_t)sar16(M16(face), shift) << 16;
     eax -= M32(edi + 0xcdc);
-    SET_DX(M16(esi + 6));
-    edx <<= 16;
+    edx = (uint32_t)M16(face + 6) << 16;
     imul32(edx);
-    s1 = (int64_t)(((uint64_t)edx << 32) | eax);
-    SET_AX(sar16(M16(esi + 2), n));
-    eax <<= 16;
-    edx = G;
-    eax -= M32(edx + 0xce0);
-    SET_DX(M16(esi + 8));
-    edx <<= 16;
+    dot = ((uint64_t)edx << 32) | eax;
+    eax = (uint32_t)sar16(M16(face + 2), shift) << 16;
+    eax -= M32((scaled ? G : edi) + 0xce0);
+    edx = (uint32_t)M16(face + 8) << 16;
     imul32(edx);
-    s1 += (int64_t)(((uint64_t)edx << 32) | eax);
-    SET_AX(sar16(M16(esi + 4), n));
-    eax <<= 16;
-    edx = G;
-    eax -= M32(edx + 0xce4);
-    SET_DX(M16(esi + 0xa));
-    edx <<= 16;
+    dot += ((uint64_t)edx << 32) | eax;
+    eax = (uint32_t)sar16(M16(face + 4), shift) << 16;
+    eax -= M32((scaled ? G : edi) + 0xce4);
+    edx = (uint32_t)M16(face + 0xa) << 16;
     imul32(edx);
-    s1 += (int64_t)(((uint64_t)edx << 32) | eax);
-    ebx = (uint32_t)s1;
-    edi = (uint32_t)((uint64_t)s1 >> 32);
-    sf = edi >> 31;
+    dot += ((uint64_t)edx << 32) | eax;
+    ebx = (uint32_t)dot;
+    if (scaled)
+        edi = (uint32_t)(dot >> 32);
+    else
+        ecx = (uint32_t)(dot >> 32);
+    sf = (uint32_t)(dot >> 63);
+    return sf;
 }
 
-/* The vertices of a face, table indices from esi: the first, then the
+static void face_facing(void)
+{
+    face_facing_core(esi);
+}
+
+/* The vertices of a face, table indices from cursor: the first, then the
  * rest.  dec ecx then loop: a face of one vertex (or none) wraps ecx and
  * walks some four billion. */
-static void face_vertices(void)
+static uint32_t face_vertices(uint32_t cursor, uint32_t count)
 {
-    uint32_t keep_ecx, keep_esi;
+    uint32_t index = (uint32_t)(int32_t)(int16_t)M16(cursor);
 
-    lods16();
-    eax = (uint32_t)(int32_t)(int16_t)AX;
-    keep_ecx = ecx, keep_esi = esi;
-    table_first();
-    esi = keep_esi, ecx = keep_ecx;
-    ecx--;
+    cursor += 2;
+    eax = index;
+    esi = cursor;
+    indexed_flat_first(index);
+    esi = cursor;
+    ecx = count;
+    ecx = --count;
     do {
-        lods16();
-        eax = (uint32_t)(int32_t)(int16_t)AX;
-        keep_ecx = ecx, keep_esi = esi;
-        table_next();
-        esi = keep_esi, ecx = keep_ecx;
-    } while (--ecx != 0);
+        index = (uint32_t)(int32_t)(int16_t)M16(cursor);
+        cursor += 2;
+        eax = index;
+        esi = cursor;
+        indexed_flat_next(index);
+        esi = cursor;
+        ecx = count;
+        ecx = --count;
+    } while (count != 0);
+    return cursor;
 }
 
 /* 0x206e40a4 -- 0x1d, face: when it faces the eye, a surface of the table
@@ -2921,34 +2970,34 @@ static void face_vertices(void)
  * the surface opcode's handler as a subroutine, counter step and all. */
 static void op_face(void)
 {
-    esi += 2;
-    lods16();
-    eax = (uint32_t)(int32_t)(int16_t)AX;
-    {
-        uint32_t count = eax;
+    uint32_t cursor = esi + 2;
+    uint32_t count = (uint32_t)(int32_t)(int16_t)M16(cursor);
+    uint32_t facing;
 
-        face_facing();
-        ecx = count;
-    }
-    if (!sf) {
-        ecx += ecx;                             /* 0x206e411d */
-        ecx += 0x10;
+    cursor += 2;
+    eax = count;
+    esi = cursor;
+    facing = face_facing_core(cursor);
+    ecx = count;
+    if (!facing) {
+        ecx = 2u * count + 0x10;                 /* 0x206e411d */
         M32(V(0x206f9126)) += ecx;
         return;
     }
-    esi += 6;
+    cursor += 6;
+    esi = cursor;
     edi = G;
     if (M16(edi + 0xdca) == 0) {
-        uint32_t keep = ecx;
+        uint16_t light = shade_core(cursor);
 
-        shade();
-        shade_colour();
-        ecx = keep;
+        shade_colour_core(light);
+        ecx = count;
     }
-    esi += 6;
+    cursor += 6;
+    esi = cursor;
     op_surface();
-    face_vertices();
-    M32(V(0x206f9126)) = esi;
+    cursor = face_vertices(cursor, count);
+    M32(V(0x206f9126)) = cursor;
     edi = G;
     if (M16(edi + 0xdca) != 0)
         M32(edi + 0x3c0) = 0x6800;
@@ -2960,31 +3009,31 @@ static void op_face(void)
  * GLOBAL +0x1298 is set.  Drawing off after, either way. */
 static void op_facet(void)
 {
-    uint32_t count;
+    uint32_t cursor = esi + 2;
+    uint32_t count = (uint32_t)(int32_t)(int16_t)M16(cursor);
 
-    esi += 2;
-    lods16();
-    eax = (uint32_t)(int32_t)(int16_t)AX;
-    count = eax;                                /* push eax */
-    plane_facing();
-    if (sf) {
-        esi += 0xa;                             /* 0x206e433c */
-        eax = count;
-        eax += eax;
-        eax += esi;
+    cursor += 2;
+    eax = count;
+    esi = cursor;
+    if (plane_facing_core(cursor)) {
+        cursor += 0xa;                          /* 0x206e433c */
+        esi = cursor;
+        eax = cursor + 2u * count;
         M32(V(0x206f9126)) = eax;
         goto off;
     }
     edi = G;
     if (M16(edi + 0xdca) == 0) {
-        shade();
-        shade_colour();
+        uint16_t light = shade_core(cursor);
+
+        shade_colour_core(light);
     }
-    esi += 0xa;
+    cursor += 0xa;
+    esi = cursor;
     ecx = count;
     op_surface();
-    face_vertices();
-    M32(V(0x206f9126)) = esi;
+    cursor = face_vertices(cursor, count);
+    M32(V(0x206f9126)) = cursor;
     edi = G;
     if (M16(edi + 0xdca) != 0) {
         if (M32(edi + 0x1298) != 0)
@@ -10605,39 +10654,39 @@ void (*g3d_facet_observer)(uint32_t continuation, uint32_t merged,
         g3d_facet_observer(continuation, merged, counter);                     \
 } while (0)
 
-/* 0x206f1978 -- 0x27, a facet that keeps its plane (plane_facing leaves
- * esi on it; its five words go to 0x206f91ab..0x206f91b3): shaded unless GLOBAL +0xcb6 is set, GLOBAL
- * +0xc90 twice +0xcb6 while it draws, the flat clipper always. Encoded count
+/* 0x206f1978 -- 0x27, a facet that keeps its five plane words at
+ * 0x206f91ab..0x206f91b3. It uses the flat clipper, shades unless the word
+ * GLOBAL +0xcb6 is set, and doubles that word into +0xc90. Encoded count
  * 1 starts with CX zero. A continuation with a zero high half merges to 0,
  * which LOOP decrements to 0xffffffff. The next continuation can replace
  * the upper word. */
 static void op_plane_facet(void)
 {
-    uint16_t count;
-    uint32_t i, counter;
+    uint32_t cursor = esi + 2;
+    uint16_t count = M16(cursor);
+    uint32_t facing, i, index, counter;
 
-    esi += 2;
-    lods16();
-    count = AX;                                 /* push ax */
-    plane_facing();
-    SET_CX(count);                              /* pop cx */
-    if (sf) {
-        SET_CX(CX + CX);                        /* 0x206f1a34 */
-        SET_CX(CX + 0xe);
-        ecx = CX;
+    cursor += 2;
+    SET_AX(count);
+    esi = cursor;
+    facing = plane_facing_core(cursor);
+    SET_CX(count);                              /* 0x206f1986 */
+    if (facing) {
+        ecx = (uint16_t)(2u * count + 0xe);      /* 0x206f1a34 */
         M32(V(0x206f9126)) += ecx;
         goto off;
     }
     edi = G;
     if (M16(edi + 0xcb6) == 0) {
-        uint16_t c = CX;
+        uint16_t light = shade_core(cursor);
 
-        shade();
-        shade_colour();
-        SET_CX(c);
+        shade_colour_core(light);
+        SET_CX(count);
     }
     for (i = 0; i < 5; i++) {
-        lods16();
+        SET_AX(M16(cursor));
+        cursor += 2;
+        esi = cursor;
         M16(V(0x206f91ab) + 2 * i) = AX;
     }
     edi = G;
@@ -10645,35 +10694,33 @@ static void op_plane_facet(void)
     SET_AX(AX + AX);
     M16(edi + 0xc90) = AX;
     polygon_count();
-    lods16();
-    eax = (uint32_t)(int32_t)(int16_t)AX;
-    {
-        uint16_t c = CX;
-        uint32_t keep = esi;
-
-        table_first();
-        esi = keep;
-        SET_CX(c);
-    }
-    counter = (uint16_t)(count - 1);
+    index = (uint32_t)(int32_t)(int16_t)M16(cursor);
+    cursor += 2;
+    eax = index;
+    esi = cursor;
+    indexed_flat_first(index);
+    esi = cursor;
+    SET_CX(count);
+    counter = (uint16_t)(count - 1u);
     ecx = counter;
     /* RETAIL BUG (kept): G3D-10 -- restore only CX and decrement all 32 bits,
      * keeping the high half of the terminal continuation even on rejection. */
     do {
-        uint32_t keep, continuation, merged;
+        uint32_t continuation, merged;
 
-        lods16();
-        eax = (uint32_t)(int32_t)(int16_t)AX;
-        keep = esi;
-        continuation = table_next();
-        esi = keep;
+        index = (uint32_t)(int32_t)(int16_t)M16(cursor);
+        cursor += 2;
+        eax = index;
+        esi = cursor;
+        continuation = indexed_flat_next(index);
+        esi = cursor;
         merged = (continuation & 0xffff0000u) | (uint16_t)counter;
         ecx = merged;
         counter = merged - 1u;
         ecx = counter;
         FACET_STEP(continuation, merged, counter);
     } while (counter != 0);
-    M32(V(0x206f9126)) = esi;
+    M32(V(0x206f9126)) = cursor;
     polygon_close();
 off:
     edi = G;

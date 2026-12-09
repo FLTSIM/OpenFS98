@@ -595,6 +595,11 @@ cursor deltas and verifies direct ordinary and flat matrix scratch
 against entry ESP minus 64 and 68 bytes respectively. ABI-off retains
 the scratch sentinel.
 
+Story 1.9g2h adds no HG2D entries. Its mixed probe separates the `+0x40`
+copy gate from the `+0x3c` and `+0x44` cells: reuse changes `+0x3c` or
+`+0x44` alone, refresh changes only `+0x40` with an independent table
+sentinel, and gates keyed on either wrong cell are caught.
+
 ## Slice 8: Gouraud vertices and fill
 
 `src/hg2d/hg2d_gouraud.inc` implements +0x74 (`0x20785375`, five arguments)

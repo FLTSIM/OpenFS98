@@ -381,6 +381,22 @@ deltas, seven producer routes, eight early closes and nine divide repairs.
 The bounded runs on both trees had zero differences. Full evidence runs
 from `~/openfs98-verify/p19g2g/queue.sh`.
 
+Story 1.9g2h passes vertices, cursors, indices, counts, facing results
+and light explicitly through the flat surface producers
+(`0x05/06/07/08/09/0f/10`), the indexed helpers, facing and shade, and the
+`0x1d`, `0x3e` and `0x27` face loops, including the `0x27` cursor handoff.
+The register globals, flags, interpreter, thunks and bridge remain.
+Retail-ABI behavior is unchanged and HG2D reuses g2g's `+0x40` and `+0x44`
+entries. Line arms, transforms and mesh traversal are deferred to g2i–g2k.
+
+The directed surface lane adds 51 cases: producers, facing and light
+(including the overflow vector, which matched retail), ordinary loops,
+exits and gates, and 23 compatibility wrappers. Its verdicts pin each
+case, variant and side row, checkpoint fields and missing or extra events.
+A facet loop that runs past its fixture stops and counts as a difference,
+so a perturbed count reports instead of faulting. Full evidence runs
+from `~/openfs98-verify/p19g2h/queue.sh`.
+
 ## Divides into the host's repair
 
 G3D divides by zero and into overflow and relies on the host's filter

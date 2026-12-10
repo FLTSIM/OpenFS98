@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Deliberate Advanced Weather core/initializer changes; require real differences."""
+import break_verdict as bv
+import break_select
 import module_flags
 from pathlib import Path
 import hashlib
@@ -35,9 +37,8 @@ def main():
         ('temperature-units', 'temperature', 'units?0xf8ef:0xf8f0', 'units?0xf8f0:0xf8ef'),
         ('temperature-notify-cleanup', 'temperature', 'state.cleanup=kind?0x25850:0x257f4;', 'state.cleanup=0x25850;'),
     ]
-    chosen = [row for row in mutations if len(sys.argv) == 1 or row[0] in sys.argv[1:]]
-    if set(sys.argv[1:]) - {row[0] for row in mutations}:
-        raise ValueError('unknown core mutation')
+    names = break_select.Sel('world_advanced_core_breaks.py', '[NAME...]').resolve([row[0] for row in mutations])
+    chosen = [row for row in mutations if row[0] in names]
     output = Path('bin/world-diff/advanced-core-breaks')
     output.mkdir(parents=True, exist_ok=True)
     inputs = [*Path('src/world').glob('*.h'), *Path('src/world').glob('world_advanced*'),
@@ -69,7 +70,7 @@ def main():
             run = subprocess.run(['timeout', '60s', 'wine', str(executable), '64', '0x4a971b63', 'unwind'], capture_output=True)
             log = run.stdout + run.stderr
             (work / 'run.log').write_bytes(log)
-            result = 'DETECTED' if run.returncode == 1 and b'DIFFER ' in log and b'FAULT ' not in log else f'NOT DETECTED (exit {run.returncode})'
+            result = 'DETECTED' if bv.lane('world_time_core').caught(run.returncode, run.stdout, run.stderr) else f'NOT DETECTED (exit {run.returncode})'
         print(f'{name}: {result}', flush=True)
         results.append({'name': name, 'result': result, 'executable_sha256': hashlib.sha256(executable.read_bytes()).hexdigest() if executable.exists() else None})
     (output / 'results.json').write_text(json.dumps(results, indent=2) + '\n')

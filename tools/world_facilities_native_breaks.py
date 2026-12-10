@@ -28,7 +28,7 @@ MUTATIONS = [
 def main():
     return world_native.ui_main(
         'World facilities native mutations', 'bin/world-diff/facilities-native-breaks', 'worldfacilitiesuidiff.c', 'FACILITIES UI DIFFER', MUTATIONS,
-        lambda name: '4', timeout=240, unknown='unknown list native mutation')
+        lambda name: '4', timeout=240)
 
 
 if __name__ == '__main__':

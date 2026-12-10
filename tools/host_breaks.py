@@ -11,6 +11,8 @@ an equivalence; either way it is reported.
 Usage: tools/host_breaks.py [N] [name...]   (from the repository root, after
        tools/ofs hostdiff)
 """
+import break_verdict as bv
+import break_select
 import os
 import re
 import shutil
@@ -23,17 +25,13 @@ import break_pool
 import break_build_only
 import module_flags
 
-args = sys.argv[1:]
+_SEL = break_select.Sel("host_breaks.py", "[N] [NAME...] [--build-only DIR]")
 BUILD_ONLY = None                     # --build-only DIR: compile every case's host.c to DIR/<case>/mutant.o, run nothing
-if "--build-only" in args:
-    i = args.index("--build-only")
-    BUILD_ONLY = args[i + 1] if i + 1 < len(args) else ""
-    if not BUILD_ONLY or BUILD_ONLY.startswith("--"):
-        sys.stderr.write("--build-only needs a directory\n")
-        sys.exit(2)
-    del args[i:i + 2]
-N = int(args.pop(0)) if args and args[0].isdigit() else 2000
-ONLY = args
+if "--build-only" in _SEL.args:
+    BUILD_ONLY = _SEL.flag("--build-only")
+_N = _SEL.number()
+N = 2000 if _N is None else _N
+ONLY = _SEL.args
 BREAK = "bin/difftest/host_break.c"
 
 # (name, old, new[, why it cannot show]).  A fourth element marks a break
@@ -657,8 +655,9 @@ def one(entry, w):
     last = [l for l in run.stdout.splitlines() if l.startswith("hostdiff:")]
     # only a finished comparison that reports differences is a catch: a crash, a load failure
     # or a harness guard (exit 2-6) is not, as main_breaks.py learnt from 27 hidden misses
-    caught = run.returncode == 124 or (run.returncode == 1 and bool(last) and re.search(r" [1-9][0-9]* differ$", last[-1]) is not None)
-    crashed = not caught and run.returncode != 0
+    decision = bv.lane("host")        # a timeout (exit 124) is never a catch; only exit 1 with a positive `hostdiff: N differ`
+    caught = decision.caught(run.returncode, run.stdout, run.stderr)
+    crashed = not caught and not decision.clean(run.returncode, run.stdout, run.stderr)
     verdict = ("caught" if caught else "CRASHED (exit %d)" % run.returncode if crashed
                else "equivalent" if len(entry) > 3 else "MISSED")
     w.rec = dict(name=name, unit="host.c", build_exit=0, exit=exit_raw, summary=last[-1] if last else None, differ=first)
@@ -682,7 +681,8 @@ def build_only(src):
 
 
 def main():
-    global src
+    global src, ONLY
+    ONLY = _SEL.resolve([e[0] for e in BREAKS], ONLY)
     src = open("src/host/host.c").read()
     if BUILD_ONLY:
         return build_only(src)

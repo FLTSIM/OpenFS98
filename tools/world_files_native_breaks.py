@@ -23,7 +23,7 @@ MUTATIONS = [
 def main():
     return world_native.ui_main(
         'World world-files native mutations', 'bin/world-diff/files-native-breaks', 'worldfilesuidiff.c', 'FILES UI DIFFER', MUTATIONS,
-        lambda name: '10', timeout=180, unknown='unknown list native mutation')
+        lambda name: '10', timeout=180)
 
 
 if __name__ == '__main__':

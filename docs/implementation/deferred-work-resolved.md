@@ -197,3 +197,29 @@ Entries moved from `deferred-work.md` once resolved (2026-11-25), unchanged and 
   summary: Fix the two pre-existing 1.4 harness differences, both probably harness artifacts. `g3ddiff-meshc-run` (43/20000): `g3ddiff.c` never matches `g3d_mesh_precision` (24 since `48756cd`) to retail's 53-bit default. `gauges-panels-run` (143/1000): `gauge_pointer()` does not normalise pointers into a rebuilt gauge's image outside `.data` (different `.rsrc` RVA and image base). The draft spec is ready for Checkpoint 1.
   evidence: read-only analysis 2026-11-25; `48756cd` is an ancestor of `27371fb` (same scenario lists); `all-gauges-panels` (which normalises those words) gave 0 differ in ~/openfs98-verify/p14-final. Each needs one confirming wine run (in the spec) when the wine lock is free.
   resolved: Story 1.4z, 2026-11-26 (both harness differences fixed; `docs/implementation/spec-1-4z-two-harness-differences-fixed.md`).
+
+- source_spec: `docs/implementation/spec-1-4z-two-harness-differences-fixed.md`
+  summary: G3D's break runner `tools/g3d_breaks.py` marks a run that hung past 900 s as caught (`TimeoutExpired` sets `caught = True`), so 10 of the documented 278 caught at N=1000 are timeouts: the strict verdict (a break is caught only on exit 1 with a non-zero `N differ`) gives 268 caught, 7 proven equivalent, 42 missed. Apply the strict verdict in the runner, then rerun `tools/ofs g3d-breaks N=1000` from a frozen copy and update `docs/tools.md` and `docs/modules/g3d.md`. Pre-existing; Story 1.4z keeps 278 as the equality check for its unrelated change.
+  evidence: Codex review of 1.4z (`~/openfs98-verify/p14z-code-review.out`, finding 7); `~/openfs98-verify/p14z-g3d-breaks/r_breaks.log` has ten `caught  hung past 900 s` lines.
+  resolved: Cleanup 5a, 2026-12-10 -- the timeout rejection is source-verified at `tools/g3d_breaks.py:1370-1374,1432 (after the break_verdict import shifted the file by one line; the original citation was 1369-1378,1426-1437)` (`TimeoutExpired` sets `caught = False`, so a hang is a miss in both the full and portable modes); the strict count and the update of `docs/tools.md` and `docs/modules/g3d.md` follow the N=1000 rerun, pending in `deferred-work.md` (Cleanup 5a strict-count remeasurement).
+
+- source_spec: `docs/implementation/spec-cleanup-5-break-verdicts-strict.md`
+  summary: Cleanup 5c: `cmake_verify` checks each break row's anchored, command-specific summary (WORLD `M / N mutations detected` and `M/N actual differences`, FLIGHTS `N/N caught`, PANELS' separate categories, CONTROLS' compact form, parseable HOST expectations) together with a runner completion status carried through CMake and `tools/ofs`, distinct from a failed build dependency.
+  evidence: split from cleanup 5 on 2026-12-10 (user); review findings 1 and 4 in `~/openfs98-verify/cleanup5/spec-review.out`.
+  resolved: Cleanup 5c, 2026-12-10 (`docs/implementation/spec-cleanup-5c-cmake-verify-break-summaries.md`): `tools/cmake_verify.py` judges each break row from the runner's last summary of its command's own form (table of all 91 `*-breaks` targets) and the runner's exit status, carried by `tools/ofs_status.py` records written by the `*-breaks` targets' commands; HOST's and PANELS' expectations parse as documented.
+## Resolved by spec-cleanup-6a (2026-12-10)
+
+- source_spec: `docs/implementation/spec-cleanup-4b-image-extents.md`
+  summary: RESOLVED by spec-cleanup-6a-data-image-guards.md (2026-12-10): `rdata=` and `switch=` windows in `tools/data_images.txt` name no object: they are content searches (unique, inside one section, relocation-checked), so which C object holds each `.rdata` range or switch table is not proven (4b covered the `.data` image, `tail=` and `bound=`).
+  evidence: left out of scope by spec-cleanup-4b; an `rdata_obj=` field with the same `FS98_IMAGE_END` extents would close it.
+  resolved: Cleanup 6a, 2026-12-10 (`rdata=` and `switch=` windows are read from their pinned owner objects; HOST's window is the one documented exception, see deferred-work.md; `docs/implementation/spec-cleanup-6a-data-image-guards.md`).
+
+- source_spec: `docs/implementation/spec-1-4k-advdrv-sound-panels-controls-data.md`
+  summary: RESOLVED by spec-cleanup-6a-data-image-guards.md (2026-12-10): Guard ADVDRV's 96 typed `.rdata` doubles (`advdrv_rdata` in `src/advdrv/advdrv.c`), SOUND's `sound_consts.inc` and NUMERIC's `fs98_numeric_rdata` (seven bit patterns, indices 0 and 3 read; slice 12) against later edits. gcc folds them into our literal pool, so no `rdata=` window exists. A retail-side check could parse the pool and compare it with retail's `.rdata`, with a per-build hash of the parsed values.
+  evidence: slice 11 review; `--rdata 0x9000:0x300` finds 0 matches in ours; today the values are proven only by whole-DLL identity with the pre-slice build.
+  resolved: Cleanup 6a, 2026-12-10 (`fold=` rows: 149 source values parsed and compared with retail, hashed per build; `docs/implementation/spec-cleanup-6a-data-image-guards.md`).
+
+- source_spec: `docs/implementation/spec-1-4m-global-hg2d-data.md`
+  summary: RESOLVED by spec-cleanup-6a-data-image-guards.md (2026-12-10): Guard `src/hg2d/hg2d_projective_tables.inc`, the tail tables from retail's `.text` whose words are retail code addresses, with a check against retail's `.text` at the addresses its header lists, and a per-build hash.
+  evidence: slice 13 Codex review; once `gen_hg2d_data.py` is gone, only DLL identity proves them.
+  resolved: Cleanup 6a, 2026-12-10 (`tails=hg2d`: 12 arrays against retail's `.text` spans, hashed per build; `docs/implementation/spec-cleanup-6a-data-image-guards.md`).

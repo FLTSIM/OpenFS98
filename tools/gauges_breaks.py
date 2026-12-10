@@ -9,6 +9,8 @@ The accepted source, DLL and extracted resources stay untouched.
 --build-only builds each case's mutant DLL, keeps it as DIR/<case>/mutant.dll with meta.json, and runs
 nothing; a case name matching nothing exits non-zero.
 """
+import break_verdict as bv
+import break_select
 import json
 import module_flags
 import shutil
@@ -19,18 +21,10 @@ import sys
 
 
 def main():
-    argv = sys.argv[1:]
-    build_only = None
-    if '--build-only' in argv:
-        i = argv.index('--build-only')
-        build_only = Path(argv[i + 1])
-        del argv[i:i + 2]
-    suction = '--suction' in argv
-    only = [a for a in argv if not a.startswith('--')]
-    gauge = 'suction' if suction else 'warning'
-    directory = Path('bin/gauges-diff/suction-breaks' if suction else 'bin/gauges-diff/breaks')
-    directory.mkdir(parents=True, exist_ok=True)
-    source = Path(f'src/gauges/{gauge}.c').read_text()
+    sel = break_select.Sel('gauges_breaks.py', '[--suction] [--build-only DIR] [CASE...]')
+    build_only = sel.flag('--build-only')
+    build_only = Path(build_only) if build_only else None
+    suction = sel.switch('--suction')
     breaks = [
         ('failures-service', 'panel_service(0x60)', 'panel_service(0x68)'),
         ('install-service', 'panel_service(0x64)', 'panel_service(0x70)'),
@@ -72,12 +66,14 @@ def main():
             ('skip-install', '((panel_two)(uintptr_t)panel_service(0x64))(suction_image.words[0x1d0 / 4], context);',
              '(void)context;'),
         ]
-    passed = 0
     cases = breaks + [('bitmap', '', '')] + ([('bitmap-second', '', '')] if suction else [])
-    if only:
-        cases = [c for c in cases if c[0] in only]
-    if not cases:
-        raise SystemExit('no case matches ' + ' '.join(only))
+    only = sel.resolve([c[0] for c in cases])
+    gauge = 'suction' if suction else 'warning'
+    directory = Path('bin/gauges-diff/suction-breaks' if suction else 'bin/gauges-diff/breaks')
+    directory.mkdir(parents=True, exist_ok=True)
+    source = Path(f'src/gauges/{gauge}.c').read_text()
+    passed = 0
+    cases = [c for c in cases if c[0] in only]
     for name, before, after in cases:
         text = source
         if before:
@@ -117,8 +113,7 @@ def main():
         run = subprocess.run(['wine', 'bin/gauges-diff/' + ('suctiondiff.exe' if suction else 'gaugesdiff.exe'), '100', str(dll)],
                              capture_output=True, text=True, timeout=30)
         output = run.stdout + run.stderr
-        caught = run.returncode == 1 and any(message in output for message in (
-            'callback mismatch', '.data+', 'initial data/bitmap comparison failed', 'clamp mismatch'))
+        caught = bv.lane('gauges').caught(run.returncode, run.stdout, run.stderr)   # the bare `initial data/bitmap` line is uncredited (5d)
         (directory / f'{name}.log').write_text(output)
         print(f'{name}: {"caught" if caught else "FAILED"}', flush=True)
         if not caught:

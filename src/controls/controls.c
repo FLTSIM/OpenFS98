@@ -4712,6 +4712,7 @@ struct controls_rdata controls_rdata __attribute__((aligned(8))) = {
     .k_02a8 = -0x1.3880000000000p+13,
     .k_02b0 = 0x1.94d7500000000p-193,
 };
+FS98_IMAGE_END(controls_rdata)
 
 static const uint16_t rdata_pointers[][2] = {
 #include "controls_pointers.inc"

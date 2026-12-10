@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Build isolated dynamic-core mutants; require actual DIFFER transcripts."""
+import break_verdict as bv
+import break_select
 import module_flags
 from pathlib import Path
 import os
 import subprocess
 
+break_select.Sel('world_dynamic_breaks.py', '(no arguments)').none()
 root = Path(__file__).resolve().parent.parent
 output_dir = root / 'bin/world-diff/dynamic-breaks'
 output_dir.mkdir(parents=True, exist_ok=True)
@@ -50,7 +53,7 @@ for name, before, after in mutations:
                             cwd=root, env=os.environ.copy(), capture_output=True,
                             text=True, timeout=120)
     (output_dir / f'{name}.log').write_text(result.stdout + result.stderr)
-    if result.returncode != 1 or 'DIFFER scenario=' not in result.stderr:
+    if not bv.lane('world_core').caught(result.returncode, result.stdout, result.stderr):
         raise SystemExit(f'{name}: no actual difference (exit {result.returncode})\n{result.stderr}')
     print(f'{name}: detected', flush=True)
 print(f'World dynamic core: {len(mutations)} / {len(mutations)} mutations detected')

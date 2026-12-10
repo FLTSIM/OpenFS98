@@ -4,6 +4,8 @@
 Run from the repository root after tools/ofs hg2d.
 Does not edit the source or the baseline DLL. Wine needs normal host access.
 """
+import break_verdict as bv
+import break_select
 import module_flags
 import os
 from pathlib import Path
@@ -21,11 +23,6 @@ for section in ('palette', 'draw', 'mip_build', 'mip', 'dither', 'projective', '
         sections[section] = sections[section].replace('#include "hg2d_dither.inc"', sections['dither'])
     source = source.replace('#include "hg2d_%s.inc"' % section, sections[section])
 source = source.replace('#include "hg2d_scale.h"', (root / 'src/hg2d/hg2d_scale.h').read_text())
-build = root / os.environ.get('HG2D_BREAKS_DIR', 'bin/hg2d-breaks')
-build.mkdir(parents=True, exist_ok=True)
-shutil.copyfile(root / os.environ.get('HG2D_BASELINE_DIR', 'bin/hg2d-diff') / 'hg2ddiff.exe', build / 'hg2ddiff.exe')
-shutil.copyfile(root / 'orig/Modules/HG2D.DLL', build / 'HG2D_retail.dll')
-shutil.copyfile(root / 'orig/Modules/UTIL.DLL', build / 'UTIL_retail.dll')
 mutations = [
     ('descriptor width', 'descriptor[1] != 0x100', 'descriptor[1] != 0xff'),
     ('descriptor kind', 'descriptor[0] != 1', 'descriptor[0] != 0'),
@@ -1854,22 +1851,36 @@ software_abi_mutations = [
 ]
 mutations += software_abi_mutations
 software_abi_names = {name for name, _, _, _ in software_abi_mutations}
-if len(sys.argv) > 2 and sys.argv[2] not in {suite for _, _, _, suite in mutations}:
-    raise SystemExit('Unknown mutation family: ' + sys.argv[2])
+# The selection is settled before the fixtures are copied: [N] [FAMILY], HG2D_MUTATION_NAME and HG2D_RESUME_AFTER name rows of the
+# one family (an empty variable is not "unset").
+_SEL = break_select.Sel('hg2d_breaks.py', '[N] [FAMILY]   (environment HG2D_MUTATION_NAME=name, HG2D_RESUME_AFTER=name)')
+_N = _SEL.number()
+if len(_SEL.args) > 1:
+    _SEL.die('one family at most, got %s' % ' '.join(repr(a) for a in _SEL.args))
+_FAMILY = _SEL.resolve(list(dict.fromkeys(row[3] for row in mutations)), final=False)[0] if _SEL.args else None
+_ROWS = [row[0] for row in mutations if _FAMILY in (None, row[3])]
+for _VAR in ('HG2D_MUTATION_NAME', 'HG2D_RESUME_AFTER'):
+    if _VAR in os.environ and os.environ[_VAR] not in _ROWS:
+        _SEL.die('%s=%r is not a mutation%s' % (_VAR, os.environ[_VAR], ' of the family ' + _FAMILY if _FAMILY else ''))
+_PICKED = [name for name in _ROWS if os.environ.get('HG2D_MUTATION_NAME', name) == name]
+if 'HG2D_RESUME_AFTER' in os.environ:
+    _PICKED = [name for name in _PICKED if _ROWS.index(name) > _ROWS.index(os.environ['HG2D_RESUME_AFTER'])]
+_SEL.done(_PICKED)
+build = root / os.environ.get('HG2D_BREAKS_DIR', 'bin/hg2d-breaks')
+build.mkdir(parents=True, exist_ok=True)
+shutil.copyfile(root / os.environ.get('HG2D_BASELINE_DIR', 'bin/hg2d-diff') / 'hg2ddiff.exe', build / 'hg2ddiff.exe')
+shutil.copyfile(root / 'orig/Modules/HG2D.DLL', build / 'HG2D_retail.dll')
+shutil.copyfile(root / 'orig/Modules/UTIL.DLL', build / 'UTIL_retail.dll')
 missed = []
 tested = 0
 resume_after = os.environ.get('HG2D_RESUME_AFTER')
 mutation_name = os.environ.get('HG2D_MUTATION_NAME')
-if mutation_name and mutation_name not in {name for name, _, _, _ in mutations}:
-    raise SystemExit('Unknown mutation: ' + mutation_name)
-if resume_after and resume_after not in {name for name, _, _, _ in mutations}:
-    raise SystemExit('Unknown resume mutation: ' + resume_after)
 for name, old, new, suite in mutations:
     if resume_after:
         if name == resume_after:
             resume_after = None
         continue
-    if len(sys.argv) > 2 and sys.argv[2] != suite:
+    if _FAMILY is not None and _FAMILY != suite:
         continue
     if mutation_name and mutation_name != name:
         continue
@@ -1897,7 +1908,7 @@ for name, old, new, suite in mutations:
     # Wine helpers can inherit pipe handles after the test process exits.
     # Files let wait() use the actual process status without waiting for EOF.
     with tempfile.TemporaryFile(mode='w+t') as stdout, tempfile.TemporaryFile(mode='w+t') as stderr:
-        result = subprocess.run(['wine', 'hg2ddiff.exe', sys.argv[1] if len(sys.argv) > 1 else '64',
+        result = subprocess.run(['wine', 'hg2ddiff.exe', '64' if _N is None else str(_N),
                                  suite, 'full' if suite == 'colours' else 'scripts'],
                                 cwd=build, env={**os.environ, 'WINEDEBUG': '-all'},
                                 stdout=stdout, stderr=stderr, timeout=120)
@@ -1905,7 +1916,7 @@ for name, old, new, suite in mutations:
         result_stdout, result_stderr = stdout.read(), stderr.read()
     # Only a reported differential mismatch counts; a broken fixture or a
     # harness crash must be investigated, not counted as a caught mutation.
-    caught = result.returncode == 1 and ' differs:' in result_stdout
+    caught = bv.lane('hg2d', suite=suite).caught(result.returncode, result_stdout, result_stderr)
     print(('%s: ' % name) + ('caught' if caught else 'MISSED / ERROR'), flush=True)
     if not caught or name in software_abi_names:
         print(result_stdout + result_stderr, end='', flush=True)

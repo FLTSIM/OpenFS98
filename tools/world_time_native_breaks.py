@@ -36,7 +36,7 @@ POSTS = {'accept-descriptor-cache': [(b'        void *data=PTR(object,0x10dc);vt
 def main():
     return world_native.ui_main(
         'World time native mutations', 'bin/world-diff/time-native-breaks', 'worldtimeuidiff.c', 'TIME UI DIFFER', MUTATIONS,
-        lambda name: '3', timeout=180, baseline_dll=True, artifacts=True, posts=POSTS, unknown='unknown time native mutation')
+        lambda name: '3', timeout=180, artifacts=True, posts=POSTS)
 
 
 if __name__ == '__main__':

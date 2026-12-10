@@ -9,6 +9,8 @@ Usage: tools/mpchat_ui_breaks.py [name...] [--build-only DIR]   (from the reposi
        --build-only builds each case's DLL and harness, one at a time, keeps them as
        DIR/<case>/mutant.dll and harness.exe with meta.json, and runs nothing (no baseline).
 """
+import break_verdict as bv
+import break_select
 import module_flags
 from pathlib import Path
 import hashlib
@@ -21,20 +23,6 @@ import tempfile
 
 
 def main():
-    build_only = None
-    if '--build-only' in sys.argv:
-        i = sys.argv.index('--build-only')
-        if i + 1 >= len(sys.argv) or not sys.argv[i + 1] or sys.argv[i + 1].startswith('--'):
-            print('--build-only needs a directory', file=sys.stderr)
-            return 2
-        build_only = Path(sys.argv[i + 1])
-        del sys.argv[i:i + 2]
-    directory = Path('bin/mpchat-ui/breaks')
-    inputs = [*Path('src/mpchat').iterdir(), Path('include/fs98/abi.h'), Path('include/fs98/retail_abi.h'), Path('include/fs98/image_end.h'), Path('include/fs98/arena.h'),
-              Path('include/fs98/linkage.h'), Path('include/fs98/host.h'), Path('tools/difftest/argcount.h'),
-              Path('tools/difftest/mpchatuidiff.c')]
-    sources = {str(path): path.read_bytes() for path in inputs if path.is_file()}
-    sources['mpchat.res'] = Path('bin/mpchat-ui/mpchat.res').read_bytes()
     mutations = [
         ('sender-color', 'fs98_handle(line), 0xff0000, 2, 0, 0);', 'fs98_handle(line), 0x00ff00, 2, 0, 0);'),
         ('message-indent', 'append(M32(S_CHAT), text, 0, 1, 1, 0);', 'append(M32(S_CHAT), text, 0, 1, 0, 0);'),
@@ -52,9 +40,16 @@ def main():
         ('unregister-class', '    UnregisterClassA(STR(S_CLASS), (HINSTANCE)(uintptr_t)M32(S_INSTANCE));', '    (void)S_CLASS;'),
         ('free-unknown-string', '    return H_FREE(S_UNKNOWN);', '    return 0;'),
     ]
-    requested = set(sys.argv[1:])
-    if requested - {entry[0] for entry in mutations}:
-        raise ValueError('unknown native MPCHAT mutation')
+    sel = break_select.Sel('mpchat_ui_breaks.py', '[NAME...] [--build-only DIR]')
+    build_only = sel.flag('--build-only')
+    build_only = Path(build_only) if build_only else None
+    requested = set(sel.resolve([entry[0] for entry in mutations]))
+    directory = Path('bin/mpchat-ui/breaks')
+    inputs = [*Path('src/mpchat').iterdir(), Path('include/fs98/abi.h'), Path('include/fs98/retail_abi.h'), Path('include/fs98/image_end.h'), Path('include/fs98/arena.h'),
+              Path('include/fs98/linkage.h'), Path('include/fs98/host.h'), Path('tools/difftest/argcount.h'),
+              Path('tools/difftest/mpchatuidiff.c')]
+    sources = {str(path): path.read_bytes() for path in inputs if path.is_file()}
+    sources['mpchat.res'] = Path('bin/mpchat-ui/mpchat.res').read_bytes()
     for name, before, _ in mutations:         # each anchor once, checked before anything is made
         if sources['src/mpchat/mpchat.c'].count(before.encode()) != 1:
             raise ValueError(f'{name}: mutation must match exactly once')
@@ -135,7 +130,7 @@ def run_jobs(jobs, sources, directory, build_only):
                 print(f'baseline: FAILED\n{output}', flush=True)
                 return 1
             print('baseline: passed', flush=True)
-        elif run.returncode == 1 and 'MPCHAT UI DIFFER' in output:
+        elif bv.lane('mpchat_ui').caught(run.returncode, run.stdout, run.stderr):
             caught += 1
             for artifact in Path('bin/mpchat-ui').glob('differ-*'):
                 target = work / artifact.name

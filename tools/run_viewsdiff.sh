@@ -2,6 +2,8 @@
 # Views has its own Wine prefix and lock; never changes the game's prefix.
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
+# A bad break selection is exit 2 before the lock, the prefix and any provenance (Cleanup 5b).
+python3 -B tools/break_select.py --wrapper run_viewsdiff.sh "$@" || exit $?
 export WINEPREFIX="$PWD/bin/views-diff/wineprefix"
 export WINEARCH=win32
 export WINEDEBUG=-all

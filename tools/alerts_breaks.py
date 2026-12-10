@@ -5,6 +5,8 @@ Run via bash tools/run_alertsdiff.sh --breaks [N] to keep Wine state isolated.
 A compile error, runtime fault or timeout is not accepted as a caught mutation.
 The baseline source and executable are never edited or overwritten.
 """
+import break_verdict as bv
+import break_select
 import module_flags
 from pathlib import Path
 import subprocess
@@ -12,7 +14,9 @@ import sys
 
 
 def main():
-    count = int(sys.argv[1]) if len(sys.argv) > 1 else 2000
+    sel = break_select.Sel('alerts_breaks.py', '[COUNT]')
+    count = sel.number_first(2000)
+    sel.none()
     if count < 100:
         raise ValueError('use at least 100 scenarios for mutations')
     directory = Path('bin/alerts-diff/breaks')
@@ -99,7 +103,7 @@ def main():
             continue
         output_text = run.stdout + run.stderr
         (directory / f'{name}.log').write_text(output_text)
-        if run.returncode == 1 and 'DIFFER scenario=' in output_text:
+        if bv.lane('alerts_events').caught(run.returncode, run.stdout, run.stderr):
             caught += 1
             print(f'{name}: caught', flush=True)
         else:

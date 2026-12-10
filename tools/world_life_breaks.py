@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Require actual differences for area lifetime, factory and unwind mutations."""
+import break_verdict as bv
+import break_select
 import module_flags
 from pathlib import Path
 import os
 import subprocess
 
 def main():
+    break_select.Sel('world_life_breaks.py', '(no arguments)').none()
     root = Path(__file__).resolve().parent.parent
     output_dir = root / 'bin/world-diff/life-breaks'
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -67,7 +70,7 @@ def main():
                                  cwd=root, env=os.environ.copy(), capture_output=True,
                                  text=True, timeout=120)
         (output_dir / f'{name}.log').write_text(run_result.stdout + run_result.stderr)
-        if run_result.returncode != 1 or 'DIFFER scenario=' not in run_result.stderr:
+        if not bv.lane('world_life').caught(run_result.returncode, run_result.stdout, run_result.stderr):
             raise SystemExit(f'{name}: no actual difference (exit {run_result.returncode})\n{run_result.stderr}')
         print(f'{name}: detected', flush=True)
     print(f'World area lifetime: {len(all_mutations)} / {len(all_mutations)} mutations detected')

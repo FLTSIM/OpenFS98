@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build the complete gauge collection and a metadata-only harness include."""
+import check_data_image
 import module_flags
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -13,6 +14,10 @@ MANIFEST = Path('src/gauges/gauges_manifest.json')
 IMAGE_FILES = ('layout.h', 'data.inc', 'rdata.inc', 'rebind.inc')
 
 
+# the gauges whose manifest row carries an rdata= window
+WINDOWED = {r['module'] for r in check_data_image.read_manifest('tools/data_images.txt') if isinstance(r, dict) and r['rdata'] and r['ours'].startswith('bin/gauges-all/Gauges/')}
+
+
 def build(item):
     index, gauge = item
     directory = ROOT / gauge['name']
@@ -20,7 +25,12 @@ def build(item):
     # the hand-written gauge, src/gauges/<name>.c, over its committed image (src/gauges/images/<NAME>/)
     source = Path('src/gauges') / (gauge['name'].lower() + '.c')
     image = Path('src/gauges/images') / gauge['name']
-    dependencies = [source, directory / 'gauge.def', directory / 'gauge.res', *(image / file for file in IMAGE_FILES),
+    # gauge.h emits the end marker of gauge_rdata only for a gauge with an rdata= window in tools/data_images.txt; the stamp changes only when that does
+    marker = directory / 'rdata_marker'
+    wanted = '1\n' if gauge['name'] in WINDOWED else '0\n'
+    if not marker.exists() or marker.read_text() != wanted:
+        marker.write_text(wanted)
+    dependencies = [source, marker, directory / 'gauge.def', directory / 'gauge.res', *(image / file for file in IMAGE_FILES),
                     Path('src/gauges/gauge.h'), Path('include/fs98/arena.h'), Path('include/fs98/image_end.h'), Path('include/fs98/abi.h'), Path('include/fs98/retail_abi.h'), module_flags.TOOLCHAIN]
     if output.exists() and output.stat().st_mtime >= max(path.stat().st_mtime for path in dependencies):
         return gauge['name'] + ' up to date'
@@ -30,7 +40,7 @@ def build(item):
     # a cast or assignment to double rounds, as retail's stores do
     command = ['i686-w64-mingw32-gcc', *module_flags.FLAGS, '-Werror', '-std=gnu99', '-O2', '-Wall', '-Wextra',
                '-Wno-unused-function', '-Wno-unused-label',
-               '-fno-asynchronous-unwind-tables', '-Iinclude', '-Isrc/gauges', f'-I{image}', '-shared', '-nostdlib',
+               '-fno-asynchronous-unwind-tables', *(['-DGAUGE_RDATA_END'] if wanted == '1\n' else []), '-Iinclude', '-Isrc/gauges', f'-I{image}', '-shared', '-nostdlib',
                '-Wl,--entry=_DllMain@12', '-Wl,--disable-dynamicbase', '-Wl,--disable-nxcompat',
                f'-Wl,--image-base={0x30000000 + index * 0x200000:#x}', '-o', str(output),
                str(source), str(directory / 'gauge.def'), str(resource),

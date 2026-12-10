@@ -1071,6 +1071,9 @@ static uint32_t FS98_STDCALL multip_send(uint32_t to_id, const void *payload,
 #include "multip_messages.inc"
 #include "multip_players.inc"
 #include "multip_callbacks.inc"
+FS98_IMAGE_END(s_multip_rdata_object)
+FS98_IMAGE_END(s_nametag)
+FS98_IMAGE_END(s_frame_actions)
 #include "multip_motion.inc"
 #include "multip_commands.inc"
 #include "multip_weather.inc"

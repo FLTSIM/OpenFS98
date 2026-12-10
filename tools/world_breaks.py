@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Build independent area-core mutations and require actual retail differences."""
+import break_verdict as bv
+import break_select
 import module_flags
 from pathlib import Path
 import os
 import subprocess
 
+break_select.Sel('world_breaks.py', '(no arguments)').none()
 root = Path(__file__).resolve().parent.parent
 output_dir = root / 'bin/world-diff/breaks'
 output_dir.mkdir(parents=True, exist_ok=True)
@@ -45,7 +48,7 @@ for name, before, after in mutations:
                              cwd=root, env=os.environ.copy(), capture_output=True,
                              text=True, timeout=120)
     (output_dir / f'{name}.log').write_text(run_result.stdout + run_result.stderr)
-    if run_result.returncode != 1 or 'DIFFER scenario=' not in run_result.stderr:
+    if not bv.lane('world_core').caught(run_result.returncode, run_result.stdout, run_result.stderr):
         raise SystemExit(f'{name}: no actual difference (exit {run_result.returncode})\n{run_result.stderr}')
     print(f'{name}: detected', flush=True)
 print(f'World area core: {len(mutations)} / {len(mutations)} mutations detected')

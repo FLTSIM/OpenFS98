@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Require a valid crash-pose mutation of the decompiled C182RG crash model to change
 real-game rendered frames: a quarter turn of the state's heading and every piece's."""
+import break_verdict as bv
+import break_select
 import json
 import os
 from pathlib import Path
@@ -11,6 +13,7 @@ from gen_mdl_crash import build_hand
 
 
 def main():
+    break_select.Sel('mdl_crash_render_break.py', '(no arguments)').none()
     root=Path.cwd();output=root/'bin/mdl-crash-render-break';directory=output/'mutation'
     records=json.loads(Path('bin/mdl-crash/modules.json').read_text())
     record=dict(records[0]); directory.mkdir(parents=True,exist_ok=True)
@@ -34,7 +37,7 @@ def main():
                           env=env,text=True,capture_output=True)
     transcript=result.stdout+result.stderr;(output/'result.txt').write_text(transcript)
     print(transcript,end='',flush=True)
-    if result.returncode!=1 or 'retail against retail: identical' not in transcript or not re.search(r'retail against ours:\s+line ',transcript):
+    if not bv.lane('render',end='000004b0').caught(result.returncode,result.stdout,result.stderr):
         raise RuntimeError('crash pose mutation did not produce the expected frame mismatch')
     for side in ('retail-a','retail-b','ours'):
         if not re.search(side+r': exit 0, .*end 000004b0',transcript):

@@ -17,6 +17,8 @@ Usage: tools/g3d_breaks.py [N] [name...]       (from the repository root,
        tools/g3d_breaks.py --portable [N]      the same for the portable mesh compiler
        (src/g3d/g3d_mesh.c, FS98_PORTABLE_FP) that g3ddiff-meshc-run builds into G3D_ours.dll
 """
+import break_verdict as bv
+import break_select
 from contextlib import nullcontext
 import fcntl
 import os
@@ -28,8 +30,12 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import break_pool
 
-N = next((int(a) for a in sys.argv[1:] if a.isdigit()), 2000)
-ONLY = [a for a in sys.argv[1:] if not a.isdigit() and not a.startswith("--")]
+_SEL = break_select.Sel("g3d_breaks.py", "[N] [--broad] [NAME...] | [N] --portable")
+_PORTABLE = _SEL.switch("--portable")
+_BROAD = _SEL.switch("--broad")
+_N = _SEL.number()
+N = 2000 if _N is None else _N
+ONLY = _SEL.args
 SRC = "src/g3d/g3d.c"
 TMP = "bin/difftest/g3d_break.c"
 LIMIT = 900              # seconds a break's run may take before it counts as a hang
@@ -1338,7 +1344,7 @@ def one(entry, w):
         # or a harness guard (exit 2-6) is not, as main_breaks.py learnt from 27 hidden misses
         surface_consistent, surface_fault = ((True, False) if dispatch else
                                              surface_lane(run.stdout, observed="_g3dsfb" in source, focus=name))
-        lane_fault = surface_fault or re.search(r"^G3D (?:facet fault|row fault or guard|shaded fault or guard|textured fault or guard|st fault or guard|flat fault or guard):", run.stdout, re.M) is not None
+        lane_fault = surface_fault or re.search(r"^G3D (?:facet fault|row fault or guard|shaded fault or guard|textured fault or guard|st fault or guard|flat fault or guard):", run.stdout, re.M) is not None or bv.fatal(run.stdout, run.stderr)
         witness = {
             "row-lookup-lost": "device-lookup",
             "row-step-tail": "step-after-lookup",
@@ -1432,7 +1438,7 @@ def portable_run():
         return None, "hung past %d s" % PORTABLE_LIMIT
     last = [l for l in run.stdout.splitlines() if l.startswith("g3ddiff:")]
     differ = re.search(r" ([0-9]+) differ$", last[-1]) if last else None
-    if run.returncode not in (0, 1) or differ is None:
+    if run.returncode not in (0, 1) or differ is None or bv.fatal(run.stdout, run.stderr):
         return None, "exit %d: %s" % (run.returncode, (last[-1] if last else run.stdout.strip()[-200:]))
     return (run.returncode == 1 and int(differ.group(1)) > 0), last[-1]
 
@@ -1478,18 +1484,19 @@ def portable_main():
 
 
 def main():
-    global source
-    if "--portable" in sys.argv:
+    global source, ONLY
+    if _PORTABLE:
+        if _BROAD or ONLY:
+            _SEL.die("--portable takes only N")
+        _SEL.done([name for name, _, _ in PORTABLE_BREAKS])
         return portable_main()
-    # its own copy, so a hang can be killed without touching other runs
-    shutil.copy("bin/difftest/g3ddiff.exe", "bin/difftest/g3ddiff_break.exe")
     with open(os.environ.get("G3D_PROBE_SOURCE") or SRC) as source_file:
         source = source_file.read()
-    available = entries_for_source(source, broad="--broad" in sys.argv)
-    missing = sorted(set(ONLY) - {entry[0] for entry in available})
-    if missing:
-        sys.exit("Unavailable G3D mutation(s): " + ", ".join(missing))
-    entries = [entry for entry in available if not ONLY or entry[0] in ONLY]
+    available = entries_for_source(source, broad=_BROAD)
+    ONLY = _SEL.resolve([entry[0] for entry in available], ONLY)
+    # its own copy, so a hang can be killed without touching other runs
+    shutil.copy("bin/difftest/g3ddiff.exe", "bin/difftest/g3ddiff_break.exe")
+    entries = [entry for entry in available if entry[0] in ONLY]
     prereq = PREREQ
     if any(entry[0] == "native-drop-destination" for entry in entries):
         main_files = ["bin/difftest/" + file for file in

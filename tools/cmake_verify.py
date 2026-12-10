@@ -63,12 +63,17 @@ unreadable subtree stops the run. --self-test runs the module's asserts and exit
 Verdict: PASS when the command exits 0 and every number of 100 or more in the documented expectation appears in
 the output; UNCHECKED when it exits 0 and the expectation has no such number (exit 0 alone proves nothing: read
 the log); CHECK when it exits 0 but one does not (read the log); FAIL on a non-zero exit or a timeout. A break
-suite (`*breaks*`) exits 1 whenever a break is missed, so for one whose expectation gives its counts ("N breaks,
-M caught[, K proven equivalent]") the verdict is PASS when it did not time out and its last such summary line
-has exactly those counts (and every 100+ number is found), FAIL otherwise.
+suite (`*breaks*`) exits 1 whenever a break is missed, so a break row (Cleanup 5c) is judged from the runner's last summary line of its command's own form
+(the TARGET_FORM and SCRIPT_FORM tables; a target or script outside them is FAIL), its documented counts (parentheticals dropped)
+and the runner's own exit status: PASS when they agree (and every 100+ number is found), FAIL on no summary, a foreign form,
+T==0, C>T, counts that do not add up, a partial summary with exit 0, all caught with exit 1 or an exit other than 0 and 1,
+UNCHECKED when the summary is valid but no counts are documented. Through CMake the exit comes from the records tools/ofs_status.py
+writes for each command of a `*-breaks` target (OFS_STATUS_DIR, a nonce per attempt); a failed prerequisite, a refused selection
+(`selector`), a failed earlier command (`prep:N`) or a missing record is FAIL with its reason. Rows carry break_version;
+older break rows are run again on resume.
 <results-dir>/report.md lists every line with its verdict, slot and tree_changed, and the last lines of its log.
 """
-import concurrent.futures, fcntl, hashlib, json, os, re, shlex, shutil, signal, stat, subprocess, sys, threading, time
+import concurrent.futures, fcntl, hashlib, json, os, re, shlex, shutil, signal, stat, subprocess, sys, threading, time, uuid
 
 import slots    # tools/slots.py: shared with break_pool.py
 from slots import under, owned_procs, cleanup, copy_prefix
@@ -108,39 +113,59 @@ def plan(cmd, build):
     return cmd, env, False
 
 
-def need(note):
-    expect = note.split('->', 1)[1] if '->' in note else note
-    expect = re.sub(r'\(~[^)]*\)', '', expect)    # a documented time, "(~15 min)", is not a count
+def strip_parens(text):
+    """The text without its parentheticals, nested ones included; an unclosed "(" keeps the rest of the text."""
+    out, depth, pos, last = [], 0, 0, 0
+    for i, ch in enumerate(text):
+        if ch == '(':
+            if depth == 0:
+                pos = i
+            depth += 1
+        elif ch == ')' and depth:
+            depth -= 1
+            if depth == 0:
+                out.append(text[last:pos])
+                last = i + 1
+    out.append(text[last:])
+    return ''.join(out)
+
+
+def expectation(note):
+    """What a Baselines note documents: the text after "->", parentheticals dropped, no space before a comma."""
+    return re.sub(r'\s+,', ',', strip_parens(note.split('->', 1)[1] if '->' in note else note))
+
+
+def need(note, brk=False):
+    """The numbers of 100 or more a note documents. A break row (brk) is read from expectation(): every parenthetical is
+    dropped; any other row only drops a documented time, "(~15 min)"."""
+    expect = expectation(note) if brk else re.sub(r'\(~[^)]*\)', '', note.split('->', 1)[1] if '->' in note else note)
     expect = re.sub(r'\bN=\d+|\b\d{4}-\d\d-\d\d\b', '', expect)    # nor is a scenario count it was or would be run at ("N=20000") or a date
     return [n.replace(',', '') for n in re.findall(r'\d{1,3}(?:,\d{3})+|\d{3,}', expect)]
 
 
-def break_counts(text, last=False):
-    """(breaks, caught, equivalent or None) of the first (or last) break summary, in the runners' forms:
-    "N[ breaks|mutants|sampled], M caught[, K [proven ]equivalent]", "M/N caught", "M of N caught", "N, all caught",
-    and "M caught, X missed" (no total: N is None and X is returned as the fourth item)."""
-    text = text.replace(',', ', ').replace(',  ', ', ')
-    forms = [(r'(\d+)(?: (?:breaks|mutants|sampled))?, (\d+) caught(?:, (\d+) (?:proven )?equivalent)?', lambda m: (int(m[1]), int(m[2]), None if m[3] is None else int(m[3]))),
-             (r'(\d+)/(\d+) caught', lambda m: (int(m[2]), int(m[1]), None)),
-             (r'(\d+) of (\d+) caught', lambda m: (int(m[2]), int(m[1]), None)),
-             (r'(\d+)(?: breaks)?, all caught', lambda m: (int(m[1]), int(m[1]), None)),
-             (r'(?<![\d,] )(?<!\d)(\d+) caught, (\d+) missed', lambda m: (None, int(m[1]), None, int(m[2])))]
-    found = [(m.start(), f(m)) for rx, f in forms for m in re.finditer(rx, text)]
+WANT_FORMS = [    # the first summary clause of an expectation (text after it is ignored)
+    r'(?P<t>\d+)(?: (?:breaks|mutants|sampled))?, (?P<c>\d+) caught(?:, (?P<e>\d+) (?:proven )?equivalent)?'
+    r'(?:, (?P<m>\d+) missed)?(?:, (?P<u>\d+) (?:did not|do not) build)?',
+    r'(?P<c>\d+) of (?P<t>\d+) caught', r'(?P<c>\d+)/(?P<t>\d+) caught',
+    r'(?P<t>\d+)(?: breaks)?, all caught(?:, (?P<e>\d+) (?:proven )?equivalent)?']
+
+
+def want_counts(note):
+    """{t, c, e, m, u} (ints or None) of a break row's documented summary clause, else None."""
+    text = expectation(note)
+    found = [m for rx in WANT_FORMS for m in re.finditer(rx, text)]
     if not found:
         return None
-    found.sort(key=lambda x: x[0])
-    return (found[-1] if last else found[0])[1]
+    m = min(found, key=lambda m: m.start())
+    d = {k: None if m.groupdict().get(k) is None else int(m[k]) for k in 'tcemu'}
+    if d['c'] is None:    # "N, all caught"
+        d['c'] = d['t']
+    return d
 
 
-def is_break(cmd):
-    """A break suite: a make/tools/ofs target ending in -breaks, or an executed tools/<name>_breaks.py or .sh
-    (for python3: the first word after its options, those taking a value included; -c, -m and - mean no script)."""
-    words = shlex.split(cmd)
-    if not words:
-        return False
-    mt = make_target(words)
-    if mt:
-        return mt[0].endswith('-breaks')
+def script_of(words):
+    """The script a plain line executes (for python3: the first word after its options, those taking a value included; -c, -m
+    and - mean no script), else None."""
     script = words[0]
     if re.fullmatch(r'python3?(?:\.\d+)?', os.path.basename(words[0])):
         script, i = None, 1
@@ -157,7 +182,7 @@ def is_break(cmd):
             if w.startswith('-'):
                 for j, c in enumerate(w[1:], 1):
                     if c in 'cm':
-                        return False
+                        return None
                     if c in 'WX':
                         i += 1 if j == len(w) - 1 else 0
                         break
@@ -165,30 +190,290 @@ def is_break(cmd):
                 continue
             script = w
             break
+    return script
+
+
+def is_break(cmd):
+    """A break suite: a make/tools/ofs target ending in -breaks, or an executed tools/<name>_breaks.py or .sh."""
+    words = shlex.split(cmd)
+    if not words:
+        return False
+    mt = make_target(words)
+    if mt:
+        return mt[0].endswith('-breaks')
+    script = script_of(words)
     return script is not None and re.fullmatch(r'tools/\w+_breaks\.(?:py|sh)', os.path.normpath(script)) is not None
 
 
-def break_verdict(cmd, note, code, out):
-    """PASS/FAIL for a break suite whose expectation states its counts; None when this rule does not apply."""
-    want = break_counts(note.split('->', 1)[-1]) if is_break(cmd) else None
-    if want is None or code == 'timeout':
+# ---- break summaries (Cleanup 5c; the forms are listed in docs/implementation/spec-cleanup-5c-summary-forms.md) ----------
+TARGET_FORM = dict(
+    {t + '-breaks': 'F1' for t in (
+        'options', 'simsui', 'sim1r', 'gauges', 'all-gauges', 'alerts-events', 'alerts-object', 'alerts-ui', 'flights', 'help',
+        'help-ui', 'mpchat-ui', 'multip', 'multip-directplay', 'multip-receive', 'multip-send', 'multip-worker', 'sim', 'sim-ui',
+        'views', 'views-ui')},
+    **{t + '-breaks': 'F4' for t in ('sim1', 'sim1air', 'sim1state')},
+    **{t + '-breaks': 'F5' for t in ('window', 'mpchat', 'winmsg', 'reality', 'analysis', 'g3d', 'main', 'host')},
+    **{t + '-breaks': 'F3' for t in ('world-advanced-core', 'world-advanced-life', 'world-advanced-native', 'world-weather', 'world-time')},
+    **{t + '-breaks': 'F2' for t in ('world',
+
+        'world-airport', 'world-airport-life', 'world-airport-native', 'world-booster', 'world-booster-life',
+        'world-booster-native', 'world-cache', 'world-cache-life', 'world-cache-native', 'world-complexity',
+        'world-complexity-init', 'world-complexity-life', 'world-complexity-native', 'world-copy', 'world-copy-life',
+        'world-copy-native', 'world-dynamic', 'world-dynamic-init', 'world-dynamic-life', 'world-dynamic-native',
+        'world-facilities', 'world-facilities-life', 'world-facilities-native', 'world-files', 'world-files-life',
+        'world-files-native', 'world-init', 'world-life', 'world-list', 'world-list-life', 'world-list-native',
+        'world-position', 'world-position-life', 'world-position-native', 'world-priority', 'world-search',
+        'world-search-init', 'world-search-life', 'world-search-native', 'world-time-native', 'world-ui',
+        'world-wareas', 'world-wareas-native', 'world-weather-native')},
+    **{'g3d-portable-breaks': 'F5b', 'mdl-crash-breaks': 'F6', 'controls-breaks': 'F8', 'panels-breaks': 'F9',
+       'suction-breaks': 'F11', 'mdl-normal-breaks': 'none', 'mdl-normal-module-breaks': 'none',
+       'mpdialog-exception-breaks': 'nonem', 'mpdialog-ui-breaks': 'nonem'})
+SCRIPT_FORM = {    # a plain line (python3 tools/x_breaks.py) names its runner
+    'host_breaks.py': 'F5', 'analysis_breaks.py': 'F5', 'mpchat_breaks.py': 'F5', 'reality_breaks.py': 'F5', 'winmsg_breaks.py': 'F5',
+    'window_breaks.py': 'F5', 'g3d_breaks.py': 'F5', 'main_breaks.py': 'F5', 'controls_breaks.py': 'F8', 'panels_breaks.py': 'F9',
+    'mdl_crash_breaks.py': 'F6', 'host_rt_breaks.py': 'F7', 'gauge_breaks.py': 'F1', 'gauges_breaks.py': 'F11', 'hg2d_breaks.py': 'F10',
+    'sim1r_breaks.py': 'F1', 'sim1_breaks.py': 'F4', 'sim1_air_breaks.py': 'F4', 'sim1_state_breaks.py': 'F4',
+    'multip_breaks.py': 'F1', 'mdl_breaks.py': 'none', 'mdl_module_breaks.py': 'none', 'mpdialog_ui_breaks.py': 'nonem',
+    'mpdialog_exception_breaks.py': 'nonem',
+    **{t + '_breaks.py': 'F1' for t in ('alerts', 'alerts_object', 'alerts_ui', 'flights', 'help', 'help_ui', 'mpchat_ui', 'options',
+                                        'simsui', 'sim', 'sim_ui', 'views', 'views_ui')}}
+# runners that print no summary: the pattern of one case line each (MDL: `name: caught (...)`, MPDIALOG: `MUTATION CAUGHT name: ...`)
+CASE_RX = {'none': re.compile(r'[^\s:][^:]*: caught\b'), 'nonem': re.compile(r'MUTATION CAUGHT \S')}
+_L = r'(?:(?P<label>.*?): )?'    # the label of a summary line is free text
+FORMS = {
+    'F1': [r'(?P<c>\d+)\s*/\s*(?P<t>\d+) caught', r'(?P<c>\d+) of (?P<t>\d+) caught'],
+    'F2': [r'(?P<c>\d+)\s*/\s*(?P<t>\d+)(?: mutations)? detected'],
+    'F3': [r'(?P<c>\d+)/(?P<t>\d+) actual differences'],
+    'F4': [r'PASS: (?P<c>\d+)/(?P<t>\d+) .* detected(?: \(.*\))?'],
+    'F5': [r'(?P<t>\d+) breaks, (?P<c>\d+) caught, (?P<e>\d+) (?:proven )?equivalent \(.*\); missed: (?P<names>.*)'],
+    'F5b': [r'(?P<t>\d+) portable breaks, (?P<c>\d+) caught; missed: (?P<names>.*)'],
+    'F6': [r'(?P<t>\d+) breaks, (?P<c>\d+) caught, (?P<e>\d+) proven equivalent, (?P<m>\d+) missed'],
+    'F7': [r'(?P<t>\d+) breaks, (?P<c>\d+) caught, (?P<e>\d+) equivalent, (?P<m>\d+) unexpected:(?P<names>.*)'],
+    'F8': [r'(?P<c>\d+) caught, (?P<m>\d+) missed'],
+    'F9': [r'(?P<t>\d+) mutants, (?P<c>\d+) caught, (?P<m>\d+) missed, (?P<u>\d+) did not build'],
+    'F10': [r'(?P<t>\d+) mutations, (?P<c>\d+) caught, (?P<u>\d+) unresolved'],
+    'F11': [r'(?P<t>\d+) deliberate gauge breaks, all caught']}
+FORM_RX = {f: [re.compile(_L + r) for r in rs] for f, rs in FORMS.items()}
+
+
+def form_of(cmd):
+    """(form, suite) of a break row: by target for make/tools/ofs, by script for a plain line; form None when unknown."""
+    words = shlex.split(cmd)
+    mt = make_target(words)
+    if mt:
+        args = dict(a.partition('=')[::2] for a in mt[1])
+        return TARGET_FORM.get(mt[0]), (args.get('SUITE', 'records') if mt[0] == 'main-breaks' else None)
+    script = script_of(words)
+    script = os.path.basename(script) if script and re.fullmatch(r'tools/\w+_breaks\.(?:py|sh)', os.path.normpath(script)) else ''
+    if script == 'g3d_breaks.py' and '--portable' in words:
+        return 'F5b', None
+    return SCRIPT_FORM.get(script) or ('F3' if re.fullmatch(r'world_(?:advanced_\w+|weather|time)_breaks\.py', script) else
+                                        'F2' if re.fullmatch(r'world_\w+_breaks\.py', script) else None), None
+
+
+def find_summary(form, out):
+    """(summary dict, None) of the last line of that form, else (None, why): a line of another form is `foreign summary`."""
+    lines = [l.strip() for l in out.splitlines()]
+    hits = [m for l in lines for rx in FORM_RX[form] for m in [rx.fullmatch(l)] if m]
+    if hits:
+        d = {k: v for k, v in hits[-1].groupdict().items()}
+        d.update({k: int(d[k]) for k in 'tcemu' if d.get(k) is not None})
+        if d.get('names') is not None:
+            d['names'] = len(d['names'].split()) if d['names'].strip() != 'none' else 0
+        d['build_errors'] = any(l.startswith('BUILD ERRORS:') for l in lines)
+        return d, None
+    if any(rx.fullmatch(l) for f, rxs in FORM_RX.items() if f != form for rx in rxs for l in lines):
+        return None, 'foreign summary (not the form of this command)'
+    return None, 'no summary'
+
+
+def judge_summary(form, s, rc, want, suite):
+    """Reason the runner's summary s, its exit status rc and the documented counts disagree, else None."""
+    t, c, e, m, u = (s.get(k) for k in 'tcemu')
+    if form == 'F8':
+        t, e = want['t'], want['e'] or 0    # no total in the output: the row's
+    if form == 'F5' and suite is not None and s.get('label') != suite:
+        return 'summary label %r is not the row\'s SUITE %r' % (s['label'], suite)
+    if not t:
+        return 'impossible counts: total is 0'
+    if c > t:
+        return 'impossible counts: %d caught of %d' % (c, t)
+    if form in ('F4', 'F11') and c != t:
+        return 'a success summary with %d of %d' % (c, t)
+    e = e or 0
+    u = u or 0
+    if m is None:
+        m = t - c - e - u
+    if m < 0 or c + e + m + u != t:
+        return 'impossible counts: %d caught, %d equivalent, %d missed, %d unbuilt of %d' % (c, e, m, u, t)
+    if s.get('names') is not None and s['names'] != m:
+        return 'the missed list names %d, the counts say %d' % (s['names'], m)
+    if s['build_errors']:
+        return 'BUILD ERRORS in the runner output'
+    if want:
+        for k, v, have in (('t', t, form != 'F8'), ('c', c, True), ('e', e, 'e' in s), ('u', u, 'u' in s), ('m', m, want['m'] is not None)):
+            if have and want[k] is not None and want[k] != v:
+                return 'summary %s=%d, documented %d' % (k, v, want[k])
+    if rc not in (0, 1):
+        return 'exit %s (a runner exits 0 or 1)' % rc
+    bad = m + (u if form == 'F10' else 0)
+    wanted = 0 if form in ('F4', 'F11') else int(bad > 0)
+    if rc != wanted:
+        return 'exit %d with a summary of %d caught, %d missed (exit %d expected)' % (rc, c, bad, wanted)
+    return None
+
+
+def break_judge(cmd, note, code, out, status=None):
+    """(verdict, reason) for a break row, or None when this rule does not apply (not a break row, a timeout, or no counts
+    documented). status: the class of the row's status record when it ran through CMake ('runner:N' or why not); None for a
+    plain line, which uses the process exit."""
+    if not is_break(cmd) or code == 'timeout':
         return None
-    got = break_counts(out, last=True)
-    if got is not None and got[0] is None:    # "M caught, X missed": the rest must be the documented equivalents
-        ok = got[1] == want[1] and got[3] == want[0] - want[1] - (want[2] or 0)
-    else:
-        ok = got is not None and got[:2] == want[:2] and (want[2] is None or got[2] is None or got[2] == want[2])
-    return 'PASS' if ok else 'FAIL'
+    form, suite = form_of(cmd)
+    if form is None:
+        return 'FAIL', 'a break target or script with no summary form (add it to TARGET_FORM or SCRIPT_FORM)'
+    if status is not None and not status.startswith('runner:'):
+        return 'FAIL', status_reason(status)
+    rc = int(status[7:]) if status else code
+    want = want_counts(note)
+    if form in CASE_RX:
+        n = sum(CASE_RX[form].match(l) is not None for l in out.splitlines())
+        if rc != 0 or not n:
+            return 'FAIL', 'exit %s, %d caught lines' % (rc, n)
+        return ('PASS', '') if want and want['t'] == n else ('UNCHECKED', 'no documented total equals the %d caught lines' % n)
+    if rc not in (0, 1):
+        return 'FAIL', 'exit %s (a runner exits 0 or 1)' % rc
+    s, why = find_summary(form, out)
+    if s is None:
+        return 'FAIL', why
+    if want is None or (form == 'F8' and want['t'] is None):    # a valid summary, but nothing documented to compare
+        want = None
+    why = judge_summary(form, s, rc, want, suite) if want or form != 'F8' else None
+    if why:
+        return 'FAIL', why
+    return ('PASS', '') if want else ('UNCHECKED', 'the summary is valid but the row documents no counts')
 
 
-assert break_counts('its breaks -> 69, 63 caught, 6 proven equivalent (~40 min)') == (69, 63, 6)
-assert break_counts('its breaks -> 12, all caught (~5 min)') == (12, 12, None)
-assert break_counts('x\nmenu: 6 breaks, 5 caught, 0 proven equivalent (); missed: slot', last=True) == (6, 5, 0)
-assert break_verdict('tools/ofs main-breaks SUITE=menu', 'its breaks -> 6, 5 caught; slot crashes (~2 min)', 1,
-                     'menu: 6 breaks, 5 caught, 0 proven equivalent (); missed: slot') == 'PASS'
-assert break_verdict('tools/ofs main-breaks SUITE=menu', 'its breaks -> 6, 5 caught; slot crashes', 1,
-                     'menu: 6 breaks, 4 caught, 0 proven equivalent ()') == 'FAIL'
-assert break_verdict('tools/ofs x-breaks', '-> 6 breaks, 5 caught', 'timeout', '6 breaks, 5 caught') is None
+def break_verdict(cmd, note, code, out, status=None):
+    j = break_judge(cmd, note, code, out, status)
+    return j and j[0]
+
+
+BREAK_VERSION = 5    # of the break-row judgement (Cleanup 5c): older records of break rows are run again on resume
+STATUS_REASON = {'prerequisite': 'prerequisite: a build dependency failed (dependency), not the runner',
+                 'selector': 'selector: the selection check refused (exit 2) before the runner started',
+                 'status-missing': 'status-missing: no usable status record of this attempt', 'build': 'build: cmake failed although every command of the target passed',
+                 'inconsistency': 'inconsistency: cmake succeeded but the runner command failed'}
+
+
+def status_reason(cls):
+    return STATUS_REASON.get(cls) or ('prep: command before the runner exited %s' % cls[5:] if cls.startswith('prep:') else cls)
+
+
+def read_status(directory, target, nonce):
+    """-> (n, [rc, ...]): this attempt's records of the target, as far as the indexes run without a gap; records of another
+    nonce or target, and those whose n differs from record 0's, are ignored."""
+    recs = {}
+    try:
+        names = os.listdir(directory) if os.path.isdir(directory) else []
+    except OSError:
+        return 0, None    # the directory cannot be read: status_class says status-missing
+    for f in names:
+        m = re.fullmatch(re.escape(target) + r'\.(\d+)\.json', f)
+        try:
+            d = json.load(open(os.path.join(directory, f))) if m else None
+        except (OSError, ValueError):
+            continue
+        if (isinstance(d, dict) and d.get('nonce') == nonce and d.get('target') == target and d.get('i') == int(m[1])
+                and all(type(d.get(k)) is int for k in ('i', 'n', 'rc'))):
+            recs[int(m[1])] = (d['n'], d['rc'])
+    if 0 not in recs:
+        return 0, []
+    n, rcs = recs[0][0], []
+    while len(rcs) in recs and recs[len(rcs)][0] == n and len(rcs) < n:
+        rcs.append(recs[len(rcs)][1])
+    return n, rcs
+
+
+def status_class(code, n, rcs):
+    """The class of one CMake attempt of a break target: runner:<rc> or the name of what failed (see STATUS_REASON)."""
+    if rcs is None:
+        return 'status-missing'
+    k = len(rcs)
+    if code != 0:
+        if k == 0:
+            return 'prerequisite'
+        if k == 1 and n > 1 and rcs[0] == 2:
+            return 'selector'
+        bad = next((i for i, r in enumerate(rcs) if r), None)
+        if bad is None:
+            return 'build' if k == n else 'status-missing'    # `build`: every command passed and cmake failed all the same
+        return 'runner:%d' % rcs[bad] if bad == n - 1 else 'prep:%d' % rcs[bad]
+    if k == n and not any(rcs):
+        return 'runner:0'
+    return 'inconsistency' if k == n and rcs[-1] else 'status-missing'
+
+
+# the Cleanup 5c matrix (docs/implementation/spec-cleanup-5c-cmake-verify-break-summaries.md)
+def _bj(cmd, note, code, out, status=None):
+    return break_judge(cmd, note, code, out, status)
+_W = 'tools/ofs world-breaks'
+assert _bj('tools/ofs flights-breaks', '-> 12, all caught', 0, 'x\nFlights breaks: 12/12 caught', 'runner:0')[0] == 'PASS'
+assert _bj('tools/ofs g3d-breaks', '-> 317 breaks, 278 caught, 7 proven equivalent (a), 32 missed: x (~4 h)', 1,
+           '317 breaks, 278 caught, 7 proven equivalent (a b); missed: ' + ' '.join('m%d' % i for i in range(32)), 'runner:1')[0] == 'PASS'
+assert _bj('tools/ofs controls-breaks', '-> 81 breaks, 78 caught, 3 proven equivalent', 0, 'x caught\n\n78 caught, 0 missed', 'runner:0')[0] == 'PASS'
+assert _bj('tools/ofs controls-breaks', '-> 81 breaks, 78 caught, 3 proven equivalent', 1, '78 caught, 3 missed', 'runner:1')[0] == 'FAIL'
+assert _bj('tools/ofs flights-breaks', '-> 12, all caught', 0, '0/0 caught', 'runner:0')[0] == 'FAIL'
+assert _bj('tools/ofs flights-breaks', '-> 2, all caught', 2, '2/2 caught', 'runner:2')[0] == 'FAIL'
+assert _bj('tools/ofs flights-breaks', '-> 2, all caught', 1, '2/2 caught', 'runner:1')[0] == 'FAIL'    # all caught with exit 1
+assert _bj('tools/ofs flights-breaks', '-> 3, all caught', 0, '2/3 caught', 'runner:0')[0] == 'FAIL'    # partial with exit 0
+assert _bj(_W, '-> 5, all caught', 0, 'World: 5/5 caught', 'runner:0') == ('FAIL', 'foreign summary (not the form of this command)')
+assert _bj(_W, '-> 5, all caught', 0, 'World: 5 / 5 mutations detected', 'runner:0')[0] == 'PASS'
+assert _bj('tools/ofs world-time-breaks', '-> 5, all caught', 0, 'World time guarded mutations: 5/5 actual differences', 'runner:0')[0] == 'PASS'
+assert _bj('tools/ofs world-time-native-breaks', '-> 5, all caught', 0, 'World time native mutations: 5/5 detected', 'runner:0')[0] == 'PASS'
+assert _bj('tools/ofs flights-breaks', '-> 12, all caught', 0, 'Flights: 12/12 caught', 'selector')[1].startswith('selector')
+assert _bj('tools/ofs flights-breaks', '-> 12, all caught', 2, '', 'prerequisite')[1].startswith('prerequisite')
+assert _bj('tools/ofs flights-breaks', '-> 12, all caught', 0, 'Flights: 12/12 caught', 'status-missing')[0] == 'FAIL'
+assert _bj('tools/ofs flights-breaks', '-> 12, all caught', 0, '', 'runner:0') == ('FAIL', 'no summary')
+_P = '200 mutants, 164 caught, 34 missed, 2 did not build'
+_PN = '-> 200 sampled, 164 caught, 34 missed, 2 do not build; the 34 rerun with N=800 leave 30 (var_lookup:3509)'
+assert _bj('tools/ofs panels-breaks', _PN, 1, _P, 'runner:1')[0] == 'PASS'
+assert _bj('tools/ofs panels-breaks', _PN, 2, _P + '\nBUILD ERRORS: a; expected unbuilt but built: none', 'runner:2')[0] == 'FAIL'
+assert _bj('tools/ofs panels-breaks', _PN, 0, _P, 'runner:0')[0] == 'FAIL'
+assert _bj('tools/ofs main-breaks SUITE=menu', '-> 6, 5 caught; slot crashes', 1, 'menu: 6 breaks, 5 caught, 0 proven equivalent (); missed: slot')[0] == 'PASS'
+assert _bj('tools/ofs main-breaks SUITE=menu', '-> 6, 5 caught', 1, 'nav: 6 breaks, 5 caught, 0 proven equivalent (); missed: slot')[0] == 'FAIL'
+assert _bj('tools/ofs x-breaks', '-> 6 breaks, 5 caught', 1, '6 breaks, 5 caught, 0 proven equivalent (); missed: slot')[0] == 'FAIL'    # unknown target
+assert _bj('tools/ofs flights-breaks', '-> 12, all caught', 'timeout', '12/12 caught') is None
+assert want_counts('x -> 505 breaks (498 ran until 2026-11-24), 467 caught, 15 proven equivalent, 21 crash, 2 rare display paths missed (~5 h)') == dict(t=505, c=467, e=15, m=None, u=None)
+assert want_counts('-> 569, 557 caught (2 more at N=20000), 10 proven equivalent') == dict(t=569, c=557, e=10, m=None, u=None)
+assert want_counts(_PN) == dict(t=200, c=164, e=None, m=34, u=2)
+assert want_counts('-> 881 of 882 caught (x)') == dict(t=882, c=881, e=None, m=None, u=None)
+assert want_counts('-> 859, all caught, 17 proven equivalent (~8 h)') == dict(t=859, c=859, e=17, m=None, u=None)
+assert want_counts('-> 20000 scenarios, 0 differ') is None
+assert strip_parens('a (b (c) d) e (f') == 'a  e (f' and strip_parens('a ) b') == 'a ) b'
+assert [status_class(*(lambda n, r: (c, n, r))(n, r)) for c, n, r in (
+    (2, 2, []), (2, 2, [2]), (2, 3, [0, 1]), (2, 2, [0, 1]), (2, 2, [0, 0]), (0, 2, [0, 0]), (0, 2, [0, 1]), (0, 2, [0]), (0, 2, []), (2, 3, [0, 0]), (2, 2, None)
+    )] == ['prerequisite', 'selector', 'prep:1', 'runner:1', 'build', 'runner:0', 'inconsistency', 'status-missing', 'status-missing',
+           'status-missing', 'status-missing']
+assert _bj('python3 tools/mdl_breaks.py', '-> 2, all caught', 0, 'a: caught (x)\nb: caught (y)') == ('PASS', '')
+assert _bj('python3 tools/mdl_breaks.py', '', 0, 'a: caught (x)')[0] == 'UNCHECKED' and _bj('python3 tools/mdl_breaks.py', '', 0, 'ok')[0] == 'FAIL'
+assert _bj('python3 tools/mdl_breaks.py', '', 'timeout', '') is None
+# MAIN needs its label; MPDIALOG's case lines; a valid summary with no documented counts is UNCHECKED, never matched by number
+assert _bj('tools/ofs main-breaks SUITE=menu', '-> 6, 5 caught', 1, '6 breaks, 5 caught, 0 proven equivalent (); missed: slot')[0] == 'FAIL'
+assert _bj('tools/ofs main-breaks', '-> 6, 5 caught', 1, 'records: 6 breaks, 5 caught, 0 proven equivalent (); missed: slot')[0] == 'PASS'
+assert _bj('tools/ofs mpdialog-ui-breaks', '', 0, 'MUTATION CAUGHT a: x\nBASELINE PASSED b\nMUTATION CAUGHT c: y') == ('UNCHECKED', 'no documented total equals the 2 caught lines')
+assert _bj('tools/ofs mpdialog-exception-breaks', '-> 2, all caught', 0, 'MUTATION CAUGHT a\nMUTATION CAUGHT b') == ('PASS', '')
+assert _bj('tools/ofs mpdialog-ui-breaks', '', 0, 'a: caught')[0] == 'FAIL' and _bj('tools/ofs mpdialog-ui-breaks', '', 1, 'MUTATION CAUGHT a')[0] == 'FAIL'
+assert _bj('tools/ofs flights-breaks', '-> 200 mutations detected', 0, 'x 200 y')[0] == 'FAIL'
+assert _bj('tools/ofs flights-breaks', '-> 200 mutations detected', 0, '3/3 caught') == ('UNCHECKED', 'the summary is valid but the row documents no counts')
+assert _bj('tools/ofs flights-breaks', '-> 200 mutations detected', 2, '3/3 caught')[0] == 'FAIL'
+# plain lines: the executed script and its mode choose the form
+assert _bj('python3 -B tools/flights_breaks.py', '-> 3, all caught', 0, 'Flights breaks: 3/3 caught')[0] == 'PASS'
+assert _bj('python3 -B tools/g3d_breaks.py --portable 2000', '-> 2, all caught', 0, '2 portable breaks, 2 caught; missed: none')[0] == 'PASS'
+assert _bj('python3 -B tools/g3d_breaks.py 1000', '-> 2, all caught', 0, '2 portable breaks, 2 caught; missed: none')[0] == 'FAIL'
+assert _bj('python3 -B tools/world_time_breaks.py', '-> 2, all caught', 0, 'World time guarded mutations: 2/2 actual differences')[0] == 'PASS'
+assert _bj('python3 -B tools/host_rt_breaks.py', '-> 12, 10 caught, 2 proven equivalent', 0, '12 breaks, 10 caught, 2 equivalent, 0 unexpected: ')[0] == 'PASS'
+assert _bj('python3 -B tools/host_rt_breaks.py', '-> 12, 10 caught, 2 proven equivalent', 1, '12 breaks, 10 caught, 1 equivalent, 1 unexpected: a')[0] == 'FAIL'
 
 
 assert is_break('python3 tools/host_breaks.py N=20') and is_break('tools/g3d_breaks.sh') and is_break('python3 -B -u tools/x_breaks.py')
@@ -203,13 +488,6 @@ assert not is_break('python3 -m x_breaks') and not is_break('python3 -c x_breaks
 def found(number, out):
     return re.search(r'(?<![\d.])%s(?![\d])' % number, out) is not None    # 100 is not in 1000
 
-assert break_counts('Options breaks: 859/859 caught', last=True) == (859, 859, None)
-assert break_counts('SIMSUI breaks: 698/708 caught', last=True) == (708, 698, None)
-assert break_counts('66 of 67 caught', last=True) == (67, 66, None)
-assert break_counts('host: 505 breaks, 467 caught, 15 equivalent (a b)', last=True) == (505, 467, 15)
-assert break_counts('200 mutants, 164 caught, 34 missed, 2 did not build', last=True) == (200, 164, None)
-assert break_verdict('tools/ofs controls-breaks', '-> 81 breaks, 78 caught, 3 proven equivalent (~20 min)', 0, 'x caught\n78 caught, 0 missed') == 'PASS'
-assert break_verdict('tools/ofs controls-breaks', '-> 81 breaks, 78 caught, 3 proven equivalent', 0, '77 caught, 1 missed') == 'FAIL'
 assert need('its breaks -> 569, 557 caught (2 more at N=20000), 10 proven equivalent') == ['569', '557']
 assert need('-> 67, 66 caught (re-run 2026-11-19)') == []
 assert minutes('-> 317 breaks (19 missed at N=4000; ~4 h)') == 240
@@ -940,6 +1218,87 @@ if '--self-test' in sys.argv:
     cmds = [r.partition(' #')[0].strip() for r in base.splitlines() if r.strip() and not r.lstrip().startswith('#')]
     assert [c for c in cmds if is_break(c)] == [c for c in cmds if 'breaks' in c], 'is_break differs from the old selection'
     print('is_break: %d of %d Baselines lines' % (sum(map(is_break, cmds)), len(cmds)))
+    # Cleanup 5c: the form table covers exactly the *-breaks targets of cmake/targets.cmake, each of which starts with the
+    # selection check and ends with the runner (the command whose status the verdict reads)
+    targets = open('cmake/targets.cmake').read()
+    names = {}
+    for m in re.finditer(r'^ofs_target\((\S+-breaks)\n(.*?)^  \)', targets, re.S | re.M):
+        names[m[1]] = re.findall(r'\[==\[(.*?)\]==\]', m[2], re.S)
+    assert len(names) == 91, len(names)
+    assert set(names) == set(TARGET_FORM), (sorted(set(names) - set(TARGET_FORM)), sorted(set(TARGET_FORM) - set(names)))
+    for t, cs in names.items():
+        assert len(cs) > 1 and cs[0].startswith('python3 -B tools/break_select.py --target %s' % t) and 'break_select' not in cs[-1], t
+        run = re.fullmatch(r'(?:PYTHONDONTWRITEBYTECODE=1 )?(?:python3 -B|python3|bash) (tools/(?:\w+_breaks\.py|run_\w+diff\.sh))\b.*', cs[-1])
+        assert run and os.path.exists(run[1]), (t, cs[-1])    # the terminal command is the runner, not `echo done`
+        if run[1].endswith('.py'):    # and the table's form is the one its script (and mode) is judged by
+            assert form_of('python3 -B ' + run[1] + cs[-1].split(run[1], 1)[1])[0] == TARGET_FORM[t], (t, cs[-1])
+    assert all(f in FORM_RX or f in CASE_RX for f in TARGET_FORM.values()) and all(f in FORM_RX or f in CASE_RX for f in SCRIPT_FORM.values())
+    # every Baselines break row: balanced parentheses, a form, and (with counts) a synthetic summary of its own counts passes
+    def synth(form, w, extra=()):    # extra: figures of the note that are no count (names of documented misses)
+        t, c, e = w['t'], w['c'], w['e'] or 0
+        m = w['m'] if w['m'] is not None else t - c - e
+        u = w['u'] or 0
+        if form == 'F9':
+            return '%d mutants, %d caught, %d missed, %d did not build' % (t, c, m, u), int(m > 0)
+        names_ = ' '.join((list(extra) + ['x%d' % i for i in range(m)])[:m]) or 'none'
+        return {'F1': '%d/%d caught' % (c, t), 'F2': '%d / %d mutations detected' % (c, t), 'F3': '%d/%d actual differences' % (c, t),
+                'F4': 'PASS: %d/%d x detected' % (c, t), 'F5': 'x: %d breaks, %d caught, %d equivalent (); missed: %s' % (t, c, e, names_),
+                'F6': '%d breaks, %d caught, %d proven equivalent, %d missed' % (t, c, e, m),
+                'F7': '%d breaks, %d caught, %d equivalent, %d unexpected: %s' % (t, c, e, m, names_ if m else ''),
+                'F8': '%d caught, %d missed' % (c, 0), 'F10': '%d mutations, %d caught, %d unresolved' % (t, c, t - c),
+                'F11': '%d deliberate gauge breaks, all caught' % t}[form], int(m > 0)
+    rows = [r.partition(' #') for r in base.splitlines() if r.strip() and not r.lstrip().startswith('#')]
+    for cmd, _, note in rows:
+        cmd = cmd.strip()
+        if not is_break(cmd):
+            continue
+        form, suite = form_of(cmd)
+        assert form, cmd
+        assert strip_parens(note).count('(') == strip_parens(note).count(')') == 0, (cmd, strip_parens(note))
+        w = want_counts(note)
+        if w is None or form == 'none':
+            continue
+        body, rc = synth(form, w, [x for x in need(note, True) if int(x) not in (w['t'], w['c'], w['e'], w['m'], w['u'])])
+        if form == 'F5' and suite:
+            body = body.replace('x:', suite + ':', 1)
+        assert [x for x in need(note, True) if not found(x, body)] == [], (cmd, body)
+        if form in ('F5', 'F1', 'F6', 'F7', 'F8', 'F9'):
+            assert break_judge(cmd, note, rc, body) == ('PASS', ''), (cmd, body, break_judge(cmd, note, rc, body))
+    with tempfile.TemporaryDirectory() as d:    # the status records: only this attempt's, in order, without gaps
+        def rec(i, n=3, rc=0, nonce='A', target='x-breaks', name=None):
+            json.dump(dict(nonce=nonce, target=target, i=i, n=n, rc=rc), open(os.path.join(d, name or '%s.%d.json' % (target, i)), 'w'))
+        for i in range(3):
+            rec(i)
+        assert read_status(d, 'x-breaks', 'A') == (3, [0, 0, 0]) and read_status(d, 'x-breaks', 'B') == (0, [])
+        rec(1, nonce='OLD')    # an earlier attempt's record is ignored: the prefix stops at it
+        assert read_status(d, 'x-breaks', 'A') == (3, [0])
+        rec(1)
+        rec(2, n=4)    # another n
+        assert read_status(d, 'x-breaks', 'A') == (3, [0, 0])
+        rec(2)
+        rec(2, rc=1, name='x-breaks.5.json')    # a file name that is not its index
+        assert read_status(d, 'x-breaks', 'A') == (3, [0, 0, 0]) and read_status(d, 'y-breaks', 'A') == (0, [])
+        os.remove(os.path.join(d, 'x-breaks.1.json'))    # a gap
+        assert read_status(d, 'x-breaks', 'A') == (3, [0])
+        open(os.path.join(d, 'x-breaks.1.json'), 'w').write('{')    # unparseable
+        assert read_status(d, 'x-breaks', 'A') == (3, [0])
+        # the wrapper: no env vars -> only the command's status; with them -> a record and the same status
+        ws = os.path.join(root, 'tools/ofs_status.py')
+        env = {k: v for k, v in os.environ.items() if not k.startswith('OFS_STATUS')}
+        assert subprocess.run([sys.executable, ws, 't-breaks', '0', '1', '--', 'sh', '-c', 'exit 3'], env=env).returncode == 3
+        assert not os.path.exists(os.path.join(d, 'new'))
+        probe = ['sh', '-c', 'kill -PIPE $$; exit 9']    # Python ignores SIGPIPE: the pass-through must not inherit that
+        assert (subprocess.run(probe).returncode == subprocess.run([sys.executable, ws, 't-breaks', '0', '1', '--'] + probe, env=env).returncode
+                == -signal.SIGPIPE)
+        env.update(OFS_STATUS_DIR=os.path.join(d, 'new'), OFS_STATUS_NONCE='N')
+        assert subprocess.run([sys.executable, ws, 't-breaks', '0', '2', '--', 'sh', '-c', 'exit 3'], env=env).returncode == 3
+        assert read_status(os.path.join(d, 'new'), 't-breaks', 'N') == (2, [3])
+        assert subprocess.run([sys.executable, ws, 't-breaks', '1', '2', '--', 'sh', '-c', 'kill -9 $$'], env=env).returncode == 137
+        assert read_status(os.path.join(d, 'new'), 't-breaks', 'N') == (2, [3, 137])
+        open(os.path.join(d, 'file'), 'w').close()    # a directory that cannot be made: the status still passes through
+        env['OFS_STATUS_DIR'] = os.path.join(d, 'file', 'sub')
+        assert subprocess.run([sys.executable, ws, 't-breaks', '0', '1', '--', 'sh', '-c', 'exit 4'], env=env, stderr=subprocess.DEVNULL).returncode == 4
+    print('break rows: %d' % sum(is_break(r[0].strip()) for r in rows))
     print('cmake_verify self-test: ok')
     sys.exit(0)
 
@@ -1014,6 +1373,9 @@ for n, (cmd, note) in enumerate(lines):
     if pick is not None and os.path.exists(os.path.join(results, tag + '.json')):
         move_aside(results, tag)
     row = load_record(results, tag)
+    if row and is_break(cmd) and row.get('break_version') != BREAK_VERSION:
+        move_aside(results, tag)    # judged before Cleanup 5c (or by an older rule): run again
+        row = None
     if row:
         rows.append(row)
     else:
@@ -1037,18 +1399,31 @@ def execute(n, cmd, note, slot, on_start=None):
     limit = factor * (max(30, 3 * doc) * 60 if doc else 2 * 3600)
     log = os.path.join(results, tag + '.log')
     t0 = time.time()
+    mt = make_target(shlex.split(cmd)) if via else None
+    if mt and mt[0].endswith('-breaks'):    # the break target's commands write their exit status here (tools/ofs_status.py)
+        nonce = uuid.uuid4().hex
+        status_dir = os.path.join(results, 'status', tag)
+        shutil.rmtree(status_dir, ignore_errors=True)    # no record of an earlier attempt can be read
+        env = dict(env, OFS_STATUS_DIR=status_dir, OFS_STATUS_NONCE=nonce)
     e = slot_env(slot, env) if slot else {**update_env(os.environ), **env, 'OFS_BUILD': b}
     started = []
     code = run_line(argv, via_shell, cwd, e, limit, log, lambda pid, b, st: (started.append((pid, b, st)), on_start and on_start(pid, b, st)))
     quiet = quiesce(*started[0])
     t1 = time.time()
     out = open(log, errors='replace').read()
-    missing = [x for x in need(note) if not found(x, out.replace(',', ''))]
-    verdict = 'FAIL' if code != 0 else ('CHECK' if missing else ('PASS' if need(note) else 'UNCHECKED'))
-    bv = break_verdict(cmd, note, code, out)
-    if bv:
-        verdict = 'CHECK' if bv == 'PASS' and missing else bv
-    return dict(n=n, cmd=cmd, expect=note, exit=code, seconds=round(t1 - t0), verdict=verdict, missing=missing,
+    brk = is_break(cmd)
+    missing = [x for x in need(note, brk) if not found(x, out.replace(',', ''))]
+    verdict = 'FAIL' if code != 0 else ('CHECK' if missing else ('PASS' if need(note, brk) else 'UNCHECKED'))
+    status = None
+    if mt and mt[0].endswith('-breaks') and code != 'timeout':
+        status = status_class(code, *read_status(status_dir, mt[0], nonce))
+        if 'ofs_status.py: no record' in out and not status.startswith('runner:'):
+            status = 'status-missing'    # the wrapper said it could not write a record
+    reason = ''
+    bj = break_judge(cmd, note, code, out, status)
+    if bj:
+        verdict, reason = ('CHECK' if bj[0] == 'PASS' and missing else bj[0]), bj[1]
+    return dict(n=n, cmd=cmd, expect=note, exit=code, seconds=round(t1 - t0), verdict=verdict, missing=missing, reason=reason, break_version=BREAK_VERSION if brk else None,
                 via_cmake=via, tail=out.strip().splitlines()[-12:], slot=None, tree_changed=[], reset_seconds=0,
                 start=round(t0, 3), end=round(t1, 3), _quiet=quiet)
 

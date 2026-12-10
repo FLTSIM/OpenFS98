@@ -1243,6 +1243,7 @@ struct analysis_image analysis_image = {
     .exchange = { 0, 8, 0x2001, 0, 0, 1, 0x30, 0x2005, 0x828, 1, 1, 0x38, 0x2005, 0x824, 1 },
 };
 FS98_IMAGE_END(analysis_image)
+FS98_IMAGE_END(analysis_rdata)
 
 __asm__(".globl _ImportTable\n\t.set _ImportTable, _analysis_image + 0x88\n\t"
         ".globl _Linkage\n\t.set _Linkage, _analysis_image + 0xc8");

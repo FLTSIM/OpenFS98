@@ -22,6 +22,8 @@ Not observable here: 737START reads the switch's state again after its three eve
 harness's PANELS stub never changes the state in between, so dropping the second read is not
 seen (in the game it is kept as retail has it).
 """
+import break_verdict as bv
+import break_select
 import json
 import os
 from pathlib import Path
@@ -147,16 +149,18 @@ BREAKS = {
 
 
 def main():
-    root = Path.cwd()
+    sel = break_select.Sel('gauge_breaks.py', '[GAUGE...] [--build-only DIR]   (environment N=vectors, ONLY=case,case)')
+    build_only = sel.flag('--build-only')
+    build_only = Path(build_only) if build_only else None
     scenarios = os.environ.get('N', '4000')
-    only = set(filter(None, os.environ.get('ONLY', '').split(',')))
-    argv = sys.argv[1:]
-    build_only = None
-    if '--build-only' in argv:
-        i = argv.index('--build-only')
-        build_only = Path(argv[i + 1])
-        del argv[i:i + 2]
-    gauges = argv or list(BREAKS)
+    if not break_select.digits(scenarios):
+        sel.die('N must be a number, got %r' % scenarios)
+    gauges = sel.resolve(list(BREAKS), order='argv', final=False)
+    only = set()
+    if 'ONLY' in os.environ:        # an explicit ONLY= (or a stray comma) is an empty name, not "all"
+        only = set(sel.resolve([e[0] for g in gauges for e in BREAKS[g]], os.environ['ONLY'].split(','), final=False))
+    sel.done(['%s-%s' % (g, e[0]) for g in gauges for e in BREAKS[g] if not only or e[0] in only])
+    root = Path.cwd()
     total = caught = 0
     unknown = [g for g in gauges if g not in BREAKS]
     wanted_cases = {g: [e for e in BREAKS[g] if not only or e[0] in only] for g in gauges if g in BREAKS}
@@ -195,10 +199,11 @@ def main():
                     continue
                 run = subprocess.run(['bash', 'tools/run_gaugesdiff.sh', '--all', wanted, gauge.upper()], cwd=root,
                                      capture_output=True, text=True)
-                if 'mismatch' in run.stderr or 'mismatch' in run.stdout:
+                decision = bv.lane('gauge', gauge=gauge)
+                if decision.caught(run.returncode, run.stdout, run.stderr):
                     caught += 1
                     print(f'{gauge} {name}: caught')
-                elif 'match' in run.stdout:
+                elif decision.clean(run.returncode, run.stdout, run.stderr):
                     print(f'{gauge} {name}: MISSED')
                 else:
                     print(f'{gauge} {name}: CRASHED ({run.returncode}) {run.stderr[-200:]}')

@@ -2,6 +2,7 @@
 """Mutations for independent descriptor/error/update review boundaries."""
 import sys
 sys.dont_write_bytecode = True    # before any local import, so no .pyc is written into the tree
+import break_verdict as bv
 import sys
 import mpdialog_ui_breaks as ui
 
@@ -10,10 +11,10 @@ def compare(name, dll, args, marker=None):
     if ui.RECORDING is not None:
         return
     result = ui.run_wine(['wine', str(ui.OUT / 'mpdialoguidiff.exe'), str(dll), '12', *args], name)
-    if (result.returncode != (1 if marker else 0) or
-            (marker and marker not in result.stdout) or
-            'modules deinitialized and unloaded' not in result.stdout or
-            'MP_DIALOG UI FAULT' in result.stdout):
+    # the baseline gate is the original one; the strict predicate judges mutants only
+    if not (bv.lane('mpdialog', marker=marker).caught(result.returncode, result.stdout) if marker
+            else (result.returncode == 0 and 'modules deinitialized and unloaded' in result.stdout and
+                  'MP_DIALOG UI FAULT' not in result.stdout)):
         raise RuntimeError(f'{name}: unexpected comparison result\n{result.stdout}')
     print(('MUTATION CAUGHT ' if marker else 'BASELINE PASSED ') + name, flush=True)
 

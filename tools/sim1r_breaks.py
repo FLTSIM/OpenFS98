@@ -109,6 +109,8 @@ Kept but not caught (a coverage gap, not an equivalence; 2026-11-22):
 - Exception flags are not compared (sim1rdiff.c says why), so a break that only changes
   which x87 exceptions are raised is not one.
 """
+import break_verdict as bv
+import break_select
 import break_pool
 import os
 from pathlib import Path
@@ -1053,25 +1055,33 @@ def one(item, w):
         path.write_text(original)
     summary = [l for l in run.stdout.splitlines() if l.startswith('SIM1:')]
     rec.update(exit=run.returncode, summary=summary[-1] if summary else None, differ=break_pool.first_differ(run.stderr))
-    if 'DIFFER' in run.stderr:
+    decision = bv.lane('sim1r')
+    if decision.caught(run.returncode, run.stdout, run.stderr):
         return True, f'{suite} {name}: caught\n'
-    if 'SIM1:' in run.stdout:
+    if decision.clean(run.returncode, run.stdout, run.stderr):
         return False, f'{suite} {name}: MISSED\n'
     return False, f'{suite} {name}: CRASHED ({run.returncode})\n'
 
 
 def main():
-    root = Path.cwd()
-    suites = sys.argv[1:] or list(BREAKS)
-    only = set(filter(None, os.environ.get('ONLY', '').split(',')))
+    sel = break_select.Sel('sim1r_breaks.py', '[SUITE...]   (environment N=scenarios, ONLY=name,name)')
+    if not break_select.digits(os.environ.get('N', '400')):
+        sel.die('N must be a number, got %r' % os.environ['N'])
+    suites = sel.resolve(list(BREAKS), order='argv', final=False)
+    only = set()
+    if 'ONLY' in os.environ:        # an explicit ONLY= (or a stray comma) is an empty name, not "all"
+        only = set(sel.resolve([e[0] for suite in suites for e in BREAKS[suite]], os.environ['ONLY'].split(','), final=False))
     entries = [(suite, e) for suite in suites for e in BREAKS[suite] if not only or e[0] in only]
+    sel.done(['%s:%s' % (suite, e[0]) for suite, e in entries])
+    root = Path.cwd()
     for suite in suites:
         ORIGINALS[suite] = (root / 'src/sim1' / suite).read_text()
     results = break_pool.go('sim1r', entries, one, pool_link=POOL_LINK, prereq=PREREQ, prepare=prepare)
     caught, total = sum(results), len(results)
     subprocess.run(['tools/ofs', 'sim1rdiff'], cwd=root)
     print(f'{caught} of {total} caught')
+    return bv.runner_exit(caught, total)     # a completed suite with misses fails the run
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

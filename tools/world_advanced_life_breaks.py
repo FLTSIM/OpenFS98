@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Require observable retail differences for Advanced Weather lifetime mutations."""
+import break_verdict as bv
+import break_select
 import module_flags
 from pathlib import Path
 import hashlib
@@ -35,9 +37,8 @@ def main():
         ('post-delete-flags', 'PTR(PTR(object, 0), 4))(object, 1);', 'PTR(PTR(object, 0), 4))(object, 0);', 1),
         ('help-command', '"fs98.hlp", command,', '"fs98.hlp", command ^ 1,', 1),
     ]
-    selected = [item for item in mutations if len(sys.argv) == 1 or item[0] in sys.argv[1:]]
-    if set(sys.argv[1:]) - {item[0] for item in mutations}:
-        raise ValueError('unknown mutation')
+    names = break_select.Sel('world_advanced_life_breaks.py', '[NAME...]').resolve([item[0] for item in mutations])
+    selected = [item for item in mutations if item[0] in names]
     output = Path('bin/world-diff/advanced-life-breaks')
     output.mkdir(parents=True, exist_ok=True)
     inputs = [Path('src/world/world_advanced_objects.c'), Path('tools/difftest/worldadvancedlifediff.c'),
@@ -69,7 +70,7 @@ def main():
         result = subprocess.run(['timeout', '30s', 'wine', str(executable), '12', '0x4a971b63', 'unwind'], capture_output=True)
         log = result.stdout + result.stderr
         (work / 'run.log').write_bytes(log)
-        detected = result.returncode == 1 and b'DIFFER ' in log and b'FAULT ' not in log
+        detected = bv.lane('world_life').caught(result.returncode, result.stdout, result.stderr)
         caught += detected
         status = 'DETECTED' if detected else f'NOT DETECTED (exit {result.returncode})'
         print(f'{name}: {status}', flush=True)

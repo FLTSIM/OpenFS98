@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Require actual differences for copy-weather core and initializer mutations."""
+import break_verdict as bv
+import break_select
 import module_flags
 from pathlib import Path
 import subprocess
 
 
 def main():
+    break_select.Sel('world_copy_breaks.py', '(no arguments)').none()
     output = Path('bin/world-diff/copy-breaks')
     output.mkdir(parents=True, exist_ok=True)
     mutations = [
@@ -75,7 +78,7 @@ def main():
         result = subprocess.run(['wine', str(exe), '256', '0x4a971b63', 'interrupt'],
                                 capture_output=True, text=True, timeout=120)
         (output / f'{name}.log').write_text(result.stdout + result.stderr)
-        if result.returncode != 1 or 'DIFFER scenario=' not in result.stderr:
+        if not bv.lane('world_core').caught(result.returncode, result.stdout, result.stderr):
             raise RuntimeError(f'{name}: no actual difference (exit {result.returncode})\n{result.stdout}{result.stderr}')
         print(f'{name}: detected', flush=True)
     print(f'World copy core/initializer: {len(mutations)}/{len(mutations)} detected', flush=True)

@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
+# A bad break selection is exit 2 before the lock, the prefix and any provenance (Cleanup 5b).
+python3 -B tools/break_select.py --wrapper run_worlddiff.sh "$@" || exit $?
 export WINEPREFIX="$PWD/bin/world-diff/wineprefix"
 export WINEARCH=win32
 export WINEDEBUG=-all

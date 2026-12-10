@@ -38,6 +38,7 @@ ofs_target(optionseventsdiff-run
 ofs_target(options-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target options-breaks]==]
     [==[bash tools/run_optionsdiff.sh --breaks ${N:-20000}]==]
   )
 
@@ -170,6 +171,7 @@ ofs_target(mdl-normal-diff-run
 ofs_target(mdl-normal-breaks
   DEPENDS difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target mdl-normal-breaks]==]
     [==[PYTHONDONTWRITEBYTECODE=1 python3 tools/mdl_breaks.py]==]
   )
 
@@ -181,6 +183,7 @@ ofs_target(mdl-normal-modules
 ofs_target(mdl-normal-module-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target mdl-normal-module-breaks]==]
     [==[PYTHONDONTWRITEBYTECODE=1 python3 tools/mdl_module_breaks.py]==]
   )
 
@@ -198,6 +201,7 @@ ofs_target(mdl-crash-modules
 ofs_target(mdl-crash-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target mdl-crash-breaks]==]
     [==[PYTHONDONTWRITEBYTECODE=1 python3 tools/mdl_crash_breaks.py]==]
   )
 
@@ -331,6 +335,7 @@ ofs_target(windowdiff-run
 ofs_target(window-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target window-breaks]==]
     [==[cp orig/Modules/WINDOW.DLL bin/difftest/WINDOW_retail.dll]==]
     [==[cp bin/WINDOW.DLL bin/difftest/WINDOW_ours.dll]==]
     [==[cp orig/Modules/UTIL.DLL bin/difftest/UTIL_retail.dll]==]
@@ -348,6 +353,7 @@ ofs_target(mpchatdiff-run
 ofs_target(mpchat-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target mpchat-breaks]==]
     [==[cp orig/Modules/mpchat.DLL bin/difftest/MPCHAT_retail.dll]==]
     [==[cp bin/MPCHAT.DLL bin/difftest/MPCHAT_ours.dll]==]
     [==[python3 -B tools/mpchat_breaks.py ${N:-2000}]==]
@@ -364,6 +370,7 @@ ofs_target(winmsgdiff-run
 ofs_target(winmsg-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target winmsg-breaks]==]
     [==[cp orig/Modules/WINMSG.DLL bin/difftest/WINMSG_retail.dll]==]
     [==[cp bin/WINMSG.DLL bin/difftest/WINMSG_ours.dll]==]
     [==[python3 -B tools/winmsg_breaks.py ${N:-2000}]==]
@@ -382,6 +389,7 @@ ofs_target(realitydiff-run
 ofs_target(reality-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target reality-breaks]==]
     [==[cp orig/Modules/REALITY.DLL bin/difftest/REALITY_retail.dll]==]
     [==[cp bin/REALITY.DLL bin/difftest/REALITY_ours.dll]==]
     [==[cp orig/Modules/UTIL.DLL bin/difftest/UTIL_retail.dll]==]
@@ -402,6 +410,7 @@ ofs_target(analysisdiff-run
 ofs_target(analysis-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target analysis-breaks]==]
     [==[cp orig/Modules/ANALYSIS.DLL bin/difftest/ANALYSIS_retail.dll]==]
     [==[cp bin/ANALYSIS.DLL bin/difftest/ANALYSIS_ours.dll]==]
     [==[cp orig/Modules/UTIL.DLL bin/difftest/UTIL_retail.dll]==]
@@ -424,6 +433,7 @@ ofs_target(controlsdiff-run
 ofs_target(controls-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target controls-breaks]==]
     [==[cp orig/Modules/CONTROLS.DLL bin/difftest/CONTROLS_retail.dll]==]
     [==[cp bin/CONTROLS.DLL bin/difftest/CONTROLS_ours.dll]==]
     [==[cp orig/Modules/UTIL.DLL bin/difftest/UTIL_retail.dll]==]
@@ -452,6 +462,7 @@ ofs_target(panelsunit-run
 ofs_target(panels-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target panels-breaks]==]
     [==[cp orig/Modules/PANELS.DLL bin/difftest/PANELS_retail.dll]==]
     [==[cp bin/PANELS.DLL bin/difftest/PANELS_ours.dll]==]
     [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -Os -Wall -Wextra -Iinclude -ffreestanding -fno-builtin -fno-asynchronous-unwind-tables -fomit-frame-pointer -DPANELS_UNIT -fno-ipa-icf -Isrc/panels -shared -nostdlib -Wl,--enable-stdcall-fixup -Wl,--entry=_DllMain@12 -Wl,--disable-dynamicbase -Wl,--disable-nxcompat -Wl,--image-base=0x10000000 -o bin/difftest/PANELS_unit.dll src/panels/panels.c bin/panels.res src/panels/panels_unit.def -lmsvcrt -lgdi32 -luser32 -lkernel32 -lgcc]==]
@@ -485,6 +496,7 @@ ofs_target(gauges-check
 ofs_target(gauges-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target gauges-breaks]==]
     [==[python3 -B tools/gauge_breaks.py]==]
   )
 
@@ -545,12 +557,14 @@ ofs_target(g3ddiff-run
 ofs_target(g3d-breaks
   DEPENDS g3ddiff
   COMMANDS
+    [==[python3 -B tools/break_select.py --target g3d-breaks]==]
     [==[python3 -B tools/g3d_breaks.py ${N:-2000}]==]
   )
 
 ofs_target(g3d-portable-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target g3d-portable-breaks]==]
     [==[python3 -B tools/g3d_breaks.py --portable ${N:-2000}]==]
   )
 
@@ -586,6 +600,7 @@ ofs_target(multipdiff-run
 ofs_target(multip-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target multip-breaks]==]
     [==[cp orig/Modules/G3D.DLL bin/difftest/G3D_retail.dll.tmp]==]
     [==[mv -f bin/difftest/G3D_retail.dll.tmp bin/difftest/G3D_retail.dll]==]
     [==[cp orig/Modules/multip.dll bin/difftest/MULTIP_retail.dll.tmp]==]
@@ -772,13 +787,14 @@ ofs_target(maindiff-run
 ofs_target(main-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target main-breaks]==]
     [==[cp orig/Modules/MAIN.DLL bin/difftest/MAIN_retail.dll]==]
     [==[cp bin/MAIN.DLL bin/difftest/MAIN_ours.dll]==]
     [==[cp orig/Modules/G3D.DLL bin/difftest/G3D_retail.dll]==]
     [==[cp bin/G3D.DLL bin/difftest/G3D_ours.dll]==]
     [==[cp orig/Modules/UTIL.DLL bin/difftest/UTIL_retail.dll]==]
     [==[cp orig/Modules/NUMERIC.DLL bin/difftest/NUMERIC_retail.dll]==]
-    [==[python3 -B tools/main_breaks.py ${N:-2000} ${SUITE:-records}]==]
+    [==[python3 -B tools/main_breaks.py "${N-2000}" "${SUITE-records}"]==]
   )
 
 ofs_target(main-smoke
@@ -802,12 +818,14 @@ ofs_target(simsuidiff-run
 ofs_target(simsui-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target simsui-breaks]==]
     [==[bash tools/run_simsuidiff.sh --breaks ${N:-2000}]==]
   )
 
 ofs_target(sim1r-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target sim1r-breaks]==]
     [==[python3 -B tools/sim1r_breaks.py]==]
   )
 
@@ -845,6 +863,7 @@ ofs_target(hostdiff-run
 ofs_target(host-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target host-breaks]==]
     [==[mkdir -p bin/host-rt-standalone]==]
     [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O2 -Wall -Wextra -fno-asynchronous-unwind-tables -DHOST_RT_STANDALONE -c src/host/runtime/host_rt_ddraw.c -o bin/host-rt-standalone/host_rt_ddraw.o]==]
     [==[mkdir -p bin/host-rt-standalone]==]
@@ -955,6 +974,7 @@ ofs_target(alerts-build-check
 ofs_target(alerts-events-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target alerts-events-breaks]==]
     [==[bash tools/run_alertsdiff.sh --breaks ${N:-20000}]==]
   )
 
@@ -970,6 +990,7 @@ ofs_target(alerts-install
 ofs_target(alerts-object-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target alerts-object-breaks]==]
     [==[bash tools/run_alertsdiff.sh --object-breaks ${N:-20000}]==]
   )
 
@@ -987,6 +1008,7 @@ ofs_target(alerts-smoke
 ofs_target(alerts-ui-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target alerts-ui-breaks]==]
     [==[bash tools/run_alertsdiff.sh --ui-breaks]==]
   )
 
@@ -1038,6 +1060,7 @@ ofs_target(all-gauges
 ofs_target(all-gauges-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target all-gauges-breaks]==]
     [==[python3 -B tools/gauge_breaks.py]==]
   )
 
@@ -1198,6 +1221,7 @@ ofs_target(flights
 ofs_target(flights-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target flights-breaks]==]
     [==[bash tools/run_flightsdiff.sh --breaks ${N:-20000}]==]
   )
 
@@ -1267,6 +1291,7 @@ ofs_target(ofs_help
 ofs_target(help-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target help-breaks]==]
     [==[bash tools/run_helpdiff.sh --breaks ${N:-20000}]==]
   )
 
@@ -1302,6 +1327,7 @@ ofs_target(help-smoke
 ofs_target(help-ui-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target help-ui-breaks]==]
     [==[bash tools/run_helpdiff.sh --ui-breaks]==]
   )
 
@@ -1532,6 +1558,7 @@ ofs_target(mpchat-ui
 ofs_target(mpchat-ui-breaks
   DEPENDS openfs98
   COMMANDS
+    [==[python3 -B tools/break_select.py --target mpchat-ui-breaks]==]
     [==[mkdir -p bin/mpchat-ui]==]
     [==[i686-w64-mingw32-windres src/mpchat/mpchat.rc -O coff -o bin/mpchat-ui/mpchat.res]==]
     [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -Os -Wall -Wextra -Werror -Iinclude -ffreestanding -fno-builtin -fno-asynchronous-unwind-tables -fomit-frame-pointer -shared -nostdlib -Wl,--enable-stdcall-fixup -Wl,--entry=_DllMain@12 -Wl,--disable-dynamicbase -Wl,--disable-nxcompat -Wl,--image-base=0x20840000 -o bin/mpchat-ui/MPCHAT_ours.dll src/mpchat/mpchat.c bin/mpchat-ui/mpchat.res src/mpchat/mpchat.def -lkernel32 -luser32 -lgdi32 -lgcc]==]
@@ -1568,6 +1595,7 @@ ofs_target(mpdialog-build-check
 ofs_target(mpdialog-exception-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target mpdialog-exception-breaks]==]
     [==[bash tools/run_mpdialogdiff.sh --exception-breaks]==]
   )
 
@@ -1604,6 +1632,7 @@ ofs_target(mpdialog-smoke
 ofs_target(mpdialog-ui-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target mpdialog-ui-breaks]==]
     [==[bash tools/run_mpdialogdiff.sh --ui-breaks]==]
   )
 
@@ -1616,6 +1645,7 @@ ofs_target(mpdialoguidiff-run
 ofs_target(multip-directplay-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target multip-directplay-breaks]==]
     [==[cp orig/Modules/G3D.DLL bin/difftest/G3D_retail.dll.tmp]==]
     [==[mv -f bin/difftest/G3D_retail.dll.tmp bin/difftest/G3D_retail.dll]==]
     [==[cp orig/Modules/multip.dll bin/difftest/MULTIP_retail.dll.tmp]==]
@@ -1629,6 +1659,7 @@ ofs_target(multip-directplay-breaks
 ofs_target(multip-receive-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target multip-receive-breaks]==]
     [==[cp orig/Modules/G3D.DLL bin/difftest/G3D_retail.dll.tmp]==]
     [==[mv -f bin/difftest/G3D_retail.dll.tmp bin/difftest/G3D_retail.dll]==]
     [==[cp orig/Modules/multip.dll bin/difftest/MULTIP_retail.dll.tmp]==]
@@ -1642,6 +1673,7 @@ ofs_target(multip-receive-breaks
 ofs_target(multip-send-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target multip-send-breaks]==]
     [==[cp orig/Modules/G3D.DLL bin/difftest/G3D_retail.dll.tmp]==]
     [==[mv -f bin/difftest/G3D_retail.dll.tmp bin/difftest/G3D_retail.dll]==]
     [==[cp orig/Modules/multip.dll bin/difftest/MULTIP_retail.dll.tmp]==]
@@ -1655,6 +1687,7 @@ ofs_target(multip-send-breaks
 ofs_target(multip-worker-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target multip-worker-breaks]==]
     [==[cp orig/Modules/G3D.DLL bin/difftest/G3D_retail.dll.tmp]==]
     [==[mv -f bin/difftest/G3D_retail.dll.tmp bin/difftest/G3D_retail.dll]==]
     [==[cp orig/Modules/multip.dll bin/difftest/MULTIP_retail.dll.tmp]==]
@@ -1799,6 +1832,7 @@ ofs_target(sim
 ofs_target(sim-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target sim-breaks]==]
     [==[bash tools/run_simdiff.sh --breaks ${N:-20000}]==]
   )
 
@@ -1834,12 +1868,14 @@ ofs_target(sim-smoke
 ofs_target(sim-ui-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target sim-ui-breaks]==]
     [==[bash tools/run_simdiff.sh --ui-breaks]==]
   )
 
 ofs_target(sim1-breaks
   DEPENDS difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target sim1-breaks]==]
     [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O2 -Wall -Wextra -Iinclude -Isrc/sim1 -Ibin/sim1-diff -shared -Wl,--disable-dynamicbase -Wl,--image-base,0x22000000 -o bin/sim1-diff/SIM1_PARTIAL.DLL src/sim1/sim1.c src/sim1/sim1_stack.S src/sim1/sim1_state_stack.S src/sim1/sim1_velocity.S src/sim1/sim1.def]==]
     [==[python3 -B tools/sim1_breaks.py]==]
   )
@@ -1899,6 +1935,7 @@ ofs_target(sim1-snapshots
 ofs_target(sim1air-breaks
   DEPENDS difftests sim1air-build
   COMMANDS
+    [==[python3 -B tools/break_select.py --target sim1air-breaks]==]
     [==[python3 -B tools/sim1_air_breaks.py]==]
   )
 
@@ -1927,6 +1964,7 @@ ofs_target(sim1rdiff
 ofs_target(sim1state-breaks
   DEPENDS difftests sim1state-build
   COMMANDS
+    [==[python3 -B tools/break_select.py --target sim1state-breaks]==]
     [==[python3 -B tools/sim1_state_breaks.py]==]
   )
 
@@ -2014,6 +2052,7 @@ ofs_target(stage-scenery
 ofs_target(suction-breaks
   DEPENDS difftests test-gauges
   COMMANDS
+    [==[python3 -B tools/break_select.py --target suction-breaks]==]
     [==[bash tools/run_gaugesdiff.sh --suction-breaks]==]
   )
 
@@ -2069,6 +2108,7 @@ ofs_target(views
 ofs_target(views-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target views-breaks]==]
     [==[bash tools/run_viewsdiff.sh --breaks ${N:-20000}]==]
   )
 
@@ -2099,6 +2139,7 @@ ofs_target(views-smoke
 ofs_target(views-ui-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target views-ui-breaks]==]
     [==[bash tools/run_viewsdiff.sh --ui-breaks]==]
   )
 
@@ -2184,6 +2225,7 @@ ofs_target(world-advanced-cloud
 ofs_target(world-advanced-core-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-advanced-core-breaks]==]
     [==[bash tools/run_worlddiff.sh --advanced-core-breaks]==]
   )
 
@@ -2196,6 +2238,7 @@ ofs_target(world-advanced-life
 ofs_target(world-advanced-life-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-advanced-life-breaks]==]
     [==[bash tools/run_worlddiff.sh --advanced-life-breaks]==]
   )
 
@@ -2207,6 +2250,7 @@ ofs_target(world-advanced-metadata
 ofs_target(world-advanced-native-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-advanced-native-breaks]==]
     [==[bash tools/run_worlddiff.sh --advanced-native-breaks]==]
   )
 
@@ -2237,6 +2281,7 @@ ofs_target(world-advanced-wind
 ofs_target(world-airport-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-airport-breaks]==]
     [==[bash tools/run_worlddiff.sh --airport-breaks]==]
   )
 
@@ -2255,6 +2300,7 @@ ofs_target(world-airport-life
 ofs_target(world-airport-life-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-airport-life-breaks]==]
     [==[bash tools/run_worlddiff.sh --airport-life-breaks]==]
   )
 
@@ -2266,6 +2312,7 @@ ofs_target(world-airport-metadata
 ofs_target(world-airport-native-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-airport-native-breaks]==]
     [==[bash tools/run_worlddiff.sh --airport-native-breaks]==]
   )
 
@@ -2278,6 +2325,7 @@ ofs_target(world-airport-ui
 ofs_target(world-booster-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-booster-breaks]==]
     [==[bash tools/run_worlddiff.sh --booster-breaks]==]
   )
 
@@ -2302,12 +2350,14 @@ ofs_target(world-booster-life
 ofs_target(world-booster-life-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-booster-life-breaks]==]
     [==[bash tools/run_worlddiff.sh --booster-life-breaks]==]
   )
 
 ofs_target(world-booster-native-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-booster-native-breaks]==]
     [==[bash tools/run_worlddiff.sh --booster-native-breaks]==]
   )
 
@@ -2320,6 +2370,7 @@ ofs_target(world-booster-ui
 ofs_target(world-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-breaks]==]
     [==[bash tools/run_worlddiff.sh --breaks]==]
   )
 
@@ -2330,6 +2381,7 @@ ofs_target(world-build-check
 ofs_target(world-cache-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-cache-breaks]==]
     [==[bash tools/run_worlddiff.sh --cache-breaks]==]
   )
 
@@ -2348,6 +2400,7 @@ ofs_target(world-cache-life
 ofs_target(world-cache-life-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-cache-life-breaks]==]
     [==[bash tools/run_worlddiff.sh --cache-life-breaks]==]
   )
 
@@ -2359,6 +2412,7 @@ ofs_target(world-cache-metadata
 ofs_target(world-cache-native-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-cache-native-breaks]==]
     [==[bash tools/run_worlddiff.sh --cache-native-breaks]==]
   )
 
@@ -2371,6 +2425,7 @@ ofs_target(world-cache-ui
 ofs_target(world-complexity-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-complexity-breaks]==]
     [==[bash tools/run_worlddiff.sh --complexity-breaks]==]
   )
 
@@ -2389,6 +2444,7 @@ ofs_target(world-complexity-init
 ofs_target(world-complexity-init-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-complexity-init-breaks]==]
     [==[bash tools/run_worlddiff.sh --complexity-init-breaks]==]
   )
 
@@ -2401,6 +2457,7 @@ ofs_target(world-complexity-life
 ofs_target(world-complexity-life-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-complexity-life-breaks]==]
     [==[bash tools/run_worlddiff.sh --complexity-life-breaks]==]
   )
 
@@ -2412,6 +2469,7 @@ ofs_target(world-complexity-metadata
 ofs_target(world-complexity-native-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-complexity-native-breaks]==]
     [==[bash tools/run_worlddiff.sh --complexity-native-breaks]==]
   )
 
@@ -2424,6 +2482,7 @@ ofs_target(world-complexity-ui
 ofs_target(world-copy-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-copy-breaks]==]
     [==[bash tools/run_worlddiff.sh --copy-breaks]==]
   )
 
@@ -2442,6 +2501,7 @@ ofs_target(world-copy-life
 ofs_target(world-copy-life-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-copy-life-breaks]==]
     [==[bash tools/run_worlddiff.sh --copy-life-breaks]==]
   )
 
@@ -2453,6 +2513,7 @@ ofs_target(world-copy-metadata
 ofs_target(world-copy-native-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-copy-native-breaks]==]
     [==[bash tools/run_worlddiff.sh --copy-native-breaks]==]
   )
 
@@ -2465,6 +2526,7 @@ ofs_target(world-copy-ui
 ofs_target(world-dynamic-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-dynamic-breaks]==]
     [==[bash tools/run_worlddiff.sh --dynamic-breaks]==]
   )
 
@@ -2483,6 +2545,7 @@ ofs_target(world-dynamic-init
 ofs_target(world-dynamic-init-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-dynamic-init-breaks]==]
     [==[bash tools/run_worlddiff.sh --dynamic-init-breaks]==]
   )
 
@@ -2495,6 +2558,7 @@ ofs_target(world-dynamic-life
 ofs_target(world-dynamic-life-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-dynamic-life-breaks]==]
     [==[bash tools/run_worlddiff.sh --dynamic-life-breaks]==]
   )
 
@@ -2506,6 +2570,7 @@ ofs_target(world-dynamic-metadata
 ofs_target(world-dynamic-native-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-dynamic-native-breaks]==]
     [==[bash tools/run_worlddiff.sh --dynamic-native-breaks]==]
   )
 
@@ -2518,6 +2583,7 @@ ofs_target(world-dynamic-ui
 ofs_target(world-facilities-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-facilities-breaks]==]
     [==[bash tools/run_worlddiff.sh --facilities-breaks]==]
   )
 
@@ -2536,6 +2602,7 @@ ofs_target(world-facilities-life
 ofs_target(world-facilities-life-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-facilities-life-breaks]==]
     [==[bash tools/run_worlddiff.sh --facilities-life-breaks]==]
   )
 
@@ -2547,6 +2614,7 @@ ofs_target(world-facilities-metadata
 ofs_target(world-facilities-native-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-facilities-native-breaks]==]
     [==[bash tools/run_worlddiff.sh --facilities-native-breaks]==]
   )
 
@@ -2559,6 +2627,7 @@ ofs_target(world-facilities-ui
 ofs_target(world-files-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-files-breaks]==]
     [==[bash tools/run_worlddiff.sh --files-breaks]==]
   )
 
@@ -2577,6 +2646,7 @@ ofs_target(world-files-life
 ofs_target(world-files-life-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-files-life-breaks]==]
     [==[bash tools/run_worlddiff.sh --files-life-breaks]==]
   )
 
@@ -2588,6 +2658,7 @@ ofs_target(world-files-metadata
 ofs_target(world-files-native-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-files-native-breaks]==]
     [==[bash tools/run_worlddiff.sh --files-native-breaks]==]
   )
 
@@ -2600,18 +2671,21 @@ ofs_target(world-files-ui
 ofs_target(world-init-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-init-breaks]==]
     [==[bash tools/run_worlddiff.sh --init-breaks]==]
   )
 
 ofs_target(world-life-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-life-breaks]==]
     [==[bash tools/run_worlddiff.sh --life-breaks]==]
   )
 
 ofs_target(world-list-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-list-breaks]==]
     [==[bash tools/run_worlddiff.sh --list-breaks]==]
   )
 
@@ -2630,6 +2704,7 @@ ofs_target(world-list-life
 ofs_target(world-list-life-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-list-life-breaks]==]
     [==[bash tools/run_worlddiff.sh --list-life-breaks]==]
   )
 
@@ -2641,6 +2716,7 @@ ofs_target(world-list-metadata
 ofs_target(world-list-native-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-list-native-breaks]==]
     [==[bash tools/run_worlddiff.sh --list-native-breaks]==]
   )
 
@@ -2653,6 +2729,7 @@ ofs_target(world-list-ui
 ofs_target(world-position-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-position-breaks]==]
     [==[bash tools/run_worlddiff.sh --position-breaks]==]
   )
 
@@ -2671,6 +2748,7 @@ ofs_target(world-position-life
 ofs_target(world-position-life-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-position-life-breaks]==]
     [==[bash tools/run_worlddiff.sh --position-life-breaks]==]
   )
 
@@ -2682,6 +2760,7 @@ ofs_target(world-position-metadata
 ofs_target(world-position-native-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-position-native-breaks]==]
     [==[bash tools/run_worlddiff.sh --position-native-breaks]==]
   )
 
@@ -2694,7 +2773,8 @@ ofs_target(world-position-ui
 ofs_target(world-priority-breaks
   DEPENDS openfs98 difftests
   COMMANDS
-    [==[bash tools/run_worlddiff.sh --priority-breaks]==]
+    [==[python3 -B tools/break_select.py --target world-priority-breaks]==]
+    [==[bash tools/run_worlddiff.sh --priority-breaks ${SUITE+--suite "$SUITE"}]==]
   )
 
 ofs_target(world-priority-core
@@ -2718,6 +2798,7 @@ ofs_target(world-priority-ui
 ofs_target(world-search-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-search-breaks]==]
     [==[bash tools/run_worlddiff.sh --search-breaks]==]
   )
 
@@ -2736,6 +2817,7 @@ ofs_target(world-search-init
 ofs_target(world-search-init-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-search-init-breaks]==]
     [==[bash tools/run_worlddiff.sh --search-init-breaks]==]
   )
 
@@ -2748,6 +2830,7 @@ ofs_target(world-search-life
 ofs_target(world-search-life-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-search-life-breaks]==]
     [==[bash tools/run_worlddiff.sh --search-life-breaks]==]
   )
 
@@ -2759,6 +2842,7 @@ ofs_target(world-search-metadata
 ofs_target(world-search-native-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-search-native-breaks]==]
     [==[bash tools/run_worlddiff.sh --search-native-breaks]==]
   )
 
@@ -2776,6 +2860,7 @@ ofs_target(world-smoke
 
 ofs_target(world-time-breaks
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-time-breaks]==]
     [==[bash tools/run_worlddiff.sh --time-breaks]==]
   )
 
@@ -2799,6 +2884,7 @@ ofs_target(world-time-metadata
 ofs_target(world-time-native-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-time-native-breaks]==]
     [==[bash tools/run_worlddiff.sh --time-native-breaks]==]
   )
 
@@ -2811,12 +2897,14 @@ ofs_target(world-time-ui
 ofs_target(world-ui-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-ui-breaks]==]
     [==[bash tools/run_worlddiff.sh --ui-breaks]==]
   )
 
 ofs_target(world-wareas-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-wareas-breaks]==]
     [==[bash tools/run_worlddiff.sh --wareas-breaks]==]
   )
 
@@ -2846,6 +2934,7 @@ ofs_target(world-wareas-metadata
 ofs_target(world-wareas-native-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-wareas-native-breaks]==]
     [==[bash tools/run_worlddiff.sh --wareas-native-breaks]==]
   )
 
@@ -2857,6 +2946,7 @@ ofs_target(world-wareas-ui
 
 ofs_target(world-weather-breaks
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-weather-breaks]==]
     [==[bash tools/run_worlddiff.sh --weather-breaks]==]
   )
 
@@ -2886,6 +2976,7 @@ ofs_target(world-weather-metadata
 ofs_target(world-weather-native-breaks
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[python3 -B tools/break_select.py --target world-weather-native-breaks]==]
     [==[bash tools/run_worlddiff.sh --weather-native-breaks]==]
   )
 

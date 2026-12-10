@@ -4,6 +4,8 @@
 Snapshots all module sources and the harness before mutation builds. Only exit
 1 with an actual comparison mismatch counts; faults and timeouts fail the run.
 """
+import break_verdict as bv
+import break_select
 import module_flags
 from pathlib import Path
 import hashlib
@@ -16,15 +18,6 @@ UNITS = ('events', 'objects', 'runtime')
 
 
 def main():
-    directory = Path('bin/help-diff/ui-breaks')
-    directory.mkdir(parents=True, exist_ok=True)
-    sources = {path.name: path.read_bytes() for path in Path('src/help').iterdir()
-               if path.suffix in ('.c', '.h', '.inc', '.def', '.S')}
-    sources['helpuidiff.c'] = Path('tools/difftest/helpuidiff.c').read_bytes().replace(b'../../src/help/', b'')
-    for name in ('help-res.o', 'libhelp-simsui.a'):
-        sources[name] = (Path('bin/help-diff') / name).read_bytes()
-    (directory / 'inputs.json').write_text(json.dumps({name: hashlib.sha256(data).hexdigest()
-        for name, data in sources.items()}, indent=2) + '\n')
     breaks = [
         ('about-font-color', 'help_events.c', 'D32(s_about_state->font, 8) = 0xffffff;',
          'D32(s_about_state->font, 8) = 0x00ff00;'),
@@ -42,9 +35,16 @@ def main():
         ('cached-font-unload', 'help_runtime.c', 's_exit_handler = 0; handler();',
          's_exit_handler = 0; (void)handler;'),
     ]
-    requested = set(sys.argv[1:])
-    if requested - {item[0] for item in breaks}:
-        raise ValueError('unknown native mutation')
+    requested = set(break_select.Sel('help_ui_breaks.py', '[NAME...]').resolve([item[0] for item in breaks]))
+    directory = Path('bin/help-diff/ui-breaks')
+    directory.mkdir(parents=True, exist_ok=True)
+    sources = {path.name: path.read_bytes() for path in Path('src/help').iterdir()
+               if path.suffix in ('.c', '.h', '.inc', '.def', '.S')}
+    sources['helpuidiff.c'] = Path('tools/difftest/helpuidiff.c').read_bytes().replace(b'../../src/help/', b'')
+    for name in ('help-res.o', 'libhelp-simsui.a'):
+        sources[name] = (Path('bin/help-diff') / name).read_bytes()
+    (directory / 'inputs.json').write_text(json.dumps({name: hashlib.sha256(data).hexdigest()
+        for name, data in sources.items()}, indent=2) + '\n')
     jobs = [('baseline', None, None, None)] + [item for item in breaks if not requested or item[0] in requested]
     caught = 0
     for name, filename, before, after in jobs:
@@ -88,7 +88,7 @@ def main():
                 print(f'baseline: FAILED\n{output}', flush=True)
                 return 1
             print('baseline: passed', flush=True)
-        elif run.returncode == 1 and ('HELP UI DIFFER' in output or 'INIT DIFFER' in output):
+        elif bv.lane('help_ui').caught(run.returncode, run.stdout, run.stderr):
             caught += 1
             print(f'{name}: caught', flush=True)
         else:

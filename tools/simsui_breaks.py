@@ -40,6 +40,8 @@ Caught only at more scenarios: 3piece-init-rest (scenario 1016 of 3piece_init al
 command-seven-same (N=2000: OnCommand's EN_KILLFOCUS-like case 7 with the focus on the edit
 being validated).
 """
+import break_verdict as bv
+import break_select
 import module_flags
 import break_build_only as bo
 from pathlib import Path
@@ -839,21 +841,25 @@ def build_only(argv):
     def case(name, unit, before, after):
         return bo.Case(f'{unit}.{name}', lambda: {f'{name}.c': mutated(name, unit, before, after)},
                        lambda work: [compile_argv(unit, work / f'{name}.exe', work / f'{name}.c')], [f'{name}.exe'])
-    return bo.build_only(argv, lambda: ([case(*b) for b in all_breaks()], None))
+    return bo.build_only(argv, lambda: ([case(*b) for b in all_breaks()], None), lambda: [f'{b[1]}.{b[0]}' for b in all_breaks()])
 
 
 def main():
-    if '--build-only' in sys.argv[1:]:
-        return build_only(sys.argv[sys.argv.index('--build-only') + 1:])
-    count = int(sys.argv[1]) if len(sys.argv) > 1 else 400
-    only = set(sys.argv[2:])
+    sel = break_select.Sel('simsui_breaks.py', '[COUNT [NAME|UNIT...]] | --build-only DIR [CASE...]')
+    tail = sel.build_only_tail()
+    if tail is not None:
+        return build_only(tail)
+    count = sel.number_first(400)
+    breaks = all_breaks()      # a unit's name selects all its cases
+    only = set(sel.resolve([b[0] for b in breaks] + list(dict.fromkeys(b[1] for b in breaks)), final=False))
+    if not sel.args:
+        only = set()
+    breaks = [entry for entry in breaks if not only or entry[0] in only or entry[1] in only]
+    sel.done(['%s.%s' % (entry[1], entry[0]) for entry in breaks])
     if count < 100:
         raise ValueError('use at least 100 scenarios')
     directory = Path('bin/simsui-diff/breaks')
     directory.mkdir(parents=True, exist_ok=True)
-    breaks = all_breaks()
-    if only:
-        breaks = [entry for entry in breaks if entry[0] in only or entry[1] in only]
     caught = 0
     for name, unit, before, after in breaks:
         source = directory / f'{name}.c'
@@ -872,7 +878,7 @@ def main():
             continue
         output = run.stdout + run.stderr
         (directory / f'{name}.log').write_text(output)
-        if run.returncode == 1 and 'DIFFER scenario=' in output:
+        if bv.lane('simsui').caught(run.returncode, run.stdout, run.stderr):
             caught += 1
             print(f'{name}: caught', flush=True)
         else:

@@ -28,7 +28,7 @@ MUTATIONS = [
 def main():
     return world_native.ui_main(
         'World dynamic native mutations', 'bin/world-diff/dynamic-native-breaks', 'worlddynamicuidiff.c', 'DYNAMIC UI DIFFER', MUTATIONS,
-        lambda name: '9' if name == 'populate-field' else '3', timeout=180, unknown='unknown dynamic native mutation')
+        lambda name: '9' if name == 'populate-field' else '3', timeout=180)
 
 
 if __name__ == '__main__':

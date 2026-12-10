@@ -16,16 +16,20 @@ Usage: tools/main_breaks.py --build-only DIR [SUITE...]  (needs bin/main.res; DI
        directory holding maindiff.exe and the MAIN, UTIL and NUMERIC DLLs,
        so suites can be broken side by side. Natives stages both G3D DLLs.
 """
+import break_verdict as bv
+import break_select
 import os
 import re
 import shutil
 import subprocess
 import sys
 
-args = sys.argv[1:]
-N = int(args.pop(0)) if args and args[0].isdigit() else 2000
-SUITE = args.pop(0) if args else "records"
-ONLY = args
+_SEL = break_select.Sel("main_breaks.py", "[N] [SUITE] [NAME...] | --build-only DIR [SUITE...]")
+_TAIL = _SEL.build_only_tail()
+_N = None if _TAIL is not None else _SEL.number()
+N = 2000 if _N is None else _N
+SUITE = _SEL.args.pop(0) if _TAIL is None and _SEL.args else "records"
+ONLY = [] if _TAIL is not None else _SEL.args
 DIFF = os.environ.get("MAIN_BREAK_DIFFDIR", "bin/difftest")   # a harness copy, so suites can run side by side
 COPY = DIFF + "/main_break"
 
@@ -2358,24 +2362,30 @@ def build_only(argv):
     """--build-only DIR [SUITE...]: every case's mutant MAIN_ours.dll, built from a mutated copy of src/main in a temporary
     directory outside the tree, into DIR/<suite>.<name>/mutant.dll with meta.json; no wine, nothing written under the tree."""
     import json, signal, tempfile
+    check = "--check-selection" in argv
+    argv = [a for a in argv if a != "--check-selection"]
     if not argv or not argv[0]:
         print("--build-only needs DIR: a missing or empty directory outside the repository")
         return 2
-    dest, suites = os.path.realpath(argv[0]), argv[1:] or list(BREAKS)
+    suites = argv[1:] or list(BREAKS)
+    if len(set(suites)) != len(suites):
+        print("a suite is named twice")
+        return 2
+    unknown = [x for x in suites if x not in BREAKS]
+    if unknown:
+        print("no suite %s" % " ".join(repr(x) for x in unknown))
+        return 2
+    if check:
+        print("".join("%s.%s\n" % (s, e[0]) for s in suites for e in BREAKS[s]), end="")
+        return 0
+    dest = os.path.realpath(argv[0])
     root = os.path.realpath(".")
     inside = lambda q: os.path.commonpath([root, q]) == root
     if inside(dest) or inside(os.path.realpath(tempfile.gettempdir())) or (os.path.exists(dest) and (not os.path.isdir(dest) or os.listdir(dest))):
         print("--build-only needs DIR: a missing or empty directory outside the repository (and a temp directory outside it)")
         return 2
-    if len(set(suites)) != len(suites):
-        print("a suite is named twice")
-        return 1
     if not os.path.isfile("bin/main.res"):
         print("bin/main.res is missing (build MAIN first: it is the link's resource object)")
-        return 1
-    unknown = [x for x in suites if x not in BREAKS]
-    if unknown:
-        print("no suite %s" % " ".join(unknown))
         return 1
     src = {f: open(os.path.join("src/main", f)).read() for f in os.listdir("src/main") if f.endswith((".c", ".inc"))}
     cases = [(s, e) for s in suites for e in BREAKS[s]]
@@ -2417,8 +2427,11 @@ def build_only(argv):
 
 
 def main():
-    if "--build-only" in sys.argv[1:]:
-        return build_only(sys.argv[sys.argv.index("--build-only") + 1:])
+    if _TAIL is not None:
+        return build_only(_TAIL)
+    if SUITE not in BREAKS:
+        _SEL.die("unknown suite %r" % SUITE)
+    _SEL.resolve([e[0] for e in BREAKS[SUITE]], ONLY)
     if SUITE == "natives":
         for source, name in (("orig/Modules/G3D.DLL", "G3D_retail.dll"),
                              ("bin/G3D.DLL", "G3D_ours.dll")):
@@ -2449,8 +2462,9 @@ def main():
                              env=dict(os.environ, WINEDEBUG="-all"))
         last = [l for l in run.stdout.splitlines() if l.startswith("maindiff")]
         summary = last[-1] if last else ""
-        caught = run.returncode == 1 and re.search(r" [1-9][0-9]* differ$", summary) is not None
-        clean = run.returncode == 0 and summary.endswith(" 0 differ")
+        decision = bv.lane("main", suite=SUITE)       # the record must name the invoked suite, for a catch and for equivalence
+        caught = decision.caught(run.returncode, run.stdout, run.stderr)
+        clean = decision.clean(run.returncode, run.stdout, run.stderr)
         verdict = ("caught" if caught else "CRASHED" if not clean else
                    "equivalent" if len(entry) > 4 else "MISSED")
         print("%-20s %s  %s%s (exit %d)" %

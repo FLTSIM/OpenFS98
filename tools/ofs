@@ -18,6 +18,10 @@ for a in "$@"; do
     esac
 done
 [ -n "$targets" ] || { echo "usage: tools/ofs TARGET... [VAR=value ...]" >&2; exit 2; }
+# A bad break selection (N, COUNT, SEED, SUITE) is exit 2 for every listed target before cmake is called.
+for t in $targets; do
+    python3 -B "$root/tools/break_select.py" --target "$t" || exit $?
+done
 for t in $targets; do
     cmake --build "$build" --target "$t" || exit $?
 done

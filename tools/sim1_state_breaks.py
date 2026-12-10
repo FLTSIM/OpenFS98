@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Isolated source mutations for SIM1 records, host ownership and deinit."""
+import break_verdict as bv
+import break_select
 import module_flags
 import fcntl
 import json
@@ -69,6 +71,7 @@ CASES = [
 
 
 def main():
+    break_select.Sel('sim1_state_breaks.py', '(no arguments)').none()
     env = dict(os.environ, WINEPREFIX=str(OUTPUT / "wineprefix"), WINEARCH="win32", WINEDEBUG="-all")
     source = (ROOT / "src/sim1/sim1.c").read_text()
     state = (ROOT / "src/sim1/sim1_state.inc").read_text()
@@ -104,8 +107,7 @@ def main():
             if built.returncode: raise SystemExit(f"{name}: build failed\n{built.stdout}")
             result = run(["wine", "bin/sim1-diff/sim1statediff.exe", "432", "relocate", str(dll)], env)
             (directory / "result.log").write_text(result.stdout)
-            caught = (result.returncode == 1 and "side=1" in result.stdout and
-                      "unexpected exception" not in result.stdout and "PASS:" not in result.stdout)
+            caught = bv.lane("sim1").caught(result.returncode, result.stdout)
             results.append({"name": name, "caught": caught, "returncode": result.returncode})
             print(f"{name}: {'caught' if caught else 'FAILED'}", flush=True)
             if not caught: raise SystemExit(result.stdout)

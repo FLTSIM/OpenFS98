@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Rebuilt caller-boundary defects. These do not test AIR record decoding."""
+import break_verdict as bv
+import break_select
 import module_flags
 import fcntl
 import json
@@ -40,6 +42,7 @@ CASES = [
 
 
 def main():
+    break_select.Sel('sim1_air_breaks.py', '(no arguments)').none()
     env = dict(os.environ, WINEPREFIX=str(OUTPUT / "wineprefix"), WINEARCH="win32", WINEDEBUG="-all")
     source = (ROOT / "src/sim1/sim1.c").read_text()
     air = (ROOT / "src/sim1/sim1_air.inc").read_text()
@@ -67,8 +70,7 @@ def main():
             if built.returncode: raise SystemExit(f"{name}: build failed:\n{built.stdout}")
             result = run(["wine", "bin/sim1-diff/sim1airdiff.exe", "432", "relocate", str(dll)], env)
             (directory / "result.log").write_text(result.stdout)
-            caught = (result.returncode == 1 and "side=1" in result.stdout and
-                      "unexpected exception" not in result.stdout and "PASS:" not in result.stdout)
+            caught = bv.lane("sim1").caught(result.returncode, result.stdout)
             results.append({"name": name, "caught": caught, "returncode": result.returncode})
             print(f"{name}: {'caught' if caught else 'FAILED'}", flush=True)
             if not caught: raise SystemExit(result.stdout)

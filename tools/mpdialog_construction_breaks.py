@@ -2,6 +2,7 @@
 """Check paired ordinary construction, DDX and destructor-order mutations."""
 import sys
 sys.dont_write_bytecode = True    # before any local import, so no .pyc is written into the tree
+import break_verdict as bv
 import subprocess
 import sys
 import mpdialog_ui_breaks as ui
@@ -12,12 +13,14 @@ def compare(label, dll, expect_difference=False, page=None):
         return
     result = ui.run_wine(['wine', str(ui.OUT / 'mpdialoguidiff.exe'), str(dll),
                           '12', '--construction-only'], label)
-    difference = f'MP_DIALOG CONSTRUCTION DIFFER page={page} ' if page is not None else 'MP_DIALOG CONSTRUCTION DIFFER '
+    difference = f'MP_DIALOG CONSTRUCTION DIFFER page={page}' if page is not None else 'MP_DIALOG CONSTRUCTION DIFFER'
     if expect_difference:
-        good = result.returncode == 1 and difference in result.stdout
+        good = bv.lane('mpdialog', marker=difference).caught(result.returncode, result.stdout)
     else:
-        good = result.returncode == 0 and 'MP_DIALOG construction comparison: 0 differing classes' in result.stdout
-    if not good or 'MP_DIALOG UI FAULT' in result.stdout or 'modules deinitialized and unloaded' not in result.stdout:
+        # the baseline gate is the original one; the strict predicate judges mutants only
+        good = (result.returncode == 0 and 'MP_DIALOG construction comparison: 0 differing classes' in result.stdout and
+                'MP_DIALOG UI FAULT' not in result.stdout and 'modules deinitialized and unloaded' in result.stdout)
+    if not good:
         raise RuntimeError(f'{label} did not complete the expected paired comparison:\n{result.stdout}')
     print(('MUTATION CAUGHT ' if expect_difference else 'BASELINE PASSED ') + label, flush=True)
 

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Require initializer transcript/state differences, including CString cleanup."""
+import break_verdict as bv
+import break_select
 import module_flags
 from pathlib import Path
 import subprocess
 
 
 def main():
+    break_select.Sel('world_init_breaks.py', '(no arguments)').none()
     output_dir = Path('bin/world-diff/init-breaks')
     output_dir.mkdir(parents=True, exist_ok=True)
     sources = {path.name: path.read_bytes() for path in Path('src/world').iterdir()
@@ -41,7 +44,7 @@ def main():
             raise RuntimeError(f'{name}: build failed, not counted\n{build.stderr}')
         run_result = subprocess.run(['wine', str(exe), '32', 'unwind'], capture_output=True, text=True, timeout=120)
         (work / 'result.log').write_text(run_result.stdout + run_result.stderr)
-        if run_result.returncode != 1 or 'WORLD INIT DIFFER' not in run_result.stderr:
+        if not bv.lane('world_init').caught(run_result.returncode, run_result.stdout, run_result.stderr):
             raise RuntimeError(f'{name}: no actual difference (exit {run_result.returncode})\n{run_result.stderr}')
         caught += 1
         print(f'{name}: detected', flush=True)

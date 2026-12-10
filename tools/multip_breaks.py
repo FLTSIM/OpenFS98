@@ -4,6 +4,7 @@
 Run after `tools/ofs multipdiff`. Crashes, timeouts and fixture failures do not
 count as catches. All generated sources and DLLs live in /tmp.
 """
+import break_verdict as bv
 import module_flags
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -726,7 +727,7 @@ def build_variant(directory, source):
     subprocess.run(command, check=True, capture_output=True, text=True)
 
 
-def check_variant(directory, source, slice_name, build=True):
+def check_variant(directory, source, slice_name, build=True, mutant=False):
     if build:
         build_variant(directory, source)
     result = subprocess.run(
@@ -750,14 +751,17 @@ def check_variant(directory, source, slice_name, build=True):
     differences = int(lines[0][len(prefix):].split()[0])
     if (differences != 0) != (result.returncode == 1):
         raise RuntimeError("Harness failure outside selected comparison:\n" + result.stdout)
+    if mutant and differences and not bv.lane("multip", label=label).caught(result.returncode, result.stdout, result.stderr):
+        return 0     # a mutant counts only on exactly one full lane record, exit 1 and no fatal diagnostic
     return differences
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--slice", choices=("send", "receive", "workers", "directplay", "profile", "groups", "metadata", "aircraft", "records", "tracking", "messages", "players", "local", "frame", "draw", "motion", "commands", "weather", "tick", "system", "app_players", "updates", "textures", "texture_receive", "transfer_messages", "texture_send", "model_send", "model_cache", "model_receive", "title_receive", "state_messages", "control_updates", "control_callback", "dispatch", "lifecycle", "providers", "dialogs", "lobby", "init", "bounds", "whole", "all"), default="all")
     parser.add_argument("--start-index", type=int, default=0,
                         help="resume at this zero-based index after reviewing completed catches")
+    parser.add_argument("--check-selection", action="store_true", help="print the selected mutation names and stop")
     args = parser.parse_args()
     variants = []
     if args.slice in ("send", "all"):
@@ -807,6 +811,11 @@ def main():
                                   ("whole", WHOLE_MUTATIONS)):
         if args.slice in (slice_name, "all"):
             variants.extend((slice_name, *mutation) for mutation in mutations)
+    if not 0 <= args.start_index < len(variants):      # one past the end would run 0/0
+        parser.error("start index is outside the selected mutation list")
+    if args.check_selection:
+        print("".join("%s\n" % variant[1] for variant in variants[args.start_index:]), end="")
+        return
     source = (ROOT / "src/multip/multip.c").read_text()
     for include in ("multip_profile.inc", "multip_session.inc",
                     "multip_aircraft.inc", "multip_records.inc", "multip_tracking.inc", "multip_messages.inc", "multip_players.inc", "multip_callbacks.inc", "multip_motion.inc", "multip_commands.inc", "multip_weather.inc", "multip_tick.inc", "multip_system.inc", "multip_app_players.inc", "multip_updates.inc", "multip_textures.inc", "multip_texture_receive.inc", "multip_transfer_messages.inc", "multip_texture_send.inc", "multip_model_send.inc", "multip_model_cache.inc", "multip_model_receive.inc", "multip_title_receive.inc", "multip_state_messages.inc", "multip_control_updates.inc", "multip_lifecycle.inc", "multip_dispatch.inc", "multip_dispatch_cases.inc", "multip_providers.inc", "multip_browser.inc", "multip_configuration.inc", "multip_details.inc", "multip_options.inc", "multip_lobby.inc", "multip_toggle.inc", "multip_init.inc"):
@@ -815,8 +824,6 @@ def main():
     for slice_name, name, before, after in variants:
         if source.count(before) != 1:
             raise RuntimeError(f"Mutation {name!r} matches {source.count(before)} times; expected one")
-    if not 0 <= args.start_index <= len(variants):
-        parser.error("start index is outside the selected mutation list")
     variants = variants[args.start_index:]
     with tempfile.TemporaryDirectory(prefix="multip-breaks-", dir="/tmp") as temp:
         directory = Path(temp)
@@ -850,7 +857,7 @@ def main():
                     for build in pending.values():
                         build.result()
                 shutil.copy2(build_directory / "MULTIP_ours.dll", directory / "MULTIP_ours.dll")
-                differences = check_variant(directory, source, slice_name, build=False)
+                differences = check_variant(directory, source, slice_name, build=False, mutant=True)
                 shutil.rmtree(build_directory)
                 if differences == 0:
                     raise RuntimeError(f"Mutation {name!r} was not caught")

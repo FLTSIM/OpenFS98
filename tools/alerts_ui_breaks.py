@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Prove native Alerts comparisons detect drawing and module-cleanup errors."""
+import break_verdict as bv
+import break_select
 import module_flags
 from pathlib import Path
 import subprocess
@@ -7,6 +9,7 @@ import sys
 
 
 def main():
+    break_select.Sel('alerts_ui_breaks.py', '(no arguments)').none()
     directory = Path('bin/alerts-diff/ui-breaks')
     directory.mkdir(parents=True, exist_ok=True)
     breaks = [
@@ -42,7 +45,7 @@ def main():
             continue
         output_text = run.stdout + run.stderr
         (directory / f'{name}.log').write_text(output_text)
-        if run.returncode == 1 and witness in output_text:
+        if bv.lane('alerts_ui').caught(run.returncode, run.stdout, run.stderr, witness=witness):
             caught += 1
             print(f'{name}: caught ({witness})', flush=True)
         else:

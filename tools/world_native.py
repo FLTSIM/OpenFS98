@@ -5,7 +5,9 @@ near-identical `world_<area>_native_breaks.py` runners: build the mutant DLL and
 count only `<AREA> UI DIFFER` with exit 1 as caught.  Faults and timeouts never count."""
 import sys
 sys.dont_write_bytecode = True    # before any local import, so no .pyc is written into the tree
+import break_verdict as bv
 import break_build_only as bo
+import break_select
 import module_flags
 from pathlib import Path
 import hashlib
@@ -31,7 +33,7 @@ def units():
     return sources_txt().decode().split()
 
 
-def sources(harnesses, baseline_dll=False):
+def sources(harnesses):
     """src/world's sources, the harness sources (their include path made local) and the prebuilt resource inputs."""
     data = {path.name: path.read_bytes() for path in Path('src/world').iterdir() if path.suffix in ('.c', '.h', '.inc', '.def')}
     for name in harnesses:
@@ -39,8 +41,6 @@ def sources(harnesses, baseline_dll=False):
     for name in ('world-res.o', 'libworld-simsui.a'):
         data[name] = (Path('bin/world-diff') / name).read_bytes()
     data['sources.txt'] = sources_txt()
-    if baseline_dll:
-        data['baseline.dll'] = Path('bin/world-diff/WORLD_area.dll').read_bytes()
     return data
 
 
@@ -75,27 +75,26 @@ def case(case_id, data, filename, replace, builds, outputs):
     return bo.Case(case_id, lambda: {filename: replace(data[filename])}, builds, outputs)
 
 
-def ui_main(label, directory, harness, marker, mutations, wine_n, timeout=180, baseline_dll=False, artifacts=False, posts=None, unknown=None):
+def ui_main(label, directory, harness, marker, mutations, wine_n, timeout=180, artifacts=False, posts=None):
     """A `world_<area>_native_breaks.py`: mutations are (name, file, before, after); wine_n(name) the harness's N."""
     exe_name = harness[:-2] + '.exe'
-    args = sys.argv[1:]
+    sel = break_select.Sel(Path(sys.argv[0]).name, '[NAME...] | --build-only DIR [CASE...]')
 
     def cases_for(data):
         return [case(name, data, filename, lambda blob, n=name, f=filename, b=before, a=after: mutate(blob, n, f, b, a, posts),
                      lambda work: [dll_command(work, work / 'WORLD_area.dll'), ui_command(work, work / exe_name, harness)],
                      ['WORLD_area.dll', exe_name]) for name, filename, before, after in mutations]
-    if '--build-only' in args:
+    tail = sel.build_only_tail()
+    if tail is not None:
         def factory():
-            data = sources((harness, 'worlduidiff.c'), baseline_dll)
+            data = sources((harness, 'worlduidiff.c'))
             return cases_for(data), data
-        return bo.build_only(args[args.index('--build-only') + 1:], factory)
+        return bo.build_only(tail, factory, lambda: [item[0] for item in mutations])
+    requested = set(sel.resolve([item[0] for item in mutations]))
     output_dir = Path(directory)
     output_dir.mkdir(parents=True, exist_ok=True)
-    data = sources((harness, 'worlduidiff.c'), baseline_dll)
+    data = sources((harness, 'worlduidiff.c'))
     write_inputs_json(output_dir, data)
-    requested = set(args)
-    if requested - {item[0] for item in mutations}:
-        raise ValueError(unknown or f'unknown {label} native mutation')
     selected = [c for c in cases_for(data) if not requested or c.id in requested]
     caught = 0
     for case_ in selected:
@@ -120,7 +119,7 @@ def ui_main(label, directory, harness, marker, mutations, wine_n, timeout=180, b
             return 1
         output = result.stdout + result.stderr
         (work / 'result.log').write_text(output)
-        if result.returncode == 1 and marker in output:
+        if bv.lane('world_native.' + marker.split()[0].lower()).caught(result.returncode, result.stdout, result.stderr):
             caught += 1
             print(f'{name}: detected', flush=True)
         else:

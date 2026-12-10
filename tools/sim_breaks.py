@@ -5,6 +5,8 @@ Snapshot all inputs before building: ongoing Sim work cannot change a mutation's
 headers or harness halfway through the run. Each worker has its own source tree
 and process; the tests make no real registry, timer, window or game writes.
 """
+import break_verdict as bv
+import break_select
 import module_flags
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -16,14 +18,8 @@ import sys
 
 
 def main():
-    count=int(sys.argv[1]) if len(sys.argv)>1 else 100
-    requested=set(sys.argv[2:])
-    if count<100:raise ValueError('use at least 100 scenarios')
-    directory=Path('bin/sim-diff/breaks')
-    directory.mkdir(parents=True,exist_ok=True)
-    sources={p.name:p.read_text() for p in Path('src/sim').iterdir() if p.suffix in ('.c','.h','.inc')}
-    sources['simdiff.c']=Path('tools/difftest/simdiff.c').read_text().replace('../../src/sim/','')
-    (directory/'inputs.json').write_text(json.dumps({k:hashlib.sha256(v.encode()).hexdigest() for k,v in sources.items()},indent=2)+'\n')
+    sel=break_select.Sel('sim_breaks.py','[COUNT [NAME...]]')
+    count=sel.number_first(100)
     mutations=[
         ('factory-size','objects','normal','allocate(class_info->size)','allocate(class_info->size - 4)'),
         ('factory-module','objects','normal','D32(object, 0x80) = s_module;','D32(object, 0x80) = s_module ^ 1;'),
@@ -120,6 +116,13 @@ def main():
         ('settings-init-rectangle-point','settings','normal','(int *)AT(object, 0x10e4)','(int *)AT(object, 0x10dc)'),
         ('settings-init-unwind-delete','settings','unwind','dialog_delete(state->page)','ui_delete(state->page)'),
     ]
+    requested=set(sel.resolve([m[0] for m in mutations]))
+    if count<100:raise ValueError('use at least 100 scenarios')
+    directory=Path('bin/sim-diff/breaks')
+    directory.mkdir(parents=True,exist_ok=True)
+    sources={p.name:p.read_text() for p in Path('src/sim').iterdir() if p.suffix in ('.c','.h','.inc')}
+    sources['simdiff.c']=Path('tools/difftest/simdiff.c').read_text().replace('../../src/sim/','')
+    (directory/'inputs.json').write_text(json.dumps({k:hashlib.sha256(v.encode()).hexdigest() for k,v in sources.items()},indent=2)+'\n')
     wine_lock=threading.Lock()
     jobs=[]
     for name,unit,mode,before,after in mutations:
@@ -127,7 +130,6 @@ def main():
         filename=f'sim_{unit}.c'
         if before not in sources[filename]:raise ValueError(f'{name}: anchor missing')
         jobs.append((name,filename,mode,before,after))
-    if requested-set(job[0] for job in jobs):raise ValueError('unknown mutation name')
 
     def check(job):
         name,filename,mode,before,after=job
@@ -154,7 +156,7 @@ def main():
                         print(f'{name}: TIMEOUT (not counted)',flush=True);return False
         output=run.stdout+run.stderr
         (work/'result.log').write_text(output)
-        caught=run.returncode==1 and 'DIFFER scenario=' in output
+        caught=bv.lane('sim_events').caught(run.returncode, run.stdout, run.stderr)
         print(f'{name}: '+('caught' if caught else f'NOT CAUGHT (exit {run.returncode})\n{output}'),flush=True)
         return caught
 

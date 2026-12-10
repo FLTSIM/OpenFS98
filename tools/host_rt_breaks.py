@@ -29,6 +29,8 @@ depends on the fixtures' random stream.
 """
 EQUIVALENT = {'open-fallback-depth', 'initialise-word', 'gdi-shown', 'command-concept', 'dock-below', 'init-period-max',
               'picture-min', 'relaid-adjust', 'setup-channels', 'speed-tsc-bit'}
+import break_verdict as bv
+import break_select
 import break_build_only
 import module_flags
 from concurrent.futures import ThreadPoolExecutor
@@ -691,9 +693,10 @@ def run(name, count):
     except subprocess.TimeoutExpired:
         return 'timeout', ''
     text = result.stdout + result.stderr
-    if result.returncode == 1 and 'DIFFER' in text:
+    decision = bv.lane('host_rt')
+    if decision.caught(result.returncode, result.stdout, result.stderr):
         return 'caught', text[text.index('DIFFER'):].split('\n')[0]
-    if result.returncode == 0 and '0 differ' in text:
+    if decision.clean(result.returncode, result.stdout, result.stderr):
         return 'missed', ''
     return 'error', text[-800:]
 
@@ -712,18 +715,14 @@ def build_only(directory, names):
 
 
 def main():
-    args = sys.argv[1:]
-    if '--build-only' in args:
-        i = args.index('--build-only')
-        directory = args[i + 1] if i + 1 < len(args) else ''
-        if not directory or directory.startswith('--'):
-            sys.stderr.write('--build-only needs a directory\n')
-            return 2
-        del args[i:i + 2]
-        return build_only(directory, [a for a in args if not a.isdigit()])
-    count = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 2000
-    names = [a for a in sys.argv[1:] if not a.isdigit()]
-    breaks = [b for b in BREAKS if not names or b[0] in names]
+    sel = break_select.Sel('host_rt_breaks.py', '[N] [NAME...] [--build-only DIR]')
+    directory = sel.flag('--build-only')
+    count = sel.number()
+    count = 2000 if count is None else count
+    names = sel.resolve([b[0] for b in BREAKS])
+    if directory:
+        return build_only(directory, names)
+    breaks = [b for b in BREAKS if b[0] in names]
     OUT.mkdir(parents=True, exist_ok=True)
     results = {}
     with ThreadPoolExecutor(max_workers=max(1, (os.cpu_count() or 2) - 2)) as pool:

@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
+# A bad break selection is exit 2 before the lock, the prefix and any provenance (Cleanup 5b).
+python3 -B tools/break_select.py --wrapper run_mpdialogdiff.sh "$@" || exit $?
 if [[ "${1:-}" == --smoke ]]; then
     export WINEPREFIX="${MPD_SMOKE_WINEPREFIX:-$PWD/bin/mpdialog-diff/wineprefix-smoke}"
 else

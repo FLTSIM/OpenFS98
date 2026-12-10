@@ -989,6 +989,7 @@ struct reality_image reality_image = {
     },
 };
 FS98_IMAGE_END(reality_image)
+FS98_IMAGE_END(reality_rdata)
 
 __asm__(".globl _ImportTable\n\t.set _ImportTable, _reality_image + 0x48\n\t"
         ".globl _Linkage\n\t.set _Linkage, _reality_image + 0xb0");

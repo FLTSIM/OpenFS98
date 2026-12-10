@@ -259,6 +259,19 @@ __asm__(".text\n_module_deinit:\n\tpushl %ebx\n\tpushl %esi\n\tpushl %edi\n\t"
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
     FS98_IMAGE_END_IN(hg2d_image);  /* not FS98_IMAGE_END: a helper function would add an FDE to this TU's .eh_frame */
+    FS98_IMAGE_END_IN(device_guids);  /* the owner of rdata=0x61050 (tools/data_images.txt); the 12 tail arrays follow, tails=hg2d */
+    FS98_IMAGE_END_IN(projective_mip_fog_tails);
+    FS98_IMAGE_END_IN(projective_mip_tails);
+    FS98_IMAGE_END_IN(projective_tails);
+    FS98_IMAGE_END_IN(projective_key_fog_tails);
+    FS98_IMAGE_END_IN(projective_fog_tails);
+    FS98_IMAGE_END_IN(projective_key_tails);
+    FS98_IMAGE_END_IN(projective_mip_dither_fog_tails);
+    FS98_IMAGE_END_IN(projective_mip_dither_tails);
+    FS98_IMAGE_END_IN(projective_dither_key_fog_tails);
+    FS98_IMAGE_END_IN(projective_dither_key_tails);
+    FS98_IMAGE_END_IN(projective_dither_tails);
+    FS98_IMAGE_END_IN(projective_dither_fog_tails);
     (void)instance;
     (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {

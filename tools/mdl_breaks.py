@@ -4,6 +4,8 @@
 Run after tools/ofs mdl-normal-diff. Uses its private Wine prefix.
 Neither tracked source nor the normal harness executable is changed.
 """
+import break_verdict as bv
+import break_select
 import module_flags
 import os
 from pathlib import Path
@@ -11,6 +13,7 @@ import subprocess
 
 
 def main():
+    break_select.Sel('mdl_breaks.py', '(no arguments)').none()
     root = Path(__file__).resolve().parents[1]
     source = (root / 'src/mdl/mdl_normal.c').read_text()
     output = root / 'bin/mdl-diff/breaks'
@@ -40,7 +43,7 @@ def main():
                                 env=env, text=True, capture_output=True, timeout=180)
         transcript = result.stdout + result.stderr
         (output / (name + '.log')).write_text(transcript)
-        if result.returncode != 1 or wanted not in transcript:
+        if not bv.lane('mdl', reason=wanted).caught(result.returncode, result.stdout, result.stderr):
             raise RuntimeError(f'{name}: no expected mismatch\n{transcript}')
         print(f'{name}: caught ({transcript.splitlines()[-1]})', flush=True)
 

@@ -28,7 +28,7 @@ POSTS = {'accept-descriptor-cache': [(b'        void *descriptor = PTR(object, 0
 def main():
     return world_native.ui_main(
         'World weather native mutations', 'bin/world-diff/weather-native-breaks', 'worldweatheruidiff.c', 'WEATHER UI DIFFER', MUTATIONS,
-        lambda name: '3', timeout=180, baseline_dll=True, artifacts=True, posts=POSTS, unknown='unknown weather native mutation')
+        lambda name: '3', timeout=180, artifacts=True, posts=POSTS)
 
 
 if __name__ == '__main__':

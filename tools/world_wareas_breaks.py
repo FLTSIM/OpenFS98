@@ -2,11 +2,12 @@
 """Snapshot weather-area mutations and count only explicit retail differences."""
 import sys
 sys.dont_write_bytecode = True    # before any local import, so no .pyc is written into the tree
+import break_verdict as bv
+import break_select
 import break_build_only as bo
 import world_native
 import module_flags
 from pathlib import Path
-import argparse
 import hashlib
 import json
 import os
@@ -124,31 +125,28 @@ def make_case(sources, native, row):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--native', action='store_true')
-    parser.add_argument('--build-only', metavar='DIR', nargs='+')
-    parser.add_argument('names', nargs='*')
-    args = parser.parse_args()
-    mutations = all_mutations(args.native)
-    if args.build_only:
+    sel = break_select.Sel('world_wareas_breaks.py', '[--native] [NAME...] | [--native] --build-only DIR [CASE...]')
+    native = sel.switch('--native')
+    mutations = all_mutations(native)
+    tail = sel.build_only_tail()
+    if tail is not None:
         def factory():
-            sources = load_sources(args.native)
-            return [make_case(sources, args.native, m) for m in mutations], sources
-        return bo.build_only(args.build_only, factory)
-    requested=set(args.names)
-    if requested - {m[0] for m in mutations}: raise ValueError('unknown mutation')
-    selected=[m for m in mutations if not requested or m[0] in requested]
-    output=Path('bin/world-diff/wareas-'+('native-breaks' if args.native else 'breaks'))
+            sources = load_sources(native)
+            return [make_case(sources, native, m) for m in mutations], sources
+        return bo.build_only(tail, factory, lambda: [m[0] for m in mutations])
+    requested=set(sel.resolve([m[0] for m in mutations]))
+    selected=[m for m in mutations if m[0] in requested]
+    output=Path('bin/world-diff/wareas-'+('native-breaks' if native else 'breaks'))
     output.mkdir(parents=True,exist_ok=True)
-    sources=load_sources(args.native)
+    sources=load_sources(native)
     (output/'inputs.json').write_text(json.dumps({name:hashlib.sha256(data).hexdigest() for name,data in sources.items()},indent=2)+'\n')
     caught=0
     for row in selected:
         name=row[0]
-        case=make_case(sources,args.native,row)
+        case=make_case(sources,native,row)
         work=output/name;work.mkdir(exist_ok=True)
         bo.write_case(work,sources,case.overlay())
-        if args.native:
+        if native:
             dll=work/'mutant.dll';exe=work/'worldwareasuidiff.exe'
             run=['wine',str(exe),str(dll),'1','0' if name=='selection-disable' else '5']
         else:
@@ -164,11 +162,11 @@ def main():
         except subprocess.TimeoutExpired:
             print(f'{name}: TIMEOUT (not counted)',flush=True);return 1
         log=result.stdout+result.stderr;(work/'result.log').write_text(log)
-        if result.returncode==1 and 'DIFFER' in log:
+        if bv.lane('world_native.wareas' if native else {'init': 'world_wareas_init', 'life': 'world_life'}.get(row[1], 'world_core')).caught(result.returncode,result.stdout,result.stderr):
             caught+=1;print(f'{name}: detected',flush=True)
         else:
             print(f'{name}: NOT DETECTED (exit {result.returncode})\n{log}',flush=True)
-    print(f'World weather areas {"native" if args.native else "guarded"} mutations: {caught}/{len(selected)} detected',flush=True)
+    print(f'World weather areas {"native" if native else "guarded"} mutations: {caught}/{len(selected)} detected',flush=True)
     return 0 if caught==len(selected) else 1
 
 

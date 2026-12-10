@@ -42,6 +42,8 @@ Usage: tools/panels_breaks.py [N] [COUNT] [SEED] [name...] [--freeze FILE | --ca
                      not build keeps only its meta.json ("unbuilt": true); a name matching nothing
                      exits non-zero
 """
+import break_verdict as bv
+import break_select
 import concurrent.futures
 import json
 import os
@@ -51,24 +53,35 @@ import shutil
 import subprocess
 import sys
 
+_SEL = break_select.Sel("panels_breaks.py", "[N [COUNT [SEED]]] [NAME...] [--freeze FILE | --cases FILE] [--divmode MODE] [--build-only DIR]")
+
+
 def _flag(name):
-    if name in sys.argv:
-        i = sys.argv.index(name)
-        v = sys.argv[i + 1]
-        del sys.argv[i:i + 2]
-        return v
+    return _SEL.flag(name)      # a missing, empty or flag-like value is exit 2
 
 
 BUILD_ONLY = _flag("--build-only")
 FREEZE = _flag("--freeze")
 CASES = _flag("--cases")
 DIVMODE = _flag("--divmode")
-args = [a for a in sys.argv[1:]]
-nums = [int(a) for a in args if a.isdigit()]
+if FREEZE and CASES:
+    _SEL.die("--freeze and --cases exclude each other")
+args = _SEL.args[:]
+
+
+def _leading_numbers(args):
+    """N, COUNT and SEED: the leading digit tokens only (popped from args); a later digit is a typo."""
+    found = []
+    while args and len(found) < 3 and args[0].isdecimal() and args[0].isascii():
+        found.append(int(args.pop(0)))
+    return found
+
+
+nums = _leading_numbers(args)
 N = nums[0] if len(nums) > 0 else 150
 COUNT = nums[1] if len(nums) > 1 else 200
 SEED = nums[2] if len(nums) > 2 else 1
-ONLY = [a for a in args if not a.isdigit()]
+ONLY = args
 SRC = "src/panels/panels.c"
 WORKERS = 8
 UNIT_N = 400            # cases of the unit mode per mutant (pinned: printed in the header)
@@ -171,17 +184,10 @@ def clean_env():
     return env
 
 
-def differs(flavour, unit_name, n, out):
-    """the positive difference count from the lane's anchored summary, or 0 when the summary is not complete"""
-    if flavour == "unit":
-        m = re.search(r"^%s +%d cases, ([1-9]\d*) differ\b" % (re.escape(unit_name), n), out, re.M)
-        lane = r"^lane %s: selected %d, executed %d, compared %d, skipped 0$" % (re.escape(unit_name), n, n, n)
-        tail = re.search(r"^1 routines differ$", out, re.M)
-    else:
-        m = re.search(r"^%d scenarios, ([1-9]\d*) differ(?::|$)" % n, out, re.M)
-        lane = r"^lane module: selected %d, executed %d, compared %d, skipped 0$" % (n, n, n)
-        tail = True
-    return int(m.group(1)) if m and tail and re.search(lane, out, re.M) else 0
+def differs(flavour, unit_name, n, run):
+    """True for a positive difference count from the lane's whole-line summary, its lane line, exit 1 and no fatal output
+    (the live verdict is break_verdict's)"""
+    return bv.lane("panels", flavour=flavour, unit=unit_name, n=n).caught(run.returncode, run.stdout, run.stderr)
 
 
 def run(cmd, **kw):
@@ -243,7 +249,7 @@ def attempt(item, k, source_lines):
             last = [l for l in r.stdout.splitlines() if "differ" in l or "HANG" in l or "fault" in l or "FAIL" in l]
             # caught only by exit 1 with a positive `N differ`; a hang (the watchdog's exit 4), a timeout, a crash,
             # a `cannot load` or guard (2), a harness fault (5) or a divide-repair failure (6) is a miss
-            if r.returncode == 1 and differs(flavour, unit_name, UNIT_N if flavour == "unit" else N, r.stdout):
+            if differs(flavour, unit_name, UNIT_N if flavour == "unit" else N, r):
                 return name, "caught", "%s: %s" % (flavour, (last[-1] if last else "exit %d" % r.returncode)[:100])
             crashed = crashed or "%s: exit %d %s" % (flavour, r.returncode, (last[-1] if last else "")[:80])
     if BUILD_ONLY:
@@ -257,6 +263,8 @@ def main():
     import queue
     lines = open(SRC).read().split("\n")
     cands = candidates(lines)
+    if ONLY:        # names are the sample's: the candidates', or the frozen file's
+        _SEL.resolve([f["name"] for f in json.load(open(CASES))] if CASES else [c[0] for c in cands], ONLY, final=False)
     if CASES:
         by_key = {c[4]: c for c in cands}
         picked = []
@@ -278,6 +286,7 @@ def main():
         picked = [c for c in picked if c[0] in ONLY]
     if not picked:
         print("no case matches"); return 1
+    _SEL.done([c[0] for c in picked])
     if FREEZE:
         json.dump([{"name": c[0], "func": c[4][0], "ln": c[4][1], "what": c[4][2], "nth": c[4][3], "text": lines[c[1]]} for c in picked],
                   open(FREEZE, "w"), indent=0)

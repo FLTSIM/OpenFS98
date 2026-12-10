@@ -25,7 +25,7 @@ MUTATIONS = [
 def main():
     return world_native.ui_main(
         'World search native mutations', 'bin/world-diff/search-native-breaks', 'worldsearchuidiff.c', 'SEARCH UI DIFFER', MUTATIONS,
-        lambda name: '20' if name == 'path-getter' else '10', timeout=180, unknown='unknown search native mutation')
+        lambda name: '20' if name == 'path-getter' else '10', timeout=180)
 
 
 if __name__ == '__main__':

@@ -28,6 +28,9 @@ FS98_IMAGE_END(gauge_data)
 static const uint8_t gauge_rdata[GAUGE_RDATA_SIZE] = {
 #include "rdata.inc"
 };
+#ifdef GAUGE_RDATA_END  /* tools/build_gauges.py defines it for the gauges whose row in tools/data_images.txt has an rdata= window; the other gauges fold gauge_rdata away */
+FS98_IMAGE_END(gauge_rdata)
+#endif
 static void *gauge_routine(uint32_t rva);
 static uint32_t gauge_rebind(uint32_t rva) {
 if (rva >= GAUGE_DATA_RVA && rva < GAUGE_DATA_RVA + GAUGE_DATA_SIZE) return fs98_handle(gauge_data + rva - GAUGE_DATA_RVA);

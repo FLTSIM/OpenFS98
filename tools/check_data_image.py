@@ -77,7 +77,20 @@ len == _SYMBOL_end - _SYMBOL of its symbol; bound= needs start == _SYMBOL and le
 missing symbol or a failed equation fails, naming the row, the symbol and the numbers, and is a hard error under UPDATE=1 (--hash does
 not downgrade it to a warning; --orig never rewrites len= of a row whose extent failed).  UPDATE=1 never writes obj= or extent=: they are
 edited by hand.  Out of scope: the two-file command line (<retail.dll> <ours.dll>), which has no object metadata and keeps its behaviour,
-and rdata= and switch=, which are content searches (already bounded to a section, unique and relocation-checked).
+and the HOST rdata= window (WINDOW_OWNERS' one EXCEPTION), a unique linked-byte search.
+Cleanup 6a (a module row, with --orig and --hash alike):
+rdata= and switch=: the window is read only from its pinned owner object (WINDOW_OWNERS: module, retail RVA and length -> the C object, its section, size and the
+window's offset; a gauge's window is its own gauge_rdata, checked against src/gauges/images/<NAME>/layout.h).  The owner's _SYMBOL and _SYMBOL_end must resolve as
+for obj=, and section, size and offset must equal the map; the window (and any pinned slack, which must be zero) must have none of our relocations in it.  A window
+with no pinned owner is a hard error, even under UPDATE=1; a byte difference is an ordinary hash mismatch (--hash) or "differs from retail's" (--orig).
+fold=KEY[:SHA256] (ADVDRV advdrv, SOUND sound, NUMERIC numeric; required on those rows): the 149 constants gcc folds into our literal pool, parsed from
+src/advdrv/advdrv.c's advdrv_rdata, src/sound/sound_consts.inc and src/numeric/numeric.c's fs98_numeric_rdata with a narrow grammar (hex-float or 0x..ull literals, one
+unconditional definition, exact binary64, no extra or missing entries), canonicalised to little-endian binary64 or integer bits (signed zero kept) and compared with
+retail's bytes at the pinned RVAs (--orig) or hashed (--hash).  Comments and equal spellings do not change the digest.
+tails=hg2d[:SHA256] (HG2D; required on that row): the 12 projective_*_tails arrays of src/hg2d/hg2d_projective_tables.inc, each one linked .rdata object of its pinned
+shape, compared with 72 file-backed spans of retail's .text at the pinned VAs (all 2,352 words must be retail HIGHLOW relocations; ours must have none over the
+arrays); --hash covers each array's name, shape, row VAs and our bytes.
+A missing or stale fold= or tails= digest fails --orig unless UPDATE=1, which refreshes it only after the row passed; --hash only warns about it under UPDATE=1.
 --manifest with --orig: every row against retail.  UPDATE=1 (or --update)
 rewrites the hashes of the rows that pass.  --self-test: see self_test().
 """
@@ -341,6 +354,313 @@ def rdata_check(rb, rs, ob, odirs, os_, ours, rva, ln):
         return None, err
     return (ms[0], hashlib.sha256(pat).hexdigest()), None
 
+# --- Cleanup 6a: the owners of the .rdata windows, the folded constants, and HG2D's tail tables
+
+def sec_names(b):
+    """The PE's section names in file order (the numbering the COFF symbols use)."""
+    pe = struct.unpack_from("<I", b, 0x3C)[0]
+    n = struct.unpack_from("<H", b, pe + 6)[0]
+    s0 = pe + 24 + struct.unpack_from("<H", b, pe + 20)[0]
+    return [b[s0 + 40 * i:s0 + 40 * i + 8].rstrip(b"\0").decode("latin-1") for i in range(n)]
+
+EXCEPTION = "exception"
+# (module, retail RVA, length) -> (owner object, its linked section, its size, the window's offset in it, ((slack start, slack end), ...) that must be zero with
+# no relocation): docs/implementation/spec-cleanup-6a-windows.md.  The 95 gauge windows are derived (gauge_window_spec).  HOST's 0x200 bytes are the one
+# EXCEPTION: no linked object is anchored (docs/implementation/deferred-work.md), so that window keeps the unique linked-byte check.
+WINDOW_OWNERS = {
+    ("ANALYSIS", 0x3000, 0x48): ("analysis_rdata", ".rdata", 0x48, 0, ()),
+    ("REALITY", 0x3000, 0x19c): ("reality_rdata", ".rdata", 0x1000, 0, ((0x19c, 0x1000),)),
+    ("MULTIP", 0xc000, 0x1f0): ("s_multip_rdata", ".data", 0x1f0, 0, ()),
+    ("MULTIP", 0x2cf4, 0x2a): ("s_nametag", ".rdata", 0x2a, 0, ()),
+    ("MULTIP", 0x3c90, 0x40): ("s_frame_actions", ".rdata", 0x40, 0, ()),  # the switch= table
+    ("PANELS", 0xe000, 0x1fb): ("panels_rdata", ".rdata", 0x1fb, 0, ()),
+    ("CONTROLS", 0xd000, 0x264): ("controls_rdata", ".data", 0x2b8, 0, ((0x264, 0x268),)),
+    ("CONTROLS", 0xd268, 0x50): ("controls_rdata", ".data", 0x2b8, 0x268, ()),
+    ("HG2D", 0x61050, 0x60): ("device_guids", ".rdata", 0x60, 0, ()),
+    ("HOST", 0x16000, 0x200): EXCEPTION,
+    ("SIM1", 0x15000, 0x759): ("sim1_rdata", ".rdata", 0x759, 0, ()),
+    ("SOPWITHCAMEL_N", 0x1037, 0xe): ("mdl_image", ".data", 0x7980, 0x1037, ()),
+}
+GAUGE_LAYOUT = "src/gauges/images/%s/layout.h"
+
+def gauge_window_spec(module, rva, ln):
+    """The owner of a gauge's .rdata window: its own gauge_rdata, as long as the window is the layout's GAUGE_RDATA_RVA and GAUGE_RDATA_SIZE; None if
+    module is no gauge, a Structural error if the numbers differ."""
+    try:
+        text = open(GAUGE_LAYOUT % module).read()
+    except OSError:
+        return None
+    m = dict(re.findall(r"^#define (GAUGE_RDATA_RVA|GAUGE_RDATA_SIZE) (0x[0-9a-f]+)u$", text, re.M))
+    if (hexint(m.get("GAUGE_RDATA_RVA", "-1")), hexint(m.get("GAUGE_RDATA_SIZE", "-1"))) != (rva, ln):
+        return Structural("%s: rdata= 0x%x:0x%x is not GAUGE_RDATA_RVA/GAUGE_RDATA_SIZE of %s" % (module, rva, ln, GAUGE_LAYOUT % module))
+    return ("gauge_rdata", ".rdata", ln, 0, ())
+
+SWITCH_WINDOWS = {("MULTIP", 0x3c90, 0x40)}
+NO_WINDOW_GAUGES = set("737FLAPS 737NWS 737START 737STROB 737WARNG 737XFEED BELLCTRL BKADF BKRNC1 BKRNC2 BKROPEN BKRXPNDR CESSWTCH EXCON EXCSURF EXDG EXIGNIT EXSWITCH LEARAOA LEARCNSF LEARWARN LRELTRIM LRSPOIL SCHCOM SOPMAGS".split())  # unused .rdata, no window
+
+def bindings_problem(row):
+    """A Structural error unless the row's (kind, RVA, length) windows are exactly the pinned inventory for its module: a dropped rdata= or switch= field drops its guard."""
+    m = row["module"]
+    got = sorted([("rdata",) + w[:2] for w in row["rdata"]] + ([("switch", row["switch"][0], row["switch"][1])] if row["switch"] else []))
+    for kind, rva, ln in got:
+        spec = window_spec(m, rva, ln)
+        if spec is None:
+            return Structural("%s: %s 0x%x:0x%x has no pinned owner (docs/implementation/spec-cleanup-6a-windows.md)" % (m, kind, rva, ln))
+        if isinstance(spec, Structural):
+            return spec
+    want = sorted(("switch" if k in SWITCH_WINDOWS else "rdata", k[1], k[2]) for k in WINDOW_OWNERS if k[0] == m)
+    if m not in NO_WINDOW_GAUGES and not want and os.path.exists(GAUGE_LAYOUT % m):
+        text = open(GAUGE_LAYOUT % m).read()
+        v = dict(re.findall(r"^#define (GAUGE_RDATA_RVA|GAUGE_RDATA_SIZE) (0x[0-9a-f]+)u$", text, re.M))
+        want = [("rdata", hexint(v["GAUGE_RDATA_RVA"]), hexint(v["GAUGE_RDATA_SIZE"]))]
+    if got != want:
+        return Structural("%s: the row's windows %s are not the pinned inventory %s (a window field was dropped or added)" % (m, ["%s 0x%x:0x%x" % g for g in got], ["%s 0x%x:0x%x" % g for g in want]))
+    return None
+
+def window_spec(module, rva, ln):
+    return WINDOW_OWNERS.get((module, rva, ln)) or gauge_window_spec(module, rva, ln)
+
+def owner_window(ob, odirs, os_, ours, module, what, rva, ln):
+    """(bytes, error): our bytes of the window (module, retail RVA, length), read only from its pinned owner object, after the owner's start, end,
+    section, size, the window's relocations and any slack were checked.  (EXCEPTION, None) for the HOST window; error is Structural."""
+    spec = window_spec(module, rva, ln)
+    who = "%s (%s): %s 0x%x:0x%x" % (ours, module, what, rva, ln)
+    if spec is None:
+        return None, Structural("%s has no pinned owner (docs/implementation/spec-cleanup-6a-windows.md)" % who)
+    if isinstance(spec, Structural):
+        return None, spec
+    if spec == EXCEPTION:
+        return EXCEPTION, None
+    sym, sect, size, off, slack = spec
+    lo, hi, sec, err = object_symbols(ob, os_, who + " owner", sym)
+    if err:
+        return None, err
+    if sec_names(ob)[sec - 1] != sect or hi - lo != size or off + ln > size:
+        return None, Structural("%s: owner _%s is in %s with size 0x%x (RVA 0x%x..0x%x), the window map says %s, size 0x%x, window at +0x%x"
+                                % (who, sym, sec_names(ob)[sec - 1], hi - lo, lo, hi, sect, size, off))
+    rels = targets(ob, odirs, os_)
+    for a, b in ((off, off + ln),) + tuple(slack):
+        for r in rels:
+            if r + 4 > lo + a and r < lo + b:
+                return None, Structural("%s: our relocation at RVA 0x%x overlaps %s of _%s (RVA 0x%x..0x%x)" % (who, r, "the window" if a == off else "the slack", sym, lo + a, lo + b))
+        if (a, b) in slack and any(read_rva(ob, os_, lo + a, b - a)):
+            return None, Structural("%s: the slack of _%s at +0x%x..0x%x is not all zero" % (who, sym, a, b))
+    return read_rva(ob, os_, lo + off, ln), None
+
+def window_anchor(ob, os_, module, rva, ln):
+    """RVA of an owned window in our image (for messages); None for the exception."""
+    spec = window_spec(module, rva, ln)
+    return None if spec in (None, EXCEPTION) or isinstance(spec, Structural) else coff_symbol_in(ob, os_, "_" + spec[0])[0] + spec[3]
+
+def first_diff(a, b):
+    return next((i for i in range(len(a)) if a[i] != b[i]), None)
+
+def rdata_owned(rb, rs, ob, odirs, os_, ours, module, rva, ln):
+    """rdata_check() for a manifest row: ((our RVA, sha256 of retail's bytes), error)."""
+    mine, err = owner_window(ob, odirs, os_, ours, module, ".rdata", rva, ln)
+    if err:
+        return None, err
+    if mine == EXCEPTION:
+        return rdata_check(rb, rs, ob, odirs, os_, ours, rva, ln)
+    pat = read_rva(rb, rs, rva, ln)
+    d = first_diff(pat, mine)
+    if d is not None:
+        return None, "%s (%s): .rdata 0x%x:0x%x differs from retail's: first difference at +0x%x, retail 0x%02x, ours 0x%02x" % (ours, module, rva, ln, d, pat[d], mine[d])
+    return (window_anchor(ob, os_, module, rva, ln), hashlib.sha256(pat).hexdigest()), None
+
+# folded constants: ADVDRV's .rdata pool, SOUND's sound_consts.inc, NUMERIC's seven words.  gcc folds them into our literal pool, so the linked bytes cannot hold them;
+# the source values are parsed with a narrow grammar and compared with retail's bytes (--orig) or hashed (--hash).
+FOLD_ROWS = {"ADVDRV": "advdrv", "SOUND": "sound", "NUMERIC": "numeric"}
+ADV_ADD = "#define K(va)  (*(const adv_f64 *)((const uint8_t *)advdrv_rdata + ((va) - 0x20619000u)))"
+HEXFLOAT = re.compile(r"([+-]?)0x([01])(?:\.([0-9a-fA-F]{0,13}))?p([+-]?[0-9]{1,4})")
+
+def strip_comments(text):
+    return re.sub(r"/\*.*?\*/|//[^\n]*", " ", text, flags=re.S)
+
+def conditional_depth(text):
+    """The preprocessor conditional nesting depth at the end of text: a definition at depth zero is unconditional (#else and #elif only occur inside a level)."""
+    depth = 0
+    for line in text.split("\n"):
+        m = re.match(r"\s*#\s*(\w+)", line)
+        depth += (m.group(1) in ("if", "ifdef", "ifndef")) - (m.group(1) == "endif") if m else 0
+    return depth
+
+def hexfloat_bytes(tok):
+    """The binary64 little-endian bytes of a hex float literal, exactly (or a ValueError): sign, 0x0 or 0x1, up to 13 fraction digits, p-exponent."""
+    from fractions import Fraction
+    m = HEXFLOAT.fullmatch(tok)
+    if not m:
+        raise ValueError("unsupported literal %r" % tok)
+    frac = m.group(3) or ""
+    v = float.fromhex(tok)
+    want = Fraction(int(m.group(2) + frac, 16), 16 ** len(frac)) * Fraction(2) ** int(m.group(4))
+    if Fraction(abs(v)) != want or v in (float("inf"), float("-inf")):
+        raise ValueError("literal %r is not exactly a binary64" % tok)
+    return struct.pack("<d", v)
+
+def array_body(text, decl, what):
+    """The comma-separated elements of the one definition `decl ... = { ... };` of text (comments stripped), at conditional depth zero; (elements, error)."""
+    ms = list(re.finditer(decl + r"\s*=\s*\{(.*?)\}\s*;", text, re.S))
+    name = decl.split(r"\s*\[")[0].split(r"\s+")[-1]
+    if len(ms) != 1 or len(re.findall(r"\b%s\s*\[[^\]]*\]\s*=" % name, text)) != 1:
+        return None, "%s: the definition of %s must appear exactly once (found %d)" % (what, name, len(ms))
+    if conditional_depth(text[:ms[0].start()]) != 0:
+        return None, "%s: the definition of %s is conditional" % (what, name)
+    if "#" in ms[0].group(1):
+        return None, "%s: a preprocessor line inside %s" % (what, name)
+    parts = [p.strip() for p in ms[0].group(1).split(",")]
+    if parts and parts[-1] == "":
+        parts.pop()
+    return parts, None
+
+def fold_advdrv(text):
+    what = "src/advdrv/advdrv.c"
+    text = strip_comments(text)
+    k = [" ".join(l.split()) for l in text.split("\n") if re.match(r"\s*#\s*(define|undef)\s+K\b", l)]
+    if k != [" ".join(ADV_ADD.split())]:  # the one pinned definition, whole, and no #undef or second definition
+        return None, "%s: K(va) must be defined exactly once, as the pinned macro (base 0x20619000) and no #undef: %s" % (what, k)
+    parts, err = array_body(text, r"static\s+const\s+double\s+advdrv_rdata\s*\[\s*0x60\s*\]", what)
+    if err:
+        return None, err
+    if len(parts) != 0x60:
+        return None, "%s: advdrv_rdata has %d entries, not 96" % (what, len(parts))
+    recs = []
+    for i, p in enumerate(parts):
+        try:
+            recs.append(("advdrv_rdata[%d]" % i, 0x9000 + 8 * i, hexfloat_bytes(p)))
+        except ValueError as e:
+            return None, "%s: advdrv_rdata[%d]: %s" % (what, i, e)
+    return recs, None
+
+def fold_numeric(text):
+    what = "src/numeric/numeric.c"
+    parts, err = array_body(strip_comments(text), r"static\s+const\s+uint64_t\s+fs98_numeric_rdata\s*\[\s*7\s*\]", what)
+    if err:
+        return None, err
+    if len(parts) != 7 or not all(re.fullmatch(r"0x[0-9a-fA-F]{1,16}[uU][lL][lL]", p) for p in parts):
+        return None, "%s: fs98_numeric_rdata must be seven 0x...ull words" % what
+    return [("fs98_numeric_rdata[%d]" % i, 0x5010 + 8 * i, struct.pack("<Q", int(p[:-3], 16))) for i, p in enumerate(parts)], None
+
+def fold_sound(text, inc):
+    what = "src/sound/sound_consts.inc"
+    body = strip_comments(text)
+    inc = strip_comments(inc)
+    ms = list(re.finditer(r'^[ \t]*#[ \t]*include[ \t]+"sound_consts\.inc"[ \t]*$', inc, re.M))
+    if len(ms) != 1 or conditional_depth(inc[:ms[0].start()]) != 0:
+        return None, "src/sound/sound.c: sound_consts.inc must be included exactly once, unconditionally"
+    if re.search(r"^[ \t]*#[ \t]*(undef|define)[ \t]+K_", inc, re.M):
+        return None, "src/sound/sound.c: K_<offset> must not be defined or undefined outside sound_consts.inc"
+    got = {}
+    for n, line in enumerate(body.split("\n"), 1):
+        line = " ".join(line.split())
+        if not line:
+            continue
+        m = re.fullmatch(r"#define (K_[0-9A-F]{3}|K_D6FE0) \(([^()]*)\)", line)
+        if not m:
+            return None, "%s:%d: not a plain #define K_<offset> (<hex float>): %s" % (what, n, line)
+        if m.group(1) in got:
+            return None, "%s:%d: %s is defined twice" % (what, n, m.group(1))
+        try:
+            got[m.group(1)] = hexfloat_bytes(m.group(2))
+        except ValueError as e:
+            return None, "%s:%d: %s: %s" % (what, n, m.group(1), e)
+    want = ["K_%03X" % (8 * i) for i in range(45)] + ["K_D6FE0"]
+    if sorted(got) != sorted(want):
+        return None, "%s: the constants are not exactly K_000..K_160 (45) and K_D6FE0: missing %s, extra %s" % (what, sorted(set(want) - set(got)), sorted(set(got) - set(want)))
+    return [(k, 0x6fe0 if k == "K_D6FE0" else 0x5000 + int(k[2:], 16), got[k]) for k in want], None
+
+FOLD_SOURCES = {"advdrv": ("src/advdrv/advdrv.c",), "numeric": ("src/numeric/numeric.c",), "sound": ("src/sound/sound_consts.inc", "src/sound/sound.c")}
+
+def fold_parse(key, texts):
+    """[(label, retail RVA, 8 bytes)] of one folded-constant source (its texts, as FOLD_SOURCES lists the files), in pinned order; (records, error)."""
+    return {"advdrv": fold_advdrv, "numeric": fold_numeric, "sound": fold_sound}[key](*texts)
+
+def fold_records(key):
+    try:
+        return fold_parse(key, [open(p).read() for p in FOLD_SOURCES[key]])
+    except OSError as e:
+        return None, "%s: %s" % (e.filename, e.strerror)
+    except KeyError:
+        return None, "unknown fold= key %s" % key
+
+def fold_digest(key, recs):
+    return hashlib.sha256(("fold:%s\n" % key + "\n".join("%s 0x%x %s" % (l, r, b.hex()) for l, r, b in recs)).encode()).hexdigest()
+
+def fold_vs_retail(rb, rs, module, recs):
+    """An error string for the first record whose retail bytes differ."""
+    for label, rva, b in recs:
+        got = read_rva(rb, rs, rva, 8)
+        if got != b:
+            return "%s: %s (retail RVA 0x%x): retail %s, source %s" % (module, label, rva, got.hex(), b.hex())
+    return None
+
+# HG2D's tail tables (src/hg2d/hg2d_projective_tables.inc): rows of retail's .text, each word a retail code address.
+def _tails(name, shape, rows):
+    return (name, shape, [int(x, 16) for x in rows.split()])
+HG2D_TAILS = [_tails(*t) for t in (
+    ("projective_mip_fog_tails", (2, 2, 32), "2074435c 20745323 20748777 2074973e"),
+    ("projective_mip_tails", (2, 2, 32), "2074221e 20742d5f 2074663c 2074717c"),
+    ("projective_tails", (2, 2, 32), "2073460b 20734f16 20737f6b 20738875"),
+    ("projective_key_fog_tails", (2, 2, 32), "2073cefb 2073db57 20740268 20740ec4"),
+    ("projective_fog_tails", (2, 2, 32), "207361ed 20736f81 20739b4a 2073a8de"),
+    ("projective_key_tails", (2, 2, 32), "2073b69a 2073bf7c 2073ea09 2073f2eb"),
+    ("projective_mip_dither_fog_tails", (2, 2, 2, 33), "2077600f 20774203 20778a75 20777539 20781972 2077fb66 207843d8 20782e9c"),
+    ("projective_mip_dither_tails", (2, 2, 2, 33), "2077034d 2076ebba 207724c1 207713fe 2077bcb4 2077a522 2077de26 2077cd64"),
+    ("projective_dither_key_fog_tails", (2, 2, 2, 33), "20763822 20762670 207656b5 207647f3 2076b237 2076a085 2076d0ca 2076c208"),
+    ("projective_dither_key_tails", (2, 2, 2, 33), "2075fbf9 2075eee2 20761376 2076083f 20767610 207668f9 20768d8d 20768256"),
+    ("projective_dither_tails", (2, 2, 2, 33), "2074c11e 2074ac87 2074de1a 2074cf93 20756573 207550dd 2075826d 207573e7"),
+    ("projective_dither_fog_tails", (2, 2, 2, 33), "20751357 2074f844 2075394b 20752648 2075b7a8 20759c95 2075dd9c 2075ca99"),
+)]
+TAILS_ROWS = {"HG2D": "hg2d"}
+
+def tails_ours(ob, odirs, os_, ours):
+    """([(name, shape, row VAs, our row bytes)], error): each array one linked .rdata object of exactly its shape (start and end symbols), clear of our relocations."""
+    names, rels, out = sec_names(ob), targets(ob, odirs, os_), []
+    for name, shape, vas in HG2D_TAILS:
+        rows, width = len(vas), shape[-1]
+        ln = rows * width * 4
+        if rows != shape[0] * shape[1] * (shape[2] if len(shape) == 4 else 1):
+            raise SystemExit("HG2D_TAILS: %s: %d row VAs do not fit shape %s" % (name, rows, shape))
+        who = "%s (HG2D): tails %s" % (ours, name)
+        lo, hi, sec, err = object_symbols(ob, os_, who, name)
+        if err:
+            return None, err
+        if names[sec - 1] != ".rdata" or hi - lo != ln:
+            return None, Structural("%s: _%s is in %s with size 0x%x (RVA 0x%x..0x%x), the shape %s is .rdata, size 0x%x" % (who, name, names[sec - 1], hi - lo, lo, hi, list(shape), ln))
+        for r in rels:
+            if r + 4 > lo and r < hi:
+                return None, Structural("%s: our relocation at RVA 0x%x overlaps _%s (RVA 0x%x..0x%x)" % (who, r, name, lo, hi))
+        data = read_rva(ob, os_, lo, ln)
+        out.append((name, shape, vas, [data[i * width * 4:(i + 1) * width * 4] for i in range(rows)]))
+    return out, None
+
+def tails_digest(arrays):
+    h = hashlib.sha256(b"tails:hg2d\n")
+    for name, shape, vas, rows in arrays:
+        h.update(("%s %s %s\n" % (name, list(shape), " ".join("0x%x" % v for v in vas))).encode() + b"".join(rows))
+    return h.hexdigest()
+
+def tails_vs_retail(rb, base, rs, rt, arrays):
+    """(relocated words, error): every span a file-backed .text run at its preferred-base VA, equal to our row word for word, every word a retail HIGHLOW target."""
+    vs, trva, rsz, raw = rs[".text"]
+    reloc, n = set(rt), 0
+    for name, shape, vas, rows in arrays:
+        for i, (va, data) in enumerate(zip(vas, rows)):
+            rva = va - base
+            if not (trva <= rva and rva + len(data) <= trva + min(vs, rsz)):
+                return None, "HG2D: tails %s row %d: span VA 0x%x..0x%x is not file-backed in retail's .text" % (name, i, va, va + len(data))
+            want = rb[raw + rva - trva:raw + rva - trva + len(data)]
+            if raw + rva - trva < 0 or len(want) != len(data):
+                return None, "HG2D: tails %s row %d: retail's file ends inside the span at VA 0x%x (only %d of %d bytes read)" % (name, i, va, len(want), len(data))
+            d = first_diff(want, data)
+            if d is not None:
+                return None, "HG2D: tails %s row %d (retail VA 0x%x): first difference at +0x%x, retail 0x%02x, ours 0x%02x" % (name, i, va, d, want[d], data[d])
+            for w in range(0, len(data), 4):
+                if rva + w not in reloc:
+                    return None, "HG2D: tails %s row %d: the word at VA 0x%x is not a retail HIGHLOW relocation" % (name, i, va + w)
+                n += 1
+    return n, None
+
 PTR_RES = [re.compile(r"^\s*(FACIL_REL_DATA|FACIL_REL_TEXT|FE_REL_DATA|FE_REL_TEXT|ADVDRV_CODE|ADVDRV_DATA|HG2D_DATA_POINTER|G3D_DATA_POINTER|MAIN_DATA_POINTER|MAIN_LINKAGE_RETAIL|C)"
                       r"\((0x[0-9a-fA-F]+),\s*(0x[0-9a-fA-F]+)\)\s*$"),
            re.compile(r"^\s*\{\s*(\d+),\s*(0x[0-9a-fA-F]+),\s*(\d+),\s*(0x[0-9a-fA-F]+)\s*\},?\s*$"),
@@ -575,7 +895,7 @@ def compare_bound(rb, base, rdirs, rs, ours, at, bound, ext=None):
     print("%s: image 0x%x bytes identical to retail's unrelocated window; bound rows %s: %d DATA, %d CODE, %d IMPORT, %d NONE (%d)"
           % (name, len(window), bound, counts["DATA"], counts["CODE"], counts["IMPORT"], counts["NONE"], len(rows)))
     return 0, dict(name=name, off=0, vs=len(window), relocated=len(rows), hash=image_hash(mine, []), rdata=[], ptrs=None, switch=None, tail=None,
-                   rawptrs=None, bound=(bound, bound_hash((BOUND_START, BOUND_END), rows), len(rows)))
+                   rawptrs=None, fold=None, tails=None, bound=(bound, bound_hash((BOUND_START, BOUND_END), rows), len(rows)))
 
 def ptrs_check(path, rb, base, rs, va, rset, offs, kept_mode, ours, mixed=False, kept_values=None, rorder=None):
     """Check a pointer list against retail; returns (entries, error).  kept_mode and mixed both relax completeness to: every other slot is kept or (mixed) zero."""
@@ -747,7 +1067,7 @@ def image_hash(mine, offs, cset=(), link=None):
         extra += b"link" + b"".join(struct.pack("<cI", k[:1].encode(), r if k == "data" else 0) for _, k, r in link)
     return hashlib.sha256(bytes(mine) + b"".join(struct.pack("<I", t) for t in sorted(offs)) + extra).hexdigest()
 
-def compare(retail, ours, kept_mode, rdatas=(), ptrs=None, switch=None, at=None, mixed=False, cset=None, tail=None, rawptrs=None, bound=None, linked=False, ext=None):
+def compare(retail, ours, kept_mode, rdatas=(), ptrs=None, switch=None, at=None, mixed=False, cset=None, tail=None, rawptrs=None, bound=None, linked=False, ext=None, fold=None, tails=None):
     """Returns (rc, info); info is None unless rc == 0.  Prints what it always has.  ext is (module, obj, extent) of a manifest row: the
     window must be that image object (extent_problem); None for the two-file CLI, which has no object metadata."""
     rb, base, rdirs, rs = load(retail)
@@ -848,8 +1168,9 @@ def compare(retail, ours, kept_mode, rdatas=(), ptrs=None, switch=None, at=None,
     print("%s: .data image 0x%x bytes identical (%d relocated, %d ours%s)"
           % (name, vs, len(rset), ours_n, ", %d kept" % kept + (", %d set in C" % len(csl) if cset else "") if kept_mode or mixed else ""))
     info = dict(name=name, off=off, vs=vs, relocated=len(rset), hash=image_hash(hashed, offs, parse_cset(cset) if cset else (), link), rdata=[])
+    module = ext[0] if ext else None  # the two-file CLI has no module, so no pinned owners
     for rva, ln in rdatas:
-        res, err = rdata_check(rb, rs, ob, odirs, os_, ours, rva, ln)
+        res, err = rdata_owned(rb, rs, ob, odirs, os_, ours, module, rva, ln) if module else rdata_check(rb, rs, ob, odirs, os_, ours, rva, ln)
         if err:
             print(err)
             return 1, None
@@ -901,16 +1222,42 @@ def compare(retail, ours, kept_mode, rdatas=(), ptrs=None, switch=None, at=None,
         info["ptrs"] = (ptrs, ptrs_hash(ents), len(ents))
     if switch:
         pat, err = switch_table(rb, rs, set(rt), base, switch)
-        ms = [] if err else rdata_matches(ob, os_, pat)
-        if not err and len(ms) != 1:
-            err = "%s: switch 0x%x table found %d times in ours, not once" % (ours, switch[0], len(ms))
-        if not err:
-            err = rdata_overlap(ob, odirs, os_, ours, ms[0], len(pat))
+        at = None
+        if not err and module:
+            mine, err = owner_window(ob, odirs, os_, ours, module, "switch", switch[0], len(pat))
+            if not err and mine != EXCEPTION:
+                at = window_anchor(ob, os_, module, switch[0], len(pat))
+                d = first_diff(pat, mine)
+                err = None if d is None else "%s (%s): switch 0x%x table differs from retail's rebuilt one: first difference at +0x%x, retail 0x%02x, ours 0x%02x" % (ours, module, switch[0], d, pat[d], mine[d])
+        if not err and at is None:
+            ms = rdata_matches(ob, os_, pat)
+            if len(ms) != 1:
+                err = "%s: switch 0x%x table found %d times in ours, not once" % (ours, switch[0], len(ms))
+            else:
+                err = rdata_overlap(ob, odirs, os_, ours, ms[0], len(pat))
+                at = ms[0]
         if err:
             print(err)
             return 1, None
-        print("%s: switch 0x%x rebuilt, %d bytes identical (at our RVA 0x%x)" % (name, switch[0], len(pat), ms[0]))
+        print("%s: switch 0x%x rebuilt, %d bytes identical (at our RVA 0x%x)" % (name, switch[0], len(pat), at))
         info["switch"] = switch[:4] + (hashlib.sha256(pat).hexdigest(),)
+    info["fold"] = info["tails"] = None
+    if fold:
+        recs, err = fold_records(fold)
+        err = err or fold_vs_retail(rb, rs, name, recs)
+        if err:
+            print(err)
+            return 1, None
+        print("%s: %d folded constants (%s) identical to retail's .rdata/.data bytes" % (name, len(recs), fold))
+        info["fold"] = (fold, fold_digest(fold, recs), len(recs))
+    if tails:
+        arrays, err = tails_ours(ob, odirs, os_, ours)
+        n, err = (None, err) if err else tails_vs_retail(rb, base, rs, rt, arrays)
+        if err:
+            print(err)
+            return 1, None
+        print("%s: %d tail arrays, %d words identical to retail's .text and relocated" % (name, len(arrays), n))
+        info["tails"] = (tails, tails_digest(arrays), len(arrays))
     return 0, info
 
 # --- the manifest: MODULE retail ours [--kept|--mixed] [at=SYMBOL] [rdata=RVA:LEN[:SHA256] ...] [ptrs=PATH[:SHA256]] [rawptrs=PATH[:SHA256]] [bound=PATH[:SHA256]] [switch=...] [off=0x.. len=0x.. sha256=..]
@@ -934,7 +1281,7 @@ def read_manifest(path):
         if f[0] in modules:
             bad("duplicate module %s (first at line %d)" % (f[0], modules[f[0]]))
         modules[f[0]] = n
-        row = dict(module=f[0], retail=f[1], ours=f[2], kept=False, mixed=False, linked=False, cset=None, tail=None, at=None, obj=None, extent=None, rdata=[], ptrs=None, rawptrs=None, bound=None, switch=None, off=None, len=None, sha=None, text=line)
+        row = dict(module=f[0], retail=f[1], ours=f[2], kept=False, mixed=False, linked=False, cset=None, tail=None, at=None, obj=None, extent=None, fold=None, tails=None, rdata=[], ptrs=None, rawptrs=None, bound=None, switch=None, off=None, len=None, sha=None, text=line)
         seen = set()
         for w in f[3:]:
             k, _, v = w.partition("=")
@@ -953,6 +1300,11 @@ def read_manifest(path):
                     row["cset"] = v
                 elif k == "tail" and v:
                     row["tail"] = parse_tail(v)
+                elif k in ("fold", "tails") and v:
+                    key, _, sha = v.partition(":")
+                    if sha and not re.fullmatch(r"[0-9a-f]{64}", sha):
+                        bad("%s= digest is not 64 hex digits: %r" % (k, sha))
+                    row[k] = (key, sha or None)
                 elif k == "at" and v:
                     row["at"] = v
                 elif k == "obj" and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", v):
@@ -998,6 +1350,9 @@ def read_manifest(path):
             bad("--mixed and --kept are exclusive")
         if row["linked"] and (not row["at"] or row["kept"] or row["mixed"] or row["bound"] or row["ptrs"] or row["rawptrs"] or row["switch"] or row["tail"]):
             bad("--linked needs at= and excludes --kept, --mixed and the pointer-list fields")
+        for fld, table in (("fold", FOLD_ROWS), ("tails", TAILS_ROWS)):  # the pinned rows carry their guard, and no other row does
+            if (row[fld][0] if row[fld] else None) != table.get(row["module"]):
+                bad("%s needs %s=%s (cleanup 6a)" % (row["module"], fld, table[row["module"]]) if row["module"] in table else "%s= is only for %s rows" % (fld, "/".join(table)))
         if row["cset"] and not row["mixed"]:
             bad("cset= is only valid with --mixed")
         if row["bound"] and (not row["at"] or row["kept"] or row["mixed"] or row["rdata"] or row["ptrs"] or row["rawptrs"] or row["switch"] or row["tail"]):
@@ -1018,6 +1373,9 @@ def format_row(r):
         f.append("rawptrs=" + r["rawptrs"][0] + (":" + r["rawptrs"][1] if r["rawptrs"][1] else ""))
     if r["bound"]:
         f.append("bound=" + r["bound"][0] + (":" + r["bound"][1] if r["bound"][1] else ""))
+    for fld in ("fold", "tails"):
+        if r[fld]:
+            f.append("%s=%s%s" % (fld, r[fld][0], ":" + r[fld][1] if r[fld][1] else ""))
     if r["tail"]:
         t = r["tail"]
         f.append("tail=%s:0x%x:0x%x%s" % (t[0], t[1], t[2], ":" + t[3] if t[3] else ""))
@@ -1037,6 +1395,9 @@ class Mismatch(str):
 def hash_check(row, ours):
     ob, obase, odirs, os_ = load(ours)
     bad = []
+    err = bindings_problem(row)
+    if err:
+        bad.append(err)
     offs = []
     if row["off"] is None:  # a row without off=, len= and sha256=: the symbol checks still run, and the row stays a hard error (UPDATE=1 fills it via --orig)
         bad.append(Structural("%s (%s): the manifest row has no off=, len= and sha256= yet; tools/ofs data-images UPDATE=1 writes them" % (ours, row["module"])))
@@ -1067,10 +1428,21 @@ def hash_check(row, ours):
                 mine[t:t + 4] = bytes(4)
             if image_hash(mine, offs, parse_cset(row["cset"]) if row["cset"] else (), link) != row["sha"]:
                 bad.append(Mismatch("%s: our .data image (or its relocations) differs from the manifest" % ours))
-    wins = [("%s: .rdata 0x%x:0x%x" % (ours, a, b), b, c) for a, b, c in row["rdata"]]
+    wins = [("rdata", a, b, c) for a, b, c in row["rdata"]]
     if row["switch"]:
-        wins.append(("%s: switch 0x%x table" % (ours, row["switch"][0]), row["switch"][1], row["switch"][4]))
-    for what, ln, sha in wins:
+        wins.append(("switch", row["switch"][0], row["switch"][1], row["switch"][4]))
+    for kind, rva, ln, sha in wins:
+        what = "%s: %s 0x%x:0x%x" % (ours, ".rdata" if kind == "rdata" else "switch", rva, ln)
+        mine, err = owner_window(ob, odirs, os_, ours, row["module"], kind, rva, ln)
+        if err:
+            bad.append(err)
+            continue
+        if mine != EXCEPTION:  # read from the pinned owner only
+            if sha is None:
+                bad.append(Mismatch("%s: no hash" % what))
+            elif hashlib.sha256(mine).hexdigest() != sha:
+                bad.append(Mismatch("%s differs from the manifest" % what))
+            continue
         if sha is None:
             bad.append(Mismatch("%s: no hash" % what))
             continue
@@ -1081,6 +1453,22 @@ def hash_check(row, ours):
         err = rdata_overlap(ob, odirs, os_, ours, ms[0], ln)
         if err:
             bad.append(err)
+    if row["fold"]:
+        recs, err = fold_records(row["fold"][0])
+        if err:
+            bad.append(Structural(err))
+        elif row["fold"][1] is None:
+            bad.append(Mismatch("%s: no hash for fold=%s" % (ours, row["fold"][0])))
+        elif fold_digest(row["fold"][0], recs) != row["fold"][1]:
+            bad.append(Mismatch("%s: the folded constants (fold=%s) differ from the manifest" % (ours, row["fold"][0])))
+    if row["tails"]:
+        arrays, err = tails_ours(ob, odirs, os_, ours)
+        if err:
+            bad.append(err)
+        elif row["tails"][1] is None:
+            bad.append(Mismatch("%s: no hash for tails=%s" % (ours, row["tails"][0])))
+        elif tails_digest(arrays) != row["tails"][1]:
+            bad.append(Mismatch("%s: the tail arrays (tails=%s) differ from the manifest" % (ours, row["tails"][0])))
     if row["tail"]:
         sym, tva, tln, tsha = row["tail"]
         got, err = our_tail(ob, odirs, os_, ours, sym, tln)
@@ -1140,19 +1528,31 @@ def run_hash(module, ours, manifest, warn, rows=None, warn_code=0):
 
 def run_manifest(orig, manifest, update):
     rows = read_manifest(manifest)
-    fails = nd = nbytes = nrel = nr = nrb = nsw = npl = npe = ntl = ntb = nrp = nrr = nbd = nbr = 0
+    fails = nd = nbytes = nrel = nr = nrb = nsw = npl = npe = ntl = ntb = nrp = nrr = nbd = nbr = nfold = ntails = 0
     changed = False
     for r in rows:
         if not isinstance(r, dict):
             continue
+        err = bindings_problem(r)
+        if err:
+            print("%s: %s" % (r["ours"], err))
+            fails += 1
+            continue
         rc, info = compare(os.path.join(orig, r["retail"]), r["ours"], r["kept"],
-                           [(a, b) for a, b, _ in r["rdata"]], r["ptrs"] and r["ptrs"][0], r["switch"], r["at"], r["mixed"], r["cset"], r["tail"], r["rawptrs"] and r["rawptrs"][0], r["bound"] and r["bound"][0], r["linked"], (r["module"], r["obj"], r["extent"]))
+                           [(a, b) for a, b, _ in r["rdata"]], r["ptrs"] and r["ptrs"][0], r["switch"], r["at"], r["mixed"], r["cset"], r["tail"], r["rawptrs"] and r["rawptrs"][0], r["bound"] and r["bound"][0], r["linked"], (r["module"], r["obj"], r["extent"]),
+                           r["fold"] and r["fold"][0], r["tails"] and r["tails"][0])
         if not rc and r["bound"] and r["len"] is not None and r["len"] != BOUND_END - BOUND_START:  # the whole SIMSUI block, whatever retail's window gave
             print("%s (%s): bound= len 0x%x is not BOUND_END - BOUND_START (0x%x)" % (r["ours"], r["module"], r["len"], BOUND_END - BOUND_START))
             rc = 1
+        if not rc and not update:  # a missing or stale digest of the new guards is a failure unless UPDATE=1 refreshes it after this pass
+            for fld in ("fold", "tails"):
+                if info[fld] and (r[fld][1] is None or r[fld][1] != info[fld][1]):
+                    print("%s: %s=%s digest %s; run tools/ofs data-images UPDATE=1 after reviewing the change" % (r["ours"], fld, info[fld][0], "missing" if r[fld][1] is None else "is stale"))
+                    rc = 1
         if rc:
             fails += 1
             continue
+        nfold += (info["fold"] or (0, 0, 0))[2]; ntails += (info["tails"] or (0, 0, 0))[2]
         nd += 1; nbytes += info["vs"]; nrel += info["relocated"]
         nr += len(info["rdata"]); nrb += sum(b for _, b, _ in info["rdata"])
         nsw += bool(info["switch"])
@@ -1164,9 +1564,9 @@ def run_manifest(orig, manifest, update):
             nrp += 1; nrr += info["rawptrs"][2]
         if info["bound"]:
             nbd += 1; nbr += info["bound"][2]
-        new = (info["off"], info["vs"], info["hash"], info["rdata"], info["ptrs"] and info["ptrs"][:2], info["switch"], info["tail"], info["rawptrs"] and info["rawptrs"][:2], info["bound"] and info["bound"][:2])
-        if update and new != (r["off"], r["len"], r["sha"], r["rdata"], r["ptrs"], r["switch"], r["tail"], r["rawptrs"], r["bound"]):
-            r["off"], r["len"], r["sha"], r["rdata"], r["ptrs"], r["switch"], r["tail"], r["rawptrs"], r["bound"] = new
+        new = (info["off"], info["vs"], info["hash"], info["rdata"], info["ptrs"] and info["ptrs"][:2], info["switch"], info["tail"], info["rawptrs"] and info["rawptrs"][:2], info["bound"] and info["bound"][:2], info["fold"] and info["fold"][:2], info["tails"] and info["tails"][:2])
+        if update and new != (r["off"], r["len"], r["sha"], r["rdata"], r["ptrs"], r["switch"], r["tail"], r["rawptrs"], r["bound"], r["fold"], r["tails"]):
+            r["off"], r["len"], r["sha"], r["rdata"], r["ptrs"], r["switch"], r["tail"], r["rawptrs"], r["bound"], r["fold"], r["tails"] = new
             r["text"] = format_row(r)
             changed = True
     if changed:
@@ -1174,8 +1574,8 @@ def run_manifest(orig, manifest, update):
         with open(tmp, "w") as f:
             f.write("\n".join(r["text"] if isinstance(r, dict) else r for r in rows) + "\n")
         os.replace(tmp, manifest)
-    return fails, "%d .data images identical (%d bytes, %d relocated), %d .rdata ranges identical (%d bytes), %d switch tables, %d tail windows (%d bytes), %d pointer lists (%d entries), %d raw pointer lists (%d rows), %d bound images (%d rows)" \
-        % (nd, nbytes, nrel, nr, nrb, nsw, ntl, ntb, npl, npe, nrp, nrr, nbd, nbr)
+    return fails, "%d .data images identical (%d bytes, %d relocated), %d .rdata ranges identical (%d bytes), %d switch tables, %d tail windows (%d bytes), %d pointer lists (%d entries), %d raw pointer lists (%d rows), %d bound images (%d rows), %d folded constants, %d HG2D tail arrays" \
+        % (nd, nbytes, nrel, nr, nrb, nsw, ntl, ntb, npl, npe, nrp, nrr, nbd, nbr, nfold, ntails)
 
 # --- G3D's built-in bytecode, re-parsed from src/g3d/g3d_image.inc
 
@@ -1570,7 +1970,7 @@ def self_test(orig, manifest):
         row["rdata"] = [(rva0 + ln0, 0x10, None)]
         m = os.path.join(tempfile.mkdtemp(dir=tmp), "m.txt")
         open(m, "w").write(format_row(row) + "\n")
-        expect("7 .rdata found twice", run(with_orig + [m]), "times in ours")
+        expect("7 .rdata window with no pinned owner", run(with_orig + [m]), "has no pinned owner")
 
     def update_leaves_failing_row():
         m, _ = mutated("ANALYSIS", flip_data)
@@ -1896,6 +2296,113 @@ def self_test(orig, manifest):
     code_out = mdl_slot(2, lambda b, o, base, start: struct.pack_into("<I", b, o, base + 0x1000000))  # a code slot aimed past everything
     code_in = mdl_slot(2, lambda b, o, base, start: struct.pack_into("<I", b, o, base + start + 0x10))  # a code slot aimed into the image
 
+    # --- cleanup 6a: the folded constants (in process, on edited copies of the source text), HG2D's tail arrays and the pinned owners
+
+    def fold_case(name, key, which, edit, kind, needle=None):
+        """kind: "same" (the digest does not change), "differs" (it does; with needle, the retail comparison also fails on the label), "error" (the parser rejects it, naming needle)."""
+        def f():
+            texts = [open(p).read() for p in FOLD_SOURCES[key]]
+            good, _ = fold_parse(key, texts)
+            texts[which] = edit(texts[which])
+            recs, err = fold_parse(key, texts)
+            if kind == "error":
+                if recs is not None or needle not in (err or ""):
+                    fails.append("%s: wanted an error naming %r, got %r" % (name, needle, err or recs and "records"))
+                return
+            if recs is None:
+                fails.append("%s: unexpected error %s" % (name, err))
+                return
+            if (fold_digest(key, recs) == fold_digest(key, good)) != (kind == "same"):
+                fails.append("%s: the digest %s" % (name, "changed" if kind == "same" else "did not change"))
+            if kind == "differs" and needle:
+                rb, _, _, rs = load(os.path.join(orig, rows[key.upper()]["retail"]))
+                got = fold_vs_retail(rb, rs, key.upper(), recs)
+                if needle not in (got or ""):
+                    fails.append("%s: the retail comparison said %r, wanted %r" % (name, got, needle))
+        f.__name__ = name
+        return f
+
+    def tokens(text, decl):
+        """(start, end) spans of the elements of the array initialiser after `decl` in text, comments skipped."""
+        i = text.index(decl)
+        i = text.index("{", i) + 1
+        j = text.index("};", i)
+        return [(i + m.start(), i + m.end()) for m in re.finditer(r"(?<![\w.])[-+]?0x[0-9a-fA-F.]+%s" % ("ull" if "numeric" in decl else r"p[+-]?\d+"), text[i:j])]
+
+    def swap_tokens(decl, i, j):
+        def edit(text):
+            sp = tokens(text, decl)
+            a, b = sp[i], sp[j]
+            return text[:a[0]] + text[b[0]:b[1]] + text[a[1]:b[0]] + text[a[0]:a[1]] + text[b[1]:]
+        return edit
+
+    def set_token(decl, i, new):
+        def edit(text):
+            a = tokens(text, decl)[i]
+            return text[:a[0]] + new + text[a[1]:]
+        return edit
+
+    ADV = "advdrv_rdata[0x60] = {"
+    NUM = "fs98_numeric_rdata[7] = {"
+    adv_texts = [open(p).read() for p in FOLD_SOURCES["advdrv"]]
+    adv_good = fold_advdrv(*adv_texts)[0]
+    equal = next((i, j) for i in range(96) for j in range(i + 1, 96) if adv_good[i][2] == adv_good[j][2])
+
+    def sound_line(prefix, new):  # one line of sound_consts.inc, replaced
+        return lambda text: re.sub(r"^%s.*$" % re.escape(prefix), new, text, count=1, flags=re.M)
+
+    def flip_sym(sym, off):  # one byte at +off of a linked object
+        def edit(b, dirs, secs, start, row):
+            rva = coff_symbol(bytes(b), secs, sym)[0] + off
+            b[file_off(b, secs, rva)] ^= 0xFF
+        return edit
+
+    def sym_rename(b, old, new):  # a symbol name of the string table, renamed in place (same length)
+        assert len(old) == len(new)
+        i = bytes(b).find(old.encode() + b"\0")
+        assert i >= 0, old
+        b[i:i + len(old)] = new.encode()
+
+    def reloc_sym(sym, off):
+        return lambda b, dirs, secs, start, row: add_reloc(b, dirs, secs, coff_symbol(bytes(b), secs, sym)[0] + off)
+
+    def start_moved(sym, delta):  # the object's own symbol, moved: its extent no longer is the pinned one
+        def edit(b, dirs, secs, start, row):
+            o = sym_rec(b, sym)
+            struct.pack_into("<I", b, o + 8, struct.unpack_from("<I", b, o + 8)[0] + delta)
+        return edit
+
+    def digest_case(name, module, field, wanted):  # --orig without UPDATE refuses a missing or stale digest; with UPDATE=1 it passes and writes the true one; --hash only warns under UPDATE=1
+        def f():
+            m, row = mutated(module, lambda b, dirs, secs, start, row: row.update({field: (row[field][0], wanted)}))
+            word = "stale" if wanted else "missing"
+            expect(name + " (retail, no UPDATE)", run(with_orig + [m]), "digest " + ("is stale" if wanted else "missing"))
+            expect(name + " (hash, no UPDATE)", run(["--hash", module, row["ours"], "--manifest", m]), "differ from the manifest" if wanted else "no hash for")
+            p = run(["--hash", module, row["ours"], "--manifest", m], {"UPDATE": "1"})
+            expect(name + " (hash, UPDATE=1)", p, "WARNING only", 0)
+            expect(name + " (retail, UPDATE=1)", run(with_orig + [m], {"UPDATE": "1"}), "data-images:", 0)
+            if rows[module][field][1] not in open(m).read():
+                fails.append("%s: UPDATE=1 did not write the %s digest (%s)" % (name, field, word))
+        f.__name__ = name
+        return f
+
+    def tails_truncated():  # retail's .text raw pointer past the end of the file: the span cannot be read in full
+        rb, base, _, rs = load(os.path.join(orig, rows["HG2D"]["retail"]))
+        name, shape, vas = HG2D_TAILS[0]
+        arrays = [(name, shape, vas, [bytes(shape[-1] * 4)] * len(vas))]
+        vs, rva, rsz, raw = rs[".text"]
+        n, err = tails_vs_retail(rb[:raw + (vas[0] - base - rva) + 8], base, rs, [], arrays)
+        if n is not None or "file ends" not in (err or ""):
+            fails.append("290b tails: a truncated retail file was accepted (%r)" % (err,))
+
+    def dup_host_window(b, dirs, secs, start, row):  # a second copy of HOST's 0x200 window elsewhere in our .rdata
+        rva, ln, sha = row["rdata"][0]
+        at = rdata_windows(bytes(b), secs, ln, sha)[0]
+        vs, va, rsz, raw = secs[".rdata"]
+        to = va + ((at - va + ln + 0xf) & ~0xf) + 0x40
+        assert to + ln <= va + rsz, "no room for the copy"
+        b[file_off(b, secs, to):file_off(b, secs, to) + ln] = b[file_off(b, secs, at):file_off(b, secs, at) + ln]
+
     try:
         for fn in (
                 update_tail_hash,
@@ -1913,16 +2420,16 @@ def self_test(orig, manifest):
                 retail("ANALYSIS", start_edge, "straddles an edge", "9 retail: relocation over the image start"),
                 hashed("ANALYSIS", flip_data, "differs from the manifest", "10 hash: .data byte"),
                 hashed("ANALYSIS", null_slot, "differs from the manifest", "11 hash: relocation on a NULL slot"),
-                hashed("ANALYSIS", flip_rdata, "window found 0 times", "12 hash: .rdata byte"),
+                hashed("ANALYSIS", flip_rdata, "differs from the manifest", "12 hash: .rdata byte"),
                 hashed("ANALYSIS", over_rdata, "overlaps", "13 hash: relocation over .rdata"),
                 hashed("ATC", kept_slot(True), "differs from the manifest", "14 hash: kept slot changed"),
                 hashed("LANDME", flip_data, "differs from the manifest", "15 hash: .data byte, row with off != 0"),
                 hashed("ANALYSIS", end_edge, "straddles an edge", "16 hash: relocation over the image end"),
                 hashed("ANALYSIS", start_edge, "straddles an edge", "17 hash: relocation over the image start"),
                 hashed("ANALYSIS", flip_data, "WARNING", "18 hash with UPDATE=1 warns", {"UPDATE": "1"}, 0),
-                retail("MULTIP", flip_copy, "found 0 times", "20 retail: byte of a .rdata range living in .data"),
+                retail("MULTIP", flip_copy, "differs from retail's", "20 retail: byte of a .rdata range living in .data"),
                 retail("MULTIP", over_copy, "overlaps", "21 retail: relocation over a .rdata range living in .data"),
-                hashed("MULTIP", flip_copy, "window found 0 times", "22 hash: byte of a .rdata range living in .data"),
+                hashed("MULTIP", flip_copy, "differs from the manifest", "22 hash: byte of a .rdata range living in .data"),
                 hashed("MULTIP", over_copy, "overlaps", "23 hash: relocation over a .rdata range living in .data"),
                 update_leaves_failing_row,
                 listcase("FE", lambda t, o: "/* x */\n" + t, "24 ptrs: comment edit", "data-images:", "", 0),
@@ -2008,8 +2515,8 @@ def self_test(orig, manifest):
                 hashed("HOST", flip_copy, "window found 0 times", "106 hash: a byte of HOST's .rdata"),
                 retail("SIM1", flip_data, "first difference", "108 retail: a byte of SIM1's .data"),
                 hashed("SIM1", flip_data, "differs from the manifest", "109 hash: a byte of SIM1's .data"),
-                retail("SIM1", flip_copy, "found 0 times", "110 retail: a byte of SIM1's .rdata window"),
-                hashed("SIM1", flip_copy, "window found 0 times", "111 hash: a byte of SIM1's .rdata window"),
+                retail("SIM1", flip_copy, "differs from retail's", "110 retail: a byte of SIM1's .rdata window"),
+                hashed("SIM1", flip_copy, "differs from the manifest", "111 hash: a byte of SIM1's .rdata window"),
                 listcase("MAIN", lambda t, o: "/* x */\n" + t, "72 ptrs: the MAIN row passes with its lists", "data-images:", "", 0),
                 listcase("MAIN", link_edit(lambda ls, ix: ls.__setitem__(ix[3], sub_nth(ls[ix[3]], 1, "0x12345678"))),
                          "73 ptrs: a MAIN_LINKAGE_RETAIL value changed", "MAIN_LINKAGE_RETAIL", "pointer list"),
@@ -2064,9 +2571,9 @@ def self_test(orig, manifest):
                 listcase("SIMSUI", lambda t, o: t + "SIMSUI_RELOC_NONE (0x17850)\n", "127 bound: a row the pattern does not match", "not a #define", "not a #define", 1, "bound"),
                 retail("GLOBAL", flip_data, "first difference", "52 retail: GLOBAL byte"),
                 hashed("GLOBAL", flip_data, "differs from the manifest", "53 hash: GLOBAL byte"),
-                retail("MULTIP", flip_switch, "found 0 times", "32 retail: switch table byte"),
-                hashed("MULTIP", flip_switch, "table window found 0 times", "33 hash: switch table byte"),
-                hashed("MULTIP", flip_nametag, "window found 0 times", "34 hash: s_nametag byte"),
+                retail("MULTIP", flip_switch, "differs from retail's rebuilt", "32 retail: switch table byte"),
+                hashed("MULTIP", flip_switch, "differs from the manifest", "33 hash: switch table byte"),
+                hashed("MULTIP", flip_nametag, "differs from the manifest", "34 hash: s_nametag byte"),
                 retail("WARNING", flip_at(0x4c), "first difference", "130 retail: an in-range non-pointer byte of WARNING's image"),
                 hashed("WARNING", flip_at(0x4c), "differs from the manifest", "131 hash: an in-range non-pointer byte of WARNING's image"),
                 retail("SUCTION", flip_at(0x68), "first difference", "132 retail: an in-range non-pointer byte of SUCTION's image"),
@@ -2082,8 +2589,8 @@ def self_test(orig, manifest):
                 listcase("SUCTION", lambda t, o: "/* x */\n" + t, "137 ptrs: a GAUGE_* list with an added comment", "data-images:", "", 0),
                 retail("737ADI", flip_at(0), "first difference", "140 retail: an in-range non-pointer byte of a gauge's image"),
                 hashed("737ADI", flip_at(0), "differs from the manifest", "141 hash: an in-range non-pointer byte of a gauge's image"),
-                retail("737ADI", gauge_rdata, "found 0 times", "142 retail: a byte of a kept .rdata window"),
-                hashed("737ADI", gauge_rdata, "window found 0 times", "143 hash: a byte of a kept .rdata window"),
+                retail("737ADI", gauge_rdata, "differs from retail's", "142 retail: a byte of a kept .rdata window"),
+                hashed("737ADI", gauge_rdata, "differs from the manifest", "143 hash: a byte of a kept .rdata window"),
                 listcase("737ADI", rebind_line(0)(lambda ls, at: ls.__setitem__(at, sub_nth(ls[at], 1, "0x3004"))), "150 rebind: a target changed",
                          "retail 0x", "pointer list"),
                 listcase("737ADI", rebind_line(0)(lambda ls, at: ls.__setitem__(at, sub_nth(ls[at], 0, "0x19"))), "151 rebind: a slot changed",
@@ -2109,8 +2616,8 @@ def self_test(orig, manifest):
                 retail("BOEING737-400_N", foreign, "not one of retail's", "164 linked: a relocation at a slot retail does not relocate"),
                 retail("EXTRA300S_C", flip_at(0x100), "first difference", "165 retail: a byte of a crash model's .mdlimg image"),
                 hashed("EXTRA300S_C", flip_at(0x100), "differs from the manifest", "166 hash: a byte of a crash model's .mdlimg image"),
-                retail("SOPWITHCAMEL_N", flip_copy, "found 0 times", "167 retail: Sopwith's literal"),
-                hashed("SOPWITHCAMEL_N", flip_copy, "window found 0 times", "168 hash: Sopwith's literal"),
+                retail("SOPWITHCAMEL_N", flip_copy, "differs from retail's", "167 retail: Sopwith's literal"),
+                hashed("SOPWITHCAMEL_N", flip_copy, "differs from the manifest", "168 hash: Sopwith's literal"),
                 retail("BOEING737-400_N", dup_slot, "listed more than once", "169 linked: a relocation of ours repeated"),
                 hashed("BOEING737-400_N", dup_slot, "listed more than once", "170 hash: a relocation of ours repeated"),
                 extent_case("171 extent: an image shorter than its object (the end symbol moved up)", "WINMSG", end_moved(4), "is not the whole object"),
@@ -2163,10 +2670,79 @@ def self_test(orig, manifest):
                 hard_update("218 UPDATE=1: a stale bound= digest does not hide a relocation in the image", "SIMSUI", both(reloc_at(0x100), stale_bound), "our relocation inside the bound= window"),
                 extent_case("219 anchor: an at= symbol whose value lies outside its declared section", "NUMERIC", anchor_in_text, "outside its declared section"),
                 hard_update("220 UPDATE=1: the same anchor is a hard error", "NUMERIC", anchor_in_text, "outside its declared section"),
-                hard_update("221 UPDATE=1: an .rdata window matching many times is a hard error", "ANALYSIS", row_edit(rdata=[(0x3000, 4, hashlib.sha256(bytes(4)).hexdigest())]), "times, not once"),
-                hard_update("222 UPDATE=1: an .rdata window matching nowhere is a hard error", "ANALYSIS", row_edit(rdata=[(0x3000, 4, "0" * 64)]), "found 0 times, not once"),
+                hard_update("221 UPDATE=1: an .rdata window with no pinned owner is a hard error", "ANALYSIS", row_edit(rdata=[(0x3000, 4, hashlib.sha256(bytes(4)).hexdigest())]), "has no pinned owner"),
+                hard_update("222 UPDATE=1: a gauge window that is not its layout's is a hard error", "737ADI", row_edit(rdata=[(0x2000, 0xb1, "0" * 64)]), "is not GAUGE_RDATA_RVA"),
                 extent_case("223 a malformed PE header is a clean error", "WINMSG", bad_optsize, "malformed PE"),
                 bad_row_text("224 manifest: a duplicate field after ptrs= is reported at the manifest line", lambda t: t + " obj=x", "m.txt:1: duplicate field obj", "FACIL"),
+                fold_case("225 fold: a comment edit leaves the ADVDRV digest alone", "advdrv", 0, lambda t: t.replace("1000.0 */", "one thousand */"), "same"),
+                fold_case("226 fold: an equal spelling (0x1.0p+5 for 0x1.0000000000000p+5) leaves it alone", "advdrv", 0, lambda t: t.replace("0x1.0000000000000p+5,", "0x1.0p+5,", 1), "same"),
+                fold_case("227 fold: swapping two equal ADVDRV entries leaves it alone", "advdrv", 0, swap_tokens(ADV, *equal), "same"),
+                fold_case("228 fold: swapping two unequal entries changes it", "advdrv", 0, swap_tokens(ADV, 0, 2), "differs", "advdrv_rdata[0]"),
+                fold_case("229 fold: one bit of an ADVDRV entry changes it", "advdrv", 0, set_token(ADV, 41, "0x1.ccccccccccccep+0"), "differs", "advdrv_rdata[41]"),
+                fold_case("230 fold: a signed zero is kept (0x0.0p+0 to -0x0.0p+0)", "advdrv", 0, set_token(ADV, 0, "-0x0.0p+0"), "differs", "advdrv_rdata[0]"),
+                fold_case("231 fold: ADVDRV's last entry", "advdrv", 0, set_token(ADV, 95, "0x1.0p+0"), "differs", "advdrv_rdata[95]"),
+                fold_case("232 fold: a missing ADVDRV entry", "advdrv", 0, lambda t: t.replace("    0x0.0p+0,  /* +0x2f8 0.0 */\n", ""), "error", "95 entries"),
+                fold_case("233 fold: an extra ADVDRV entry", "advdrv", 0, lambda t: t.replace("    0x0.0p+0,  /* +0x2f8 0.0 */\n", "    0x0.0p+0,\n    0x0.0p+0,\n"), "error", "97 entries"),
+                fold_case("234 fold: a decimal literal is unsupported syntax", "advdrv", 0, set_token(ADV, 5, "3.28084"), "error", "unsupported literal"),
+                fold_case("235 fold: a literal that is not exactly a binary64", "advdrv", 0, set_token(ADV, 5, "0x1.a3f290abb44e5fp+1"), "error", "unsupported literal"),
+                fold_case("236 fold: a conditional ADVDRV definition", "advdrv", 0, lambda t: t.replace("static const double advdrv_rdata[0x60]", "#if 1\nstatic const double advdrv_rdata[0x60]", 1).replace("#define K(va)", "#endif\n#define K(va)", 1), "error", "conditional"),
+                fold_case("237 fold: a second ADVDRV definition", "advdrv", 0, lambda t: t + "\nstatic const double advdrv_rdata[0x60] = { 0x0.0p+0 };\n", "error", "exactly once"),
+                fold_case("238 fold: the K macro's base moved", "advdrv", 0, lambda t: t.replace("0x20619000u", "0x20619008u"), "error", "K(va) must be defined exactly once"),
+                fold_case("239 fold: NUMERIC's unread index 1 changes the digest and fails retail", "numeric", 0, set_token(NUM, 1, "0x404e000000000001ull"), "differs", "fs98_numeric_rdata[1]"),
+                fold_case("240 fold: NUMERIC's read index 0", "numeric", 0, set_token(NUM, 0, "0x3ee2defe271c0484ull"), "differs", "fs98_numeric_rdata[0]"),
+                fold_case("241 fold: NUMERIC's last index", "numeric", 0, set_token(NUM, 6, "0x4024000000000001ull"), "differs", "fs98_numeric_rdata[6]"),
+                fold_case("242 fold: NUMERIC's equal spelling (an upper-case suffix and digits)", "numeric", 0, set_token(NUM, 3, "0x3E76800000000000ULL"), "same"),
+                fold_case("243 fold: NUMERIC's unsuffixed word", "numeric", 0, set_token(NUM, 3, "0x3e76800000000000"), "error", "seven 0x...ull"),
+                fold_case("244 fold: SOUND's K_D6FE0 changes", "sound", 0, sound_line("#define K_D6FE0", "#define K_D6FE0 (0x1.0000000000001p+48)"), "differs", "K_D6FE0"),
+                fold_case("245 fold: SOUND's K_160 changes", "sound", 0, sound_line("#define K_160", "#define K_160 (0x1.9000000000001p+8)"), "differs", "K_160"),
+                fold_case("246 fold: SOUND reordered (a line moved to the end) keeps the digest", "sound", 0, lambda t: t.replace("#define K_000 (0x1.999999999999ap-1)   /* 0.8 */\n", "") + "#define K_000 (0x1.999999999999ap-1)\n", "same"),
+                fold_case("247 fold: a SOUND constant defined twice", "sound", 0, lambda t: t + "#define K_008 (0x0.0p+0)\n", "error", "defined twice"),
+                fold_case("248 fold: a SOUND constant missing", "sound", 0, sound_line("#define K_158", ""), "error", "missing ['K_158']"),
+                fold_case("249 fold: an extra SOUND constant", "sound", 0, lambda t: t + "#define K_168 (0x0.0p+0)\n", "error", "extra ['K_168']"),
+                fold_case("250 fold: a conditional in the SOUND constants", "sound", 0, lambda t: "#if 1\n" + t + "#endif\n", "error", "not a plain #define"),
+                fold_case("251 fold: SOUND's include made conditional", "sound", 1, lambda t: t.replace('#include "sound_consts.inc"', '#ifdef NEVER\n#include "sound_consts.inc"\n#endif'), "error", "included exactly once"),
+                retail("HG2D", flip_sym("_projective_tails", 0x10), "tails projective_tails row 0", "252 retail: a byte of a tail array"),
+                hashed("HG2D", flip_sym("_projective_tails", 0x10), "differ from the manifest", "253 hash: a byte of a tail array"),
+                retail("HG2D", flip_sym("_projective_dither_fog_tails", 8 * 33 * 4 - 1), "tails projective_dither_fog_tails row 7", "254 retail: the last byte of the last tail array"),
+                hashed("HG2D", flip_sym("_projective_dither_fog_tails", 8 * 33 * 4 - 1), "differ from the manifest", "255 hash: the last byte of the last tail array"),
+                extent_case("256 tails: an array's end symbol moved", "HG2D", end_moved(-4, lambda r: "_projective_tails"), "the shape"),
+                extent_case("257 tails: an array's start symbol moved (same end)", "HG2D", start_moved("_projective_key_tails", 4), "the shape"),
+                extent_case("258 tails: a relocation of ours inside an array", "HG2D", reloc_sym("_projective_mip_tails", 8), "overlaps _projective_mip_tails"),
+                extent_case("259 tails: an array with no end symbol", "HG2D", lambda b, d, sc, st, row: sym_rename(b, "_projective_fog_tails_end", "_projective_fog_tails_enx"), "no end symbol _projective_fog_tails_end"),
+                hard_update("260 UPDATE=1: a moved tail end is a hard error", "HG2D", end_moved(4, lambda r: "_projective_tails"), "the shape"),
+                digest_case("261 tails: a stale digest", "HG2D", "tails", "0" * 64),
+                digest_case("262 fold: a stale digest", "ADVDRV", "fold", "0" * 64),
+                digest_case("263 fold: a missing digest", "NUMERIC", "fold", None),
+                extent_case("264 owner: ANALYSIS's rdata object ends 4 bytes late", "ANALYSIS", end_moved(4, lambda r: "_analysis_rdata"), "window map says"),
+                extent_case("265 owner: MULTIP's s_nametag starts 4 bytes late (bytes identical elsewhere)", "MULTIP", start_moved("_s_nametag", 4), "window map says"),
+                extent_case("266 owner: CONTROLS's object ends early", "CONTROLS", end_moved(-8, lambda r: "_controls_rdata"), "window map says"),
+                extent_case("267 owner: a gauge's rdata object ends late", "737ADI", end_moved(4, lambda r: "_gauge_rdata"), "window map says"),
+                extent_case("268 owner: no end symbol for SIM1's rdata", "SIM1", lambda b, d, sc, st, row: sym_rename(b, "_sim1_rdata_end", "_sim1_rdata_enx"), "no end symbol _sim1_rdata_end"),
+                retail("REALITY", flip_sym("_reality_rdata", 0x500), "not all zero", "269 retail: a padding-only edit in REALITY's slack"),
+                hashed("REALITY", flip_sym("_reality_rdata", 0x500), "not all zero", "270 hash: a padding-only edit in REALITY's slack"),
+                retail("REALITY", reloc_sym("_reality_rdata", 0x500), "overlaps the slack", "271 retail: a relocation in REALITY's slack"),
+                retail("CONTROLS", flip_sym("_controls_rdata", 0x265), "not all zero", "272 retail: a nonzero byte in CONTROLS's slot"),
+                hashed("CONTROLS", reloc_sym("_controls_rdata", 0x264), "overlaps the slack", "273 hash: a relocation in CONTROLS's slot"),
+                retail("CONTROLS", flip_sym("_controls_rdata", 0x268 + 0x10), "differs from retail's", "274 retail: a byte of CONTROLS's second window"),
+                extent_manifest("275 owner: a CONTROLS window shifted (the map pins module, RVA and length)", "CONTROLS", lambda r: r.update(rdata=[r["rdata"][0], (0xd26c, 0x4c, r["rdata"][1][2])]), "has no pinned owner"),
+                extent_manifest("276 owner: a gauge window one byte longer than its layout", "737ADI", lambda r: r.update(rdata=[(r["rdata"][0][0], r["rdata"][0][1] + 1, r["rdata"][0][2])]), "is not GAUGE_RDATA_RVA"),
+                retail("MULTIP", flip_sym("_s_frame_actions", 5), "differs from retail's rebuilt", "277 retail: a byte of MULTIP's switch table owner"),
+                bad_row_text("278 manifest: ADVDRV without fold=", lambda t: re.sub(r" fold=\S+", "", t), "ADVDRV needs fold=advdrv", "ADVDRV"),
+                bad_row_text("279 manifest: tails= on another row", lambda t: t.replace(" obj=winmsg_image", " tails=hg2d obj=winmsg_image"), "is only for HG2D", "WINMSG"),
+                bad_row_text("280 manifest: HG2D with a wrong fold key", lambda t: t.replace("tails=hg2d", "tails=other"), "HG2D needs tails=hg2d", "HG2D"),
+                fold_case("281 fold: ADVDRV's K macro with a factor appended", "advdrv", 0, lambda t: t.replace("- 0x20619000u)))", "- 0x20619000u))) * 2.0", 1), "error", "K(va) must be defined exactly once"),
+                fold_case("282 fold: ADVDRV's K macro undefined and redefined", "advdrv", 0, lambda t: t + "\n#undef K\n#define K(va) 0\n", "error", "K(va) must be defined exactly once"),
+                fold_case("283 fold: a comment naming sound_consts.inc before a conditional include", "sound", 1, lambda t: t.replace('#include "sound_consts.inc"', '/* sound_consts.inc */\n#ifdef NEVER\n#include "sound_consts.inc"\n#endif', 1), "error", "included exactly once"),
+                fold_case("284 fold: SOUND's K_000 undefined and redefined after the include", "sound", 1, lambda t: t.replace('#include "sound_consts.inc"', '#include "sound_consts.inc"\n#undef K_000\n#define K_000 (2.0)', 1), "error", "must not be defined or undefined"),
+                extent_manifest("285 bindings: CONTROLS without its first slice (and its zero-slot check)", "CONTROLS", lambda r: r.update(rdata=r["rdata"][1:]), "pinned inventory"),
+                extent_manifest("286 bindings: MULTIP without switch=", "MULTIP", lambda r: r.update(switch=None), "pinned inventory"),
+                extent_manifest("287 bindings: 737ADI without rdata=", "737ADI", lambda r: r.update(rdata=[]), "pinned inventory"),
+                extent_manifest("288 bindings: an extra duplicate window", "ANALYSIS", lambda r: r.update(rdata=r["rdata"] * 2), "pinned inventory"),
+                bad_row_text("289 manifest: a malformed fold= digest", lambda t: re.sub(r"fold=advdrv:[0-9a-f]+", "fold=advdrv:garbage", t), "64 hex digits", "ADVDRV"),
+                bad_row_text("290 manifest: a short tails= digest", lambda t: re.sub(r"tails=hg2d:[0-9a-f]+", "tails=hg2d:abc", t), "64 hex digits", "HG2D"),
+                tails_truncated,
+                retail("HOST", dup_host_window, "found 2 times", "291 retail: a second copy of HOST's window"),
+                hashed("HOST", dup_host_window, "window found 2 times", "292 hash: a second copy of HOST's window"),
                 ):
             case(fn)
     finally:

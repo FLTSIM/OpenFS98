@@ -2,6 +2,8 @@
 """Build separate search-core mutants; faults/build failures never count."""
 import sys
 sys.dont_write_bytecode = True    # before any local import, so no .pyc is written into the tree
+import break_verdict as bv
+import break_select
 import break_build_only as bo
 import module_flags
 from pathlib import Path
@@ -63,8 +65,11 @@ def search_case(name, before, after):
 
 
 def main():
-    if '--build-only' in sys.argv[1:]:
-        return bo.build_only(sys.argv[sys.argv.index('--build-only') + 1:], lambda: ([search_case(*m) for m in mutations], None))
+    sel = break_select.Sel('world_search_breaks.py', '| --build-only DIR [CASE...]')
+    tail = sel.build_only_tail()
+    if tail is not None:
+        return bo.build_only(tail, lambda: ([search_case(*m) for m in mutations], None), lambda: [m[0] for m in mutations])
+    sel.none()
     output_dir.mkdir(parents=True, exist_ok=True)
     for name, before, after in mutations:
         case = search_case(name, before, after)
@@ -76,7 +81,7 @@ def main():
                                 cwd=root, env=os.environ.copy(), capture_output=True,
                                 text=True, timeout=120)
         (output_dir / f'{name}.log').write_text(result.stdout + result.stderr)
-        if result.returncode != 1 or 'DIFFER scenario=' not in result.stderr:
+        if not bv.lane('world_core').caught(result.returncode, result.stdout, result.stderr):
             raise SystemExit(f'{name}: no actual difference (exit {result.returncode})\n{result.stderr}')
         print(f'{name}: detected', flush=True)
     print(f'World search core: {len(mutations)} / {len(mutations)} mutations detected')

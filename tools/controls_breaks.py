@@ -15,6 +15,8 @@ Usage: tools/controls_breaks.py [N] [name...] [--build-only DIR]   (from the rep
        root, after tools/ofs controlsdiff).  --build-only builds every case's mutant DLL, one at
        a time, keeps it as DIR/<case>/mutant.dll with meta.json, and runs nothing.
 """
+import break_verdict as bv
+import break_select
 import json
 import os
 import re
@@ -23,12 +25,12 @@ import subprocess
 import sys
 
 BUILD_ONLY = None
-if "--build-only" in sys.argv:
-    i = sys.argv.index("--build-only")
-    BUILD_ONLY = sys.argv[i + 1]
-    del sys.argv[i:i + 2]
-N = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 2000
-ONLY = [a for a in sys.argv[1:] if not a.isdigit()]
+_SEL = break_select.Sel("controls_breaks.py", "[N] [NAME...] [--build-only DIR]")
+if "--build-only" in _SEL.args:
+    BUILD_ONLY = _SEL.flag("--build-only")
+_N = _SEL.number()
+N = 2000 if _N is None else _N
+ONLY = _SEL.args
 SRC = "src/controls/controls.c"
 TMP = "bin/difftest/controls_break.c"
 INPUT = "src/controls/controls_input.c"
@@ -240,6 +242,7 @@ INPUT_BREAKS = [
      "extras, never +8"),
 ]
 
+ONLY = _SEL.resolve([t[0] for t in BREAKS] + [t[0] for t in INPUT_BREAKS], ONLY)
 if not os.path.exists("bin/difftest/controlsdiff.exe"):
     print("run `tools/ofs controlsdiff` first"); sys.exit(2)
 src = open(SRC).read()
@@ -260,7 +263,7 @@ try:
     open(INPUT_TMP, "w").write(inp.replace(old, new, 1) if path == INPUT else inp)
     os.remove("bin/difftest/CONTROLS_ours.dll") if os.path.exists("bin/difftest/CONTROLS_ours.dll") else None
     r = subprocess.run(["tools/ofs", "controls-break-build"], capture_output=True, text=True)
-    if not os.path.exists("bin/difftest/CONTROLS_ours.dll"):
+    if not bv.built(r.returncode, os.path.exists("bin/difftest/CONTROLS_ours.dll")):     # a failed build can leave a DLL
         print("%-18s BUILD FAILED\n%s" % (name, r.stderr[-800:])); missed += 1; continue
     if BUILD_ONLY:
         d = os.path.join(BUILD_ONLY, name)
@@ -288,12 +291,13 @@ try:
                              env=dict(os.environ, WINEDEBUG="-all", CONTROLS_FIRST="1"),
                              capture_output=True, text=True)
         # caught only by a reported difference: a crash, `cannot load` or guard exit is a miss
-        differ = run.returncode == 1 and re.search(r"^controlsdiff: .* [1-9][0-9]* differ", run.stdout, re.M) is not None
+        differ = bv.lane("controls").caught(run.returncode, run.stdout, run.stderr)
     if note:
         # equivalent only when the run completed (exit 0) and said 0 differ; a crash, guard or timeout is a miss
         if differ:
             print("%-18s caught (declared equivalent: %s)" % (name, note))
-        elif run.returncode == 0 and re.search(r"^controlsdiff: .* 0 differ", run.stdout.replace("\r", ""), re.M):
+        elif (bv.lane("controls").clean(run.returncode, run.stdout, run.stderr) if name not in WITNESS else
+              run.returncode == 0 and re.search(r"^controlsdiff: .* 0 differ", run.stdout.replace("\r", ""), re.M)):
             print("%-18s not shown (%s)" % (name, note))
         else:
             print("%-18s CRASHED (exit %d), not a proven equivalence" % (name, run.returncode)); missed += 1

@@ -1,0 +1,576 @@
+#!/usr/bin/env python3
+"""Check the break runners' verdicts without Wine (Cleanup 5a).
+
+    python3 -B tools/check_break_verdicts.py [--preservation-base COMMIT] [--replay DIR]
+
+1. Import gate: for every audited verdict entry a fresh `python3 -B` process (unrelated argv, empty working directory, no
+   build artifacts, traps that fail on process creation or filesystem writes) imports break_verdict and builds the decision
+   the live runner calls.  The runner's source (AST) must call it, with the lane the manifest names.
+2. Production fixtures: break_verdict_manifest.LANES expanded into every status (1, 0, 2, 124, -11), every fatal / guard /
+   fixture record alone and mixed with a positive in either stream, zero / missing / wrong-lane records, clean and dirty
+   equivalents; break_verdict_manifest.SPECIAL for the spec's acceptance cases.  Each case also states the runner's exit
+   status (0 only for a caught or proven-equivalent mutant).
+3. Consistency of the tables with the harness sources they were read from.
+4. Replay: per-invocation transcripts found under --replay (default ~/openfs98-verify): .log / .err / .status triples.
+5. Preservation: with git, the module-level tables and function bodies of each touched runner against --preservation-base.
+Exit 0 only when every check passes.
+"""
+import sys
+sys.dont_write_bytecode = True
+import ast
+import json
+import os
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parent
+ROOT = TOOLS.parent
+sys.path.insert(0, str(TOOLS))
+import break_verdict as bv
+import break_verdict_manifest as mf
+
+FAILURES = []
+COUNTS = {}
+
+
+def count(kind, n=1):
+    COUNTS[kind] = COUNTS.get(kind, 0) + n
+
+
+def fail(message):
+    FAILURES.append(message)
+    print('FAIL', message, flush=True)
+
+
+# --- 1. import gate ------------------------------------------------------------------------------------------------------
+CHILD = r'''
+import sys, os, json, builtins, subprocess, shutil, pathlib
+spec = json.loads(os.environ['BV_SPEC'])
+sys.argv = ['unrelated-runner.py', '--build-only', '/nonexistent/dir', 'N=3', 'bogus']
+def trap(name):
+    def f(*a, **k):
+        raise SystemExit('trap: ' + name)
+    return f
+for n in ('system', 'popen', 'fork', 'forkpty', 'posix_spawn', 'posix_spawnp', 'execv', 'execve', 'execvp', 'execl',
+          'mkdir', 'makedirs', 'rename', 'replace', 'remove', 'unlink', 'rmdir', 'symlink', 'link', 'truncate', 'chmod'):
+    if hasattr(os, n):
+        setattr(os, n, trap('os.' + n))
+subprocess.Popen.__init__ = trap('subprocess.Popen')
+for n in ('copy', 'copy2', 'copyfile', 'copytree', 'move', 'rmtree'):
+    setattr(shutil, n, trap('shutil.' + n))
+pathlib.Path.write_text = trap('Path.write_text')
+pathlib.Path.write_bytes = trap('Path.write_bytes')
+pathlib.Path.mkdir = trap('Path.mkdir')
+real_open = builtins.open
+def guarded(file, mode='r', *a, **k):
+    if set(mode) & set('wax+'):
+        raise SystemExit('trap: open for write ' + str(file))
+    return real_open(file, mode, *a, **k)
+builtins.open = guarded
+real_os_open = os.open
+def guarded_os_open(path, flags, *a, **k):
+    if flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND):
+        raise SystemExit('trap: os.open for write ' + str(path))
+    return real_os_open(path, flags, *a, **k)
+os.open = guarded_os_open
+sys.path.insert(0, spec['tools'])
+import break_verdict
+site = spec['site']
+if site.startswith('fn:'):
+    obj = getattr(break_verdict, site[3:])
+    assert callable(obj), site
+else:
+    decision = break_verdict.lane(site, **spec['params'])
+    assert callable(decision.caught) and callable(decision.clean), site
+print('ok')
+'''
+
+
+def import_gate(site, params):
+    spec = json.dumps({'tools': str(TOOLS), 'site': site, 'params': params})
+    with tempfile.TemporaryDirectory() as empty:
+        env = {'PATH': os.environ.get('PATH', ''), 'BV_SPEC': spec, 'PYTHONDONTWRITEBYTECODE': '1'}
+        done = subprocess.run([sys.executable, '-B', '-c', CHILD], cwd=empty, env=env, capture_output=True, text=True)
+    return done.returncode == 0 and done.stdout.strip() == 'ok', (done.stdout + done.stderr).strip()[-300:]
+
+
+def literal_calls(path):
+    """(lane literals, bv attribute names used, string constants) of a runner."""
+    tree = ast.parse(Path(path).read_text())
+    lanes, attrs, strings = set(), set(), set()
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == 'bv'):
+            attrs.add(node.func.attr)
+            if node.func.attr == 'lane' and node.args:      # every literal in the argument: a runner may choose the lane
+                lanes.update(c.value for c in ast.walk(node.args[0]) if isinstance(c, ast.Constant) and isinstance(c.value, str))
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            strings.add(node.value)
+    imported = any(isinstance(n, ast.Import) and any(a.name == 'break_verdict' for a in n.names) for n in tree.body)
+    return lanes, attrs, strings, imported
+
+
+def entries_gate():
+    for row, file, sites, extra in mf.E:
+        path = TOOLS / file
+        holder = TOOLS / extra['delegate'] if 'delegate' in extra else path
+        if not path.exists():
+            fail('%s: %s is missing' % (row, file))
+            continue
+        lanes, attrs, strings, imported = literal_calls(holder)
+        if not imported:
+            fail('%s: %s does not import break_verdict' % (row, holder.name))
+        if 'marker' in extra:
+            runner_strings = literal_calls(path)[2]
+            if extra['marker'] not in runner_strings:
+                fail('%s: %s does not name the marker %r' % (row, file, extra['marker']))
+        for site, params in sites:
+            ok, detail = import_gate(site, params)
+            count('import gate processes')
+            if not ok:
+                fail('%s: import gate for %s%s: %s' % (row, site, params, detail))
+                continue
+            if site.startswith('fn:'):
+                if site[3:] not in attrs:
+                    fail('%s: %s does not call bv.%s' % (row, holder.name, site[3:]))
+            elif 'delegate' in extra and holder.name == 'world_native.py':
+                if 'lane' not in attrs:
+                    fail('%s: %s does not call bv.lane' % (row, holder.name))
+            elif site in lanes:
+                pass
+            else:
+                fail('%s: %s never asks for the lane %s (literals: %s)' % (row, holder.name, site, sorted(lanes)))
+            count('audited verdict sites')
+
+
+# --- 2. fixtures -----------------------------------------------------------------------------------------------------------
+FATAL_LINES = ['FAULT scenario=3 op=1 (op_fixed_step, 0xa460) side=1 code=c0000005 address=0x401000',
+               'fixture failed at hg2ddiff.c:99, scenario 1 side 0 step 0', 'fixture guard damaged',
+               'list fixture failed line=12', 'MPCHAT UI FAULT case=1 side=0 phase=2 code=c0000005 pc=0x1',
+               'FAULT c0000005 at 0x401000 side=1 scenario=3 op=1 throw=0', 'MP_DIALOG UI FAIL side=1 case=2: fixture']
+STATUSES = (0, 2, 124, -11)
+
+
+def classify(site, params, rc, out, err, equiv=False, **call):
+    decision = bv.lane(site, **params)
+    if decision.caught(rc, out, err, **call):
+        return 'caught'
+    if decision.clean(rc, out, err):
+        return 'equivalent' if equiv else 'missed'
+    return 'crashed'
+
+
+def runner_status(classification):
+    return 0 if classification in ('caught', 'equivalent') else 1
+
+
+def streams(pair):
+    stream, text = pair
+    return (text, '') if stream == 'out' else ('', text)
+
+
+def check(name, site, params, rc, out, err, expect, equiv=False, **call):
+    """expect: a classification, or 'not caught'.  The runner's status follows the classification."""
+    got = classify(site, params, rc, out, err, equiv, **call)
+    ok = (got != 'caught') if expect == 'not caught' else (got == expect)
+    count('fixture cases')
+    if not ok:
+        fail('%s [%s %s rc=%s]: expected %s, classified %s' % (name, site, params, rc, expect, got))
+        return
+    if expect in ('caught', 'equivalent'):
+        count('runner exit 0 cases')
+    else:
+        count('runner exit 1 cases')
+    if runner_status(got) != (0 if expect in ('caught', 'equivalent') else 1):
+        fail('%s: runner status disagrees with its classification' % name)
+
+
+def lane_fixtures():
+    for spec in mf.L:
+        site, params = spec['site'], spec['params']
+        tag = '%s%s' % (site, params or '')
+        pout, perr = streams(spec['pos'])
+        check(tag + ' positive exit 1', site, params, 1, pout, perr, 'caught')
+        for rc in STATUSES:
+            check(tag + ' positive exit %d' % rc, site, params, rc, pout, perr, 'not caught')
+        check(tag + ' missing record', site, params, 1, '', '', 'not caught')
+        check(tag + ' missing record, exit 0', site, params, 0, '', '', 'not caught')
+        if spec['zero']:
+            zout, zerr = streams(spec['zero'])
+            check(tag + ' zero count exit 1', site, params, 1, zout, zerr, 'not caught')
+        if spec['wrong']:
+            wout, werr = streams(spec['wrong'])
+            check(tag + ' wrong lane', site, params, 1, wout, werr, 'not caught')
+        for fatal in FATAL_LINES:
+            check(tag + ' fatal alone: ' + fatal[:24], site, params, 1, fatal, '', 'not caught')
+            check(tag + ' fatal alone (stderr): ' + fatal[:24], site, params, 1, '', fatal, 'not caught')
+            # a valid record does not rescue a run that also reports a fatal diagnostic, in either stream
+            check(tag + ' fatal in stdout beside the positive', site, params, 1, pout + '\n' + fatal, perr, 'not caught')
+            check(tag + ' fatal in stderr beside the positive', site, params, 1, pout, perr + '\n' + fatal, 'not caught')
+            check(tag + ' fatal first, positive after', site, params, 1, fatal + '\n' + pout, perr, 'not caught')
+        if spec['clean']:
+            cout, cerr = streams(spec['clean'])
+            check(tag + ' clean equivalent', site, params, 0, cout, cerr, 'equivalent', equiv=True)
+            check(tag + ' clean, not declared equivalent', site, params, 0, cout, cerr, 'missed')
+            check(tag + ' clean but exit 1', site, params, 1, cout, cerr, 'not caught', equiv=True)
+            for rc in (2, 124, -11):
+                check(tag + ' clean but exit %d' % rc, site, params, rc, cout, cerr, 'crashed', equiv=True)
+            for fatal in FATAL_LINES:
+                check(tag + ' dirty equivalent: ' + fatal[:24], site, params, 0, cout + '\n' + fatal, cerr, 'crashed', equiv=True)
+                check(tag + ' dirty equivalent (stderr): ' + fatal[:24], site, params, 0, cout, cerr + '\n' + fatal, 'crashed', equiv=True)
+            check(tag + ' equivalent with no completion record', site, params, 0, '', '', 'crashed', equiv=True)
+        if site in ('host_rt', 'sim1r', 'simsui'):
+            check(tag + ' standalone timeout beside the positive', site, params, 1, pout, perr + '\nOURS:\ntimeout\n', 'crashed')
+
+
+def special_fixtures():
+    for s in mf.SPECIAL if hasattr(mf, 'SPECIAL') else mf.S:
+        check(s['name'], s['site'], s['params'], s['rc'], s['out'], s['err'], s['expect'], s['equiv'], **s['call'])
+
+
+def function_fixtures():
+    """The predicates that are functions, not lanes."""
+    unload = 'MP_DIALOG help comparison: 1 differing cases; modules deinitialized and unloaded'
+
+    def eq(name, got, want):
+        count('function cases')
+        if got != want:
+            fail('%s: expected %r, got %r' % (name, want, got))
+
+    grp = 'MP_DIALOG 0x110a DIFFER cycle=0 case=2 groups timing=0 initial=0 child_controls=0 transitions=0 validation=1 callbacks=0 browser_dispatch=0 lifetime=0 host_update=0'
+    eq('mpdialog group flow case', bv.mpdialog_group(1, grp + '\n' + unload, 'validation', 2, True), True)
+    eq('mpdialog group wrong flow case', bv.mpdialog_group(1, grp, 'validation', 3), False)
+    eq('mpdialog group other group', bv.mpdialog_group(1, grp, 'callbacks', 2), False)
+    eq('mpdialog group exit 2', bv.mpdialog_group(2, grp, 'validation', 2), False)
+    eq('mpdialog group fault beside', bv.mpdialog_group(1, grp + '\nMP_DIALOG UI FAULT side=1 case=2 code=c0000005 pc=0x1', 'validation', 2), False)
+    eq('mpdialog group needs unload when asked', bv.mpdialog_group(1, grp, 'validation', 2, True), False)
+    ui = 'MP_DIALOG UI DIFFER cycle=0 case=3\n groups create_checkpoint=0 controls=1 checks=0 buttons=0'
+    eq('mpdialog UI two-line record', bv.mpdialog_group(1, ui, 'controls'), True)
+    eq('mpdialog UI group not set', bv.mpdialog_group(1, ui, 'checks'), False)
+    eq('mpdialog UI incidental DIFFER text', bv.mpdialog_group(1, 'a line with DIFFER and controls=1', 'controls'), False)
+    render = ('MP_DIALOG RENDER DIFFER cycle=0 page=2 retail=640x480 hash=0a1b painted=3 replacement=640x480 hash=0a1c painted=3\n'
+              'MP_DIALOG RENDER MUTATION DIFFER cycle=0 groups rendering=1\n' + unload)
+    eq('mpdialog render', bv.mpdialog_render(1, render), True)
+    eq('mpdialog render no group line', bv.mpdialog_render(1, render.replace('MP_DIALOG RENDER MUTATION DIFFER cycle=0 groups rendering=1\n', '')), False)
+    eq('mpdialog render no unload', bv.mpdialog_render(1, render.replace(unload, '')), False)
+    eq('mpdialog render exit 0', bv.mpdialog_render(0, render), False)
+    help_line = 'MP_DIALOG HELP DIFFER page=1 case=2 retail calls=1 hwnd=0 cmd=1 result=0 words=0 valid=1 file=fs98.hlp replacement calls=0 hwnd=0 cmd=0 result=0 words=0 valid=0 file=x'
+    eq('mpdialog help', bv.mpdialog_help(1, help_line + '\n' + unload), True)
+    eq('mpdialog help fault', bv.mpdialog_help(1, help_line + '\n' + unload + '\nMP_DIALOG UI FAULT side=0 case=1 code=0 pc=0x0'), False)
+    eq('mpdialog help repeat record is not a help difference', bv.mpdialog_help(1, 'MP_DIALOG RENDER REPEAT DIFFER x\n' + unload), False)
+    clean = 'MP_DIALOG construction comparison: 0 differing classes; modules deinitialized and unloaded'
+    eq('mpdialog clean', bv.mpdialog_clean(0, clean, r'MP_DIALOG construction comparison: 0 differing classes.*'), True)
+    eq('mpdialog clean exit 1', bv.mpdialog_clean(1, clean, None), False)
+    eq('mpdialog clean wrong record', bv.mpdialog_clean(0, clean, r'MP_DIALOG help comparison: .*'), False)
+    # CONTROLS: a failed build that leaves a DLL is not a built mutant, and the harness is skipped
+    eq('built: success with the DLL', bv.built(0, True), True)
+    eq('built: failed build leaves a DLL', bv.built(1, True), False)
+    eq('built: success without a DLL', bv.built(0, False), False)
+    # SIM1R: misses propagate through the process status
+    eq('runner exit all caught', bv.runner_exit(3, 3), 0)
+    eq('runner exit one miss', bv.runner_exit(0, 1), 1)
+    eq('runner exit completed suite with misses', bv.runner_exit(2, 3), 1)
+    # the one-mutant suite with a standalone side-log timeout: zero catches, status 1
+    for site in ('host_rt', 'sim1r'):
+        transcript = mf.RVA_OP + '\nbyte offset=4 retail=00 ours=01\nRETAIL:\nok\nOURS:\ntimeout\n'
+        caught = int(bv.lane(site).caught(1, '', transcript))
+        eq('%s one-mutant suite with a timeout: catches' % site, caught, 0)
+        eq('%s one-mutant suite with a timeout: exit status' % site, bv.runner_exit(caught, 1), 1)
+
+
+# --- 2b. the runners' own decision paths, driven with mocked subprocess results -----------------------------------------------------
+def runner_paths():
+    """Production code, not the manifest: SIM1R's exit status, CONTROLS' build gate and equivalence accounting, PANELS' unit
+    timeout -> module fallback, G3D's portable and surface summaries.  Nothing is launched: subprocess.run is replaced."""
+    import contextlib
+    import io
+    import runpy
+    import shutil
+    from unittest import mock
+    CP = subprocess.CompletedProcess
+
+    def eq(name, got, want):
+        count('runner path cases')
+        if got != want:
+            fail('%s: expected %r, got %r' % (name, want, got))
+
+    here = os.getcwd()
+    old_argv = sys.argv
+    try:
+        # SIM1R: the process status of main() through the real `sys.exit(main())`
+        import sim1r_breaks
+        suite, entry = next((su, e) for su, es in sim1r_breaks.BREAKS.items() for e in es if len(e) <= 4)
+        base = RVA_TEXT = mf.RVA_OP + '\nbyte data+4 retail=00 ours=01 initial=00\nRETAIL:\nok\nOURS:\n'
+        for label, err, want in (('valid mismatch', base + 'ok\n', 0), ('timeout in OURS', base + 'timeout\n', 1),
+                                 ('fault beside a mismatch', mf.HOST_FAULT + '\n' + base, 1)):
+            with tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / 'src/sim1').mkdir(parents=True)
+                (Path(tmp) / 'src/sim1' / suite).write_text(entry[1])
+                os.chdir(tmp)
+                worker = type('W', (), {'root': tmp, 'env': {}, 'rec': {}})()
+
+                def go(tool, entries, one, **kw):
+                    return [one(item, worker)[0] for item in entries]
+
+                def fake(cmd, **kw):
+                    return CP(cmd, 1 if cmd[0] == 'wine' and 'differ' not in err and False else (1 if cmd[0] == 'wine' else 0), '', err if cmd[0] == 'wine' else '')
+                sys.argv = ['sim1r_breaks.py', suite]
+                with mock.patch.object(sim1r_breaks.break_pool, 'go', go), mock.patch('subprocess.run', fake), \
+                        mock.patch.dict(os.environ, {'ONLY': entry[0]}), contextlib.redirect_stdout(io.StringIO()):
+                    try:
+                        runpy.run_path(str(TOOLS / 'sim1r_breaks.py'), run_name='__main__')
+                        status = 'returned'
+                    except SystemExit as stop:
+                        status = stop.code
+                eq('SIM1R sys.exit status, %s' % label, status, want)
+                os.chdir(here)
+
+        # CONTROLS: a failed build that leaves a DLL skips the harness; equivalence needs a clean complete run
+        tree = ast.parse((TOOLS / 'controls_breaks.py').read_text())
+        tables = {t.id: ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) for t in n.targets
+                  if isinstance(t, ast.Name) and t.id in ('BREAKS', 'INPUT_BREAKS')}
+        catch = next(b for b in tables['BREAKS'] if len(b) == 3)
+        equivalent = next(b for b in tables['BREAKS'] if len(b) > 3)
+        scenarios = (('failed build leaves a DLL', catch, 1, 1, '', 1, False),
+                     ('caught', catch, 0, 1, 'controlsdiff: 2000 scenarios, 3 differ', 0, True),
+                     ('crash is a miss', catch, 0, -11, 'controlsdiff: 2000 scenarios, 3 differ', 1, True),
+                     ('clean equivalent', equivalent, 0, 0, 'controlsdiff: 2000 scenarios, 0 differ', 0, True),
+                     ('equivalent with fatal output', equivalent, 0, 0, 'controlsdiff: 2000 scenarios, 0 differ\nFAULT scenario=1 op=1 (x) side=1 code=0', 1, True),
+                     ('equivalent with no completion', equivalent, 0, 0, '', 1, True),
+                     ('equivalent after a crash', equivalent, 0, -11, 'controlsdiff: 2000 scenarios, 0 differ', 1, True))
+        for label, case, build_rc, run_rc, out, want, harness in scenarios:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'bin/difftest').mkdir(parents=True)
+                (root / 'bin/difftest/controlsdiff.exe').write_text('')
+                (root / 'src/controls').mkdir(parents=True)
+                (root / 'src/controls/controls.c').write_text(case[1] if case in tables['BREAKS'] else '')
+                (root / 'src/controls/controls_input.c').write_text('')
+                os.chdir(tmp)
+                launched = []
+
+                def fake(cmd, **kw):
+                    if cmd[0] == 'wine':
+                        launched.append(cmd)
+                        return CP(cmd, run_rc, out, '')
+                    if cmd[:2] == ['tools/ofs', 'controls-break-build']:
+                        (root / 'bin/difftest/CONTROLS_ours.dll').write_text('x')       # present even after a failure
+                        return CP(cmd, build_rc, '', 'build error')
+                    return CP(cmd, 0, '', '')
+                sys.argv = ['controls_breaks.py', '100', case[0]]
+                with mock.patch('subprocess.run', fake), contextlib.redirect_stdout(io.StringIO()):
+                    try:
+                        runpy.run_path(str(TOOLS / 'controls_breaks.py'), run_name='__main__')
+                        status = 'returned'
+                    except SystemExit as stop:
+                        status = stop.code
+                eq('CONTROLS %s: exit status' % label, status, want)
+                eq('CONTROLS %s: harness launched' % label, bool(launched), harness)
+                os.chdir(here)
+
+        # PANELS: a unit-mode timeout leaves the module mode its own catch
+        import panels_breaks as pb
+        unit = sorted(pb.UNIT_FUNCS)[0]
+        n = pb.N
+        module_lines = '%d scenarios, 3 differ: 7 12 19\nlane module: selected %d, executed %d, compared %d, skipped 0' % (n, n, n, n)
+        wanted = {'module-positive': ('caught', module_lines, 1, ''), 'module-fatal': ('CRASHED', module_lines + '\nFAULT scenario=1 op=1 (x) side=1 code=0', 1, ''),
+                  'module-no-lane-line': ('CRASHED', '%d scenarios, 3 differ: 7 12 19' % n, 1, ''),
+                  'module-clean': ('CRASHED', '', 0, '')}      # the unit timeout is remembered as a crash
+        for label, (verdict, out, rc, err) in wanted.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                os.chdir(tmp)
+                (Path(tmp) / 'bin/difftest').mkdir(parents=True)
+                for f in ('panelsdiff.exe', 'PANELS_retail.dll'):
+                    (Path(tmp) / 'bin/difftest' / f).write_text('')
+
+                def fake(cmd, **kw):
+                    if cmd[0] == 'tools/ofs':
+                        target = next(a.split('=', 1)[1] for a in cmd if a.startswith('PANELS_OUT='))
+                        Path(target).write_text('x')
+                        return CP(cmd, 0, '', '')
+                    if 'unit' in cmd:
+                        raise subprocess.TimeoutExpired(cmd, 900)
+                    return CP(cmd, rc, out, err)
+                with mock.patch.object(pb, 'run', fake):
+                    got = pb.attempt(('m', 0, 'x', unit), 0, ['a'])
+                eq('PANELS unit timeout then %s' % label, got[1], verdict)
+                os.chdir(here)
+
+        # G3D: the portable parser and the surface summary, with the shared fatal veto
+        import g3d_breaks as g3
+        g3.PORTABLE_DIR = '/nonexistent'
+        for label, rc, out, want in (('positive', 1, 'g3ddiff: 200 scenarios, 3 differ\n', True),
+                                     ('fatal beside a positive', 1, 'g3ddiff: 200 scenarios, 3 differ\nFAULT scenario=1 op=1 (x) side=1 code=0\n', None),
+                                     ('clean', 0, 'g3ddiff: 200 scenarios, 0 differ\n', False),
+                                     ('exit 4', 4, 'g3ddiff: 200 scenarios, 3 differ\n', None)):
+            with mock.patch('subprocess.run', lambda cmd, **kw: CP(cmd, rc, out, '')):
+                eq('G3D portable run, %s' % label, g3.portable_run()[0], want)
+        with mock.patch('subprocess.run', lambda cmd, **kw: (_ for _ in ()).throw(subprocess.TimeoutExpired(cmd, 1))):
+            eq('G3D portable run, timeout', g3.portable_run()[0], None)
+        inventory = {c: n for c, n in g3.SURFACE_VARIANTS.items()}
+        rows = ['G3D surface %s variant %d %s: events 1 writes 1 closes 1 pc 1 marker 0000000a %s' % (c, v, side, 'DIFF' if (c, v, side) == (next(iter(inventory)), 0, 'ours') else 'PASS')
+                for c, n in inventory.items() for v in range(n) for side in ('retail', 'ours')]
+        text = '\n'.join(rows + ['G3D surface directed: %d cases, 1 differ, 0 faults' % len(inventory)])
+        eq('G3D surface summary', g3.surface_lane(text, observed=True), (True, False))
+        eq('G3D surface retail DIFF', g3.surface_lane(text.replace('retail: events 1 writes 1 closes 1 pc 1 marker 0000000a PASS', 'retail: events 1 writes 1 closes 1 pc 1 marker 0000000a DIFF', 1), observed=True)[0], False)
+        eq('G3D surface fault line', g3.surface_lane(text + '\nG3D surface x variant 0 ours fault or guard', observed=True)[1], True)
+        eq('G3D surface wrong difference count', g3.surface_lane(text.replace('1 differ', '2 differ'), observed=True)[0], False)
+    finally:
+        os.chdir(here)
+        sys.argv = old_argv
+
+
+# --- 3. tables against their harness sources -----------------------------------------------------------------------------------
+def consistency():
+    def eq(name, got, want):
+        count('consistency checks')
+        if got != want:
+            fail('%s: %s != %s' % (name, sorted(got) if hasattr(got, '__iter__') else got,
+                                    sorted(want) if hasattr(want, '__iter__') else want))
+
+    inc = ROOT / 'tools/difftest/hg2d_software_contract_suite.inc'
+    if inc.exists():
+        found = dict((m.group(2), m.group(1)) for m in re.finditer(r'\{"(\w+)", "([\w-]+)", software_\w+, \d', inc.read_text()))
+        eq('HG2D software vectors vs hg2d_software_contract_suite.inc', {k: v for k, v in bv.HG2D_VECTORS.items()}, found)
+    palette = ROOT / 'tools/difftest/hg2d_palette_suite.inc'
+    if palette.exists():
+        found = set(re.findall(r'active_suite = "([^"]+)"', palette.read_text()))
+        eq('HG2D colour names vs hg2d_palette_suite.inc', set(bv.HG2D_COLOUR), found)
+    # each credited exit-1 native label exists in a harness, as an exit s_side?1:2 check
+    for prefix, labels in bv.NATIVE_CANDIDATE.items():
+        harness = {p: p.read_text() for p in (ROOT / 'tools/difftest').glob('world*uidiff.c')}
+        for label in labels:
+            count('native label checks')
+            found = [(p, t) for p, t in harness.items() if '%s UI DIFFER %s' % (prefix, label) in t]
+            if not found:
+                fail('%s UI DIFFER %s is not printed by any native harness' % (prefix, label))
+                continue
+            sources, text = found[0]
+            pos = text.find('%s UI DIFFER %s' % (prefix, label))
+            tail = text[pos:pos + 600]
+            m = re.search(r'(return\s+[^;]*;|exit\([^)]*\)\s*;)', tail)
+            if not m or 's_side?1:2' not in m.group(1):
+                fail('%s UI DIFFER %s does not end in s_side?1:2 (%s)' % (prefix, label, m.group(1) if m else None))
+
+
+# --- 4. replay ----------------------------------------------------------------------------------------------------------------
+def replay(directory):
+    triples = []
+    for status in Path(directory).rglob('*.status'):
+        base = status.with_suffix('')
+        log, err = base.with_suffix('.log'), base.with_suffix('.err')
+        if log.exists() and err.exists() and 'cleanup5' not in status.parts:
+            triples.append((status, log, err))
+    summary = {}
+    lane = bv.lane('g3d')
+    old = re.compile(r'g3ddiff: \d+ scenarios, [1-9]\d* differ')
+    changed = []
+    for status, log, err in triples:
+        try:
+            rc = int(status.read_text().split()[0])
+            out, errors = log.read_text(errors='replace'), err.read_text(errors='replace')
+        except (ValueError, IndexError, OSError):
+            continue
+        now = 'caught' if lane.caught(rc, out, errors) else 'clean' if lane.clean(rc, out, errors) else 'other'
+        was = 'caught' if rc == 1 and any(old.fullmatch(l) for l in out.splitlines()) else 'other'
+        summary[now] = summary.get(now, 0) + 1
+        if (now == 'caught') != (was == 'caught'):
+            changed.append((str(status), was, now))
+        count('replayed invocations')
+    return len(triples), summary, changed
+
+
+# --- 5. preservation -------------------------------------------------------------------------------------------------------------
+# verdict data the live decision replaced: mdl_crash_breaks.MARKERS is now break_verdict's mdl_crash whitelist
+RETIRED = {'tools/mdl_crash_breaks.py': ('MARKERS',)}
+# module-level names Cleanup 5b added on purpose: the ids a runner was asked to run (an empty list is all)
+ADDED = {'tools/mpdialog_ui_breaks.py': ('SELECTED',)}
+# Cleanup 5c, tools/cmake_verify.py: the new form and status tables, the retired break_counts() and the verdict functions it rewrote
+ADDED['tools/cmake_verify.py'] = ('WANT_FORMS', 'TARGET_FORM', 'SCRIPT_FORM', 'CASE_RX', 'FORMS', 'STATUS_REASON', 'BREAK_VERSION', '_L', '_W', '_P', '_PN')
+# Cleanup 6a, tools/check_data_image.py (a data-image checker, not a break verdict): its new owner, fold and tail tables
+ADDED['tools/check_data_image.py'] = ('EXCEPTION', 'WINDOW_OWNERS', 'GAUGE_LAYOUT', 'SWITCH_WINDOWS', 'NO_WINDOW_GAUGES', 'FOLD_ROWS', 'ADV_ADD',
+                                      'HEXFLOAT', 'FOLD_SOURCES', 'HG2D_TAILS', 'TAILS_ROWS')
+RETIRED_FUNCTIONS = {'tools/cmake_verify.py': ('break_counts',)}
+CHANGED_FUNCTIONS = {'tools/cmake_verify.py': ('need', 'break_verdict', 'is_break', 'execute')}
+
+
+def preservation(base):
+    try:
+        names = subprocess.run(['git', 'diff', '--name-only', base, '--', 'tools'], cwd=ROOT, capture_output=True, text=True,
+                               check=True).stdout.split()
+    except (OSError, subprocess.CalledProcessError) as error:
+        return None, ['git unavailable: %s' % error]
+    notes, tables = [], 0
+    for name in names:
+        if not name.endswith('.py') or not (ROOT / name).exists():
+            continue
+        old = subprocess.run(['git', 'show', '%s:%s' % (base, name)], cwd=ROOT, capture_output=True, text=True)
+        if old.returncode:
+            continue
+        before, after = ast.parse(old.stdout), ast.parse((ROOT / name).read_text())
+
+        def tables_of(tree):
+            def literal(value):       # list() and friends are tables too: a call must not hide one
+                return isinstance(value, (ast.List, ast.Tuple, ast.Dict, ast.Constant, ast.Set)) or (
+                    isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id in ('list', 'dict', 'tuple', 'set'))
+            return [ast.dump(n) for n in tree.body if isinstance(n, (ast.Assign, ast.AnnAssign))
+                    and literal(getattr(n, 'value', None))
+                    and not any(isinstance(t, ast.Name) and t.id in RETIRED.get(name, ()) + ADDED.get(name, ())
+                                for t in getattr(n, 'targets', []))]
+
+        def functions_of(tree):
+            return {n.name: ast.dump(n) for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+        if tables_of(before) != tables_of(after):
+            notes.append('%s: a module-level table or constant changed' % name)
+        tables += len(tables_of(after))
+        fb, fa = functions_of(before), functions_of(after)
+        changed = sorted(n for n in fa if n in fb and fa[n] != fb[n])
+        if set(fb) - set(fa) - set(RETIRED_FUNCTIONS.get(name, ())):
+            notes.append('%s: functions removed: %s' % (name, sorted(set(fb) - set(fa) - set(RETIRED_FUNCTIONS.get(name, ())))))
+        changed = [n for n in changed if n not in CHANGED_FUNCTIONS.get(name, ())]
+        if changed:
+            notes.append('%s: functions changed (verdict code): %s' % (name, ' '.join(changed)))
+    return tables, notes
+
+
+def main():
+    args = sys.argv[1:]
+    base = args[args.index('--preservation-base') + 1] if '--preservation-base' in args else '083e35563e3d3a5d9ededa0af2f739c2fef167bd'  # 1.9h2a, the commit the cleanups landed on
+    replay_dir = Path(args[args.index('--replay') + 1]) if '--replay' in args else Path.home() / 'openfs98-verify'
+    entries_gate()
+    lane_fixtures()
+    special_fixtures()
+    function_fixtures()
+    runner_paths()
+    consistency()
+    for key, value in sorted(COUNTS.items()):
+        print('%-28s %d' % (key, value))
+    total, summary, changed = (0, {}, [])
+    if replay_dir.exists():
+        total, summary, changed = replay(replay_dir)
+        print('replay: %d per-invocation triples under %s: %s' % (total, replay_dir, summary or 'none'))
+        for item in changed[:20]:
+            print('  replay verdict differs from the baseline rule:', item)
+        if not total:
+            print('replay: no per-invocation .log/.err/.status triples found')
+    else:
+        print('replay: %s not found' % replay_dir)
+    tables, notes = preservation(base)
+    if tables is None:
+        print('preservation: skipped (%s)' % notes[0])
+    else:
+        print('preservation against %s: %d module-level tables/constants compared' % (base[:8], tables))
+        for note in notes:
+            print('  ' + note)
+        FAILURES.extend(n for n in notes if 'table or constant changed' in n or 'functions removed' in n)
+    if FAILURES:
+        print('%d FAILURES' % len(FAILURES))
+        return 1
+    print('check_break_verdicts: PASS')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

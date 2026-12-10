@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Require isolated bad DLL builds to fail the loaded-module comparison."""
+import break_verdict as bv
+import break_select
 import json
 import os
 import re
@@ -12,6 +14,7 @@ from build_mdls import build
 
 
 def main():
+    break_select.Sel('mdl_module_breaks.py', '(no arguments)').none()
     root = Path.cwd()
     output = root / 'bin/mdl-diff'
     record = json.loads((output / 'modules.json').read_text())[0]
@@ -74,7 +77,7 @@ def main():
                                 env=env, text=True, capture_output=True, timeout=60)
         transcript = result.stdout + result.stderr
         (directory / 'test.log').write_text(transcript)
-        if result.returncode != 1 or wanted not in transcript:
+        if not bv.lane('mdl', reason=wanted).caught(result.returncode, result.stdout, result.stderr):
             raise RuntimeError(f'{name}: expected mismatch not observed\n{transcript}')
         print(f'{name}: caught ({transcript.splitlines()[-1]})', flush=True)
 

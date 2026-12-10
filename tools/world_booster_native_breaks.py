@@ -2,6 +2,8 @@
 """Booster initializer/native mutations; require mismatches, never crashes."""
 import sys
 sys.dont_write_bytecode = True    # before any local import, so no .pyc is written into the tree
+import break_verdict as bv
+import break_select
 import break_build_only as bo
 import world_native
 from world_native import FLAGS
@@ -55,19 +57,18 @@ def make_case(data, row):
 
 def main():
     harnesses = ('worldboosterdiff.c', 'worldboosterinitdiff.c', 'worldboosteruidiff.c', 'worlduidiff.c')
-    args = sys.argv[1:]
-    if '--build-only' in args:
+    sel = break_select.Sel('world_booster_native_breaks.py', '[NAME...] | --build-only DIR [CASE...]')
+    tail = sel.build_only_tail()
+    if tail is not None:
         def factory():
             data = world_native.sources(harnesses)
             return [make_case(data, row) for row in MUTATIONS], data
-        return bo.build_only(args[args.index('--build-only') + 1:], factory)
+        return bo.build_only(tail, factory, lambda: [f'{row[1]}.{row[0]}' for row in MUTATIONS])
+    requested = set(sel.resolve([row[0] for row in MUTATIONS]))
     output_dir = Path('bin/world-diff/booster-native-breaks')
     output_dir.mkdir(parents=True, exist_ok=True)
     data = world_native.sources(harnesses)
     world_native.write_inputs_json(output_dir, data)
-    requested = set(args)
-    if requested - {item[0] for item in MUTATIONS}:
-        raise ValueError('unknown booster mutation')
     selected = [item for item in MUTATIONS if not requested or item[0] in requested]
     caught = 0
     for row in selected:
@@ -81,10 +82,8 @@ def main():
         if suite == 'ui':
             dll = work / 'WORLD_area.dll'
             run = ['wine', str(exe), str(dll), '10']
-            marker = 'BOOSTER UI DIFFER'
         else:
             run = ['wine', str(exe), '64', 'unwind']
-            marker = 'BOOSTER INIT DIFFER'
         for command in commands:
             build = subprocess.run(command, capture_output=True, text=True)
             if build.returncode:
@@ -98,7 +97,7 @@ def main():
             return 1
         output = result.stdout + result.stderr
         (work / 'result.log').write_text(output)
-        if result.returncode == 1 and marker in output:
+        if bv.lane('world_native.booster' if suite == 'ui' else 'world_booster_init').caught(result.returncode, result.stdout, result.stderr):
             caught += 1
             print(f'{name}: detected', flush=True)
         else:

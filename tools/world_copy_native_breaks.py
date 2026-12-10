@@ -26,7 +26,7 @@ MUTATIONS = [
 def main():
     return world_native.ui_main(
         'World copy native mutations', 'bin/world-diff/copy-native-breaks', 'worldcopyuidiff.c', 'COPY UI DIFFER', MUTATIONS,
-        lambda name: '3', timeout=180, baseline_dll=True, artifacts=True, unknown='unknown copy native mutation')
+        lambda name: '3', timeout=180, artifacts=True)
 
 
 if __name__ == '__main__':

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Snapshot deliberate time/season changes; require actual retail differences."""
+import break_verdict as bv
+import break_select
 import module_flags
 from pathlib import Path
 import hashlib
@@ -85,8 +87,8 @@ def main():
         ('ddx-omission', 'life', 'index<s_time_classes[kind].count;', 'index+1<s_time_classes[kind].count;'),
         ('help-command', 'life', '"fs98.hlp",command,', '"fs98.hlp",12+0*command,'),
     ]
-    chosen=[item for item in mutations if len(sys.argv)==1 or item[0] in sys.argv[1:]]
-    if len(sys.argv)>1 and set(sys.argv[1:])-{item[0] for item in mutations}:raise ValueError('unknown time mutation')
+    names=break_select.Sel('world_time_breaks.py','[NAME...]').resolve([item[0] for item in mutations])
+    chosen=[item for item in mutations if item[0] in names]
     output=Path('bin/world-diff/time-breaks');output.mkdir(parents=True,exist_ok=True)
     inputs=[*Path('src/world').glob('world_time*'),*Path('tools/difftest').glob('worldtime*diff.c')]
     (output/'inputs.json').write_text(json.dumps({str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs},indent=2)+'\n')
@@ -110,7 +112,7 @@ def main():
         result=subprocess.run(['wine',str(exe),*args],capture_output=True,text=True,timeout=180)
         (work/'result.log').write_text(result.stdout+result.stderr)
         (work/'artifact.sha256').write_text(hashlib.sha256(exe.read_bytes()).hexdigest()+'\n')
-        if result.returncode!=1 or 'DIFFER' not in result.stderr:raise RuntimeError(f'{name}: no actual difference (exit {result.returncode})\n{result.stdout}{result.stderr}')
+        if not bv.lane('world_life' if unit=='life' else 'world_time_core').caught(result.returncode,result.stdout,result.stderr):raise RuntimeError(f'{name}: no actual difference (exit {result.returncode})\n{result.stdout}{result.stderr}')
         caught+=1;print(f'{name}: detected',flush=True)
     print(f'World time guarded mutations: {caught}/{len(chosen)} actual differences',flush=True)
 

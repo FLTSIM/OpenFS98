@@ -2,6 +2,8 @@
 """Snapshot and build native Advanced Weather mutations; faults never count."""
 import sys
 sys.dont_write_bytecode = True    # before any local import, so no .pyc is written into the tree
+import break_verdict as bv
+import break_select
 import break_build_only as bo
 import world_native
 import module_flags
@@ -65,15 +67,15 @@ def load_snapshots():
 
 
 def main():
-    args = sys.argv[1:]
-    if '--build-only' in args:
+    sel = break_select.Sel('world_advanced_native_breaks.py', '[NAME...] | --build-only DIR [CASE...]')
+    tail = sel.build_only_tail()
+    if tail is not None:
         def factory():
             snapshots = load_snapshots()
             return [make_case(snapshots, world_native.units(), row) for row in MUTATIONS], snapshots
-        return bo.build_only(args[args.index('--build-only') + 1:], factory)
-    chosen = [row for row in MUTATIONS if len(sys.argv) == 1 or row[0] in sys.argv[1:]]
-    if set(sys.argv[1:]) - {row[0] for row in MUTATIONS}:
-        raise ValueError('unknown native mutation')
+        return bo.build_only(tail, factory, lambda: [row[0] for row in MUTATIONS])
+    names = sel.resolve([row[0] for row in MUTATIONS])
+    chosen = [row for row in MUTATIONS if row[0] in names]
     output = Path('bin/world-diff/advanced-native-breaks')
     output.mkdir(parents=True, exist_ok=True)
     snapshots = load_snapshots()
@@ -96,7 +98,7 @@ def main():
             run = subprocess.run(['timeout', '90s', 'wine', str(work / 'worldadvanceduidiff.exe'), str(dll), '2', str(step)], capture_output=True)
             log = run.stdout + run.stderr
             (work / 'run.log').write_bytes(log)
-            result = 'DETECTED' if run.returncode == 1 and b'ADVANCED UI DIFFER' in log and b'FAULT' not in log else f'NOT DETECTED (exit {run.returncode})'
+            result = 'DETECTED' if bv.lane('world_native.advanced').caught(run.returncode, run.stdout, run.stderr) else f'NOT DETECTED (exit {run.returncode})'
         print(f'{name}: {result}', flush=True)
         results.append({'name': name, 'step': step, 'result': result, 'dll_sha256': hashlib.sha256(dll.read_bytes()).hexdigest() if dll.exists() else None})
     (output / 'results.json').write_text(json.dumps(results, indent=2) + '\n')

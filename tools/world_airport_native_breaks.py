@@ -26,7 +26,7 @@ MUTATIONS = [
 def main():
     return world_native.ui_main(
         'World airport native mutations', 'bin/world-diff/airport-native-breaks', 'worldairportuidiff.c', 'AIRPORT UI DIFFER', MUTATIONS,
-        lambda name: '3', timeout=180, unknown='unknown list native mutation')
+        lambda name: '3', timeout=180)
 
 
 if __name__ == '__main__':

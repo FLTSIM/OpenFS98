@@ -2,6 +2,8 @@
 """Snapshot and mutate native area DLLs; faults/timeouts never count as caught."""
 import sys
 sys.dont_write_bytecode = True    # before any local import, so no .pyc is written into the tree
+import break_verdict as bv
+import break_select
 import break_build_only as bo
 import world_native
 from pathlib import Path
@@ -31,20 +33,19 @@ def make_case(data, name, filename, before, after):
 
 
 def main():
-    args = sys.argv[1:]
+    sel = break_select.Sel('world_ui_breaks.py', '[NAME...] | --build-only DIR [CASE...]')
     jobs = [('baseline', None, None, None)] + MUTATIONS
-    if '--build-only' in args:
+    tail = sel.build_only_tail()
+    if tail is not None:
         def factory():
             data = world_native.sources(('worlduidiff.c',))
             return [make_case(data, *job) for job in jobs], data
-        return bo.build_only(args[args.index('--build-only') + 1:], factory)
+        return bo.build_only(tail, factory, lambda: [job[0] for job in jobs])
+    requested = set(sel.resolve([mutation[0] for mutation in MUTATIONS]))
     output_dir = Path('bin/world-diff/ui-breaks')
     output_dir.mkdir(parents=True, exist_ok=True)
     data = world_native.sources(('worlduidiff.c',))
     world_native.write_inputs_json(output_dir, data)
-    requested = set(args)
-    if requested - {mutation[0] for mutation in MUTATIONS}:
-        raise ValueError('unknown World native mutation')
     jobs = [('baseline', None, None, None)] + [mutation for mutation in MUTATIONS if not requested or mutation[0] in requested]
     caught = 0
     for name, filename, before, after in jobs:
@@ -71,7 +72,7 @@ def main():
                 print(f'World native baseline FAILED\n{output_text}', flush=True)
                 return 1
             print('World native baseline: passed', flush=True)
-        elif run_result.returncode == 1 and ('WORLD UI DIFFER' in output_text or 'WORLD INIT DIFFER' in output_text):
+        elif bv.lane('world_ui').caught(run_result.returncode, run_result.stdout, run_result.stderr):
             caught += 1
             print(f'{name}: detected', flush=True)
         else:

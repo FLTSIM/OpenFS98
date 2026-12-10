@@ -4,6 +4,8 @@
 Snapshots all module sources and the harness before mutation builds. Only exit
 1 with an actual comparison mismatch counts; faults and timeouts fail the run.
 """
+import break_verdict as bv
+import break_select
 import module_flags
 from pathlib import Path
 import hashlib
@@ -16,15 +18,6 @@ UNITS = ('events', 'objects', 'crash', 'engines', 'systems', 'realism', 'fuel', 
 
 
 def main():
-    directory = Path('bin/sim-diff/ui-breaks')
-    directory.mkdir(parents=True, exist_ok=True)
-    sources = {path.name: path.read_bytes() for path in Path('src/sim').iterdir()
-               if path.suffix in ('.c', '.h', '.inc', '.def')}
-    sources['simuidiff.c'] = Path('tools/difftest/simuidiff.c').read_bytes().replace(b'../../src/sim/', b'')
-    for name in ('sim-res.o', 'libsim-simsui.a'):
-        sources[name] = (Path('bin/sim-diff') / name).read_bytes()
-    (directory / 'inputs.json').write_text(json.dumps({name: hashlib.sha256(data).hexdigest()
-        for name, data in sources.items()}, indent=2) + '\n')
     breaks = [
         ('realism-edit-color', 'sim_realism.c', 'font,0xffffff,0,0xff0000', 'font,0x00ff00,0,0xff0000'),
         ('fuel-edit-color', 'sim_fuel.c', 'font, 0xffffff, 0, 0xff0000', 'font, 0x00ff00, 0, 0xff0000'),
@@ -39,9 +32,16 @@ def main():
         ('module-unwind-delete', 'sim_runtime.c', 'rt_mfc_delete(state->dynamic);', '(void)state;'),
         ('module-deinit-clear', 'sim_runtime.c', 's_module = s_resource_module = 0;', 's_resource_module = 0;'),
     ]
-    requested = set(sys.argv[1:])
-    if requested - {item[0] for item in breaks}:
-        raise ValueError('unknown native mutation')
+    requested = set(break_select.Sel('sim_ui_breaks.py', '[NAME...]').resolve([item[0] for item in breaks]))
+    directory = Path('bin/sim-diff/ui-breaks')
+    directory.mkdir(parents=True, exist_ok=True)
+    sources = {path.name: path.read_bytes() for path in Path('src/sim').iterdir()
+               if path.suffix in ('.c', '.h', '.inc', '.def')}
+    sources['simuidiff.c'] = Path('tools/difftest/simuidiff.c').read_bytes().replace(b'../../src/sim/', b'')
+    for name in ('sim-res.o', 'libsim-simsui.a'):
+        sources[name] = (Path('bin/sim-diff') / name).read_bytes()
+    (directory / 'inputs.json').write_text(json.dumps({name: hashlib.sha256(data).hexdigest()
+        for name, data in sources.items()}, indent=2) + '\n')
     jobs = [('baseline', None, None, None)] + [item for item in breaks if not requested or item[0] in requested]
     caught = 0
     for name, filename, before, after in jobs:
@@ -85,7 +85,7 @@ def main():
                 print(f'baseline: FAILED\n{output}', flush=True)
                 return 1
             print('baseline: passed', flush=True)
-        elif run.returncode == 1 and ('SIM UI DIFFER' in output or 'INIT DIFFER' in output):
+        elif bv.lane('sim_ui').caught(run.returncode, run.stdout, run.stderr):
             caught += 1
             print(f'{name}: caught', flush=True)
         else:

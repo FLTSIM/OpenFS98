@@ -17,6 +17,8 @@ Proven equivalent, so expected to be missed:
   roll-bank-zero   the cartwheel is picked only for |bank| over 30 degrees, never a bank of 0.
 """
 EQUIVALENT = {'decay-strict', 'settle-negative', 'end-signed', 'roll-bank-zero'}
+import break_verdict as bv
+import break_select
 import json
 import os
 from pathlib import Path
@@ -130,19 +132,20 @@ BREAKS = [
     ('update-edi', ALL, 'S', '    movl _ImportTable+12, %edi\n', '', 1),
     ('chain-ecx', ALL, 'S', '    movl 12(%esp), %ecx\n', '', 1),
 ]
-MARKERS = ('crash state', 'crash data', 'crash GLOBAL', 'crash calls', 'event count', 'crash registers',
-           'attach writes', 'canary')
 
 
 def main():
+    sel = break_select.Sel('mdl_crash_breaks.py', '[N=COUNT] [NAME...]')
+    counts = [a for a in sel.args if a.startswith('N=')]
+    if len(counts) > 1 or not all(break_select.digits(a[2:]) for a in counts):
+        sel.die('N= takes one number')
+    vectors = counts[0][2:] if counts else '2000'
+    wanted = set(sel.resolve([b[0] for b in BREAKS], [a for a in sel.args if not a.startswith('N=')]))
     root = Path.cwd(); output = root / 'bin/mdl-crash'
     records = {Path(r['path']).stem: r for r in json.loads((output / 'modules.json').read_text())}
     source = Path('src/mdl/mdl_crash.c').read_text()
     entry = Path('src/mdl/mdl_crash_entry.S').read_text()
     env = dict(os.environ, WINEPREFIX=str(root / 'bin/mdl-diff/wineprefix'), WINEARCH='win32', WINEDEBUG='-all')
-    args = sys.argv[1:]
-    vectors = next((a[2:] for a in args if a.startswith('N=')), '2000')
-    wanted = {a for a in args if not a.startswith('N=')}
     caught = missed = equivalent = 0
     for name, models, kind, before, after, count in BREAKS:
         if wanted and name not in wanted:
@@ -156,6 +159,7 @@ def main():
         (directory / 'mdl_crash.c').write_text(broken if kind == 'c' else source)
         (directory / 'mdl_crash_entry.S').write_text(broken if kind == 'S' else entry)
         results = []
+        clean_all = True       # every model built and ran a completed zero-difference comparison
         for model in models:
             record = dict(records[model])
             data = output / model
@@ -166,12 +170,15 @@ def main():
                            entry=directory / 'mdl_crash_entry.S')
             except RuntimeError as error:
                 results.append((model, False, 'does not build: ' + str(error).strip().splitlines()[-1]))
+                clean_all = False
                 continue
             run = subprocess.run(['wine', str(output / 'mdlcrashdiff.exe'), vectors, 'relocate', record['rebuilt']],
                                  env=env, text=True, capture_output=True, timeout=1800)
             transcript = run.stdout + run.stderr
             (directory / (model + '.log')).write_text(transcript)
-            hit = run.returncode == 1 and any(marker in transcript for marker in MARKERS)
+            decision = bv.lane('mdl_crash', model=model)
+            hit = decision.caught(run.returncode, run.stdout, run.stderr)
+            clean_all = clean_all and decision.clean(run.returncode, run.stdout, run.stderr)
             results.append((model, hit, transcript.strip().splitlines()[-1] if transcript.strip() else ''))
             if hit:
                 break
@@ -179,7 +186,7 @@ def main():
             caught += 1
             model, _, line = next(r for r in results if r[1])
             print(f'{name}: caught ({model}: {line})', flush=True)
-        elif name in EQUIVALENT:
+        elif name in EQUIVALENT and clean_all and len(results) == len(models):
             equivalent += 1
             print(f'{name}: not caught, proven equivalent', flush=True)
         else:

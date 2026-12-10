@@ -29,6 +29,8 @@ page only ever sets it to 0..2; a negative one loops the axes routine through me
 chosen != 0 for > 0 (only 0 or a joystick's number is ever stored), and SB_LEFT going to 0
 rather than the range's minimum (the clamp that follows brings it back).
 """
+import break_verdict as bv
+import break_select
 import module_flags
 import break_pool
 import break_build_only as bo
@@ -1119,7 +1121,7 @@ def one(entry, w):
     output = run.stdout + run.stderr
     (root / DIRECTORY / f'{name}.log').write_text(output)
     rec.update(exit=run.returncode, summary=(output.splitlines() or [None])[-1], differ=break_pool.first_differ(output))
-    if run.returncode == 1 and 'DIFFER scenario=' in output:
+    if bv.lane('options').caught(run.returncode, run.stdout, run.stderr):
         return 1, f'{name}: caught\n'
     return 0, f'{name}: NOT CAUGHT (exit {run.returncode})\n{output[-600:]}\n'
 
@@ -1167,22 +1169,26 @@ def options_case(unit_list, name, unit, before, after):
 
 def build_only(argv):
     cases = [options_case('unwind' if mode == 'unwind' else unit, name, unit, before, after) for name, unit, mode, before, after in all_breaks()]
-    return bo.build_only(argv, lambda: (cases, None))
+    return bo.build_only(argv, lambda: (cases, None), lambda: [case.id for case in cases])
 
 
 def main():
-    if '--build-only' in sys.argv[1:]:
-        return build_only(sys.argv[sys.argv.index('--build-only') + 1:])
-    count = int(sys.argv[1]) if len(sys.argv) > 1 else 200
+    sel = break_select.Sel('options_breaks.py', '[COUNT [NAME...]] | --build-only DIR [CASE...]')
+    tail = sel.build_only_tail()
+    if tail is not None:
+        return build_only(tail)
+    count = sel.number_first(200)
     global COUNT
     COUNT = count
-    only = set(sys.argv[2:])
+    breaks = all_breaks()
+    only = set(sel.resolve([b[0] for b in breaks], final=False))
+    if not sel.args:
+        only = {b[0] for b in breaks}
+    breaks = [b for b in breaks if b[0] in only]
+    sel.done(['%s.%s' % ('unwind' if mode == 'unwind' else unit, name) for name, unit, mode, _, _ in breaks])   # as --build-only names them
     if count < 100:
         raise ValueError('use at least 100 scenarios')
     DIRECTORY.mkdir(parents=True, exist_ok=True)
-    breaks = all_breaks()
-    if only:
-        breaks = [b for b in breaks if b[0] in only]
     results = break_pool.go('options', breaks, one, artifacts=artifacts, pool_bin=POOL_BIN, skip=POOL_SKIP,
                             prereq=PREREQ, prepare=start_server)
     caught = sum(results)

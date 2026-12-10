@@ -1,7 +1,8 @@
 """The --build-only mode of the Story 1.8 break runners (WINDOW, WINMSG, MPCHAT): build every case's mutant DLL, one at a
 time, and keep it as DEST/<case>/mutant.dll with meta.json; run nothing.  The temporary source and the built output go
 back (bytes, mtimes, existence) whatever happens.  Exit 1 on no matching case, an anchor that does not match exactly
-once, or a build failure not on the expected list; all of that is checked before any directory is made, except a build."""
+once, or a build failure not on the expected list; all of that is checked before any directory is made, except a build.
+Exit 2 (cleanup 5b) on an empty, unknown or duplicate case name, whatever else is wrong."""
 import json
 import os
 import shutil
@@ -32,7 +33,7 @@ def run(source, entries, only, tmp, out, build_cmd, dest, expected_unbuilt=()):
     unknown = [n for n in only if n not in {e[0] for e in entries}]
     if not cases or unknown:               # every named filter must match a case
         print("no case matches %s" % " ".join(unknown or only))
-        return 1
+        return 2
     bad = ["%s (anchor appears %d times)" % (e[0], source.count(e[1])) for e in cases if source.count(e[1]) != 1]
     if bad:
         print("anchors not unique: " + ", ".join(bad))
@@ -99,7 +100,7 @@ def run_compile(cases, only, dest, compile_argv, baselines=()):
     unknown = [n for n in only if n not in {c[0] for c in cases}]
     if not picked or unknown:
         print("no case matches %s" % " ".join(unknown or only))
-        return 1
+        return 2
     bad = ["%s (anchor appears %d times)" % (c[0], c[2].count(c[3])) for c in picked if c[2].count(c[3]) != 1]
     if bad:
         print("anchors not unique: " + ", ".join(bad))
@@ -222,28 +223,58 @@ def validate(argv):
     return None, dest, argv[1:], base
 
 
-def build_only(argv, factory):
+def _bad_names(names, ids):
+    """A message for an empty, unknown or duplicate case name, else None."""
+    unknown = [n for n in names if n not in ids]
+    dupes = sorted({n for n in names if names.count(n) > 1} | {i for i in ids if ids.count(i) > 1})
+    if unknown:
+        return "no case %s" % " ".join(repr(n) for n in unknown)
+    return "duplicate case %s" % " ".join(dupes) if dupes else None
+
+
+def build_only(argv, factory, ids=None):
     """--build-only DIR [CASE...] for the runners built on Case.  factory() -> (cases, inputs) is called only after DIR and
-    TMPDIR are validated.  Every selected case (all by default) is built in a scratch directory outside the tree and staged
+    TMPDIR are validated; ids(), when given, is an I/O-free list of the case ids and validates CASE before factory() runs
+    (without it CASE is validated after factory() and before any overlay() or build).  --check-selection prints the
+    selected ids and exits 0.  Every selected case (all by default) is built in a scratch directory outside the tree and staged
     beside DIR/<id> (PEs and meta.json), renamed into place only when every write succeeded.  No wine runs and nothing is
-    written under the tree.  Exit 0 all built; 1 a bad CASE or anchor (before any output) or a failed build; 2 a bad DIR."""
+    written under the tree.  Exit 0 all built; 1 a bad anchor (before any output) or a failed build; 2 a bad DIR or CASE."""
     import tempfile
-    code, dest, names, base = validate(argv)
+    check = "--check-selection" in argv
+    argv = [a for a in argv if a != "--check-selection"]
+    if check:
+        if not argv or not argv[0]:
+            print("--build-only needs DIR: a missing or empty directory outside the tree")
+            return 2
+        code, dest, names, base = None, None, argv[1:], None
+    else:
+        code, dest, names, base = validate(argv)
     if code:
         return code
+    if ids is not None:
+        known = ids()
+        message = _bad_names(names, known)
+        if message:
+            print(message)
+            return 2
+        if check:
+            print("".join("%s\n" % i for i in known if not names or i in names), end="")
+            return 0
     os.chdir(ROOT)                                  # the runners read src/ and tools/ relative to the tree
     try:
         cases, inputs = factory()
     except (Exception, SystemExit) as e:            # an anchor that does not match
         print("anchor: %s" % e)
         return 1
-    ids = [c.id for c in cases]
-    unknown = [n for n in names if n not in ids]
-    dupes = sorted({n for n in names if names.count(n) > 1} | {i for i in ids if ids.count(i) > 1})
-    if unknown or dupes:
-        print("no case %s" % " ".join(unknown) if unknown else "duplicate case %s" % " ".join(dupes))
-        return 1
+    known = [c.id for c in cases]
+    message = _bad_names(names, known)
+    if message:
+        print(message)
+        return 2
     picked = [c for c in cases if not names or c.id in names]
+    if check:
+        print("".join("%s\n" % c.id for c in picked), end="")
+        return 0
     try:
         prepared = [(c, c.overlay()) for c in picked]
     except (Exception, SystemExit) as e:

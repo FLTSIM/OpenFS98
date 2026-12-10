@@ -5,6 +5,8 @@ Rotate the RG model's rendered heading by 90 degrees, then require a
 deterministic retail baseline and a rendered-frame mismatch, with clean exits.
 The normal build and the user's game remain untouched.
 """
+import break_verdict as bv
+import break_select
 import json
 import os
 from pathlib import Path
@@ -16,6 +18,7 @@ from build_mdls import build
 
 
 def main():
+    break_select.Sel('mdl_render_break.py', '(no arguments)').none()
     root = Path.cwd()
     output = root / 'bin/mdl-render-break'
     directory = output / 'mutation'
@@ -47,8 +50,7 @@ def main():
     transcript = result.stdout + result.stderr
     (output / 'result.txt').write_text(transcript)
     print(transcript, end='', flush=True)
-    if (result.returncode != 1 or 'retail against retail: identical' not in transcript or
-            not re.search(r'retail against ours:\s+line ', transcript)):
+    if not bv.lane('render', end='00000258').caught(result.returncode, result.stdout, result.stderr):
         raise RuntimeError('heading mutation did not cause the expected deterministic frame mismatch')
     for side in ('retail-a', 'retail-b', 'ours'):
         if not re.search(side + r': exit 0, .*end 00000258', transcript):

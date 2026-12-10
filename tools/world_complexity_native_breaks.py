@@ -25,7 +25,7 @@ MUTATIONS = [
 def main():
     return world_native.ui_main(
         'World complexity native mutations', 'bin/world-diff/complexity-native-breaks', 'worldcomplexityuidiff.c', 'COMPLEXITY UI DIFFER', MUTATIONS,
-        lambda name: '3', timeout=180, unknown='unknown complexity native mutation')
+        lambda name: '3', timeout=180)
 
 
 if __name__ == '__main__':

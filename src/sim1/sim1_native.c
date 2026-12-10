@@ -98,6 +98,7 @@ __asm__(".text\n"
 BOOL WINAPI sim1_native_entry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
     FS98_IMAGE_END_IN(sim1_native_image);  /* not FS98_IMAGE_END: a helper function would add an FDE to this TU's .eh_frame */
+    FS98_IMAGE_END_IN(sim1_rdata);  /* the owner of rdata=0x15000 (tools/data_images.txt) */
     (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {
         HMODULE msvcrt = LoadLibraryA("msvcrt.dll");

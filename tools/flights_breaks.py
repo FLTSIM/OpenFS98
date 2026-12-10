@@ -15,6 +15,8 @@ both sides rather than differing, which is not counted.
 """
 import sys
 sys.dont_write_bytecode = True    # before any local import, so no .pyc is written into the tree
+import break_verdict as bv
+import break_select
 import break_build_only as bo
 import module_flags
 from pathlib import Path
@@ -620,18 +622,19 @@ UNWIND = [
 
 
 def main():
-    if '--build-only' in sys.argv[1:]:
-        return build_only(sys.argv[sys.argv.index('--build-only') + 1:])
-    count = int(sys.argv[1]) if len(sys.argv) > 1 else 200
-    only = set(sys.argv[2:])
+    sel = break_select.Sel('flights_breaks.py', '[COUNT [NAME...]] | --build-only DIR [CASE...]')
+    tail = sel.build_only_tail()
+    if tail is not None:
+        return build_only(tail)
+    count = sel.number_first(200)
+    breaks = all_breaks()
+    only = set(sel.resolve([b[0] for b in breaks]))
     if count < 100:
         raise ValueError('use at least 100 scenarios')
     directory = Path('bin/flights-diff/breaks')
     directory.mkdir(parents=True, exist_ok=True)
     caught = 0
-    breaks = all_breaks()
-    if only:
-        breaks = [b for b in breaks if b[0] in only]
+    breaks = [b for b in breaks if b[0] in only]
     for name, unit, mode, before, after in breaks:
         case = flights_case(name, unit, before, after, directory)
         source = directory / f'{name}.c'
@@ -651,7 +654,7 @@ def main():
             continue
         output = run.stdout + run.stderr
         (directory / f'{name}.log').write_text(output)
-        if run.returncode == 1 and 'DIFFER scenario=' in output:
+        if bv.lane('flights').caught(run.returncode, run.stdout, run.stderr):
             caught += 1
             print(f'{name}: caught', flush=True)
         else:
@@ -691,7 +694,7 @@ def flights_case(name, unit, before, after, directory):
 
 
 def build_only(argv):
-    return bo.build_only(argv, lambda: ([flights_case(n, u, b, a, None) for n, u, _, b, a in all_breaks()], None))
+    return bo.build_only(argv, lambda: ([flights_case(n, u, b, a, None) for n, u, _, b, a in all_breaks()], None), lambda: [b[0] for b in all_breaks()])
 
 
 if __name__ == '__main__':

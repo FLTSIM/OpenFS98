@@ -6400,6 +6400,7 @@ const struct panels_rdata panels_rdata = {
     .s_import_table = "ImportTable",
     .s_linkage = "Linkage",
 };
+FS98_IMAGE_END(panels_rdata)
 
 __asm__(".globl _ImportTable\n\t.set _ImportTable, _panels_image + 0x0\n\t"
         ".globl _Linkage\n\t.set _Linkage, _panels_image + 0x50");

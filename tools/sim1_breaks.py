@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Build isolated source mutations and demand actual SIM1 comparison failures."""
+import break_verdict as bv
+import break_select
 import module_flags
 import fcntl
 import json
@@ -42,6 +44,7 @@ def run(command, env=None, timeout=60):
 
 
 def main():
+    break_select.Sel('sim1_breaks.py', '(no arguments)').none()
     env = dict(os.environ, WINEPREFIX=str(OUTPUT / "wineprefix"), WINEARCH="win32", WINEDEBUG="-all")
     source = (ROOT / "src/sim1/sim1.c").read_text()
     assembly = (ROOT / "src/sim1/sim1_stack.S").read_text()
@@ -77,8 +80,7 @@ def main():
             result = run(["wine", "bin/sim1-diff/sim1diff.exe", "24", "relocate", str(dll)], env)
             (directory / "result.log").write_text(result.stdout)
             reasons = reason if isinstance(reason, tuple) else (reason,)
-            caught = (result.returncode == 1 and slot in result.stdout and
-                      any(item in result.stdout for item in reasons))
+            caught = bv.lane("sim1", slot=slot, reasons=reasons).caught(result.returncode, result.stdout)
             results.append({"name": name, "caught": caught, "returncode": result.returncode})
             print(f"{name}: {'caught' if caught else 'FAILED'}", flush=True)
             if not caught:

@@ -2,6 +2,8 @@
 # Dedicated Wine state: never shares the game's prefix or other harness output.
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
+# A bad break selection is exit 2 before the lock, the prefix and any provenance (Cleanup 5b).
+python3 -B tools/break_select.py --wrapper run_alertsdiff.sh "$@" || exit $?
 export WINEPREFIX="$PWD/bin/alerts-diff/wineprefix"
 export WINEARCH=win32
 export WINEDEBUG=-all

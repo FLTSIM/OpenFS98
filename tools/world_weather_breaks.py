@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Require retail differences for basic-weather events, initialization and lifetime."""
+import break_verdict as bv
+import break_select
 import module_flags
 from pathlib import Path
 import hashlib
@@ -72,9 +74,8 @@ def main():
         ('context-command', 'life', '"fs98.hlp", 10,', '"fs98.hlp", 12,'),
         ('post-destroy', 'life', 'vtable[1])(object, 1);', 'vtable[1])(object, 0);'),
     ]
-    selected = [item for item in mutations if len(sys.argv) == 1 or item[0] in sys.argv[1:]]
-    if len(sys.argv) > 1 and set(sys.argv[1:]) - {item[0] for item in mutations}:
-        raise ValueError('unknown weather mutation')
+    names = break_select.Sel('world_weather_breaks.py', '[NAME...]').resolve([item[0] for item in mutations])
+    selected = [item for item in mutations if item[0] in names]
     output = Path('bin/world-diff/weather-breaks')
     output.mkdir(parents=True, exist_ok=True)
     inputs = [*Path('src/world').glob('world_weather*'), *Path('tools/difftest').glob('worldweather*diff.c')]
@@ -106,7 +107,7 @@ def main():
         result = subprocess.run(['wine', str(exe), *args], capture_output=True, text=True, timeout=120)
         (work / 'result.log').write_text(result.stdout + result.stderr)
         (work / 'artifact.sha256').write_text(hashlib.sha256(exe.read_bytes()).hexdigest() + '\n')
-        if result.returncode != 1 or 'DIFFER' not in result.stderr:
+        if not bv.lane('world_weather_init' if unit == 'init' else 'world_life' if unit.startswith('life') else 'world_core').caught(result.returncode, result.stdout, result.stderr):
             raise RuntimeError(f'{name}: no actual difference (exit {result.returncode})\n{result.stdout}{result.stderr}')
         print(f'{name}: detected', flush=True)
         caught += 1

@@ -26,7 +26,7 @@ MUTATIONS = [
 def main():
     return world_native.ui_main(
         'World cache-list native mutations', 'bin/world-diff/cache-native-breaks', 'worldcacheuidiff.c', 'CACHE UI DIFFER', MUTATIONS,
-        lambda name: '10', timeout=180, unknown='unknown list native mutation')
+        lambda name: '10', timeout=180)
 
 
 if __name__ == '__main__':

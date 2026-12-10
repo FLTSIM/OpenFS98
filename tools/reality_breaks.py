@@ -12,6 +12,8 @@ either way it is reported, and docs/modules/reality.md says which.
 Usage: tools/reality_breaks.py [N] [name...] [--build-only DIR]       (from the repository root,
        after tools/ofs realitydiff)
 """
+import break_verdict as bv
+import break_select
 import os
 import re
 import json
@@ -20,12 +22,12 @@ import subprocess
 import sys
 
 BUILD_ONLY = None                     # --build-only DIR: build every case's mutant DLL, keep it under DIR/<case>, run nothing
-if "--build-only" in sys.argv:
-    i = sys.argv.index("--build-only")
-    BUILD_ONLY = sys.argv[i + 1]
-    del sys.argv[i:i + 2]
-N = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 2000
-ONLY = [a for a in sys.argv[1:] if not a.isdigit()]
+_SEL = break_select.Sel("reality_breaks.py", "[N] [NAME...] [--build-only DIR]")
+if "--build-only" in _SEL.args:
+    BUILD_ONLY = _SEL.flag("--build-only")
+_N = _SEL.number()
+N = 2000 if _N is None else _N
+ONLY = _SEL.args
 SRC = "src/reality/reality.c"
 TMP = "bin/difftest/reality_break.c"
 
@@ -127,6 +129,8 @@ BREAKS = [
 
 
 def main():
+    global ONLY
+    ONLY = _SEL.resolve([e[0] for e in BREAKS], ONLY)
     source = open(SRC).read()
     results = []
     try:
@@ -161,8 +165,9 @@ def main():
             last = [l for l in run.stdout.splitlines() if l.startswith("realitydiff:")]
             # only a finished comparison that reports differences is a catch: a crash, a load failure
             # or a harness guard (exit 2-6) is not, as main_breaks.py learnt from 27 hidden misses
-            caught = (run.returncode == 1 and bool(last) and re.search(r" [1-9][0-9]* differ$", last[-1]) is not None)
-            crashed = not caught and run.returncode != 0
+            decision = bv.lane("reality")
+            caught = decision.caught(run.returncode, run.stdout, run.stderr)
+            crashed = not caught and not decision.clean(run.returncode, run.stdout, run.stderr)
             verdict = ("caught" if caught else "CRASHED (exit %d)" % run.returncode if crashed
                        else "equivalent" if len(entry) > 3 else "MISSED")
             print("%-20s %s  %s%s" % (name, verdict, last[0] if last else run.stdout.strip()[-200:],

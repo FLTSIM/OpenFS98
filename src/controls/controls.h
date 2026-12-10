@@ -117,8 +117,9 @@ extern struct controls_regs controls_regs;
 #define SET_DL(v) SET_B0(edx, v)
 #define SET_DH(v) SET_B1(edx, v)
 
-/* call `fn` (stdcall or cdecl) with n dword arguments, from the model's
- * registers; the model gets back eax, ecx, edx, ebx, esi and edi */
+/* call `fn` (stdcall or cdecl) with n dword arguments.  Retail ABI: from the model's registers, and the model
+ * gets back eax, ecx, edx, ebx, esi and edi.  Otherwise (Story 1.9h2a) typed C: eax is the return value, ecx and
+ * edx are 0, ebx, esi and edi are kept. */
 uint32_t controls_xcall(uint32_t fn, uint32_t n, const uint32_t *args);
 #define XARGS(...) ((const uint32_t[]){ __VA_ARGS__ })
 #define XCALL(fn, ...) controls_xcall((fn), sizeof(XARGS(__VA_ARGS__)) / 4, \

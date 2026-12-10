@@ -78,6 +78,8 @@ does not is a broken contract. On 2026-11-01 it found 18, now fixed with entries
 | FE | `+0x18` | ebx, esi, edi rotated after scene state 4 (FE-18-PUSH) | retail ABI output adapter | G3D forwards the rotation |
 | FE | `+0x40` | the caller's edi as the too-big block's destination (input); ebx, esi, edi rotated on status -1 (FE-40-CONVENTION) | retail ABI adapter; native reads into `buf` | DYNAMIC's probe |
 | FE | `+0x84`, `+0x88` | the stack words at entry `esp - 0x120`, `- 0x11c` (input: FE-84/88-LEFTOVER) | retail ABI adapter; native word 1 | FACIL's runway rows (FACIL-8) |
+| CONTROLS | all 15 Linkage cells, the three CHAIN callbacks, the mouse hook | the caller's eax, ecx, edx, ebx, esi, edi into the model (input: only AX at `+0x24` is read, CTL-10); the model's eax, ecx, edx back | retail ABI `CT_ENTRY` stubs; ABI-off typed entries zero the model, return eax | DEMO reads `+0x44`'s ecx (DEMO-3); CHAIN passes a callback's edx on (CHAIN-1) |
+| CONTROLS | `controls_xcall`, 42 import cells at 62 sites | all six model registers into the callee, all six back | retail ABI asm bridge; ABI-off typed C call, eax the return value, ecx and edx 0, ebx/esi/edi kept across it | `+0x44`'s returned ecx after a handler that ends in an import |
 
 Class is pinned by `tools/keep_entries.txt` and `tools/check_keep_entries.py` (Story 1.9b): **c** means
 the entry only preserves registers (or, `+0x24`, leaves an argument in ecx) around a C body with no
@@ -92,6 +94,16 @@ one-clear-point row still derives its PC from the address of
 `.data+0x104` in the loaded G3D image, so different image bases give
 different successors. The typed ABI-off device `+0x44` returns the
 projected writer's ECX value to the `0x27` continuation.
+
+CONTROLS' rows (Story 1.9h2a) are retail-ABI asm under `FS98_RETAIL_ABI` (verbatim; the retail DLLs equal the base's build after normalizing the COFF TimeDateStamp, the PE CheckSum and the export directory's TimeDateStamp).
+ABI-off, CONTROLS binds typed C entries with retail's arity and calls imports through typed C; it runs only in the PE32
+probe until CHAIN and the host are ABI-off. Handed to 1.9h2b: **ABI-off DEMO events 10, 12 and 17 read an unset edi**
+(DEMO-4: `pilot_event` calls DEMO with no edi), **the ecx left by DEMO's first `+0x44` dispatch, which DEMO sends as the second command's value, is unset** (DEMO-3: `+0x44`
+returns eax only; a fixed ecx 0 differs from retail's last-import leftover on 115 of 15,240 dispatches over 16 commands in
+the harness, 0xc, 0xd, 0xe, 0x2d, 0x77, 0x78, 0x86, 0x89, 0xa5, 0xb0, 0xb6, 0xb7, 0xda to 0xdd), and **CHAIN's callback edx
+is not continued** (CHAIN-1: the three callbacks return no edx; 4 of 96 `chain-edx` variants, 6, 13, 25 and 38, already differ
+in retail ABI, retail leaving a pointer into its own image where ours leaves the last import's leftover). ABI-off `+0x24` returns edx 0 where retail returns the last import's leftover edx (NUMERIC's call in `zoom_report`), with no known reader (`xcall-edx-back` catches it in retail ABI on `zoom-24`; ecx and eax of `+0x24` are compared and equal). The zoom fallback
+AX is a fixed 0 ABI-off (CTL-10): text `.00`, and, while a video records (GLOBAL `+0x760`), DEMO event 0xc with 0.
 
 FE's four rows (Story 1.9h1) are retail-ABI adapters outside the keep table. ABI-off builds bind plain C entries
 with retail's arity: no rotation from `+0x18` or `+0x40`. `+0x40`'s too-big path reads the caller's byte count into

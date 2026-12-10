@@ -72,6 +72,58 @@ BREAKS = [
     ("coord-shift", "            SET_AX((int16_t)AX >> 6);", "            SET_AX((int16_t)AX >> 5);"),
 ]
 
+# Story 1.9h2a: breaks of the register bridge and entries.  A row in WITNESS is caught only by its named directed
+# vector (controlsdiff's `directed <vector>: N variants, K differ`, K positive) with exit 1; a crash, guard or
+# timeout is a miss.  Every directed vector is run and the others' lines are recorded.  The two CT_ENTRY rows edit all
+# 19 entries, so an unrelated vector may differ or crash too: only the named vector counts.
+BREAKS += [
+    ("zoom-ax-entry", '            "movl %eax, _controls_regs\\n\\t" \\\n', '            "movl $0, _controls_regs\\n\\t" \\\n'),
+    ("zoom-fallthrough-zero", "    ebx = 0;\n    ecx = GD(0x11a0);\n    if (ecx == 0)\n        return;\n    if (M32(ecx + 0x14) == 0) {",
+     "    ebx = 0;\n    ecx = GD(0x11a0);\n    SET_AX(0);\n    if (ecx == 0)\n        return;\n    if (M32(ecx + 0x14) == 0) {"),
+    ("callback-edx-result", '            "movl _controls_regs+8, %edx\\n\\t" \\\n', '            "xorl %edx, %edx\\n\\t" \\\n'),
+    ("mouse-flags", "    if (flags & 2) {\n        XCALL(SVC(HOST, 0x3c), 0x100f6, 0);", "    if (!(flags & 2)) {\n        XCALL(SVC(HOST, 0x3c), 0x100f6, 0);"),
+    ("xcall-edx-back", '        "movl %edx, _controls_regs+8\\n\\t"\n        "movl %ebx, _controls_regs+12\\n\\t"\n        "movl %esi, _controls_regs+16\\n\\t"\n        "movl %edi, _controls_regs+20\\n\\t"\n        "leal',
+     '        "movl %ebx, _controls_regs+12\\n\\t"\n        "movl %esi, _controls_regs+16\\n\\t"\n        "movl %edi, _controls_regs+20\\n\\t"\n        "leal'),
+]
+WITNESS = {   # name: (directed vector, extra environment, what the first differing line must be)
+    "zoom-ax-entry": ("zoom-24", {}, "zoom"),
+    "zoom-fallthrough-zero": ("zoom-24", {}, "zoom"),
+    "callback-edx-result": ("chain-edx", {"CONTROLS_EDX": "1"}, "edx"),   # callback edx is compared only under CONTROLS_EDX=1
+    "mouse-flags": ("mouse-hook", {}, "post"),
+    "xcall-edx-back": ("zoom-24", {}, "zoomedx"),   # +0x24's returned edx is the last import's leftover (decided 2026-12-10)
+}
+PINNED_VARIANTS = (6, 13, 25, 38)
+
+
+def witness_change(vec, kind, out):
+    """The first differing variant of `vec` printed its two transcripts; the first differing line must be the expected semantic change
+    (never a FAULT or a guard line): zoom -- the DEMO event 0xc or the +0xc1c text; edx -- a callback's returned edx on a variant that is not
+    pinned; post -- the HOST +0x3c call.  Returns (ok, why)."""
+    m = re.search(r"^directed %s variant (\d+) differs at byte \d+\n--- retail:\n(.*?)\n--- ours:\n(.*?)(?=\ndirected |\n  directed |\n  differ at|\Z)" % re.escape(vec),
+                  out, re.M | re.S)
+    if not m:
+        return False, "no difference block for the vector"
+    variant = int(m.group(1))
+    a, b = m.group(2).splitlines(), m.group(3).splitlines()
+    for x, y in zip(a, b):
+        if x == y:
+            continue
+        both = x + " | " + y
+        if "FAULT" in both:
+            return False, "first differing line is a fault: %s" % both[:120]
+        if kind == "zoom" and (x.startswith("  demo+0x24(0xc,") or y.startswith("  demo+0x24(0xc,") or x.startswith("  text ") or y.startswith("  text ")):
+            return True, "variant %d: %s" % (variant, both[:100])
+        if kind == "zoomedx" and x.startswith("  kept +0x24") and y.startswith("  kept +0x24"):
+            tx, ty = dict(re.findall(r"(eax|ecx|edx)=(\S+)", x)), dict(re.findall(r"(eax|ecx|edx)=(\S+)", y))
+            if tx.get("eax") == ty.get("eax") and tx.get("ecx") == ty.get("ecx") and tx.get("edx") != ty.get("edx"):
+                return True, "variant %d: %s" % (variant, both[:100])
+        if kind == "edx" and x.startswith("  callback keep=4") and y.startswith("  callback keep=4") and variant not in PINNED_VARIANTS:
+            return True, "variant %d: %s" % (variant, both[:100])
+        if kind == "post" and ("host+0x3c(" in x or "host+0x3c(" in y):
+            return True, "variant %d: %s" % (variant, both[:100])
+        return False, "first differing line is not the expected change: %s" % both[:120]
+    return False, "the two blocks do not differ in their lines"
+
 # The same, in controls_input.c: the per-frame joystick poll.
 INPUT_BREAKS = [
     # the bug the listing found: the repeat counter cleared on every poll,
@@ -218,13 +270,33 @@ try:
                   open(os.path.join(d, "meta.json"), "w"), sort_keys=True)
         built += 1
         continue
-    run = subprocess.run(["wine", "controlsdiff.exe", str(N)], cwd="bin/difftest",
-                         env=dict(os.environ, WINEDEBUG="-all", CONTROLS_FIRST="1"),
-                         capture_output=True, text=True)
-    # caught only by a reported difference: a crash, `cannot load` or guard exit is a miss
-    differ = run.returncode == 1 and re.search(r"^controlsdiff: .* [1-9][0-9]* differ", run.stdout, re.M) is not None
+    if name in WITNESS:
+        vec, extra, kind = WITNESS[name]
+        run = subprocess.run(["wine", "controlsdiff.exe", "1"], cwd="bin/difftest",
+                             env=dict(os.environ, WINEDEBUG="-all", CONTROLS_DIRECTED_ONLY="1", **extra),
+                             capture_output=True, text=True)
+        out = run.stdout.replace("\r", "")
+        reported = run.returncode == 1 and re.search(r"^directed %s: [0-9]+ variants, [1-9][0-9]* differ" % re.escape(vec), out, re.M) is not None
+        ok, why = witness_change(vec, kind, out) if reported else (False, "no positive N differ on the named vector (exit %d)" % run.returncode)
+        differ = reported and ok
+        faults = out.count("FAULT")
+        others = re.findall(r"^directed (\S+): [0-9]+ variants, ([1-9][0-9]*) differ", out, re.M)
+        print("    witness %s: %s%s%s" % (vec, why, "; faults seen in the output: %d" % faults if faults else "",
+              "; other vectors that differ: %s" % ", ".join("%s %s" % o for o in others if o[0] != vec) if others else ""))
+    else:
+        run = subprocess.run(["wine", "controlsdiff.exe", str(N)], cwd="bin/difftest",
+                             env=dict(os.environ, WINEDEBUG="-all", CONTROLS_FIRST="1"),
+                             capture_output=True, text=True)
+        # caught only by a reported difference: a crash, `cannot load` or guard exit is a miss
+        differ = run.returncode == 1 and re.search(r"^controlsdiff: .* [1-9][0-9]* differ", run.stdout, re.M) is not None
     if note:
-        print("%-18s %s (%s)" % (name, "caught" if differ else "not shown", note))
+        # equivalent only when the run completed (exit 0) and said 0 differ; a crash, guard or timeout is a miss
+        if differ:
+            print("%-18s caught (declared equivalent: %s)" % (name, note))
+        elif run.returncode == 0 and re.search(r"^controlsdiff: .* 0 differ", run.stdout.replace("\r", ""), re.M):
+            print("%-18s not shown (%s)" % (name, note))
+        else:
+            print("%-18s CRASHED (exit %d), not a proven equivalence" % (name, run.returncode)); missed += 1
     elif differ:
         print("%-18s caught" % name); caught += 1
     elif run.returncode != 0:

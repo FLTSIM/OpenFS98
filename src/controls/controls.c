@@ -34,9 +34,11 @@
 #include "controls.h"
 
 struct controls_regs controls_regs;
-uint32_t controls_xcall_fn;    /* the pending import target (controls_xcall) */
 
 /* ---- the thunks ------------------------------------------------------------- */
+
+#if defined(FS98_RETAIL_ABI)
+uint32_t controls_xcall_fn;    /* the pending import target (controls_xcall) */
 
 /* controls_xcall(fn, n, args): the model's registers in, the callee's out. */
 __asm__(".text\n\t.p2align 4\n"
@@ -110,6 +112,54 @@ __asm__(".text\n\t.p2align 4\n"
 #define ENTRY1(name, body) CT_ENTRY(name, body, 1, 4)
 #define ENTRY2(name, body) CT_ENTRY(name, body, 2, 8)
 #define ENTRY3(name, body) CT_ENTRY(name, body, 3, 12)
+
+#else   /* !FS98_RETAIL_ABI: typed C, no machine registers (Story 1.9h2a) */
+
+/* An import called with n dword arguments, in C.  eax is the callee's return value; ecx and edx a fixed 0 (no
+ * site reads a callee's leftovers, 1.9h2a Phase A); ebx, esi and edi are kept across the call, since a nested
+ * entry (WINDOW calls back into CONTROLS during +0x40/+0x48/+0x58) zeroes the model. */
+typedef uint32_t t0(void);
+typedef uint32_t t1(uint32_t);
+typedef uint32_t t2(uint32_t, uint32_t);
+typedef uint32_t t3(uint32_t, uint32_t, uint32_t);
+typedef uint32_t t4(uint32_t, uint32_t, uint32_t, uint32_t);
+typedef uint32_t t5(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+typedef uint32_t t6(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+typedef uint32_t t7(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+typedef uint32_t t8(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+
+uint32_t controls_xcall(uint32_t fn, uint32_t n, const uint32_t *a)
+{
+    uint32_t saved_ebx = ebx, saved_esi = esi, saved_edi = edi, r = 0;
+
+    switch (n) {
+    case 0: r = fs98_call(fn, t0)(); break;
+    case 1: r = fs98_call(fn, t1)(a[0]); break;
+    case 2: r = fs98_call(fn, t2)(a[0], a[1]); break;
+    case 3: r = fs98_call(fn, t3)(a[0], a[1], a[2]); break;
+    case 4: r = fs98_call(fn, t4)(a[0], a[1], a[2], a[3]); break;
+    case 5: r = fs98_call(fn, t5)(a[0], a[1], a[2], a[3], a[4]); break;
+    case 6: r = fs98_call(fn, t6)(a[0], a[1], a[2], a[3], a[4], a[5]); break;
+    case 7: r = fs98_call(fn, t7)(a[0], a[1], a[2], a[3], a[4], a[5], a[6]); break;
+    default: r = fs98_call(fn, t8)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]); break;
+    }
+    eax = r; ecx = 0; edx = 0;
+    ebx = saved_ebx; esi = saved_esi; edi = saved_edi;
+    return r;
+}
+
+/* An entry from outside: the model zeroed (no caller registers are read, 1.9h2a Phase A), `body`, and the
+ * model's eax back.  Retail arity, 0..3. */
+#define CT_ZERO() (eax = ecx = edx = ebx = esi = edi = 0)
+#define ENTRY0(name, body) \
+    uint32_t FS98_STDCALL name(void) { CT_ZERO(); body(); return eax; }
+#define ENTRY1(name, body) \
+    uint32_t FS98_STDCALL name(uint32_t a) { CT_ZERO(); body(a); return eax; }
+#define ENTRY2(name, body) \
+    uint32_t FS98_STDCALL name(uint32_t a, uint32_t b) { CT_ZERO(); body(a, b); return eax; }
+#define ENTRY3(name, body) \
+    uint32_t FS98_STDCALL name(uint32_t a, uint32_t b, uint32_t c) { CT_ZERO(); body(a, b, c); return eax; }
+#endif
 
 #define SAVE_REGS    uint32_t saved_ebx = ebx, saved_esi = esi, saved_edi = edi
 #define RESTORE_REGS (ebx = saved_ebx, esi = saved_esi, edi = saved_edi)
@@ -3560,6 +3610,9 @@ static void zoom_get(void)
         ebx = ecx + 0x22;
         SET_AX(M16(ecx + 0x22));
     }
+    /* RETAIL BUG (kept): CTL-10 -- with no active view, or a kind above 4, AX is left as the caller's (WINDOW's
+     * eax at `209026df`, `2090278b`, `209028b9`); +0x24 then reports and prints that.  The retail-ABI entry keeps it;
+     * the ABI-off entry has no caller register, so it is a fixed 0 (text ".00", DEMO event 0xc with 0). */
 }
 
 /* .text+0x6df2 -- Linkage +0x24: the zoom recorded, and its text into

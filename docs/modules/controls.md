@@ -13,7 +13,8 @@ with 158,089 edits and 44,949 callbacks; 153,296 dispatches, 118,239
 joystick polls, 25,448 key loads, 55,251 force-feedback calls with 269
 crashes, 31 of them reaching their second part; 1,347 faults taken alike by
 both sides; about 40 minutes). `tools/ofs controls-breaks` breaks the module on
-purpose: 81 breaks, 78 caught and 3 proven equivalent (`list-first`,
+purpose: 86 breaks (the 81 below and Story 1.9h2a's five on the register bridge and entries), 83 caught and 3 proven
+equivalent (`list-first`,
 `current-mask` and `throttle-floor`, below), about 20 minutes. `tools/ofs smoke`
 boots the game with it installed: 27/27 modules, 95 gauges, PASS.
 
@@ -82,6 +83,15 @@ the table is committed C (`src/controls/controls_table.inc`), taken from
   captures the caller's registers into the model and returns the model's
   `eax`/`ecx`/`edx`. This is the same pattern WINDOW's and DEMO's asm halves
   use; `controlsdiff` compares the ecx `+0x44` leaves, the one DEMO reads.
+  Story 1.9h2a put that asm (`controls_xcall`, `CT_ENTRY`, `ENTRY0..3`) under `FS98_RETAIL_ABI`, verbatim (the retail
+  DLLs are identical to the base's after normalizing three fields: the COFF TimeDateStamp, the PE optional-header CheckSum and the
+  export directory's TimeDateStamp; those are the only six bytes that differ in each pair). Without it the bridge is C: `controls_xcall` calls the import through `fs98_call(fn, tN)`,
+  eax is the return value, ecx and edx are 0 and ebx/esi/edi are kept across it (a nested entry zeroes the model);
+  each of the 19 entries (15 Linkage cells, the three CHAIN callbacks, the mouse hook) is a typed function with
+  retail's arity that zeroes the model, runs the body and returns eax. The one caller register an entry reads is
+  `+0x24`'s AX when there is no view or its kind is above 4 (CTL-10): a fixed 0 ABI-off. The internal model stays.
+  ABI-off CONTROLS runs only in the PE32 probe until CHAIN and the host are ABI-off (open-differences.md lists what
+  is handed to Story 1.9h2b: DEMO-3's ecx, DEMO-4's edi, CHAIN-1's edx).
 - **The MINUS/PLUS keys and their shifted forms** index one of four 21-entry
   jump tables (`.text+0x3637`, `+0x36ab`, `+0x3c11`, `+0x3c85`) by `+0x288`,
   which records which radio, view or setting the last key selected — so `+`
@@ -286,6 +296,17 @@ a shared array and UTIL/NUMERIC to retail, and drives:
   second start (the second part needs the device up, crashes enabled, the
   joysticks on and no slew: 31 in the full run's 20,000 scenarios).
 
+Directed vectors (Story 1.9h2a) run once before the scenarios, on both sides, through a thunk that seeds eax..edi and
+records them and the stack after the call (`seedcall`): `zoom-24` (`+0x24` with no view and kinds 0..4, 5, 7 over
+AX 0, 0x1234, 0xffff and a word with eax's top half set), `cells` (the 15 cells), `chain-edx` (the callbacks of lists
+0xb, 2, 3 entered with distinct edx), `mouse-hook` (called directly), `reentrant` (WINDOW `+0x40/+0x48/+0x58` calling
+back into `+0x24`/`+0x40` with seeded ebx/esi/edi), `smoke-off` (MAIN `+0x8c`) and `exit-confirm` (UTIL `+0xa4`,
+stubbed). ebx, esi, edi and the stack delta are compared; eax/ecx/edx are `leftover` lines left out of the comparison
+(`CONTROLS_LEFTOVERS=1` compares them), except `+0x44`'s ecx. Callback edx is recorded, not compared (CHAIN-1);
+`CONTROLS_EDX=1` compares it on all but variants 6, 13, 25 and 38, which differ in the unchanged build.
+`CONTROLS_NOECX=1` drops the ecx `+0x44` leaves (the Phase A poison audit), `CONTROLS_DIRECTED_ONLY=1` skips the
+scenarios, `CONTROLS_DV=name` runs one vector.
+
 It models the host's integer-divide repair (the keyboard axis curve divides
 by a zero knee). For break runs it stops at the first difference
 (`CONTROLS_FIRST`).
@@ -326,6 +347,15 @@ Two findings beyond the handlers, both reproduced:
 - **the pilot-event words to DEMO carry retail stack garbage in their top
   halves**; DEMO reads only the words, and OpenFS98 zero-extends (so the
   harness compares the words).
+
+## Story 1.9h2a acceptance (2026-12-10, queue `run.e4qjSZ`)
+
+Both frozen trees: `controlsdiff` N=20000, 0 differ, equal totals; the new rows 86 (82 caught, 4 equivalent in that run; 83 and 3 since `xcall-edx-back`, which `+0x24`'s compared returned edx catches on `zoom-24`, left the equivalent set); the ABI-off probe (clean
+and five mutations); 62 of 62 XCALL sites and 42 of 42 import cells reached. The in-game runs show only that the tested flights are unchanged:
+the 74 stock flights flown with no input, and the `controls` (PARIS), `views` (NEWYORK) and `avionics` (LEARLON) scripts, each identical to
+retail on both trees; `tools/reg_contracts.sh CONTROLS` called `+0x04`, `+0x24` (40 calls), `+0x28`..`+0x38`, `+0x4c` and `+0x5c` and left
+the same findings on both trees. `+0x08`, `+0x18`..`+0x20`, `+0x40`, `+0x44`, `+0x48`, the mouse hook and the CHAIN callbacks'
+returned registers were not exercised that way; their evidence is the directed vectors and the scenarios.
 
 ## What is left
 

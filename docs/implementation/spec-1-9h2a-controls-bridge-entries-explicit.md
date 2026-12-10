@@ -2,10 +2,10 @@
 title: 'Story 1.9, slice h2a: CONTROLS'' bridge and entries carry their values explicitly'
 type: 'refactor'
 created: '2026-12-09'
-status: 'in-progress'
+status: 'done'
 baseline_commit: '9ebb190e8c0e130064848b5c4a671f0a7f1a6a0f'
 route: 'dispatch'
-review_loop_iteration: 0
+review_loop_iteration: 1
 context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/modules/controls.md', '{project-root}/OpenFS98/docs/implementation/spec-1-9h1-fe-registers-explicit.md']
 ---
 
@@ -71,6 +71,8 @@ The named value entering through the stubs is the **zoom fallback AX**: Linkage 
 
 **Decided (2026-12-09, user):** After Phase A's stop: the leftover-register audit leaves out `+0x44`'s returned ecx (DEMO-3, deferred to 1.9h2b; at fixed 0, 115 of 15,240 dispatches differ over 16 commands). Retail-ABI runs still compare it. Callback edx (CHAIN-1) is recorded but not compared; the 2 known differences out of 96 `chain-edx` variants go to 1.9h2b, and the `callback-edx-result` witness changes to match. Phase B adds directed vectors for MAIN `+0x8c` (smoke toggle else branch) and UTIL `+0xa4` (exit confirm, stubbed alert), for 62/62 sites and 42/42 cells.
 
+**Decided (2026-12-10, user):** After the review fix round compared `+0x24`'s returned eax/ecx/edx in `zoom-24`, `xcall-edx-back` became observable (retail's `+0x24` returns the last import's leftover edx; all 32 variants differ under the mutation). It is a caught row with named witness `zoom-24`; the break totals become 83 caught and 3 equivalent per tree. The ABI-off `+0x24` returns edx 0 there, with no known reader.
+
 </frozen-after-approval>
 
 ## Code Map
@@ -129,7 +131,31 @@ The baseline gives the same verdict wherever the code exists.
   13. The shared `CT_ENTRY` rows state how unrelated crashes are counted; `mouse-flags` labelled a coverage body mutation.
   14. Tightened: Code Map keeps addresses once, Verification is commands only, zoom folded into the entry rule.
 
+- **Fix round (2026-12-10, after the acceptance queue and the Codex review; recorded for the user, outside the frozen block):** the measured number
+  of known `chain-edx` baseline differences is **4** (variants 6, 13, 25 and 38), not 2 as the frozen decision and the Phase A report say (the 2 came
+  from an interactive run with a different compare mask). Under `CONTROLS_EDX=1` the four are now asserted at their measured edx on each side instead
+  of skipped; normal runs keep callback edx record-only. The break witnesses require the expected semantic change, never a fault alone.
+
+- **Code review (Codex gpt-6.2-sol, 2026-12-10, p19h2a/review.out):** no production defect; seven findings on the evidence, all fixed in one round
+  (Claude Sonnet implementer; `src/` unchanged since the acceptance queue):
+  1. Break witnesses require the expected semantic change on the named vector (DEMO event/text, returned edx, the HOST `+0x3c` call); a fault
+     never counts; the probe runner needs its witness vector present with a check failure or digest difference.
+  2. Probe stubs check every site's arguments independently, with sentinels past the declared arity; the zoom fallback asserts NUMERIC's value 0.
+  3. The four `chain-edx` baseline exceptions are asserted at their measured values under `CONTROLS_EDX=1`, with clean runs on both trees.
+  4. Equivalent rows need exit 0 and an explicit 0 differ; `compare_runs.py` checks exact row ids and counts.
+  5. `dv_zoom` compares the returned eax/ecx/edx, and `smoke-off`/`exit-confirm` keep `+0x44`'s ecx. This made `xcall-edx-back` observable;
+     the user made it a caught row on `zoom-24` (Decided line, 2026-12-10): 86 rows, 83 caught, 3 equivalent.
+  6. The identity normalization is named: COFF TimeDateStamp, PE CheckSum, export-directory TimeDateStamp.
+  7. DEMO-3/CTL-10 wording corrected, flight claims narrowed, `demo.c`'s stale citations deferred to 1.9h2b, timings from the queue log.
+
 ## Verification
 
 - `N=20000 CONTROLS_TIMEOUT=9000 tools/ofs controlsdiff-run`, `tools/ofs controls-breaks`, `tools/frames_many.sh -` with the scripted flights, `tools/reg_contracts.sh CONTROLS`, lints (`check_keep_entries.py`, `check_arena.py`, `check_retail_bugs.py`, `check_data_image.py --hash CONTROLS bin/CONTROLS.DLL`).
-- **Results:** none yet (draft). Queue `~/openfs98-verify/p19h2a/queue.sh`, about 10 to 11 h of wine time.
+- **Results (2026-12-10):** acceptance queue `~/openfs98-verify/p19h2a/run.e4qjSZ` (resumed from the probe step after a queue-script lock
+  deadlock, `queue-resume.sh`), every gate ok: controlsdiff N=20000 0 differ on both trees with equal summaries; all directed vectors 0 differ;
+  62/62 XCALL sites and 42/42 cells; poison audit N=20000 0 differ (`+0x44` ecx out), entry-zero differs only in `zoom-24`/`+0x24`; ABI-off
+  probe clean with 5/5 mutations caught; 74 all-ours flights and the controls/views/avionics scripts match on both trees; `reg_contracts`
+  CONTROLS findings equal; lints pass. Breaks in that run: 86 rows, 82 caught and 4 equivalent, 0 missed, identical on both trees.
+  Fix round (`implementer.md`, "Fix round"): directed vectors (normal and `CONTROLS_EDX=1`) and paired N=2000 0 differ on fresh frozen trees;
+  the 5 new rows and 3 equivalent rows under the stricter witnesses give the same verdicts on both trees, with `xcall-edx-back` caught on `zoom-24`
+  (so 83 caught, 3 equivalent); the probe clean plus 5/5 caught.

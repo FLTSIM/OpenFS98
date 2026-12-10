@@ -79,6 +79,9 @@ static uint8_t atc[0x28], demo[0x30];
 static uint8_t view[0x80] __attribute__((aligned(16)));          /* the active view */
 static uint32_t rng, scenario_seed, scenario, op_number;
 static int counting;
+static int env_ecxlog;                      /* CONTROLS_ECXLOG */
+static uint32_t ecxlog_cmd[64], ecxlog_val[64], ecxlog_n, ecxlog_i, ecxlog_seen[0x200], ecxlog_bad[0x200], ecxlog_r[0x200], ecxlog_o[0x200];
+static int env_noecx;                       /* CONTROLS_NOECX: leave the ecx +0x44 returns out of the comparison (evidence audits only) */
 
 static unsigned long cover_cmd, cover_cmd_crash,  cover_axis, cover_engine,
     cover_event, cover_post, cover_faults;
@@ -270,8 +273,9 @@ S0(h_quit, "host+0x24")
 S1(h_48, "host+0x48")
 S1(h_90, "host+0x90")
 S2(h_menu, "host+0x254")
+static uint32_t mouse_cb;                   /* the capture callback CONTROLS last gave host +0x274 */
 static uint32_t STDCALL h_capture(uint32_t cb)
-{ char b[24]; put("\n  host+0x274(%s)", pptr(cb, b)); return 0; }
+{ char b[24]; mouse_cb = cb; put("\n  host+0x274(%s)", pptr(cb, b)); return 0; }
 S0(h_release, "host+0x278")
 S1(h_accel_on, "host+0x1e8")
 S1(h_accel_off, "host+0x1ec")
@@ -1591,13 +1595,30 @@ S0(main_90, "main+0x90")
 S0(main_a4, "main+0xa4")
 S0(main_ac, "main+0xac")
 S0(main_c8, "main+0xc8")
+/* UTIL +0xa4, the alert: UTIL is retail's, and a real alert would open a dialog.  A stub in its slot answers the
+ * scripted button (0x40 is the one EXIT acts on) and logs the call. */
+static uint32_t util_alert_answer = 0x40;
+static uint32_t STDCALL util_a4(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, uint32_t g, uint32_t h)
+{
+    put("\n  util+0xa4(%#x,%#x,%#x,%#x,%#x,%#x,%#x,%#x)=%#x", a, b, c, d, e, f, g, h, util_alert_answer);
+    return util_alert_answer;
+}
 /* WINDOW: most fire-and-forget; +0x84/+0x88 write the next/prev view id */
 S2(win_24, "window+0x24")
 S0(win_34, "window+0x34")
 S0(win_38, "window+0x38")
 S2(win_3c, "window+0x3c")
-S1(win_48, "window+0x48")
-S2(win_58, "window+0x58")
+/* The re-entrant vectors (directed(), below): WINDOW calls back into CONTROLS during
+ * CONTROLS' +0x40/+0x48/+0x58 calls, +0x24 from all three and +0x40 from +0x58, with
+ * ebx, esi and edi seeded that must survive. */
+static int reent_mode;
+static void reent_into_controls(int event);
+static uint32_t STDCALL win_40(uint32_t a)
+{ uint32_t r = logc("window+0x40", 1, a, 0, 0, 0, 0, 0); reent_into_controls(0); return r; }
+static uint32_t STDCALL win_48(uint32_t a)
+{ uint32_t r = logc("window+0x48", 1, a, 0, 0, 0, 0, 0); reent_into_controls(0); return r; }
+static uint32_t STDCALL win_58(uint32_t a, uint32_t b)
+{ uint32_t r = logc("window+0x58", 2, a, b, 0, 0, 0, 0); reent_into_controls(1); return r; }
 S2(win_5c, "window+0x5c")
 S1(win_60, "window+0x60")
 static uint32_t STDCALL win_84(uint32_t out, uint32_t w, uint32_t type)
@@ -1683,7 +1704,7 @@ static void build_stubs(void)
     SET_SLOT(main_m, 0xa4, main_a4); SET_SLOT(main_m, 0xac, main_ac); SET_SLOT(main_m, 0xc8, main_c8);
     *(uint32_t *)window = 10;
     SET_SLOT(window, 0x24, win_24); SET_SLOT(window, 0x34, win_34); SET_SLOT(window, 0x38, win_38);
-    SET_SLOT(window, 0x3c, win_3c); SET_SLOT(window, 0x40, win_48 /*+0x40 close; log*/); SET_SLOT(window, 0x48, win_48);
+    SET_SLOT(window, 0x3c, win_3c); SET_SLOT(window, 0x40, win_40); SET_SLOT(window, 0x48, win_48);
     SET_SLOT(window, 0x58, win_58); SET_SLOT(window, 0x5c, win_5c); SET_SLOT(window, 0x60, win_60);
     SET_SLOT(window, 0x84, win_84); SET_SLOT(window, 0x88, win_88);
     *(uint32_t *)sound = 39; SET_SLOT(sound, 0x24, sound_24);
@@ -1865,7 +1886,16 @@ static void op(void)
         put("\n#dispatch %#x val %#x ecx %#x", cmd, val, ecx);
         if (counting) { cover_cmd++; if (G8(0x838)) cover_cmd_crash++; }
         call2((uint32_t)SVC(0x44), ecx, cmd, val);
-        put(" ->ecx %#x", ret_ecx);
+        if (!env_noecx) put(" ->ecx %#x", ret_ecx);
+        if (env_ecxlog) {       /* evidence: which commands leave an ecx that differs between the sides */
+            uint32_t k = cmd & 0x1ff;
+            if (cur == &retail) { if (ecxlog_n < 64) { ecxlog_cmd[ecxlog_n] = cmd; ecxlog_val[ecxlog_n++] = ret_ecx; } }
+            else if (ecxlog_i < ecxlog_n && ecxlog_cmd[ecxlog_i] == cmd) {
+                ecxlog_seen[k]++;
+                if (ecxlog_val[ecxlog_i] != ret_ecx) { if (!ecxlog_bad[k]++) { ecxlog_r[k] = ecxlog_val[ecxlog_i]; ecxlog_o[k] = ret_ecx; } }
+                ecxlog_i++;
+            } else ecxlog_i++;
+        }
         break;
     }
     case 6: {           /* an axis/trim step +0x28/+0x2c/+0x30/+0x34 */
@@ -2154,6 +2184,7 @@ static void run_side(struct side *s)
     uint32_t i, nops;
     cur = s; s->length = 0;
     adv_ctr = 0;
+    ecxlog_n = s == &retail ? 0 : ecxlog_n; ecxlog_i = 0;
     memcpy(s->image, s->pristine, IMAGE_SIZE);
     helper_restore(&util); helper_restore(&numeric);
     rng = scenario_seed;
@@ -2214,12 +2245,407 @@ static LONG WINAPI on_fault(EXCEPTION_POINTERS *e)
     fflush(stdout); ExitProcess(3); return EXCEPTION_CONTINUE_SEARCH;
 }
 
+/* ---- directed vectors (Story 1.9h2a) -------------------------------------------
+ *
+ * The random scenarios drive every entry through thunks that seed ecx at most and read
+ * only eax and ecx back.  These run once before them, each on both sides from a fixed
+ * seed, with every entry called through seedcall(): eax, ecx, edx, ebx, esi and edi
+ * seeded to distinct words, and eax, ecx, edx, ebx, esi, edi and the stack delta
+ * recorded after the call (a stdcall of n arguments leaves 4n).  They do not count in
+ * the scenarios' coverage numbers (counting is 0 for both sides). */
+struct regs { uint32_t eax, ecx, edx, ebx, esi, edi, sp; };
+void seedcall(uint32_t fn, uint32_t n, const uint32_t *args, const struct regs *in, struct regs *out);
+__asm__(".text\n\t.p2align 4\n"
+        ".globl _seedcall\n"
+        "_seedcall:\n\t"
+        "pushl %ebp\n\t"
+        "movl %esp, %ebp\n\t"
+        "pushl %ebx\n\t"
+        "pushl %esi\n\t"
+        "pushl %edi\n\t"
+        "subl $12, %esp\n\t"
+        "movl 8(%ebp), %eax\n\t"
+        "movl %eax, -16(%ebp)\n\t"          /* fn */
+        "movl 12(%ebp), %ecx\n\t"
+        "movl 16(%ebp), %edx\n"
+        "1:\n\t"
+        "testl %ecx, %ecx\n\t"
+        "jz 2f\n\t"
+        "pushl -4(%edx,%ecx,4)\n\t"
+        "decl %ecx\n\t"
+        "jmp 1b\n"
+        "2:\n\t"
+        "movl %esp, -20(%ebp)\n\t"          /* esp with the arguments pushed */
+        "movl 20(%ebp), %edx\n\t"
+        "movl 12(%edx), %ebx\n\t"
+        "movl 16(%edx), %esi\n\t"
+        "movl 20(%edx), %edi\n\t"
+        "movl 4(%edx), %ecx\n\t"
+        "movl (%edx), %eax\n\t"
+        "movl 8(%edx), %edx\n\t"
+        "call *-16(%ebp)\n\t"
+        "pushl %edi\n\t"
+        "pushl %esi\n\t"
+        "pushl %ebx\n\t"
+        "pushl %edx\n\t"
+        "pushl %ecx\n\t"
+        "pushl %eax\n\t"
+        "movl 24(%ebp), %edx\n\t"
+        "popl (%edx)\n\t"
+        "popl 4(%edx)\n\t"
+        "popl 8(%edx)\n\t"
+        "popl 12(%edx)\n\t"
+        "popl 16(%edx)\n\t"
+        "popl 20(%edx)\n\t"
+        "movl %esp, %eax\n\t"
+        "subl -20(%ebp), %eax\n\t"
+        "movl %eax, 24(%edx)\n\t"
+        "leal -12(%ebp), %esp\n\t"
+        "popl %edi\n\t"
+        "popl %esi\n\t"
+        "popl %ebx\n\t"
+        "popl %ebp\n\t"
+        "ret\n");
+
+/* a register's value in the transcript: pointers into either image, GLOBAL or the view
+ * by place (the two builds differ in where their code lives), else the value */
+static struct regs nv_stack[4];         /* the seeds of the calls being reported (they nest): kept as they are */
+static int nv_depth;
+static const char *nv(uint32_t v, char *b)
+{
+    char t[24];
+    const char *p = pptr(v, t);
+    const struct regs *nv_in = &nv_stack[nv_depth ? nv_depth - 1 : 0];
+    if (v == nv_in->eax || v == nv_in->ecx || v == nv_in->edx || v == nv_in->ebx || v == nv_in->esi || v == nv_in->edi) {
+        sprintf(b, "%#x", v);
+        return b;
+    }
+    /* leftovers the logging stubs leave point into the side's own objects */
+    if (cur && v >= (uint32_t)(uintptr_t)cur && v < (uint32_t)(uintptr_t)cur + sizeof *cur) sprintf(b, "side+%#x", v - (uint32_t)(uintptr_t)cur);
+    else if (cur && v >= (uint32_t)(uintptr_t)cur->transcript && v < (uint32_t)(uintptr_t)cur->transcript + TRANSCRIPT_SIZE)
+        sprintf(b, "transcript+%#x", v - (uint32_t)(uintptr_t)cur->transcript);
+    else if (v + 0x40000 > (uint32_t)(uintptr_t)t && v < (uint32_t)(uintptr_t)t + 0x40000) strcpy(b, "stack");
+    else if (strcmp(p, "<ptr>") == 0) sprintf(b, "%#x", v);
+    else strcpy(b, p);
+    return b;
+}
+/* what an entry leaves: ebx, esi, edi and the stack delta are its contract and are compared; eax, ecx and edx
+ * are written as a "leftover" line, which directed() leaves out of the comparison unless CONTROLS_LEFTOVERS=1
+ * (the retail entries leave junk in them that nothing reads; the audits in the 1.9h2a evidence say which
+ * of them something does).  `keep` names the leftovers that are compared (bit 0 eax, bit 1 ecx, bit 2 edx). */
+static void put_regs(const char *tag, const struct regs *o, uint32_t n, uint32_t keep)
+{
+    char a[24], c[24], d[24], bx[24], s[24], di[24];
+    put("\n  %s: ebx=%s esi=%s edi=%s sp=%d/%u", tag, nv(o->ebx, bx), nv(o->esi, s), nv(o->edi, di), (int)o->sp, 4 * n);
+    put("\n  %s %s eax=%s ecx=%s edx=%s", keep == 7 ? "kept" : "leftover", tag, nv(o->eax, a), nv(o->ecx, c), nv(o->edx, d));
+    if (keep != 7 && keep) put("\n  %s keep=%u eax=%s ecx=%s edx=%s", tag, keep, keep & 1 ? a : "-", keep & 2 ? c : "-", keep & 4 ? d : "-");
+    if (nv_depth) nv_depth--;
+}
+static void sc(uint32_t fn, uint32_t n, const uint32_t *args, const struct regs *in, struct regs *out)
+{
+    put("\n  in: %#x %#x %#x %#x %#x %#x", in->eax, in->ecx, in->edx, in->ebx, in->esi, in->edi);
+    nv_stack[nv_depth++] = *in;
+    seedcall(fn, n, args, in, out);
+}
+static struct regs seeds(void)
+{
+    struct regs r;
+    r.eax = rnd() | 0x10000; r.ecx = rnd() | 0x10000; r.edx = rnd() | 0x10000;
+    r.ebx = rnd() | 0x10000; r.esi = rnd() | 0x10000; r.edi = rnd() | 0x10000; r.sp = 0;
+    return r;
+}
+
+static uint32_t pinned_moved;       /* CONTROLS_EDX=1: a pinned callback edx that is not its measured value */
+/* measured 2026-12-10 on the unchanged tree with this harness build; addresses in the harness image move with the harness, so re-measure
+ * (CONTROLS_PINLOG=1) whenever it is rebuilt with other code */
+#define PINNED_EDX { { 6, "img+0x8414", "side+0" }, { 13, "0x4b0000", "0x4a0000" }, { 25, "0x4b0000", "0x4a0000" }, { 38, "0x4bffff", "side+0x969f" } }
+static unsigned long dvn[2][10];     /* per side: the branches the vectors reach */
+enum { DV_ZOOM_CALLS, DV_ZOOM_FALLBACK, DV_CELLS, DV_CHAIN_EDX, DV_CHAIN_CALLS, DV_MOUSE, DV_REENT, DV_REENT_IN, DV_SMOKE_ELSE, DV_EXIT_CONFIRM };
+static const char *const dv_branch[10] = { "zoom calls", "zoom fallback (no view, kind above 4)", "cell calls",
+    "callbacks, edx back changed", "callbacks entered", "mouse hook calls", "re-entrant vectors", "re-entries into CONTROLS",
+    "smoke toggles off (MAIN +0x8c)", "exit confirms (UTIL +0xa4)" };
+#define DVN(k) (dvn[cur == &retail ? 0 : 1][k]++)
+
+static void reent_into_controls(int event)
+{
+    static uint32_t depth;
+    struct regs in = { 0x71717171, 0x72727272, 0x73737373, 0x7b7b7b7b, 0x75757575, 0x7d7d7d7d, 0 }, out;
+    uint32_t args[2] = { 5, 0x1234 };
+    if (!reent_mode || depth) return;
+    depth++;
+    DVN(DV_REENT_IN);
+    sc((uint32_t)(uintptr_t)SVC(0x24), 0, NULL, &in, &out);
+    put_regs("reent +0x24", &out, 0, 0);
+    if (event) {
+        sc((uint32_t)(uintptr_t)SVC(0x40), 2, args, &in, &out);
+        put_regs("reent +0x40", &out, 2, 0);
+    }
+    depth--;
+}
+
+/* Linkage +0x24 directly: no view, kinds 0..4 and 5, 7; AX seeded 0, 0x1234, 0xffff and a
+ * word with eax's top half nonzero.  GLOBAL +0xc1c..+0xc1e, the DEMO event and every
+ * register compared. */
+static void dv_zoom(uint32_t v)
+{
+    static const int kinds[8] = { -1, 0, 1, 2, 3, 4, 5, 7 };
+    static const uint32_t ax[4] = { 0, 0x1234, 0xffff, 0xabcd8001u };
+    int kind = kinds[v / 4];
+    struct regs in = seeds(), out;
+    uint32_t i;
+    in.eax = ax[v % 4];
+    G32(0x760) = 1;
+    if (kind < 0) G32(VIEW_AT) = 0;
+    else {
+        for (i = 0; i < 5; i++) *(uint16_t *)(view + 0x1c + 2 * i) = (uint16_t)(0x0a01 * (i + 1) + 0x1100);
+        *(uint32_t *)(view + 0x14) = (uint32_t)kind;
+        G32(VIEW_AT) = (uint32_t)(uintptr_t)view;
+        G32(WIN_AT) = 0x9001;
+    }
+    DVN(DV_ZOOM_CALLS);
+    if (kind < 0 || kind > 4) DVN(DV_ZOOM_FALLBACK);
+    put("\n#zoom kind %d eax %#x", kind, in.eax);
+    sc((uint32_t)(uintptr_t)SVC(0x24), 0, NULL, &in, &out);
+    put_regs("+0x24", &out, 0, env_noecx ? 0 : 7);
+    put("\n  text %02x %02x %02x", G8(0xc1c), G8(0xc1d), G8(0xc1e));
+}
+
+/* all fifteen Linkage cells the stubs serve, each with distinct registers in and its
+ * eax, ecx, edx, ebx, esi, edi and stack recorded out */
+static void dv_cells(uint32_t v)
+{
+    static const struct { uint32_t off, n; } cells[15] = {
+        { 0x04, 0 }, { 0x08, 0 }, { 0x18, 1 }, { 0x1c, 0 }, { 0x20, 0 }, { 0x24, 0 }, { 0x28, 1 }, { 0x2c, 1 },
+        { 0x30, 1 }, { 0x34, 1 }, { 0x38, 2 }, { 0x3c, 2 }, { 0x40, 2 }, { 0x44, 2 }, { 0x48, 0 } };
+    uint32_t c = v / 3, args[2] = { 0, 0 }, i;
+    static uint16_t curve[6];
+    struct regs in = seeds(), out;
+    switch (cells[c].off) {
+    case 0x18:
+        for (i = 0; i < 6; i++) curve[i] = (uint16_t)rnd();
+        args[0] = (uint32_t)(uintptr_t)curve; break;
+    case 0x28: case 0x2c: case 0x30: case 0x34:
+        args[0] = (uint32_t)((int32_t)(rnd() & 0x7fff) - 0x4000); break;
+    case 0x38: case 0x3c:
+        args[0] = (uint32_t)((int32_t)(rnd() & 0x7fff) - 0x4000); args[1] = rnd_n(3); break;
+    case 0x40:
+        args[0] = rnd_n(0x20); args[1] = rnd(); G32(0x760) = 1; break;
+    case 0x44:
+        args[0] = v % 3 == 0 ? rnd_n(0x180) : 0x10000 + rnd_n(0x180); args[1] = rnd(); break;
+    }
+    DVN(DV_CELLS);
+    put("\n#cell +%#x %#x %#x", cells[c].off, args[0], args[1]);
+    sc((uint32_t)(uintptr_t)SVC(cells[c].off), cells[c].n, args, &in, &out);
+    put_regs("cell", &out, cells[c].n, cells[c].off == 0x44 && !env_noecx ? 2 : 0);
+}
+
+/* the three CHAIN callbacks entered as CHAIN enters them (ecx = a), with distinct edx,
+ * the returned edx recorded.  List 0xb over the command ids, lists 2 and 3 over states. */
+static void dv_chain(uint32_t v)
+{
+    uint32_t list = v < 64 ? 0xb : v < 80 ? 2 : 3, args[2] = { 0, 0 };
+    struct regs in = seeds(), out;
+    if (ncbs[list] == 0) { put("\n#chain list %#x: none registered", list); return; }
+    if (list == 0xb) {
+        args[0] = 0x10000 + v * 6 + rnd_n(6);
+        record[0] = rnd(); record[1] = rnd(); record[2] = rnd(); record[3] = rnd();
+        args[1] = (uint32_t)(uintptr_t)record;
+    }
+    in.ecx = args[0];
+    DVN(DV_CHAIN_CALLS);
+    put("\n#chain list %#x a %#x", list, args[0]);
+    sc(cbs[list][0], 2, args, &in, &out);
+    /* edx is recorded, not compared (CHAIN-1, 1.9h2b).  CONTROLS_EDX=1 compares it on every variant, and on the four that differ on
+     * the unchanged tree (retail leaves a pointer into its own image, ours the last stub's leftover) it asserts the measured value
+     * of each side instead (pinned_edx), so a change in either is a difference. */
+    {
+        static const struct { uint32_t v; const char *retail, *ours; } pinned_edx[4] = PINNED_EDX;
+        uint32_t k, pin = 0;
+        for (k = 0; k < 4; k++) if (pinned_edx[k].v == v) {
+            char nb[24];
+            const char *want = cur == &retail ? pinned_edx[k].retail : pinned_edx[k].ours;
+            pin = 1;
+            nv_stack[nv_depth++] = in;
+            nv(out.edx, nb);
+            nv_depth--;
+            if (getenv("CONTROLS_PINLOG")) printf("pinned %u %s edx=%s\n", v, cur->name, nb);
+            if (getenv("CONTROLS_EDX") && strcmp(nb, want)) {
+                pinned_moved++;
+                printf("pinned edx moved: chain-edx variant %u %s expected %s got %s\n", v, cur->name, want, nb);
+            }
+        }
+        put_regs("callback", &out, 2, getenv("CONTROLS_EDX") && !pin ? 4 : 0);
+    }
+    if (out.edx != in.edx) DVN(DV_CHAIN_EDX);
+}
+
+/* the host's mouse hook (dx, dy, flags), called straight: flags 0..3, extreme dx and dy,
+ * in slew and out of it */
+static void dv_mouse(uint32_t v)
+{
+    static const uint32_t ext[8] = { 0, 1, 0xffffffffu, 0x7fff, 0x8000, 0xffff, 0x7fffffffu, 0x80000000u };
+    uint32_t flags = v % 4, i = (v / 4) % 8, args[3];
+    struct regs in = seeds(), out, rin = seeds(), rout;
+    G16(0x5dc) = (v / 32) & 1;
+    I32(0x115) = 1; I32(0x119) = 0;                         /* the mouse is the yoke */
+    sc((uint32_t)(uintptr_t)SVC(0x20), 0, NULL, &rin, &rout);      /* resume: captures */
+    nv_depth--;
+    if (mouse_cb == 0) { put("\n#mouse: no hook"); return; }
+    args[0] = ext[i]; args[1] = ext[(i * 3 + 1) % 8]; args[2] = flags;
+    DVN(DV_MOUSE);
+    put("\n#mouse dx %#x dy %#x flags %u slew %u", args[0], args[1], flags, G16(0x5dc));
+    sc(mouse_cb, 3, args, &in, &out);
+    put_regs("mouse", &out, 3, 0);
+}
+
+/* WINDOW calls back into CONTROLS during CONTROLS' +0x40/+0x48/+0x58 calls: ebx, esi and
+ * edi seeded at each level must survive it */
+static void dv_reent(uint32_t v)
+{
+    static const uint32_t ids[5] = { 0x10120, 0x10123, 0x10124, 0x1009d, 0x100af };
+    uint32_t id = ids[v % 5], i, args[2];
+    struct regs in = seeds(), out;
+    G32(0x760) = 1; G32(WIN_AT) = 0x9003;
+    for (i = 0; i < 5; i++) *(uint16_t *)(view + 0x1c + 2 * i) = (uint16_t)(0x0b01 * (i + 1));
+    *(uint32_t *)(view + 0x14) = (v / 5) & 1;
+    *(uint32_t *)(view + 0x18) = 0x9003;
+    G32(VIEW_AT) = (uint32_t)(uintptr_t)view;
+    I32(0xeb) = 1; I32(0x0e8) = 0;                          /* the eye moved: a view key looks */
+    reent_mode = 1;
+    DVN(DV_REENT);
+    args[0] = id; args[1] = rnd();
+    put("\n#reent command %#x kind %u", id, (v / 5) & 1);
+    sc((uint32_t)(uintptr_t)SVC(0x44), 2, args, &in, &out);
+    reent_mode = 0;
+    put_regs("+0x44", &out, 2, env_noecx ? 0 : 2);
+}
+
+/* SMOKE_TOGGLE with the smoke on: MAIN +0x8c (the else branch the scenarios never reach, +0x5d8 is 0 at setup);
+ * and with it off, MAIN +0x84 */
+static void dv_smoke(uint32_t v)
+{
+    struct regs in = seeds(), out;
+    uint32_t args[2];
+    G8(0x838) = 0; G32(0x5d4) = 1; G32(0x5d8) = v & 1; G32(0x760) = v & 2 ? 1 : 0;
+    args[0] = 0x10017; args[1] = rnd();
+    if (v & 1) DVN(DV_SMOKE_ELSE);
+    put("\n#smoke on %u", v & 1);
+    sc((uint32_t)(uintptr_t)SVC(0x44), 2, args, &in, &out);
+    put_regs("+0x44", &out, 2, env_noecx ? 0 : 2);
+}
+
+/* EXIT with the multiplayer confirm (+0x122c = 1): UTIL +0xa4's answer 0x40 quits, anything else does not */
+static void dv_exit(uint32_t v)
+{
+    static const uint32_t answers[4] = { 0x40, 0x41, 0, 0xffffffffu };
+    struct regs in = seeds(), out;
+    uint32_t args[2];
+    G32(0x122c) = v < 4 ? 1 : 0;
+    util_alert_answer = answers[v & 3];
+    args[0] = 0x100c4; args[1] = rnd();
+    if (v < 4) DVN(DV_EXIT_CONFIRM);
+    put("\n#exit confirm %u answer %#x", v < 4, util_alert_answer);
+    sc((uint32_t)(uintptr_t)SVC(0x44), 2, args, &in, &out);
+    put_regs("+0x44", &out, 2, env_noecx ? 0 : 2);
+    util_alert_answer = 0x40;
+}
+
+static const struct dv {
+    const char *name;
+    void (*fn)(uint32_t);
+    uint32_t variants;
+} dvs[] = {
+    { "zoom-24", dv_zoom, 32 }, { "cells", dv_cells, 45 }, { "chain-edx", dv_chain, 96 },
+    { "mouse-hook", dv_mouse, 64 }, { "reentrant", dv_reent, 10 },
+    { "smoke-off", dv_smoke, 4 }, { "exit-confirm", dv_exit, 5 },
+};
+
+/* drop the leftover lines (see put_regs) from a side's transcript */
+static void dv_filter(struct side *s)
+{
+    char *in = s->transcript, *out = s->transcript, *end = in + s->length;
+    while (in < end) {
+        char *nl = memchr(in, '\n', (size_t)(end - in));
+        size_t len = nl ? (size_t)(nl - in) + 1 : (size_t)(end - in);
+        if (strncmp(in, "  leftover ", 11) != 0) { memmove(out, in, len); out += len; }
+        in += len;
+    }
+    s->length = (uint32_t)(out - s->transcript);
+}
+
+static void dv_side(struct side *s, uint32_t vec, uint32_t variant)
+{
+    cur = s; s->length = 0; adv_ctr = 0; mouse_cb = 0; reent_mode = 0; nv_depth = 0;
+    memcpy(s->image, s->pristine, IMAGE_SIZE);
+    helper_restore(&util); helper_restore(&numeric);
+    scenario_seed = (0x1badf00du ^ (vec * 0x9e3779b1u) ^ (variant * 0x85ebca6bu)) | 1;
+    rng = scenario_seed;
+    acc_reset(); di_reset(); fx_write(); g_setup();
+    memset(ncbs, 0, sizeof ncbs);
+    put("directed %s %u", dvs[vec].name, variant);
+    inside = 1;
+    if (__builtin_setjmp(fault_jb) == 0) put(" init -> %#x", call0((uint32_t)SVC(4)));
+    inside = 0;
+    joy_setup();
+    put("\n");
+    faulted = 0; inside = 1;
+    if (__builtin_setjmp(fault_jb) == 0) dvs[vec].fn(variant);
+    inside = 0;
+    put_state();
+    fx_dump();
+    put("\n");
+    cur = NULL;
+}
+
+/* run every vector on both sides; the number that differ.  CONTROLS_DV=name runs one. */
+static uint32_t directed(void)
+{
+    uint32_t vec, v, differ = 0;
+    const char *only = getenv("CONTROLS_DV");
+    counting = 0;
+    for (vec = 0; vec < sizeof dvs / sizeof *dvs; vec++) {
+        uint32_t bad = 0;
+        char which[256] = "";
+        if (only && strcmp(only, dvs[vec].name)) continue;
+        for (v = 0; v < dvs[vec].variants; v++) {
+            dv_side(&retail, vec, v);
+            dv_side(&ours, vec, v);
+            if (!getenv("CONTROLS_LEFTOVERS")) { dv_filter(&retail); dv_filter(&ours); }
+            if (retail.length != ours.length || memcmp(retail.transcript, ours.transcript, retail.length)) {
+                if (strlen(which) < 200) sprintf(which + strlen(which), " %u", v);
+                if (bad++ == 0) {
+                    uint32_t n = retail.length < ours.length ? retail.length : ours.length, i;
+                    const char *a = retail.transcript, *b = ours.transcript, *ls;
+                    for (i = 0; i < n && a[i] == b[i]; i++) ;
+                    ls = a + i; while (ls > a && ls[-1] != '\n') ls--;
+                    { const char *from = ls - 300 > a ? ls - 300 : a;
+                      printf("directed %s variant %u differs at byte %u\n--- retail:\n...%.700s\n--- ours:\n...%.700s\n",
+                             dvs[vec].name, v, i, from, b + (from - a)); }
+                }
+            }
+        }
+        printf("directed %s: %u variants, %u differ\n", dvs[vec].name, dvs[vec].variants, bad);
+        if (bad) printf("  differ at variants:%s\n", which);
+        differ += bad;
+    }
+    if (getenv("CONTROLS_EDX") && !only) {
+        printf("directed chain-edx pinned exceptions (variants 6, 13, 25, 38) asserted at their measured edx: %u moved\n", pinned_moved);
+        differ += pinned_moved;
+    }
+    for (v = 0; v < 10; v++)
+        printf("  directed %-40s retail %lu ours %lu\n", dv_branch[v], dvn[0][v], dvn[1][v]);
+    fflush(stdout);
+    return differ;
+}
+
 int main(int argc, char **argv)
 {
     uint32_t n = argc > 1 ? (uint32_t)arg_count(argv[1]) : 20000;
     uint32_t first = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 0) : 0;
-    uint32_t i, differ = 0;
+    uint32_t i, differ = 0, directed_differ;
 
+    env_noecx = getenv("CONTROLS_NOECX") != NULL;
+    env_ecxlog = getenv("CONTROLS_ECXLOG") != NULL;
     AddVectoredExceptionHandler(1, on_vectored);
     if (!getenv("CONTROLS_NOFILTER")) SetUnhandledExceptionFilter(on_fault);
     build_stubs();
@@ -2227,11 +2653,14 @@ int main(int argc, char **argv)
     helper_load(&numeric, "NUMERIC_retail.dll", 17);
     { struct import *im = (struct import *)GetProcAddress(util.module, "ImportTable");
       for (; im->id; im++) if (im->id == 17) im->link = numeric.link; }
+    *(void **)(util.link + 0xa4) = (void *)util_a4;
     helper_save(&util); helper_save(&numeric);
     load_side(&retail, "CONTROLS_retail.dll", "retail");
     fx_init(retail.module);
     load_side(&ours, "CONTROLS_ours.dll", "ours");
 
+    directed_differ = differ = directed();
+    if (getenv("CONTROLS_DIRECTED_ONLY") || (differ && getenv("CONTROLS_FIRST"))) n = 0;
     for (i = first; i < first + n; i++) {
         scenario = i;
         rng = 0x9e3779b9u ^ (i * 0x85ebca6bu);
@@ -2249,6 +2678,15 @@ int main(int argc, char **argv)
         if ((i + 1 - first) % 1000 == 0) { printf("%u scenarios, %u differ\n", i + 1 - first, differ); fflush(stdout); }
     }
     printf("controlsdiff: %u scenarios, %u differ\n", n, differ);
+    printf("  of them %u in the directed vectors, %u in the scenarios\n", directed_differ, differ - directed_differ);
+    if (env_ecxlog) {
+        uint32_t k;
+        for (k = 0; k < 0x200; k++)
+            if (ecxlog_seen[k]) printf("  ecx +0x44 command %#x: %u dispatches, %u differ%s\n", k, ecxlog_seen[k], ecxlog_bad[k],
+                                       ecxlog_bad[k] ? "" : "");
+        for (k = 0; k < 0x200; k++)
+            if (ecxlog_bad[k]) printf("  ecx differs: command %#x first retail %#x ours %#x\n", k, ecxlog_r[k], ecxlog_o[k]);
+    }
     printf("  dispatches %lu (after a crash %lu), axes %lu, engines %lu, events %lu\n",
            cover_cmd, cover_cmd_crash, cover_axis, cover_engine, cover_event);
     printf("  list 0xb commands %lu, list 2 frames %lu, list 3 frames %lu\n",

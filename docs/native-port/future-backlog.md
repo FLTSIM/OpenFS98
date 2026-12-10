@@ -12,6 +12,10 @@ Splits three ways, plus a flight model:
 - **Reimplemented FS9 stock gauges.** Most panels reference Microsoft stock gauges (Cessna, Bendix_King_Radio…) that ship with FS9, not the aircraft.
 - **Optional FS9 flight model** for FS9 aircraft.
 
+## FS2000 add-ons
+
+687 FS2000-only binaries turned up in the payware set (`payware-survey-2026-12-09.md`): gauges and modules built on FS2000's `FSRES`/`IMGUI`/`UTIL` C++ API, and aircraft under FS2000 folders on dual-format discs. Not FS98; same footing as FS9 support.
+
 ## Backlog
 
 1. Airports generated from X-Plane free data (taxiways, signage).
@@ -26,5 +30,6 @@ Splits three ways, plus a flight model:
 10. Player toggles to restore individual fixed retail bugs.
 11. Internet multiplayer (NAT traversal, lobbies), and DirectPlay peers on DirectX 5-only runtimes.
 12. A user-run 74-flight check for Mac, if Mac users report real issues.
+13. Third-party modules in `Modules/` (FS6IPC.DLL, Lago's LagoIntf/PlayIntf) through the guest, and the outside programs that talk to FS98 through FS6IPC (Windows first, through real window messages; Linux and Mac need a bridge).
 
 GPS output to the LAN for EFBs is now in the port, as the CAP-9 add-on.

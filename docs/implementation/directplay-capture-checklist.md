@@ -1,6 +1,6 @@
-# DirectPlay capture checklist (for Story 10.1)
+# DirectPlay capture checklist (for Story 11.1)
 
-Capture retail FS98 multiplayer over a real LAN, so Story 10.1 has its ground truth and Stories 10.2 and 10.4 have something to replay. Two Windows machines, one evening. Machines **A** and **B**.
+Capture retail FS98 multiplayer over a real LAN, so Story 11.1 has its ground truth and Stories 11.2 and 11.4 have something to replay. Two Windows machines, one evening. Machines **A** and **B**.
 
 ## Before you start (both machines)
 
@@ -11,7 +11,7 @@ Capture retail FS98 multiplayer over a real LAN, so Story 10.1 has its ground tr
    - the Windows version (`winver`);
    - the version of `C:\Windows\SysWOW64\dplayx.dll` (Properties → Details);
    - each machine's IPv4 address (`ipconfig`);
-   - which pressing is installed.
+   - which pressing is installed, and whether Patch Set 1 is applied (`FLTSIM98.EXE` Properties → Version: 6.10.446 means patched).
 5. **Firewall:** allow FS98 on private networks when Windows asks. If it doesn't ask, add inbound rules for UDP 47624 and TCP/UDP 2300–2400. Note which you did.
 6. **Clocks:** sync both (Settings → Time → Sync now), so the two captures line up.
 
@@ -52,7 +52,7 @@ Put everything in one folder, `dplay-capture-YYYY-MM-DD/`:
 | `notes.txt` | Versions, addresses, firewall rules, the step times, anything odd (dialogs, errors, delays) |
 | `screens/` | Optional: screenshots of each multiplayer dialog page and of the host-left message |
 
-Keep the folder outside git: it holds real addresses, and it's test data. It belongs next to the references in `bin/`. Story 10.1's write-up cites it by name.
+Keep the folder outside git: it holds real addresses, and it's test data. It belongs next to the references in `bin/`. Story 11.1's write-up cites it by name.
 
 ## If something goes wrong
 

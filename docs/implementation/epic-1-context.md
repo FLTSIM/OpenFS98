@@ -41,6 +41,6 @@ Move the retail-ABI build (the decompiled game running under wine) onto the shar
 
 - Order within the epic: 1.1 then 1.2 (Makefile removal needs every target through CMake), then 1.3; 1.4 builds on 1.1; 1.7 then 1.8; 1.8 and 1.9 and 1.10 each need all difftests and flights to keep passing.
 - Stories 1.4, 1.8 are dispatchable module by module.
-- Story 1.6's recorded flight with a per-pass GLOBAL dump feeds Story 3.6's headless smoke run; its references are the baseline for Epic 3 (FR1).
-- Story 1.5's complete marker map is the starting point for Epic 4 (fixes).
-- Stories 1.7 to 1.9 prepare Epic 3 (native i386 target) and Epic 5 (64-bit move, which should change only `arena.h`).
+- Story 1.6's references are the 6.10.418 baseline. Epic 3 (Patch Set 1, added 2026-12-09) records 6.10.446 references, including the GLOBAL-dump flight, in Story 3.10; those feed Story 4.6's headless smoke run and are the baseline for Epic 4 (FR1).
+- Story 1.5's complete marker map is the starting point for Story 3.9 (the register against 446) and Epic 5 (fixes).
+- Stories 1.7 to 1.9 prepare Epic 4 (native i386 target) and Epic 6 (64-bit move, which should change only `arena.h`).

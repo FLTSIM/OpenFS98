@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Catalogue an FS98 CD pressing, and compare two catalogues (Story 6.1).
+"""Catalogue an FS98 CD pressing, and compare two catalogues (Story 7.1).
 
     python3 -B tools/pressing_catalogue.py catalogue SOURCE OUT.json
     python3 -B tools/pressing_catalogue.py compare REFERENCE.json OTHER.json
 
-SOURCE is an ISO 9660 image, a .cue (with its .bin, MODE1/2048 or MODE1/2352),
-or a folder (a mounted image or a drive). Images are unpacked with 7z.
+SOURCE is an ISO 9660 image (2048-byte sectors, or raw 2352-byte sectors under
+any name), a .cue (with its .bin: MODE1/2048, MODE1/2352 or MODE2/2352), or a
+folder (a mounted image or a drive). Images are unpacked with 7z.
 
 A catalogue records each file's size and SHA-256 and, for each PE, its link
 date, image base and one SHA-256 per resource (type/id/language), so a pressing
@@ -29,6 +30,7 @@ REFERENCE_EXE_SHA256 = 'f47c124a1ad44475a8a3a5ecbce83f5dc5d6e7dad78cf120b2061673
 SECTOR = 2048
 RAW_SECTOR = 2352
 RAW_DATA_OFFSET = 16  # MODE1/2352: 12 sync + 4 header bytes before the user data
+RAW_SYNC = b'\x00' + b'\xff' * 10 + b'\x00'
 
 
 def sha256(data):
@@ -44,24 +46,42 @@ def cue_to_iso(cue, out):
             bin_name = line.split('"')[1] if '"' in line else words[1]
         elif words[:1] == ['TRACK'] and mode is None and len(words) > 2:
             mode = words[2].upper()
-    if bin_name is None or mode not in ('MODE1/2048', 'MODE1/2352'):
-        raise SystemExit(f'{cue}: need a FILE and a MODE1/2048 or MODE1/2352 first track, found {mode}')
-    raw = cue.with_name(bin_name)
+    if bin_name is None or mode not in ('MODE1/2048', 'MODE1/2352', 'MODE2/2352'):
+        raise SystemExit(f'{cue}: need a FILE and a MODE1/2048, MODE1/2352 or MODE2/2352 first track, found {mode}')
+    # a CUE written elsewhere can name its BIN by an absolute path; the BIN sits beside the CUE
+    raw = cue.parent / Path(bin_name.replace('\\', '/')).name
     # shortcut: assumes the data track is first in the BIN (true of FS98's single-track CD)
     if mode == 'MODE1/2048':
         return raw
+    return raw_to_iso(raw, out)
+
+
+def raw_to_iso(raw, out):
+    """Keep the 2048 user-data bytes of each raw 2352-byte sector (Mode 1, or Mode 2 Form 1 / XA)."""
     with raw.open('rb') as src, out.open('wb') as dst:
         while sector := src.read(RAW_SECTOR):
             if len(sector) != RAW_SECTOR:
                 raise SystemExit(f'{raw}: size is not a multiple of {RAW_SECTOR}')
-            dst.write(sector[RAW_DATA_OFFSET:RAW_DATA_OFFSET + SECTOR])
+            start = RAW_DATA_OFFSET if sector[15] != 2 else RAW_DATA_OFFSET + 8  # Mode 2: 8-byte subheader
+            dst.write(sector[start:start + SECTOR])
     return out
+
+
+def is_raw_image(path):
+    """A raw 2352-byte-sector image saved under an .iso/.img name (it starts with the CD sync pattern)."""
+    with path.open('rb') as f:
+        return f.read(12) == RAW_SYNC
 
 
 def unpack(source, work):
     if source.is_dir():
         return source
-    image = cue_to_iso(source, work / 'track.iso') if source.suffix.lower() == '.cue' else source
+    if source.suffix.lower() == '.cue':
+        image = cue_to_iso(source, work / 'track.iso')
+    elif is_raw_image(source):
+        image = raw_to_iso(source, work / 'track.iso')
+    else:
+        image = source
     tree = work / 'tree'
     run = subprocess.run(['7z', 'x', '-y', f'-o{tree}', str(image)], capture_output=True, text=True)
     if run.returncode != 0:

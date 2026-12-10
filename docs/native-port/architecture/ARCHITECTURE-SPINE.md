@@ -137,7 +137,7 @@ graph LR
   - **References:** retail is recorded once under wine (the 74 flights plus scripted flights) into reference logs kept **outside git** (`bin/`). The manifest is committed: flight, commit, CD pressing, config and checksums.
   - **Where FRAMELOCK lives:** its clock, timers, script and blit logging live in `fs98win32`, which owns time and blits. The host marks a pass by calling `fs98_framelock_pass()` where retail's main loop reads the clock (`0x402177`). Lines go to the `fs98arena` log sink, and FRAMELOCK's own paths are host-native.
   - **Log rules:** the log grammar is frozen in `docs/tools.md`. Comparison is per window, on the last presented frame each pass. Modal loops advance the clock and run script lines at each idle wait. Dumps mask relocated dwords to null or non-null and log no handle values.
-  - **What compares against what:** CAP-1 against the retail references, and CAP-2 against an i386 run of the same commit. When i386 is removed, references are recorded once from the bug-fixed i386 build in the same way, and Windows x64 compares against those. Tier-2 targets compare within their documented tolerances.
+  - **What compares against what:** CAP-1 against the retail 6.10.446 references (epics Story 3.10; Story 1.6's 418 references stay for the 418 build), and CAP-2 against an i386 run of the same commit. When i386 is removed, references are recorded once from the bug-fixed i386 build in the same way, and Windows x64 compares against those. Tier-2 targets compare within their documented tolerances.
   - **Wine difftests** stay the tool for decompiling (MFC42), not for checking the port.
 
 ### AD-9 — One thread and one clock for FS98 code [ADOPTED]
@@ -274,6 +274,7 @@ graph LR
   - **Windows:** each top-level `HWND` (the main window, undocked views, dialogs) is its own borderless SDL window. `fs98win32` draws the Win98 title bars and borders.
   - **Coordinates:** Win32 coordinates and `GetSystemMetrics` refer to a virtual screen, a fixed 640×480 under FRAMELOCK and taken from the display otherwise, mapped onto real positions where the platform allows (positions are hints on Wayland).
   - **Events:** SDL events are consumed only inside `fs98win32`'s message retrieval (`GetMessage`, `PeekMessage`, `WaitMessage`, `MsgWaitForMultipleObjects`).
+  - **Guests:** `GetWindow` and `EnumWindows` return windows in Win98's order, and a guest's GDI drawing onto an FS98 window through `GetDC` lands in that window's surface and its presented frame, which FRAMELOCK compares (payware glass-cockpit gauges draw this way).
 
 ### AD-22 — Arena region map and one allocator
 
@@ -317,13 +318,22 @@ graph LR
 
 ### AD-27 — Testing the port
 
-- **Binds:** test tooling, every target; CAP-1…CAP-7
+- **Binds:** test tooling, every target; CAP-1…CAP-7, CAP-13, CAP-14
 - **Prevents:** a port verified only by whole flights; dialog drivers that need wine
 - **Rule:**
   - **Driving dialogs:** `main-dialogs` and `flights-play` drive dialogs through FRAMELOCK scripts inside `fs98win32`, not by posting messages from outside the process.
   - **Gauges:** CAP-7's guest-versus-native check runs a retail gauge binary in `fs98guest` and its decompiled native beside it on the same element inputs, comparing outputs.
   - **The flight check:** one scripted `tools/` target runs the 74-flight check for a given target and writes a report that compares across targets.
   - **Multiplayer:** an interop test hosts and joins against retail FS98 on Windows DirectPlay, in both directions, on two machines.
+
+### AD-28 — One FS98 version per build [ADOPTED]
+
+- **Binds:** every decompiled module, the host, the gauges, the build, test tooling; CAP-1, CAP-13
+- **Prevents:** a 446 module beside a 418 host; 446 changes checked only against our reading of them
+- **Rule:**
+  - **Switch:** `FS98_VERSION` (418 or 446) in the shared flag set. Version-specific code is chosen per function with `#if`; data initialisers, relocation and rebind lists, data-image rows and image bases come from per-version files (446 moved most module bases by +0x10000).
+  - **Oracle:** 418 is frozen. 446 deltas are verified against retail 446 (`isos/FLTSIM98.ISO`, the same code as `fs98pat1.exe`) under wine, in its own prefix.
+  - **Targets:** native targets build 446 only. `win32-retail` builds both while 418's baselines are needed.
 
 ## Consistency Conventions
 
@@ -388,17 +398,19 @@ graph LR
 
 | Capability | Lives in | Governed by |
 | --- | --- | --- |
-| CAP-1 i386 | host, modules, platform | AD-3, AD-4, AD-8, AD-11, AD-15, AD-18, AD-20, AD-27 |
+| CAP-1 i386 | host, modules, platform | AD-3, AD-4, AD-8, AD-11, AD-15, AD-18, AD-20, AD-27, AD-28 |
 | CAP-2/3 x86-64, Windows x64 | same | AD-1, AD-14, AD-15, AD-16, AD-17, AD-20, AD-23 |
 | CAP-3 Intel Mac, CAP-4 Apple Silicon (tier 2) | same | AD-1, AD-8, AD-20; SPEC tolerances |
 | CAP-5 retail dialogs | `fs98win32`, `fs98mfc` | AD-5, AD-6, AD-21, AD-25, AD-26 |
 | CAP-6 new FS98-style dialogs | `fs98mfc` | AD-25, AD-26 |
 | CAP-12 first-run setup | setup, `fs98mfc` | AD-10, AD-12, AD-13, AD-26 |
-| CAP-7 third-party aircraft and gauges | `fs98guest`, PANELS | AD-1, AD-7, AD-17, AD-19, AD-27 |
+| CAP-7 third-party aircraft and gauges | `fs98guest`, PANELS | AD-1, AD-7, AD-17, AD-19, AD-21, AD-27 |
 | CAP-8 native add-on modules | host, SDK headers | AD-2, AD-3, AD-13, AD-14 |
 | CAP-9 dual-built add-ons | add-on repos | AD-11, AD-14, AD-25 |
 | CAP-10 input, sound, timing | `fs98win32`, `fs98sdl` | AD-9, AD-21, AD-24 |
 | CAP-11 multiplayer | MULTIP, `fs98win32` DPLAY | AD-9, AD-24 |
+| CAP-13 FS98 6.10.446 | every module, host, gauges, build | AD-8, AD-11, AD-28 |
+| CAP-14 third-party scenery | FE and the scenery modules, setup | AD-8, AD-10 |
 
 ## Deferred
 

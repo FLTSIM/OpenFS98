@@ -27,7 +27,7 @@
   evidence: `gen_simsui_tables` goes later, together with `gen_host_rt_tables` and its `host_rt_rdata.inc` dump. `gen_sim1_native`, `gen_gauges`, `build_mdls` and `gen_mdl_crash` put retail data into `bin/` and stay `gen:` for the dump slices.
 - source_spec: `docs/implementation/spec-1-4d-runtime-and-resource-generators.md`
   summary: With the image checks removed from the resource: scripts, a pressing whose dialogs or other resources differ from the reference builds without error against the vtable and message-map tables committed for the reference image, and would fail only at run time.
-  evidence: maybe-false, medium if true. Owned by Story 6.1 (its resources AC now names the committed tables); method and known facts in docs/building.md, "Resources from another pressing". The November pressing rebuilt MAIN (gen_main_bitmap) and FLTSIM98.EXE (gen_host_resources, still guarded by gen_host_data's pin). Settle it with tools/pressing_catalogue.py compare. If resources differ, add a per-module resource-hash check that names the pressing.
+  evidence: maybe-false, medium if true. Owned by Story 7.1 (its resources AC now names the committed tables); method and known facts in docs/building.md, "Resources from another pressing". The November pressing rebuilt MAIN (gen_main_bitmap) and FLTSIM98.EXE (gen_host_resources, still guarded by gen_host_data's pin). Settle it with tools/pressing_catalogue.py compare. If resources differ, add a per-module resource-hash check that names the pressing.
 - source_spec: `docs/implementation/spec-1-4f-window-acontain-dynamic-data.md`
   summary: WINDOW's masks and code tail (retail keeps them in `.text`; ours is a `.rdata` copy) have no retail oracle other than s14 identity and `windowdiff`. `gen_window_data.py` checks retail against its own literals, not against the typed C in `window.c`.
   evidence: `gen_window_data.py` still asserts retail's masks, zero block and pitch words against its own literals, but not against the typed C in `window.c`; the tail is copied from retail at build time.
@@ -201,7 +201,7 @@
   evidence: Codex code review 2026-11-25; the runners at HEAD.
 
 - source_spec: `docs/implementation/spec-1-8j-flights-mpdialog-world-use-arena-h.md`
-  summary: Epic 5: the plain `(T *)(uintptr_t)x` casts left in FLIGHTS, MPDIALOG and WORLD. Fourteen are arena pointers: `mpdialog_flow.c` 517, 613-615, 629, 630, 632, 633, 742 (`char **`), 844, 846 and 875 (twelve), `mpdialog_session.c` 400 (`HELPINFO *`) and `world_search.c` 74. Two are `GetProcAddress` ordinals, not arena pointers, and must not become `fs98_ptr`: `flights_runtime.c` 283 and `mpdialog_runtime.c` 103 (the spec's line numbers 279 and 98 are for a different base).
+  summary: Epic 6: the plain `(T *)(uintptr_t)x` casts left in FLIGHTS, MPDIALOG and WORLD. Fourteen are arena pointers: `mpdialog_flow.c` 517, 613-615, 629, 630, 632, 633, 742 (`char **`), 844, 846 and 875 (twelve), `mpdialog_session.c` 400 (`HELPINFO *`) and `world_search.c` 74. Two are `GetProcAddress` ordinals, not arena pointers, and must not become `fs98_ptr`: `flights_runtime.c` 283 and `mpdialog_runtime.c` 103 (the spec's line numbers 279 and 98 are for a different base).
   evidence: slice 6b converted only the banned `(uint32_t)(uintptr_t)` casts; the plain casts are not lint-banned.
 
 - source_spec: `docs/implementation/spec-1-8j-flights-mpdialog-world-use-arena-h.md`
@@ -225,7 +225,7 @@
   evidence: as above; `docs/modules/dynamic.md`, `docs/modules/chain.md`.
 
 - source_spec: `docs/implementation/spec-1-8h-options-uses-arena-h.md`
-  summary: Epic 5: the plain `(T *)(uintptr_t)x` casts left in OPTIONS: `options_graphs.c:56`, `options_demo.c:89,118` (118 is the `(void *)(uintptr_t)0xcdcdcdcd` fill test, not an arena pointer), `options_keys.c:337`, `options_runtime.c:363` and `options_controls.c:349-351`.
+  summary: Epic 6: the plain `(T *)(uintptr_t)x` casts left in OPTIONS: `options_graphs.c:56`, `options_demo.c:89,118` (118 is the `(void *)(uintptr_t)0xcdcdcdcd` fill test, not an arena pointer), `options_keys.c:337`, `options_runtime.c:363` and `options_controls.c:349-351`.
   evidence: slice 6c converted only the banned `(uint32_t)(uintptr_t)` casts and the four `(uint8_t *)(uintptr_t)(uint32_t)` reverse casts; the plain casts are not lint-banned.
 
 - source_spec: `docs/implementation/spec-1-4z-two-harness-differences-fixed.md`
@@ -240,7 +240,7 @@
   summary: Unexplained: dynamicdiff scenario 14102 takes 11 retail faults with the pre-1.10b1 harness and 8 with the 1.10b1 harness (no hang, 0 differ retail against ours in both); the other 19,999 scenarios have identical fault and hang counts. Run alone (`DYNONLY=14102`) it hangs in both, so it could not be isolated; a harness address-space layout effect is suspected, not shown.
   evidence: ~/openfs98-verify/p110b1/ctl-results/dyn-oldharness.scen, dyn-raw.scen.
 - source_spec: `docs/implementation/spec-1-8i-simsui-uses-arena-h.md`
-  summary: Epic 5: the plain pointer casts through `uintptr_t` left in SIMSUI: 24 explicit `(T *)(uintptr_t)x` casts (`combo.c:156-159`, `listbox.c:154-157`, `check.c:113`, `textart.c:67,122`, `button.c:239,283`, `radio.c:111`, `tabs.c:52,397`, `dialog.c:441-443,475,481,483`, `text.c:95`, `groupbox.c:92`, `util.c:15`) and 14 `I32((uintptr_t)x, -8)` arguments (`check.c:113`, `textart.c:67,122`, `groupbox.c:89,92,107`, `button.c:283`, `edit.c:147,151`, `dialog.c:465`, `text.c:101`, `radio.c:111`, `font.c:184`, `tabs.c:462`), plus the image bias at `native.c:76`.
+  summary: Epic 6: the plain pointer casts through `uintptr_t` left in SIMSUI: 24 explicit `(T *)(uintptr_t)x` casts (`combo.c:156-159`, `listbox.c:154-157`, `check.c:113`, `textart.c:67,122`, `button.c:239,283`, `radio.c:111`, `tabs.c:52,397`, `dialog.c:441-443,475,481,483`, `text.c:95`, `groupbox.c:92`, `util.c:15`) and 14 `I32((uintptr_t)x, -8)` arguments (`check.c:113`, `textart.c:67,122`, `groupbox.c:89,92,107`, `button.c:283`, `edit.c:147,151`, `dialog.c:465`, `text.c:101`, `radio.c:111`, `font.c:184`, `tabs.c:462`), plus the image bias at `native.c:76`.
   evidence: slice 6d converted only the 11 banned `(uint32_t)(uintptr_t)` casts; the plain casts are not lint-banned, and SIMSUI's data is retail's window reached through `fs98_simsui_image`, not an arena image.
 - source_spec: `docs/implementation/spec-1-9f1-hg2d-scalar-registers-explicit.md`
   summary: Story 1.9f1 implements the scalar register boundaries. Both full N=20000 hg2ddiff runs reported 59 suites, 0 differ, equal per-suite totals and 19 equal, non-zero paired counters. Breaks caught 173/174 on baseline and 173/173 on candidate. Baseline's `haze early eax upper` is equivalent because CHAIN reloads eax and init discards it. All four flight runs matched 74/74. The reg_contracts rerun findings agree except for `+0xb0 BREAKS eax`, the deleted echo that PANELS discards. The PANELS model harness gave 20000 scenarios, 0 differ, and so did the original harness at `2167fa4`. `+0x60` and `+0xa4`, which the flights never call, are covered by the directed hg2ddiff checks (user decision, 2026-11-29). STKITTS rerun with sound disabled matched on both trees in both modes. The post-1.9e keep lint reports 0 `thunk-in`.
@@ -304,3 +304,6 @@
 - source_spec: `docs/implementation/spec-1-9g2h-g3d-flat-surfaces-explicit.md`
   summary: RESOLVED. Story 1.9g2h carries G3D's flat surface producers, indexed helpers, facing, shade and face loops (`0x1d/3e/27`) explicitly, reusing HG2D's `+0x40`/`+0x44` entries.
   evidence: Full proof passed 2026-12-09 (`~/openfs98-verify/p19g2h/run.DOnqqN`): identity, g3ddiff N=20000 with 51 surface cases and all inherited lanes, all sixteen HG2D suites, the mixed PE32 probe, G3D breaks 117/118 on both trees (the one miss is plane-facet-skip's historical crash; all new cases caught on their named witnesses), flights, Direct3D and G3D register contracts.
+- source_spec: `docs/implementation/spec-1-9h2a-controls-bridge-entries-explicit.md`
+  summary: Story 1.9h2b: CONTROLS' DEMO-facing register values (DEMO's EDI at `+0x24`, DEMO-4, the ECX DEMO reads after its second command, DEMO-3, and CHAIN's callback EDX continuation, CHAIN-1) become explicit, with a DEMO change.
+  evidence: split from 1.9h2 on 2026-12-09 (user chose CONTROLS-only first); trace `~/openfs98-verify/p19h2/trace.md`.

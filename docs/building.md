@@ -56,7 +56,7 @@ our modules were decompiled with (`src/*/*_runtime_tables.inc` and `*_tables.inc
 committed from the reference. A pressing whose resources differ would therefore build
 cleanly and could fail only at run time. Before such a pressing is supported, compare its
 resources with `python3 -B tools/pressing_catalogue.py compare bin/pressings/reference.json
-OTHER.json` and check every difference against those tables (Story 6.1). What is known
+OTHER.json` and check every difference against those tables (Story 7.1). What is known
 so far: the November pressing rebuilt MAIN, whose kneeboard bitmap `gen_main_bitmap.py`
 reads, and `FLTSIM98.EXE`, whose resources `gen_host_resources.py` reads. The host build
 no longer stops on a different EXE (the SHA-256 pin of the reference executable moved to `gen_host_rt_tables.py`, which `tools/ofs host-rt-tables-check` runs, and to the image headers); `tools/ofs data-images` compares the host's image with whichever `orig/FLTSIM98.EXE` is there.

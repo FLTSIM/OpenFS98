@@ -294,6 +294,16 @@
 - source_spec: `docs/implementation/spec-1-9g2h-g3d-flat-surfaces-explicit.md`
   summary: RESOLVED. Story 1.9g2h carries G3D's flat surface producers, indexed helpers, facing, shade and face loops (`0x1d/3e/27`) explicitly, reusing HG2D's `+0x40`/`+0x44` entries.
   evidence: Full proof passed 2026-12-09 (`~/openfs98-verify/p19g2h/run.DOnqqN`): identity, g3ddiff N=20000 with 51 surface cases and all inherited lanes, all sixteen HG2D suites, the mixed PE32 probe, G3D breaks 117/118 on both trees (the one miss is plane-facet-skip's historical crash; all new cases caught on their named witnesses), flights, Direct3D and G3D register contracts.
+- source_spec: `docs/implementation/spec-1-9g2i-g3d-lines-points-rows-explicit.md`
+  summary: RESOLVED. Story 1.9g2i carries G3D's line endpoints, point and text arguments, row cursors, counts and tails explicitly, and binds typed ABI-off HG2D `+0x38` and `+0x28` entries.
+  evidence: Full proof passed 2026-12-11 (`~/openfs98-verify/p19g2i/run.jmyO6I/queue.done` and `comparison.log`). Masked identity passed, both N=200 footers matched the archive, and paired N=20000 footers under `setarch -R` matched with zero differences or directed faults. All 18 HG2D suites and the mixed PE32 probe passed. Breaks caught 128/129 per tree with the historical `plane-facet-skip` crash as the sole miss. Both 74-flight software modes passed per tree with the approved ANTILLES sound timing allowance. Direct3D passed 8/8 per tree, including the candidate NEWYORK rerun, and the G3D register reports were equal.
+- source_spec: `docs/implementation/spec-1-9g2i-g3d-lines-points-rows-explicit.md`
+  summary: The rebuilt `0x206e3f9f` check covers the row-table arguments through the first model samples inside `row_ends` after both decodes. At the CD call-site instant, EBX/EDI/ESI/ECX correspond to C arguments in `op_row_table`. Exact register residency at that instant is deferred.
+  evidence: `~/openfs98-verify/p19g2i/implementer.md` (Fix round, item 2) and `fix-round.IH9Sc7/p2/rowidx-{baseline,candidate}/verdict.log`. The observers sample model-produced values, including the wrapped endpoint, and recover the input cursor from the 12-byte advance.
+- source_spec: `docs/implementation/spec-1-9g2i-g3d-lines-points-rows-explicit.md`
+  summary: g2j owns normalization, rotations, outcode arithmetic, point writers `0x0e/11/1a/29` and G3D `+0x3c`. g2k owns mesh traversal, G3D `+0x38` mesh compilation and the `+0x64` successor.
+  evidence: Boundaries & Constraints in the source spec and trace sections A and C in `~/openfs98-verify/p19g2i/trace.out`.
+
 - source_spec: `docs/implementation/spec-cleanup-5-break-verdicts-strict.md`
   summary: Cleanup 5d: harness C diagnostics separate retail/fixture failures and guards from candidate mismatches with a distinct exit (WORLD ownership guard per call site and facilities font, ALERTS/HELP/SIM/VIEWS/WORLD UI init, warning/suction and collection gauges, ADVDRV `BREAK=10` clean comparison and DLL restore), and the FLIGHTS alternate-DLL route distinguishes worker, driver, tool and retail errors from candidate differences; needs frozen-tree Wine runs before any count changes.
   evidence: split from cleanup 5 on 2026-12-10 (user); review findings 6 and 7 in `~/openfs98-verify/cleanup5/spec-review.out`.

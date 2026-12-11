@@ -397,6 +397,32 @@ A facet loop that runs past its fixture stops and counts as a difference,
 so a perturbed count reports instead of faulting. Full evidence runs
 from `~/openfs98-verify/p19g2h/queue.sh`.
 
+Story 1.9g2i passes endpoints and outcodes from `op_start` and `op_continue`
+through the streamed line path and passes indices from `op_start_index`
+and `op_continue_index` to `table_line`. `decode_flat_stream` returns the
+vertex and successor cursor. `line` passes endpoints through `clip_line_a`
+and `clip_line_b`, retaining the shared five- or ten-attempt budget and
+the different retest order at each end. `line_project` and `line_cached`
+pass projected A to `line_second` for the `+0x38` submission. The saved
+uncut endpoint, alias-sensitive image access and model residues remain
+part of the retail path.
+
+`point` and `value_point` take explicit vertices. `project_point` and
+`scale_point_depth` carry screen coordinates and the repaired depth
+quotient and remainder into the `+0x24` point and `+0x28` text submissions.
+`point` returns the rejected eye X or the renderer tail used by
+`op_row_mask`, including a zero depth-lookup index. `row_ends`, `row_steps`
+and `row_next` carry the decoded cursor, count and coordinates through
+the row arms. `op_row_table` retains the wrapped signed endpoint
+displacement and `edge_lights` uses the original strip count as divisor.
+
+The 19-case `line` lane covers streamed and indexed producers, clipping
+and projection, points and value text, and rows. Its 128 retail and
+rebuilt rows pin ordered effects, PC and markers, endpoint and payload
+values, and taken and exit edges with stack deltas. The paired run
+passed with zero differences or directed faults. See
+`~/openfs98-verify/p19g2i/run.jmyO6I/comparison.log`.
+
 ## Divides into the host's repair
 
 G3D divides by zero and into overflow and relies on the host's filter

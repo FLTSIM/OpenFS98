@@ -494,6 +494,16 @@ ADDED['tools/check_data_image.py'] = ('EXCEPTION', 'WINDOW_OWNERS', 'GAUGE_LAYOU
                                       'HEXFLOAT', 'FOLD_SOURCES', 'HG2D_TAILS', 'TAILS_ROWS')
 RETIRED_FUNCTIONS = {'tools/cmake_verify.py': ('break_counts',)}
 CHANGED_FUNCTIONS = {'tools/cmake_verify.py': ('need', 'break_verdict', 'is_break', 'execute')}
+# Story 1.9g2i, tools/g3d_breaks.py: the new line-lane tables, the runner functions that wire them in, and the
+# reviewed facet-gate-word re-pin (field 4 -> field 7, address-free) as the only changed SURFACE_WITNESSES entry
+ADDED['tools/g3d_breaks.py'] = ('LINE_NEW', 'LINE_PENDING', 'LINE_BROAD', 'LINE_BROAD_PENDING', 'LINE_VARIANTS',
+                                'LINE_PART2_CASES', 'LINE_FIELDS', 'LINE_EVENTS')
+CHANGED_FUNCTIONS['tools/g3d_breaks.py'] = ('add', 'entries_for_source', 'main', 'one', 'surface_edit')
+# dict tables whose named entries may change; every other entry, and the table's other keys, are still compared
+CHANGED_ENTRIES = {'tools/g3d_breaks.py': {'SURFACE_WITNESSES': ('facet-gate-word',)}}
+# Story 1.9g2i, this gate itself: CHANGED_ENTRIES, added-table subscripts, and the preservation base moved to ca40f7e
+ADDED['tools/check_break_verdicts.py'] = ('CHANGED_ENTRIES', 'ADDED', 'CHANGED_FUNCTIONS')  # allowlists grow per story by design
+CHANGED_FUNCTIONS['tools/check_break_verdicts.py'] = ('main', 'preservation', 'tables_of')
 
 
 def preservation(base):
@@ -515,9 +525,19 @@ def preservation(base):
             def literal(value):       # list() and friends are tables too: a call must not hide one
                 return isinstance(value, (ast.List, ast.Tuple, ast.Dict, ast.Constant, ast.Set)) or (
                     isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id in ('list', 'dict', 'tuple', 'set'))
-            return [ast.dump(n) for n in tree.body if isinstance(n, (ast.Assign, ast.AnnAssign))
+            def dump(n):
+                target = next((t.id for t in getattr(n, 'targets', []) if isinstance(t, ast.Name)), None)
+                keep = CHANGED_ENTRIES.get(name, {}).get(target)
+                if keep and isinstance(n.value, ast.Dict):   # drop only the declared keys, by constant key
+                    pairs = [(k, v) for k, v in zip(n.value.keys, n.value.values)
+                             if not (isinstance(k, ast.Constant) and k.value in keep)]
+                    return ast.dump(ast.Dict(keys=[k for k, _ in pairs], values=[v for _, v in pairs]))
+                return ast.dump(n)
+            return [dump(n) for n in tree.body if isinstance(n, (ast.Assign, ast.AnnAssign))
                     and literal(getattr(n, 'value', None))
                     and not any(isinstance(t, ast.Name) and t.id in RETIRED.get(name, ()) + ADDED.get(name, ())
+                                or isinstance(t, ast.Subscript) and isinstance(t.value, ast.Name)
+                                and t.value.id in ADDED.get(name, ())     # an entry set into an added table
                                 for t in getattr(n, 'targets', []))]
 
         def functions_of(tree):
@@ -537,7 +557,7 @@ def preservation(base):
 
 def main():
     args = sys.argv[1:]
-    base = args[args.index('--preservation-base') + 1] if '--preservation-base' in args else '083e35563e3d3a5d9ededa0af2f739c2fef167bd'  # 1.9h2a, the commit the cleanups landed on
+    base = args[args.index('--preservation-base') + 1] if '--preservation-base' in args else 'ca40f7e'  # cleanups 5a-5c and 6a, committed
     replay_dir = Path(args[args.index('--replay') + 1]) if '--replay' in args else Path.home() / 'openfs98-verify'
     entries_gate()
     lane_fixtures()

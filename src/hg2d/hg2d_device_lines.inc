@@ -99,6 +99,12 @@ void STDCALL hg2d_device_fixed_line(uint32_t surface, uint32_t first, uint32_t s
     device_lines_body(surface, first, second, third, fourth, 0, registers);
 }
 
+static void FS98_STDCALL device_fixed_line_native(fs98_addr surface, uint32_t x, uint32_t y,
+                                                  uint32_t end_x, uint32_t end_y)
+{
+    hg2d_device_fixed_line(surface, x, y, end_x, end_y);
+}
+
 void STDCALL hg2d_device_horizontal(uint32_t surface, uint32_t first, uint32_t second,
     uint32_t third)
 {

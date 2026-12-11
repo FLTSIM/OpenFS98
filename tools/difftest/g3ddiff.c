@@ -8827,19 +8827,19 @@ static int surface_witness(const struct surface_case *test, const struct side *s
     return bad;
 }
 
-static void surface_report_event(const struct surface_case *test, unsigned variant,
+static void report_directed_event(const char *lane, const char *name, unsigned variant,
                                  const char *kind, unsigned position, const struct flat_event *event)
 {
-    printf("G3D surface %s variant %u ours %s event %u phase %08x payload",
-           test->name, variant, kind, position, event->type);
+    printf("G3D %s %s variant %u ours %s event %u phase %08x payload",
+           lane, name, variant, kind, position, event->type);
     for (unsigned i = 0; i < 8; i++)
         printf(" %08x", event->values[i]);
     putchar('\n');
 }
 
-static int surface_compare_trace(const struct surface_case *test, unsigned variant)
+static int compare_directed_trace(const char *lane, const char *name, unsigned variant,
+                                  const struct surface_trace *a, const struct surface_trace *b)
 {
-    const struct surface_trace *a = &surface_reference, *b = &surface_seen;
     enum { LIMIT = sizeof surface_seen.events / sizeof *surface_seen.events };
     static uint16_t common[LIMIT + 1][LIMIT + 1];
     unsigned i = 0, j = 0;
@@ -8863,10 +8863,10 @@ static int surface_compare_trace(const struct surface_case *test, unsigned varia
                 align = 1;
             }
             if (j == b->count || (i < a->count && common[i + 1][j] >= common[i][j + 1])) {
-                surface_report_event(test, variant, "missing", i, &a->events[i]);
+                report_directed_event(lane, name, variant, "missing", i, &a->events[i]);
                 i++;
             } else {
-                surface_report_event(test, variant, "extra", j, &b->events[j]);
+                report_directed_event(lane, name, variant, "extra", j, &b->events[j]);
                 j++;
             }
             bad = 1;
@@ -8879,8 +8879,8 @@ static int surface_compare_trace(const struct surface_case *test, unsigned varia
                 occurrence += a->events[k].type == type;
             for (unsigned k = 0; k < 8; k++)
                 if (a->events[i].values[k] != b->events[j].values[k])
-                    printf("G3D surface %s variant %u ours checkpoint %08x occurrence %u field %u: %08x != %08x\n",
-                           test->name, variant, type, occurrence, k,
+                    printf("G3D %s %s variant %u ours checkpoint %08x occurrence %u field %u: %08x != %08x\n",
+                           lane, name, variant, type, occurrence, k,
                            a->events[i].values[k], b->events[j].values[k]);
             bad = 1;
         }
@@ -9045,7 +9045,7 @@ static unsigned check_surfaces(unsigned *faults, const char *focus)
                            memcmp(saved_tile, tile, sizeof saved_tile) ||
                            retail.length != ours.length || matching_length() != retail.length;
                     if (observer) {
-                        bad |= surface_compare_trace(test, variant);
+                        bad |= compare_directed_trace("surface", test->name, variant, &surface_reference, &surface_seen);
                         if (memcmp(&flat_reference, &flat_seen, sizeof flat_seen)) {
                             flat_report(test->name);
                             bad = 1;
@@ -9084,6 +9084,805 @@ static unsigned check_surfaces(unsigned *faults, const char *focus)
     return differs;
 }
 
+/* The line, point and row variants use the same CD image on both frozen trees. */
+enum line_fixture {
+    STREAM_SLOT, STREAM_MAP, STREAM_CHAIN, INDEX_SIGNS, INDEX_OVERLAP, INDEX_REJECT,
+    LINE_PLANES, LINE_FIVE, LINE_TEN, LINE_RAW, LINE_PAIR,
+    POINT_CONE, POINT_DEPTH, POINT_HIGHLIGHT, VALUE_TEXT, ROW_STEP, ROW_TABLE,
+    ROW_HIGHLIGHT, ROW_MASK
+};
+
+static const struct line_case {
+    const char *name;
+    enum line_fixture fixture;
+    unsigned variants;
+} line_cases[] = {
+    {"stream-slot", STREAM_SLOT, 2},
+    {"stream-map-word", STREAM_MAP, 3},
+    {"stream-cache-chain", STREAM_CHAIN, 3},
+    {"index-exchange-signs", INDEX_SIGNS, 2},
+    {"index-overlap", INDEX_OVERLAP, 2},
+    {"index-common-reject", INDEX_REJECT, 2},
+    {"line-planes", LINE_PLANES, 10},
+    {"line-budget-five", LINE_FIVE, 2},
+    {"line-budget-ten", LINE_TEN, 2},
+    {"line-raw", LINE_RAW, 2},
+    {"line-projected-pair", LINE_PAIR, 4},
+    {"point-cone-edges", POINT_CONE, 9},
+    {"point-depth-repair", POINT_DEPTH, 3},
+    {"point-highlight-word", POINT_HIGHLIGHT, 3},
+    {"value-text-gates", VALUE_TEXT, 6},
+    {"row-step-width", ROW_STEP, 3},
+    {"row-table-wrap", ROW_TABLE, 2},
+    {"row-highlight", ROW_HIGHLIGHT, 2},
+    {"row-mask-tail", ROW_MASK, 2},
+};
+
+/* Each pair names a CD instruction address and the corresponding phase.
+ * A store phase uses its successor address to sample the committed value. */
+#define LINE_TRAP(at) {at, 0, 0, 0, 0}
+static struct flat_trap line_traps[] = {
+    LINE_TRAP(0x206e37f6), LINE_TRAP(0x206e3892), LINE_TRAP(0x206e122c),
+    LINE_TRAP(0x206e1245), LINE_TRAP(0x206e1261), LINE_TRAP(0x206e127b),
+    LINE_TRAP(0x206e3888), LINE_TRAP(0x206e38c3),
+    LINE_TRAP(0x206e38f4), LINE_TRAP(0x206e38fe), LINE_TRAP(0x206e3903),
+    LINE_TRAP(0x206e3ae9), LINE_TRAP(0x206e3b29), LINE_TRAP(0x206e3b4b),
+    LINE_TRAP(0x206e3b2f), LINE_TRAP(0x206e3b35), LINE_TRAP(0x206e3b3b),
+    LINE_TRAP(0x206e3b51), LINE_TRAP(0x206e3b57), LINE_TRAP(0x206e3b5d),
+    LINE_TRAP(0x206e3b72), LINE_TRAP(0x206e3b80),
+    LINE_TRAP(0x206e16a2), LINE_TRAP(0x206e16e7), LINE_TRAP(0x206e170a),
+    LINE_TRAP(0x206e1732), LINE_TRAP(0x206e173a), LINE_TRAP(0x206e21c7),
+    LINE_TRAP(0x206e2206), LINE_TRAP(0x206e18ee), LINE_TRAP(0x206e1934),
+    LINE_TRAP(0x206e1978), LINE_TRAP(0x206e19be), LINE_TRAP(0x206e2335),
+    LINE_TRAP(0x206e2347), LINE_TRAP(0x206e2370), LINE_TRAP(0x206e2396),
+    LINE_TRAP(0x206e2398), LINE_TRAP(0x206e23c7), LINE_TRAP(0x206e23f1),
+    LINE_TRAP(0x206e23fa), LINE_TRAP(0x206e2400),
+    LINE_TRAP(0x206e2432), LINE_TRAP(0x206e2435), LINE_TRAP(0x206e25f0),
+    LINE_TRAP(0x206e2452), LINE_TRAP(0x206e245f),
+    LINE_TRAP(0x206e2485), LINE_TRAP(0x206e248e), LINE_TRAP(0x206e24b5), LINE_TRAP(0x206e24be),
+    LINE_TRAP(0x206e24d7), LINE_TRAP(0x206e24ef), LINE_TRAP(0x206e250a),
+    LINE_TRAP(0x206e253f), LINE_TRAP(0x206e2542),
+    LINE_TRAP(0x206e3f9f), LINE_TRAP(0x206e3ff8), LINE_TRAP(0x206e4049),
+    LINE_TRAP(0x206e406e), LINE_TRAP(0x206e40a3), LINE_TRAP(0x206e3f58),
+    LINE_TRAP(0x206e3f6e), LINE_TRAP(0x206e3f7d),
+    LINE_TRAP(0x206e45e6), LINE_TRAP(0x206e462c), LINE_TRAP(0x206e4639),
+    LINE_TRAP(0x206e4656), LINE_TRAP(0x206e465f), LINE_TRAP(0x206e4686), LINE_TRAP(0x206e468f),
+    LINE_TRAP(0x206e46c1), LINE_TRAP(0x206e4706), LINE_TRAP(0x206e4709),
+};
+#undef LINE_TRAP
+
+static struct flat_trap *line_pending;
+struct line_workspace {
+    struct surface_trace seen, reference;
+    uint8_t images[2][IMAGE_SIZE];
+    uint8_t globals[GLOBAL_SIZE];
+    uint8_t window[sizeof window_rec];
+    uint8_t tables[3][0x4000];
+    uint8_t row_table[0x11000];
+    enum line_fixture fixture;
+    unsigned row_interior;
+};
+
+/* Keep the line lane's large buffers out of the PE image. Its static
+ * footprint would move the inherited corpus's Win32 arena and programs. */
+static struct line_workspace *line_workspace;
+static uint8_t *line_program;
+static uint8_t *line_table, *row_table;
+static unsigned line_draws;
+
+static void line_record(uint32_t stage, const uint32_t regs[7], int hardware)
+{
+    const uint8_t *im = cur->image;
+    uint32_t pc = r32(im + 0x126) - (uint32_t)(uintptr_t)line_program;
+
+    int point_row = (stage >= 0x206e2452 && stage <= 0x206e2542) ||
+                    (stage >= 0x206e3ef0 && stage <= 0x206e40a3) ||
+                    (stage >= 0x206e45e6 && stage <= 0x206e4709);
+
+    if (stage != 0x206e25f0 && point_row != (line_workspace->fixture >= POINT_CONE))
+        return;
+    /* The long wrapped-table case compares every destination and its
+     * canaries. Sample the first two steps to keep the trace bounded. */
+    if (stage == 0x206e40a3 && line_workspace->fixture == ROW_TABLE &&
+        line_workspace->row_interior++ >= 2)
+        return;
+    if (line_workspace->seen.count == sizeof line_workspace->seen.events / sizeof *line_workspace->seen.events) {
+        line_workspace->seen.overflow = 1;
+        return;
+    }
+    struct flat_event *event = &line_workspace->seen.events[line_workspace->seen.count++];
+    uint32_t *v = event->values;
+    event->type = stage;
+    v[0] = pc;
+    switch (stage) {
+    case 0x206e37f0: case 0x206e388c: case 0x206e122c:
+    case 0x206e123f: case 0x206e125b: case 0x206e127b:
+        v[1] = im[0x156];
+        v[2] = regs[3] - (uint32_t)(uintptr_t)line_program;
+        if (stage == 0x206e127b) {
+            v[3] = regs[6];
+            v[4] = regs[5];
+            v[5] = regs[2];
+        }
+        break;
+    case 0x206e3888:
+        for (unsigned axis = 0; axis < 3; axis++)
+            v[1 + axis] = r32(im + 0xe4 + 4 * axis);
+        v[4] = im[0x11f] | (uint32_t)im[0x120] << 8;
+        v[5] = r16(im + 0x46ca);
+        v[6] = regs[0];
+        v[7] = regs[4] - (uint32_t)(uintptr_t)line_table;
+        break;
+    case 0x206e38c3: case 0x206e38f4:
+        for (unsigned axis = 0; axis < 3; axis++)
+            v[1 + axis] = r32(im + 0xc0 + 4 * axis);
+        v[4] = im[0x11c] | (uint32_t)im[0x120] << 8;
+        break;
+    case 0x206e38fe:
+        for (unsigned axis = 0; axis < 3; axis++) {
+            v[1 + axis] = r32(im + 0xcc + 4 * axis);
+            v[4 + axis] = r32(im + 0xd8 + 4 * axis);
+        }
+        v[7] = regs[0];
+        break;
+    case 0x206e3ae9:
+        v[1] = regs[0];
+        v[2] = regs[3];
+        v[3] = r16(im + 0x46ca);
+        break;
+    case 0x206e3b29: case 0x206e3b4b: {
+        /* CD's ESI is the slot address. The rebuilt model has produced the same address in EAX (A) and
+         * EBX (B) by this point, so read those rather than a register assigned for the sample. */
+        uint32_t slot = hardware ? regs[4] : regs[stage == 0x206e3b29 ? 0 : 3];
+        v[1] = as_offset(cur, slot);
+        if (v[1] == slot)
+            v[1] -= (uint32_t)(uintptr_t)line_table;
+        break;
+    }
+    case 0x206e3b2f: case 0x206e3b35: case 0x206e3b3b:
+    case 0x206e3b51: case 0x206e3b57: case 0x206e3b5d:
+    case 0x206e3b72: case 0x206e3b80:
+        for (unsigned axis = 0; axis < 6; axis++)
+            v[1 + axis] = r32(im + 0xc0 + 4 * axis);
+        v[7] = im[0x120] | (uint32_t)im[0x11c] << 8 | (uint32_t)im[0x11e] << 16;
+        break;
+    case 0x206e16a2:
+        v[1] = regs[1];
+        v[2] = im[0x11c] | (uint32_t)im[0x11e] << 8;
+        break;
+    case 0x206e16e7: case 0x206e170a: case 0x206e1732: case 0x206e173a:
+    case 0x206e21c7: case 0x206e2206:
+    case 0x206e18ee: case 0x206e1934: case 0x206e1978: case 0x206e19be:
+        for (unsigned axis = 0; axis < 6; axis++)
+            v[1 + axis] = r32(im + 0xc0 + 4 * axis);
+        v[7] = im[0x167] | (uint32_t)im[0x11c] << 8 | (uint32_t)im[0x11e] << 16;
+        break;
+    case 0x206e2370: case 0x206e2396: case 0x206e23c7: case 0x206e23f1:
+        v[1] = regs[0] - regs[6];
+        v[2] = regs[2];
+        v[3] = regs[6];
+        v[4] = regs[0];
+        v[5] = regs[1];
+        v[6] = regs[3];
+        v[7] = im[0x120];
+        break;
+    case 0x206e23f4: case 0x206e23fa:
+        v[1] = r32(im + 0x2e6);
+        v[2] = r32(im + 0x2ea);
+        v[3] = im[0x120];
+        break;
+    case 0x206e2432: case 0x206e2435:
+        v[1] = regs[3] - (uint32_t)(uintptr_t)window_rec;
+        v[2] = regs[1];
+        v[3] = regs[2];
+        v[4] = regs[4];
+        v[5] = regs[5];
+        v[6] = regs[6];
+        v[7] = regs[0] == (uint32_t)(uintptr_t)(hardware || stage == 0x206e2435 ?
+                                                 hg2d : global);
+        line_draws += stage == 0x206e2432;
+        break;
+    case 0x206e2452: case 0x206e245f: case 0x206e462c: case 0x206e4639:
+        v[1] = regs[0];
+        v[2] = regs[2];
+        v[3] = regs[3];
+        v[4] = regs[1];
+        v[5] = regs[6];
+        break;
+    case 0x206e2485: case 0x206e248e: case 0x206e24b5: case 0x206e24be:
+    case 0x206e4656: case 0x206e465f: case 0x206e4686: case 0x206e468f:
+        v[1] = r32(im + 0x2f6);
+        v[2] = r32(im + 0x2f2);
+        break;
+    case 0x206e24d7: case 0x206e24ef:
+        v[1] = regs[3];
+        v[2] = regs[1];
+        v[3] = r16(im + 0x4200);
+        v[4] = r16(im + 0x41fe);
+        v[5] = r16(global + 0x1286);
+        v[6] = r32(global + 0x2ec);
+        v[7] = r16(global + 0x1206);
+        break;
+    case 0x206e250a: case 0x206e46c1:
+        v[1] = regs[0];
+        v[2] = regs[2];
+        v[3] = regs[3];
+        v[4] = r32(im + 0xc8);
+        break;
+    case 0x206e253f: case 0x206e4706:
+        v[1] = regs[5] - (uint32_t)(uintptr_t)window_rec;
+        v[2] = regs[3];
+        v[3] = regs[1];
+        v[4] = regs[4];
+        v[5] = regs[2];
+        v[6] = stage == 0x206e253f ? regs[6] : r16(im + 0x46d8);
+        v[7] = stage == 0x206e253f ? 0 : r32(im + 0x46d4) - (uint32_t)(uintptr_t)global;
+        if (stage == 0x206e4706 && v[7] >= sizeof global)
+            v[7] = as_offset(cur, r32(im + 0x46d4)) | 0x80000000u;
+        line_draws++;
+        break;
+    case 0x206e2542: case 0x206e4709:
+        v[1] = regs[0];
+        v[2] = regs[1];
+        v[3] = regs[2];
+        break;
+    case 0x206e45e6:
+        v[1] = r32(im + 0x46d4) - (uint32_t)(uintptr_t)global;
+        if (v[1] >= sizeof global)
+            v[1] = as_offset(cur, r32(im + 0x46d4)) | 0x80000000u;
+        v[2] = r16(im + 0x46d8);
+        v[3] = r32((const uint8_t *)(uintptr_t)r32(im + 0x46d4));
+        break;
+    case 0x206e3f9f:
+        /* The rebuilt sample follows both decodes inside row_ends, so its ESI is 12 past CD's call-site ESI. */
+        v[1] = regs[3] - (uint32_t)(uintptr_t)row_table;
+        v[2] = regs[5] - (uint32_t)(uintptr_t)row_table;
+        v[3] = regs[4] - (hardware ? 0 : 12) - (uint32_t)(uintptr_t)line_program;
+        v[4] = regs[1];
+        break;
+    case 0x206e3ff8:
+        v[1] = as_offset(cur, regs[3]);
+        v[2] = as_offset(cur, regs[5]);
+        if (v[1] == regs[3])
+            v[1] -= (uint32_t)(uintptr_t)row_table;
+        if (v[2] == regs[5])
+            v[2] -= (uint32_t)(uintptr_t)row_table;
+        v[3] = regs[4] - (uint32_t)(uintptr_t)line_program;
+        v[4] = regs[1];
+        break;
+    case 0x206e4049: case 0x206e406e:
+        v[1] = regs[1];
+        v[2] = regs[0];
+        v[3] = regs[2];
+        v[4] = r32(im + 0xf8);
+        v[5] = r32(im + 0xfc);
+        v[6] = r32(im + 0x100);
+        break;
+    case 0x206e40a3:
+        v[1] = regs[0];
+        v[2] = regs[3];
+        v[3] = regs[2];
+        break;
+    case 0x206e3f58:
+        v[1] = regs[4] - (uint32_t)(uintptr_t)line_program;
+        v[2] = regs[0] & 0xff;
+        v[3] = regs[1];
+        v[4] = r32(im + 0xc4);
+        break;
+    case 0x206e3f6e:
+        v[1] = regs[3];
+        v[2] = regs[4] - (uint32_t)(uintptr_t)line_program;
+        v[3] = regs[1];
+        break;
+    case 0x206e3f7d:
+        v[1] = regs[3];
+        v[2] = regs[0] - (uint32_t)(uintptr_t)line_program;
+        v[3] = regs[1];
+        break;
+    case 0x206e25f0: case 0x206e3903: case 0x206e2335: case 0x206e2347: case 0x206e2398:
+        v[1] = im[0x120];
+        v[2] = im[0x11d];
+        break;
+    }
+}
+
+static void line_observer(uint32_t stage)
+{
+    uint32_t regs[7];
+    for (unsigned i = 0; i < 7; i++)
+        regs[i] = *flat_regs[i];
+    line_record(stage, regs, 0);
+}
+
+static LONG WINAPI line_breakpoint(EXCEPTION_POINTERS *exception)
+{
+    CONTEXT *c = exception->ContextRecord;
+    DWORD code = exception->ExceptionRecord->ExceptionCode;
+    uint32_t at = (uint32_t)(uintptr_t)exception->ExceptionRecord->ExceptionAddress;
+
+    if (!in_g3d || cur != &retail)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (code == EXCEPTION_SINGLE_STEP && line_pending) {
+        *(uint8_t *)(uintptr_t)line_pending->address = 0xcc;
+        line_pending = NULL;
+        c->EFlags &= ~0x100u;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    if (code != EXCEPTION_BREAKPOINT)
+        return EXCEPTION_CONTINUE_SEARCH;
+    for (unsigned i = 0; i < sizeof line_traps / sizeof *line_traps; i++) {
+        struct flat_trap *trap = &line_traps[i];
+        if (trap->address != at)
+            continue;
+        uint32_t phase = at;
+        switch (at) {
+        case 0x206e37f6: phase = 0x206e37f0; break;
+        case 0x206e3892: phase = 0x206e388c; break;
+        case 0x206e1245: phase = 0x206e123f; break;
+        case 0x206e1261: phase = 0x206e125b; break;
+        case 0x206e23fa: phase = 0x206e23f4; break;
+        case 0x206e2400: phase = 0x206e23fa; break;
+        }
+        const uint32_t regs[] = {c->Eax, c->Ecx, c->Edx, c->Ebx, c->Esi, c->Edi, c->Ebp};
+        line_record(phase, regs, 1);
+        *(uint8_t *)(uintptr_t)at = trap->original;
+        line_pending = trap;
+        c->Eip = at;
+        c->EFlags |= 0x100u;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static unsigned line_program_bytes(const struct line_case *test, unsigned variant, uint8_t *code)
+{
+    switch (test->fixture) {
+    case STREAM_SLOT:
+        return surface_stream(code, 0x06, 2, -3, 5, variant);
+    case STREAM_MAP:
+        return surface_stream(code, 0x07, 2, 3, 9, 0);
+    case STREAM_CHAIN:
+        if (variant == 1)
+            return surface_stream(code, 0x07, 2, 3, 9, 0);
+        surface_stream(code, 0x06, 1, 1, 8, 0);
+        surface_stream(code + 8, 0x07, 12, 2, 7, 0);
+        surface_stream(code + 16, 0x07, 3, 0, 9, 0);
+        return 24;
+    case INDEX_SIGNS: case INDEX_OVERLAP: case INDEX_REJECT:
+    case LINE_PLANES: case LINE_FIVE: case LINE_TEN:
+        w16(code, 0x0f);
+        w16(code + 2, test->fixture == INDEX_SIGNS && variant == 0 ? 1 :
+                       test->fixture == INDEX_SIGNS ? 0x8001 : 0);
+        w16(code + 4, 0x10);
+        w16(code + 6, test->fixture == INDEX_SIGNS && variant == 0 ? 0x8002 : 2);
+        return 8;
+    case POINT_CONE:
+        if (variant >= 7) {
+            if (variant == 8) {
+                w16(code, 0x28);
+                w16(code + 2, 0x100);
+                w16(code + 8, 1);
+                return 10;
+            }
+            return surface_stream(code, 0x37, 0, 0, 1, 0);
+        }
+        /* The high-bit index has a separate signed-address decoy. */
+        w16(code, 0x80);
+        w16(code + 2, variant == 6 ? 0xffff : 1);
+        return 4;
+    case POINT_DEPTH:
+    case POINT_HIGHLIGHT:
+        w16(code, 0x80);
+        w16(code + 2, 1);
+        return 4;
+    case VALUE_TEXT:
+        surface_stream(code, 0x91, 0, 0, 1, 0);
+        w16(code + 8, variant == 1 ? (uint16_t)-4 : 3);
+        w16(code + 10, 0x91a1);
+        return 12;
+    case ROW_STEP:
+    case ROW_TABLE:
+        w16(code, 0x31);
+        w16(code + 2, (uint16_t)-1);
+        w16(code + 4, test->fixture == ROW_TABLE ? (variant == 0 ? 0x0801 : 4) :
+                       variant == 0 ? 0 : variant == 1 ? 0xffff : 1);
+        w16(code + 6, 3);
+        w16(code + 10, 1);
+        w16(code + 12, (uint16_t)-5);
+        w16(code + 14, 4);
+        w16(code + 16, 2);
+        return 18;
+    case ROW_HIGHLIGHT:
+    case ROW_MASK:
+        w16(code, test->fixture == ROW_MASK ? 0x36 : variant ? 0x45 : 0x35);
+        w16(code + 6, 1);
+        w16(code + 12, 1);
+        w16(code + 14, test->fixture == ROW_MASK ? 9 : 3);
+        if (test->fixture == ROW_MASK) {
+            code[0x26] = variant != 0;
+            code[0x27] = variant == 0;
+            /* Give both the expected and the mutated landing a terminator. */
+            return 0x1e + ((variant ? 192 : 320) + 15) / 16;
+        }
+        return 16;
+    default:
+        return surface_stream(code, 0x07, 1, 1, 8, 0);
+    }
+}
+
+static void seed_point_row(struct side *side, enum line_fixture fixture, unsigned variant)
+{
+    uint8_t *im = side->image;
+
+    w32(global + 0xce0, 0);
+    w32(global + 0x320, 7);
+    w16(global + 0xd42, 3);
+    w16(global + 0x1206, 0x1212);
+    w16(global + 0x1286, 0x0101);
+    w16(im + 0x4200, 0x1501);
+    w16(im + 0x41fe, 0x1501);
+    surface_point(line_table + 16, 53, -72, 181, 0x99aa);
+
+    switch (fixture) {
+    case POINT_CONE: {
+        static const int xy[][2] = {{64, 0}, {-64, 0}, {-65, 0},
+                                     {29, 64}, {29, -64}, {29, -65}};
+        if (variant < sizeof xy / sizeof *xy)
+            surface_point(line_table + 16, xy[variant][0], xy[variant][1], 64, 0x99aa);
+        if (variant == 6) {
+            surface_point(line_table + 0xffff0, 43, -25, 109, 0x99bb);
+            surface_point(line_table - 16, 67, -39, 199, 0x99cc);
+        }
+        if (variant == 7)
+            w16(global + 0xdca, 0x0100);
+        break;
+    }
+    case POINT_DEPTH:
+        /* 60*18/180 yields an integral projection, while 180+1
+         * crosses its pixel boundary. Clear Z's high bit before DIV. */
+        surface_point(line_table + 16, 60, -72, 180, 0x99aa);
+        w32(global + 0x100, 18);
+        if (variant == 0)
+            w32(im + 0x161, (uint32_t)(uintptr_t)(im + 0xc8));
+        w16(global + 0xd42, 24);
+        if (variant == 2)
+            w32(global + 0x320, 0);
+        break;
+    case POINT_HIGHLIGHT:
+        if (variant == 0)
+            w16(global + 0x1286, 0x0100);
+        if (variant == 2)
+            w16(im + 0x41fe, 0x1401);
+        break;
+    case VALUE_TEXT:
+        w32(global + 0x188, 0x11223344);
+        if (variant == 0)
+            w16(global + 0xdca, 0x0100);
+        if (variant == 1)
+            w32(im + 0x1b7, (uint32_t)(uintptr_t)(global + 0x18c));
+        else if (variant == 3) {
+            w32(im + 0x6950 + 12, (uint32_t)(uintptr_t)global);
+            w32(im + 0xf7e3, 0x44332211);
+        } else
+            w32(im + 0x6950 + 12, (uint32_t)(uintptr_t)(global + (variant == 4 ? 0x18c : 0x188)));
+        if (variant == 5)
+            w32(global + 0xcdc, (uint32_t)-0x10000);
+        break;
+    case ROW_STEP:
+    case ROW_TABLE:
+        w32(im + 0x12a, (uint32_t)(uintptr_t)(row_table + 0x8100));
+        break;
+    case ROW_HIGHLIGHT:
+        w16(im + 0x41fe, 1);
+        w16(global + 0x1286, 0x0102);
+        break;
+    case ROW_MASK:
+        w16(global + 0x1286, 0);
+        w32(global + 0xce0, (uint32_t)-768);
+        w32(global + 0x100, 0);
+        w32(global + 0x104, 320);
+        break;
+    default:
+        break;
+    }
+}
+
+static void seed_line_case(struct side *side, const struct line_case *test, unsigned variant)
+{
+    const struct textured_vector seed = {test->name, TEX_GRID, 0, {{0}}};
+    uint8_t *im = side->image;
+    seed_textured_fixture(side, &seed, line_table, NULL);
+    w16(im + 0x159, 0);
+    im[0x125] = 0;
+    im[0x156] = test->fixture == STREAM_SLOT && variant ? 3 : 0;
+    w16(im + 0x157, (uint16_t)-3);
+    im[0x120] = 1;
+    w32(im + 0x167, 0x7b7c7d91);
+    window_rec[0] = 0xe5;
+    w32(global + 0x2ec, 0x6900);
+    w32(global + 0x1198, (uint32_t)(uintptr_t)(global + 0x100));
+    w32(global + 0x100, 19); w32(global + 0x104, 37);
+    w32(global + 0x108, (uint32_t)-13); w32(global + 0x10c, 52);
+    w32(im + 0x2e6, 0x00120093); w32(im + 0x2ea, 0x00245678);
+    surface_point(im + 0xc0, 15, 29, 101, 0);
+    surface_point(im + 0xd8, 11, 19, 91, 0);
+    im[0x11c] = 0;
+    im[0x11d] = 0;
+    if (test->fixture >= POINT_CONE)
+        seed_point_row(side, test->fixture, variant);
+    if (test->fixture == STREAM_MAP) {
+        w16(global + 0xdca, variant == 2 ? 0 : 0x100);
+        w32(global + 0x2ec, variant == 1 ? 0x6900 : 0xff006900);
+        if (variant == 0)
+            im[0x156] = 2;
+    } else if (test->fixture == STREAM_CHAIN && variant == 1) {
+        im[0x120] = 2;
+        im[0x11d] = 4;
+    } else if (test->fixture == STREAM_CHAIN && variant == 2) {
+        w32(global + 0x100, 1);
+        w32(global + 0x108, 1);
+    } else if (test->fixture == INDEX_SIGNS) {
+        surface_point(line_table + 0x10, 31, 17, 109, 0xaa91);
+        surface_point(line_table + 0x80010, 43, -17, 109, 0xaa92);
+        surface_point(line_table - 0xffff0, 27, 5, 109, 0xaa93);
+        surface_point(line_table - 0x7fff0, 37, -25, 109, 0xaa94);
+        surface_point(line_table - 0x7ffe0, 47, 8, 109, 0xaa95);
+        surface_point(line_table + 0x80020, 57, -18, 109, 0xaa96);
+        surface_point(line_table + 0x20, -21, 43, 109, 0xaa97);
+    } else if (test->fixture == INDEX_OVERLAP) {
+        uint8_t *alias = im + (variant ? 0xa8 : 0xbc);
+        w32(im + 0x12a, (uint32_t)(uintptr_t)alias);
+        if (variant) {
+            /* A writes B's first source cell. Each B store replaces B's
+             * next source cell in turn. The affected Linkage cells are
+             * spare for this program, which enters through +0x1c. */
+            surface_point(alias, 9, 29, 101, 0xc17e);
+            surface_point(alias + 32, 71, 24, 239, 0x517e);
+        } else {
+            w32(im + 0xbc, 67);
+            w32(im + 0xcc, 69);
+            surface_point(alias + 32, 71, 24, 239, 0x517e);
+        }
+    } else if (test->fixture == INDEX_REJECT) {
+        surface_point(line_table, 111, 17, 102, 0xaa01);
+        surface_point(line_table + 32, 112, 19, 103, 0xaa03);
+        im[0x120] = 7;
+        w16(im + 0xf6, variant ? 2 : 0);
+    } else if (test->fixture == LINE_PLANES) {
+        static const int32_t outside[][2] = {{-201, 7}, {201, 7}, {-7, -201}, {-7, 201},
+                                             {-211, 201}, {211, -201}};
+        unsigned plane = variant < 8 ? variant % 4 : variant - 4;
+        int a_outside = variant < 4 || variant == 8;
+
+        surface_point(line_table, a_outside ? outside[plane][0] : 3,
+                      a_outside ? outside[plane][1] : 7, 101, 0xaa01);
+        surface_point(line_table + 32, a_outside ? 23 : outside[plane][0],
+                      a_outside ? 17 : outside[plane][1], 103, 0xaa03);
+    } else if (test->fixture == LINE_FIVE || test->fixture == LINE_TEN) {
+        static const uint32_t endpoints[][6] = {
+            {0xe759983c, 0x5f903073, 0x6a51eb3c, 0xb1fe5447, 0x15a7b67c, 0x8e60bec8},
+            {0xb56f7fb6, 0x09abcdba, 0x738a0334, 0x4e7fc282, 0x73d4eb35, 0x38f5b1ec},
+            {0x305a8f8f, 0x54c0b41a, 0x0a39725b, 0xaa320c22, 0x9d7106d9, 0x08e5798c},
+            {0x5cd9b9b1, 0x161a2486, 0x03d375a3, 0xc1834110, 0x9d83adc0, 0xef40e27d},
+        };
+        const uint32_t *xyz = endpoints[(test->fixture == LINE_TEN ? 2 : 0) + variant];
+        for (unsigned axis = 0; axis < 3; axis++) {
+            w32(line_table + 4 * axis, xyz[axis]);
+            w32(line_table + 32 + 4 * axis, xyz[axis + 3]);
+        }
+    } else if (test->fixture == LINE_RAW) {
+        im[0x11c] = 4;
+        w16(im + 0xf6, variant ? 0x1002 : 2);
+        w32(global + 0xcdc, (uint32_t)-14 << 16);
+        w32(global + 0xce4, 0x70000);
+    } else if (test->fixture == LINE_PAIR) {
+        if (variant == 1) {
+            w32(im + 0xc0, 0x8f);
+            w32(im + 0x161, (uint32_t)(uintptr_t)(im + 0xc0));
+        }
+        if (variant == 2) {
+            surface_point(im + 0xc0, -175, 35, -1, 0);
+            w16(im + 0xf6, 2);
+        }
+        if (variant == 3)
+            im[0x120] = 2;
+    }
+}
+
+static unsigned line_phase_count(uint32_t phase)
+{
+    unsigned count = 0;
+    for (unsigned i = 0; i < line_workspace->seen.count; i++)
+        count += line_workspace->seen.events[i].type == phase;
+    return count;
+}
+
+static int line_clean_witness(const struct line_case *test, unsigned variant)
+{
+    if (test->fixture == LINE_FIVE || test->fixture == LINE_TEN) {
+        const struct flat_event *reject = NULL;
+        for (unsigned i = 0; i < line_workspace->seen.count; i++)
+            if (line_workspace->seen.events[i].type == 0x206e173a)
+                reject = &line_workspace->seen.events[i];
+        if (!reject || (reject->values[7] & 0xff) || line_draws)
+            return 0;
+        if (test->fixture == LINE_FIVE)
+            return line_phase_count(0x206e170a) == 5 &&
+                   !!(reject->values[7] & 0xff0000u) == !!variant;
+        if (variant == 0)
+            return (reject->values[7] >> 8) == 0 &&
+                   line_phase_count(0x206e1732) + line_phase_count(0x206e16e7) == 11;
+        return line_phase_count(0x206e16e7) == 10;
+    }
+    if (test->fixture == STREAM_SLOT)
+        return line_phase_count(variant ? 0x206e125b : 0x206e123f) == 1 &&
+               line_phase_count(0x206e3888) == 1 && !line_draws;
+    if (test->fixture == STREAM_MAP && variant == 0)
+        return line_phase_count(0x206e127b) == 0 && !line_draws;
+    if (test->fixture == INDEX_REJECT)
+        return !line_phase_count(0x206e16a2) && !line_draws;
+    if (test->fixture == LINE_PAIR && variant == 2) {
+        unsigned repaired = 0;
+        for (unsigned i = 0; i < line_workspace->seen.count; i++) {
+            const struct flat_event *event = &line_workspace->seen.events[i];
+            if ((event->type == 0x206e2370 || event->type == 0x206e2396) &&
+                event->values[2] == 0x7fffffffu && event->values[5] == 0)
+                repaired++;
+        }
+        return repaired == 2;
+    }
+    return 1;
+}
+
+static unsigned check_lines(unsigned *faults, const char *focus)
+{
+    void (**observer)(uint32_t) = ours_coff_symbol("_g3dlnb");
+    unsigned differs = 0, cases = 0;
+    uint8_t *guard = VirtualAlloc(NULL, 0x220000, MEM_RESERVE, PAGE_NOACCESS);
+    struct line_workspace *workspace = malloc(sizeof *workspace);
+    if (!guard || !workspace)
+        exit(2);
+    line_workspace = workspace;
+    uint8_t *const pages[] = {guard + 0x1000, guard + 0x101000, guard + 0x181000};
+    for (unsigned i = 0; i < 3; i++)
+        if (!VirtualAlloc(pages[i], sizeof workspace->tables[0], MEM_COMMIT, PAGE_READWRITE))
+            exit(2);
+    if (!VirtualAlloc(guard + 0x200000, 8192, MEM_COMMIT, PAGE_READWRITE))
+        exit(2);
+    /* Negative signed-index decoys share the low or central reservation. */
+    if (!VirtualAlloc(guard + 0x81000, 4096, MEM_COMMIT, PAGE_READWRITE))
+        exit(2);
+    line_table = pages[1] + 0x100;
+    row_table = guard + 0x115000;
+    if (!VirtualAlloc(row_table, sizeof workspace->row_table, MEM_COMMIT, PAGE_READWRITE))
+        exit(2);
+    line_program = guard + 0x201000 - 64;
+    void *handler = NULL;
+    if (observer) {
+        handler = AddVectoredExceptionHandler(1, line_breakpoint);
+        if (!handler)
+            exit(2);
+        bind_flat_registers();
+        surface_trap_page(line_traps, sizeof line_traps / sizeof *line_traps, 1);
+        *observer = line_observer;
+    }
+    for (unsigned i = 0; i < sizeof line_cases / sizeof *line_cases; i++) {
+        const struct line_case *test = &line_cases[i];
+        if (focus && strcmp(focus, test->name))
+            continue;
+        cases++;
+        int case_bad = 0;
+        for (unsigned variant = 0; variant < test->variants; variant++) {
+            uint8_t program[64] = {0};
+            unsigned end = line_program_bytes(test, variant, program);
+            workspace->fixture = test->fixture;
+            unsigned reject = test->fixture == STREAM_MAP && variant == 0;
+            unsigned marker = 0x48ac0000u | (i << 8) | variant;
+            /* The CD's +1 successor lands on an inner instruction. */
+            if (reject) {
+                end = 1;
+                memset(program + 1, 0, sizeof program - 1);
+                /* With the map-gate mutation, leave the decoded +8 safe too. */
+                program[7] = 1;
+            } else {
+                w16(program + end, 0x8f);
+                w32(program + end + 2, marker);
+            }
+            if (test->fixture == ROW_MASK) {
+                unsigned other = 0x1e + ((variant ? 320 : 192) + 15) / 16;
+                w16(program + other, 0x8f);
+                w32(program + other + 2, marker ^ 0x8000);
+            }
+            program[sizeof program - 1] = FLAT_CANARY;
+            for (unsigned j = 0; j < 2; j++) {
+                struct side *side = j ? &ours : &retail;
+                for (unsigned k = 0; k < 3; k++)
+                    memset(pages[k], FLAT_CANARY, sizeof workspace->tables[k]);
+                memset(guard + 0x81000, FLAT_CANARY, 4096);
+                memset(guard + 0x201000, FLAT_CANARY, 4096);
+                if (test->fixture == ROW_STEP || test->fixture == ROW_TABLE)
+                    memset(row_table, FLAT_CANARY, sizeof workspace->row_table);
+                memcpy(line_program, program, sizeof program);
+                seed_line_case(side, test, variant);
+                uint32_t negative_decoys = fnv(guard + 0x81000, 4096);
+                uint32_t unsigned_decoy = fnv(guard + 0x201000, 4096);
+                memset(&workspace->seen, 0, sizeof workspace->seen);
+                line_draws = 0;
+                workspace->row_interior = 0;
+                call_directed(side, 0x1c, 1, (uint32_t)(uintptr_t)line_program);
+                if (faulted || esp_after != saved_esp || line_pending || workspace->seen.overflow ||
+                    memcmp(line_program, program, sizeof program)) {
+                    printf("G3D line %s variant %u %s fault or guard (fault %u, ESP delta %ld)\n",
+                           test->name, variant, side->name, faulted,
+                           (long)(int32_t)(esp_after - saved_esp));
+                    ++*faults;
+                    break;
+                }
+                uint32_t pc = r32(side->image + 0x126) - (uint32_t)(uintptr_t)line_program;
+                uint32_t actual_marker = r32(global + 0x1298);
+                int bad = pc != end + (reject ? 2 : 8) || actual_marker != (reject ? 0 : marker) ||
+                          fnv(guard + 0x81000, 4096) != negative_decoys ||
+                          fnv(guard + 0x201000, 4096) != unsigned_decoy;
+                if (observer)
+                    bad |= !line_clean_witness(test, variant);
+                memcpy(workspace->images[j], side->image, IMAGE_SIZE);
+                memset(workspace->images[j] + LINKAGE + 4, 0, LINKAGE_END - LINKAGE - 4);
+                w32(workspace->images[j] + 0x46d4, as_offset(side, r32(side->image + 0x46d4)));
+                w32(workspace->images[j] + 0x12a, as_offset(side, r32(side->image + 0x12a)));
+                w32(workspace->images[j] + 0x161, as_offset(side, r32(side->image + 0x161)));
+                if (!j) {
+                    memcpy(workspace->globals, global, sizeof workspace->globals);
+                    memcpy(workspace->window, window_rec, sizeof workspace->window);
+                    for (unsigned k = 0; k < 3; k++)
+                        memcpy(workspace->tables[k], pages[k], sizeof workspace->tables[k]);
+                    if (test->fixture == ROW_STEP || test->fixture == ROW_TABLE)
+                        memcpy(workspace->row_table, row_table, sizeof workspace->row_table);
+                    workspace->reference = workspace->seen;
+                } else {
+                    unsigned offset = pair_differs(workspace->images[0], workspace->images[1], IMAGE_SIZE);
+                    if (offset < IMAGE_SIZE)
+                        printf("G3D line %s variant %u image +%x: %02x != %02x\n",
+                               test->name, variant, offset, workspace->images[0][offset], workspace->images[1][offset]);
+                    bad |= offset < IMAGE_SIZE || pair_differs(workspace->globals, global, sizeof workspace->globals) < sizeof workspace->globals ||
+                           memcmp(workspace->window, window_rec, sizeof workspace->window) ||
+                           retail.length != ours.length || matching_length() != retail.length;
+                    for (unsigned k = 0; k < 3; k++)
+                        bad |= memcmp(workspace->tables[k], pages[k], sizeof workspace->tables[k]) != 0;
+                    if (test->fixture == ROW_STEP || test->fixture == ROW_TABLE)
+                        bad |= memcmp(workspace->row_table, row_table, sizeof workspace->row_table) != 0;
+                    bad |= compare_directed_trace("line", test->name, variant, &workspace->reference, &workspace->seen);
+                }
+                printf("G3D line %s variant %u %s: events %u draws %u pc %u marker %08x %s\n",
+                       test->name, variant, side->name, workspace->seen.count, line_draws, pc,
+                       actual_marker, bad ? "DIFF" : "PASS");
+                if (test->fixture == VALUE_TEXT && (variant == 1 || variant == 2))
+                    printf("G3D line %s variant %u %s text effects: scene %02x colour %08x "
+                           "highlight %04x; submitted:%.*s\n", test->name, variant, side->name,
+                           window_rec[0], r32(global + 0x2ec), r16(global + 0x1206),
+                           (int)side->length, side->transcript);
+                if (bad && side->length)
+                    printf("  imports: %.*s\n", (int)side->length, side->transcript);
+                case_bad |= bad;
+            }
+            if (*faults)
+                break;
+        }
+        differs += !!case_bad;
+        if (*faults)
+            break;
+    }
+    if (observer) {
+        *observer = NULL;
+        surface_trap_page(line_traps, sizeof line_traps / sizeof *line_traps, 0);
+        RemoveVectoredExceptionHandler(handler);
+    }
+    VirtualFree(guard, 0, MEM_RELEASE);
+    line_workspace = NULL;
+    free(workspace);
+    printf("G3D line directed: %u cases, %u differ, %u faults\n", cases, differs, *faults);
+    return differs;
+}
+
 int main(int argc, char **argv)
 {
     uint32_t n = argc > 1 ? (uint32_t)arg_count(argv[1]) : 20000;
@@ -9111,6 +9910,15 @@ int main(int argc, char **argv)
     const char *focus = argc > 3 ? argv[3] : NULL;
     if (focus) {
         unsigned faults = 0;
+
+        if (!strncmp(focus, "line:", 5)) {
+            if (!ours_coff_symbol("_g3dlnb"))
+                return 2;
+            const char *fixture = focus + 5;
+            differ = check_lines(&faults, !strcmp(fixture, "all") ? NULL : fixture);
+            printf("g3ddiff line focus %s: %u differ\n", focus + 5, differ);
+            return faults ? 2 : differ != 0;
+        }
 
         if ((strcmp(focus, "plane-distance") && strcmp(focus, "face-skip")) ||
             !ours_coff_symbol("_g3dsfb"))
@@ -9206,6 +10014,18 @@ int main(int argc, char **argv)
             fflush(stdout);
         }
     }
+    /* Preserve the inherited setup and coverage footer. The line fixtures
+     * seed their own image, GLOBAL, table and renderer inputs. */
+    unsigned long line_draw_coverage[sizeof cover_drawn / sizeof *cover_drawn];
+    unsigned long inherited_divfix = cover_divfix, inherited_faults = cover_faults;
+    memcpy(line_draw_coverage, cover_drawn, sizeof line_draw_coverage);
+    unsigned line_faults = 0;
+    differ += check_lines(&line_faults, NULL);
+    if (line_faults)
+        return 2;
+    memcpy(cover_drawn, line_draw_coverage, sizeof cover_drawn);
+    cover_divfix = inherited_divfix;
+    cover_faults = inherited_faults;
     printf("g3ddiff: %u scenarios, %u differ\n", n, differ);
     printf("  ops (+3c +40 +44 +5c +64 textures programs): %lu %lu %lu %lu %lu %lu %lu\n",
            cover_ops[0], cover_ops[1], cover_ops[2], cover_ops[3], cover_ops[4],

@@ -399,6 +399,14 @@ static uint32_t STDCALL draw_text(void *surface, uint32_t x, uint32_t y, uint32_
     return 0;
 }
 
+#if !defined(FS98_RETAIL_ABI)
+static void FS98_STDCALL draw_text_native(fs98_addr surface, uint32_t x, uint32_t y,
+                                         uint32_t depth, fs98_addr text, uint32_t flags)
+{
+    draw_text(POINTER(surface), x, y, depth, POINTER(text), (uint16_t)flags);
+}
+#endif
+
 static uint32_t STDCALL draw_flush(void)
 {
     /* Both MAIN callers discard the clean result. */
@@ -425,6 +433,12 @@ DRAW_ENTRY(draw_frame, draw_frame_body, 5, 20, DRAW_COLOUR_EDX);
 void draw_nop(void);
 __asm__(".text\n_draw_nop:\n\tret $12\n");
 #else
+static void FS98_STDCALL draw_fixed_line_native(fs98_addr surface, uint32_t x, uint32_t y,
+                                                uint32_t end_x, uint32_t end_y)
+{
+    draw_fixed_line_body(POINTER(surface), x, y, end_x, end_y);
+}
+
 static void STDCALL draw_nop(void *surface, uint32_t x, uint32_t y)
 {
     (void)surface;

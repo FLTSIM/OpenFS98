@@ -600,6 +600,22 @@ copy gate from the `+0x3c` and `+0x44` cells: reuse changes `+0x3c` or
 `+0x44` alone, refresh changes only `+0x40` with an independent table
 sentinel, and gates keyed on either wrong cell are caught.
 
+Story 1.9g2i binds ABI-off `+0x38` through `draw_fixed_line_native` and
+`device_fixed_line_native`, and `+0x28` through `draw_text_native` and
+`device_text_native`. `DllMain` binds the software entries and
+`hg2d_device_dispatch` binds the device entries. The `fs98_hg2d_fixed_line`
+and `fs98_hg2d_text` types carry explicit renderer arguments, with word-valued
+text flags in a full argument slot. The wrappers reuse the renderer bodies
+and retain the retail exports and the typed `+0x24` depth-point adapters.
+
+The mixed PE32 probe covers CD, rebuilt retail ABI and relocated ABI-off
+across software → device → software. It checks line chains, depth lookup
+followed by a clear row bit, value text, renderer effects, stack cleanup
+and the lazy Linkage snapshot and cache. All four line and text redirects
+fail their named binding checks before invocation. The paired `device_lines`
+and `device_text` suites match at N=20000 (`run.jmyO6I` under
+`~/openfs98-verify/p19g2i`).
+
 ## Slice 8: Gouraud vertices and fill
 
 `src/hg2d/hg2d_gouraud.inc` implements +0x74 (`0x20785375`, five arguments)

@@ -293,11 +293,19 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 #else
         WORD(0x38 + 0x24) = ADDRESS(draw_depth_point_native);
 #endif
+#if defined(FS98_RETAIL_ABI)
         WORD(0x38 + 0x28) = ADDRESS(draw_text);
+#else
+        WORD(0x38 + 0x28) = ADDRESS(draw_text_native);
+#endif
         WORD(0x38 + 0x2c) = ADDRESS(SOFTWARE_ENTRY(draw_horizontal));
         WORD(0x38 + 0x30) = ADDRESS(SOFTWARE_ENTRY(draw_vertical));
         WORD(0x38 + 0x34) = ADDRESS(SOFTWARE_ENTRY(draw_line));
+#if defined(FS98_RETAIL_ABI)
         WORD(0x38 + 0x38) = ADDRESS(SOFTWARE_ENTRY(draw_fixed_line));
+#else
+        WORD(0x38 + 0x38) = ADDRESS(draw_fixed_line_native);
+#endif
         WORD(0x38 + 0x3c) = ADDRESS(SOFTWARE_ENTRY(draw_frame));
 #if defined(FS98_RETAIL_ABI)
         WORD(0x38 + 0x40) = ADDRESS(polygon_close);

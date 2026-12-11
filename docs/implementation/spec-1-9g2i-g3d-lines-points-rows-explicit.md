@@ -2,10 +2,10 @@
 title: 'Story 1.9, slice g2i: G3D''s lines, points and rows carry their values explicitly'
 type: 'refactor'
 created: '2026-12-09'
-status: 'in-progress'
+status: 'done'
 baseline_commit: '9ebb190e8c0e130064848b5c4a671f0a7f1a6a0f'
 route: 'dispatch'
-review_loop_iteration: 0
+review_loop_iteration: 1
 context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/modules/g3d.md', '{project-root}/OpenFS98/docs/modules/hg2d.md', '{project-root}/OpenFS98/docs/implementation/spec-1-9g2h-g3d-flat-surfaces-explicit.md']
 ---
 
@@ -26,6 +26,10 @@ Keep g2h's flat arms, indexed adapters and `0x27` continuation. g2j owns normali
 Keep HEAD's `import_call` and `import_depth_point` unchanged for retail ABI. Retain shared plane arithmetic and polygon callers. Keep `point_from_words` and `variable_at` behind narrow operand adapters with their existing register and image effects for other callers. Keep both `vertex_a_only` users and the larger-light caller. Size-one `0x28` uses `point_from_esi` (CD `0x206e1263`), distinct from the word decoder (`0x206e1411`). Any `decode_flat_stream` signature change preserves g2h surface start's outcode and saved XYZ and next's no-outcode decode.
 
 **Decided (2026-12-09, user):** Checkpoint 1 approved with the full spec (about 2,360 words). Codex implements in `~/source/OpenFS98-19g2i` from `9ebb190`, in two parts, then one full queue.
+
+**Decided (2026-12-10, user):** "Exact inherited g2h coverage" at N=20000 is replaced. g2h's archived footer was one non-reproducible sample: host ASLR moves what the random corpus's wild reads hit, and even g2h's own two trees differ. The N=20000 g3ddiff corpus runs under `setarch -R`, its coverage footer must be equal between baseline and candidate exactly, and the candidate footer becomes the reference for later slices. The exact N=200 archive match and all directed-lane totals stay.
+
+**Decided (2026-12-11, user):** ANTILLES sound-on in run.jmyO6I is accepted as sound timing, not a g2i difference. Baseline was NONDETERMINISTIC (retail against retail differs) and candidate DIFFERS, both diverging at the same first line (2253, stretchblt, 1046 distinct frames), and the paired no-sound runs match identically (1315 frames). The software-flights gate accepts a candidate-only sound-on DIFFERS when the baseline is NONDETERMINISTIC for that flight with the identical first-difference text and the paired no-sound controls match.
 
 </frozen-after-approval>
 
@@ -96,6 +100,30 @@ If verification exposes a stable retail-ABI discrepancy, record CD/HEAD/candidat
 
 **Implementer stop (Codex, 2026-12-09, p19g2i/implementer-stop1.md):** Acceptance pinned `device_lines` at 1,849,742 CD divide repairs, the projected-vertex suite's figure (`docs/modules/hg2d.md:1651`). The documented `device_lines` count is 189,998 (`docs/modules/hg2d.md:1610`), and the N=200 smoke gave the matching 1,898. Corrected the pin, outside the frozen block.
 
+**Code review and fix round (2026-12-10).** `~/openfs98-verify/p19g2i/review.out` records six findings from `run.rASgkS`. The fixes and their bounded proof are in the Fix round section of `implementer.md` and `fix-round.IH9Sc7` under the same directory.
+
+1. Re-pinned `facet-gate-word` to the address-independent flag at `0x206e25f0`, alongside the existing extra-close event and outcome.
+2. Removed observer assignments to the model registers. Indexed line checks read the actual A/B addresses from model EAX/EBX. The row-table check samples inside `row_ends` after both decodes and recovers the input cursor from the 12-byte advance. Exact EBX/EDI/ESI/ECX residency at `0x206e3f9f` is deferred because the rebuilt call passes those values as C arguments.
+3. Captured each line call in the chain, checked the rebuilt text bridge registers and depth-point immediate returns and stack restoration, and composed a lookup followed by a clear mask bit.
+4. Compared strip geometry at each store, including the completed EAX/EBX/EDX values, and added the wrong-Y probe control.
+5. Pinned `text-point-effects` to the scene byte, colour, highlight word and all six submitted arguments. Added the inherited and broad mutation matrices across the new lane on both frozen trees.
+6. Restored the exact N=200 archive comparison in the integrated differential gate.
+
+## Spec Change Log
+
+| Date | Change |
+|---|---|
+| 2026-12-09 | Corrected the `device_lines` acceptance pin to 189,998 CD divide repairs after the bounded check. |
+| 2026-12-10 | Applied the Decided line for N=20000. The corpus runs under `setarch -R` and the baseline and candidate footers must match exactly. The N=200 gate still requires an exact match to the g2h archive. |
+| 2026-12-11 | Applied the Decided line accepting the ANTILLES sound-on result with the identical first difference and matching paired no-sound controls. Closed the story after the full acceptance queue passed. |
+
 ## Verification
 
-Preflight with `P19G2I_PREPARE_ONLY=1 bash ~/openfs98-verify/p19g2i/queue.sh`. After both bounded checks, run without the flag and require `All acceptance gates passed`.
+The full queue passed on 2026-12-11 in `~/openfs98-verify/p19g2i/run.jmyO6I`. `queue.done` records `All acceptance gates passed`. The filenames below are relative to that run unless specified.
+
+- **Identity.** Same-root builds compared 1,110 artifacts with zero unexpected differences. `MAIN.DLL`, `MAIN_ours.dll`, `HG2D.DLL` and `HG2D_ours.dll` matched after masking only COFF timestamp, PE checksum and export timestamp. The only allowlisted differences were `G3D.DLL`, `G3D_ours.dll` and `g3ddiff.exe`. The separate CD and `orig` hash inventories matched. See `identity.log`, `cd-*.sha256` and `orig-*.sha256`.
+- **G3D.** Both N=200 smoke runs had zero differences and matched `prior-g3d-coverage-200.txt` exactly. Both N=20000 runs under `setarch -R` had zero differences and zero directed faults with exactly equal coverage footers. The candidate footer is the later-slice reference in `~/openfs98-verify/p19g2i/g3d-coverage-20000-norandom.txt`. All 128 rows in the new 19-case `line` lane passed on each tree, alongside 44 flat, 16 facet, 19 row, 32 shaded, 53 textured, 52 shaded-textured and 51 surface vectors. See `g3d-smoke-{baseline,candidate}.log` and `g3d-{baseline,candidate}.log`.
+- **HG2D and mixed PE32.** All 18 HG2D suites had zero differences on both trees at N=20000. `device_lines` recorded 4,820,000 operations and 189,998 CD divide repairs, and `device_text` recorded 2,580,000 operations per tree. The clean probe passed on CD, rebuilt retail ABI and relocated ABI-off, including the inherited seven surface cases per ABI and the line, point, text and row compositions. The four binding redirects, row-edge target and stack controls, and first-line ECX, text ESI, depth return and strip Y controls failed on their named checks as expected. See `hg2d-*.log`, `abi-off.log`, `probe-bindings.tsv`, the individual control logs and `comparison.log`.
+- **Breaks.** At N=2000 both trees caught 128/129 scored cases. The sole miss was the historical `plane-facet-skip` crash. All 11 additions were caught on their named witnesses, as were the eight separate broad controls. See `manifest.log`, `breaks-{baseline,candidate}-g3d.log` and `breaks-{baseline,candidate}-line-broad.log`.
+- **Software flights.** All 74 verdicts per tree per mode passed in G3D-alone and all-ours with sound-on results retained and no-sound retries and paired controls checked. In G3D-alone, ANTILLES was `NONDETERMINISTIC` on the baseline and `DIFFERS` on the candidate, with identical first-difference text at line 2253 (`stretchblt`, 1,046 distinct frames). Both no-sound retries matched identically at 1,315 frames. The 2026-12-11 Decided line accepts this as sound timing. The all-ours ANTILLES and STKITTS sound-on differences matched on no-sound retries, and JERUSA passed its paired no-sound control. See `flights-*/summary.txt`, `sound-extra-all-*/summary.txt` and `comparison.log`.
+- **Direct3D and registers.** Direct3D passed 8/8 per tree at 640x480x16. Candidate NEWYORK was judged on the one-flight `d3d-candidate-retry` after the original retail reference ended early. Frame and capture comparisons passed, and scene and draw totals matched across both trees. G3D register-contract findings and per-slot call coverage were equal for PARIS, LEARLON, NEWYORK and KAUAI. See `d3d-*.log`, `regs-{baseline,candidate}.log`, `reg-hits-{baseline,candidate}.txt` and `comparison.log`.

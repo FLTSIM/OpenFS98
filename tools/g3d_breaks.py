@@ -702,7 +702,7 @@ for name, before, after in FLAT_BREAKS:
 # Older and explicit producers have different spellings for some of the same
 # operations. Limit those anchors to the function that owns the operation.
 def surface_edit(source_text, name, function, before, after):
-    definition = re.search(rf"^static [^\n]*\b{function}\([^;{{}}]*\)\s*\{{", source_text, re.M)
+    definition = re.search(rf"^static [^\n]*\b{function}\([^;{{}}]*\)(?:[ \t]*/\*[^\n]*\*/)?\s*\{{", source_text, re.M)
     if definition is None:
         raise ValueError(f"{name}: missing definition of {function}")
     end = source_text.index("\n}", definition.end())
@@ -771,7 +771,7 @@ SURFACE_WITNESSES = {
     ),
     "plane-shade-dword": ("plane-facet-shade-gate",),
     "facet-gate-word": ("facet-map-no-close",
-        (0x206e25f0, 0, 4, ((2, 0x31440000, 0x670000),)),
+        (0x206e25f0, 0, 7, ((2, 1, 0),)),
     ),
     "surface-flag": ("surface-modifier-count",
         (0xa06e37c8, 0, 1, ((0, 0x0, 0xffff), (1, 0x0, 0xffff), (2, 0x0, 0xffff))),
@@ -1009,6 +1009,329 @@ FOCUSED_BREAKS = {
     "tile-uv-offset", "tile-uv-width",
 }
 
+# Focused controls are paired with directed fixtures.
+LINE_NEW = {
+    "line-index-new-sign": "index-exchange-signs",
+    "line-index-old-sign": "index-exchange-signs",
+    "line-save-clipped-b": "stream-cache-chain",
+    "line-cache-byte": "stream-cache-chain",
+    "line-mixed-priority": "line-planes",
+    "line-b-swap-back": "line-planes",
+}
+LINE_NEW.update({
+    "point-project-z-plus-one": "point-depth-repair",
+    "text-point-effects": "value-text-gates",
+    "row-step-sign-divisor": "row-step-width",
+    "row-table-widen-end": "row-table-wrap",
+    "row-mask-stride": "row-mask-tail",
+})
+LINE_PENDING = {}
+LINE_BROAD = {
+    "line-tries": "line-budget-five",
+    "line-cached": "stream-cache-chain",
+    "continue-gate": "stream-map-word",
+    "continue-restore": "stream-cache-chain",
+    "index-swap": "index-exchange-signs",
+    "index-trivial": "index-common-reject",
+    "start-slot": "stream-slot",
+}
+LINE_BROAD["point-map"] = "point-cone-edges"
+LINE_BROAD_PENDING = {}
+LINE_VARIANTS = {
+    "stream-slot": 2,
+    "stream-map-word": 3,
+    "stream-cache-chain": 3,
+    "index-exchange-signs": 2,
+    "index-overlap": 2,
+    "index-common-reject": 2,
+    "line-planes": 10,
+    "line-budget-five": 2,
+    "line-budget-ten": 2,
+    "line-raw": 2,
+    "line-projected-pair": 4,
+    "point-cone-edges": 9,
+    "point-depth-repair": 3,
+    "point-highlight-word": 3,
+    "value-text-gates": 6,
+    "row-step-width": 3,
+    "row-table-wrap": 2,
+    "row-highlight": 2,
+    "row-mask-tail": 2,
+}
+LINE_PART2_CASES = (
+    "point-cone-edges", "point-depth-repair", "point-highlight-word", "value-text-gates",
+    "row-step-width", "row-table-wrap", "row-highlight", "row-mask-tail",
+)
+ENTRY_OBSERVERS.update(dict.fromkeys(LINE_NEW, ("_g3dlnb",)))
+
+def line_entries(source_text):
+    explicit = "static void line(line_end a, line_end b)" in source_text
+    observed = "_g3dlnb" in source_text
+    entries = {}
+
+    def add(name, function, before, after):
+        entries[name] = surface_edit(source_text, name, function, before, after)
+
+    # Preserve the existing mutations' perturbations in both source forms.
+    if explicit:
+        add("line-both-out", "line", "    if ((a.code & b.code) != 0)\n        goto reject;\n",
+            "")
+        add("line-tries", "line", "budget = clipped_a ? 10 : 5;",
+            "budget = clipped_a ? 10 : 4;")
+        before = next(line for line in source_text.splitlines()
+                      if "line_second(clipped_a ||" in line)
+        add("line-cached", "line", before, "    line_second(line_project());")
+        add("project-inc", "project", "    uint32_t divisor = depth + 1u;", "    uint32_t divisor = depth;")
+        add("line-cache-y", "line_second", "M32(V(0x206f92ea)) = b.y;", "M32(V(0x206f92ea)) = b.x;")
+        add("start-slot", "op_start", " + 0x3e70;", " + 0x3e60;")
+        add("continue-gate", "op_continue", "M32(edi + 0x2ec) != 0x6900 && M16(edi + 0xdca) != 0",
+            "M16(edi + 0xdca) != 0")
+        add("continue-restore", "op_continue",
+            "        SET_AL(M8(V(0x206f911d)));\n        M8(V(0x206f911c)) = AL;\n", "")
+        add("index-swap", "op_continue_index", "    M16(V(0x206fd6ca)) = (uint16_t)index;\n", "")
+        add("index-trivial", "table_line", "if (common != 0)", "if (common == 0xff)")
+        add("line-index-new-sign", "op_continue_index", "uint32_t next = (uint16_t)index;",
+            "uint32_t next = index;")
+        add("line-index-old-sign", "op_continue_index", "uint32_t previous = (index & 0xffff0000u) | old;",
+            "uint32_t previous = (uint32_t)(int32_t)(int16_t)old;")
+        add("line-save-clipped-b", "op_continue", "line(a, (line_end){b.vertex, b.code});",
+            "line(a, (line_end){b.vertex, b.code});\n"
+            "    store_flat(0x206f90d8, load_flat(0x206f90cc));\n"
+            "    M8(V(0x206f911d)) = M8(V(0x206f911e));")
+        add("line-cache-byte", "line", before, before.replace("(M8(V(0x206f9120)) & 1)", "M8(V(0x206f9120))"))
+        add("line-mixed-priority", "clip_line_plane", "if ((int8_t)code <= 3)",
+            "if ((int8_t)code <= 3 || (code & 3))")
+        add("line-b-swap-back", "clip_line_b", "    swap_ends(b.vertex, a);\n",
+            "    b.vertex = a;\n")
+    else:
+        add("line-index-new-sign", "op_continue_index", "ebx = AX;", "ebx = (uint32_t)(int32_t)(int16_t)AX;")
+        add("line-index-old-sign", "op_continue_index", "SET_AX(t);",
+            "eax = (uint32_t)(int32_t)(int16_t)t;")
+        add("line-save-clipped-b", "op_continue", "    line();",
+            "    line();\n    store_flat(0x206f90d8, load_flat(0x206f90cc));\n"
+            "    M8(V(0x206f911d)) = M8(V(0x206f911e));")
+        add("line-cache-byte", "line", "if (M8(V(0x206f9120)) & 1)", "if (M8(V(0x206f9120)))")
+        first = source_text.index("static void clip_line_a(void)\n{")
+        second = source_text.index("static void clip_line_b(void)\n{", first)
+        last = source_text.index("\n}", second) + 2
+        before = source_text[first:last]
+        gate = "if ((int8_t)AL <= 3)"
+        assert before.count(gate) == 2
+        entries["line-mixed-priority"] = ("line-mixed-priority", before,
+                                           before.replace(gate, "if ((int8_t)AL <= 3 || (AL & 3))"))
+        b = "    swap_ends();\n    outcode_b();"
+        if observed:
+            b += "\n    observe_flat(6, 1, 0);"
+        add("line-b-swap-back", "clip_line_b", b, b.replace("    swap_ends();\n", ""))
+        if observed:
+            add("line-both-out", "line", "    if (CH != 0)\n        goto done;\n", "")
+            add("line-cache-y", "line_second", "M32(V(0x206f92ea)) = edx;", "M32(V(0x206f92ea)) = ecx;")
+            a = "    if (M32(edi + 0x2ec) != 0x6900 && M16(edi + 0xdca) != 0) {"
+            add("continue-gate", "op_continue", a, "    if (M16(edi + 0xdca) != 0) {")
+            add("continue-restore", "op_continue",
+                "        SET_AL(M8(V(0x206f911d)));\n        M8(V(0x206f911c)) = AL;\n", "")
+            add("index-trivial", "table_line", "if (AL != 0)", "if (AL == 0xff)")
+    return entries
+
+
+def point_row_entries(source):
+    entries = {}
+    explicit = "static uint32_t point(flat_vertex vertex)" in source
+    observed = "_g3dlnb" in source
+
+    def add(name, function, before, after):
+        entries[name] = surface_edit(source, name, function, before, after)
+
+    add("point-map", "op_point", "if (M16(edi + 0xdca) == 0)", "if (1)")
+    if explicit:
+        add("point-project-z-plus-one", "point", "project_point(vertex, globals)",
+            "project_point((flat_vertex){vertex.x, vertex.y, vertex.depth + 1}, globals)")
+        add("text-point-effects", "value_point",
+            "uint32_t globals = G;\n    line_pair screen = project_point(vertex, globals);",
+            "clear_point_scene_bit();\n    uint32_t globals = G;\n"
+            "    line_pair screen = project_point(vertex, globals);\n    highlight_point(globals, screen);")
+        add("row-step-sign-divisor", "row_steps", "uint32_t divisor = (uint16_t)(count - 1u);",
+            "uint32_t divisor = (uint32_t)(int32_t)(int16_t)(count - 1u);")
+        add("row-table-widen-end", "op_row_table",
+            "(uint32_t)(int32_t)(int16_t)(uint16_t)((count - 1u) * 16u)", "(count - 1u) * 16u")
+        add("row-mask-stride", "op_row_mask", "cursor += 1 + carry;", "cursor += 1;")
+        add("point-cone", "point_in_cone", "x_bound >= (int32_t)vertex.depth",
+            "x_bound > (int32_t)vertex.depth")
+        add("point-depth", "point", "scale_point_depth(depth, shift, M32(globals + 0x320))",
+            "{0};\n    scaled.quotient = fs98_idiv32(0, shl32(depth, shift), "
+            "M32(globals + 0x320), &scaled.remainder);\n"
+            "    eax = scaled.quotient;\n    edx = scaled.remainder")
+        add("highlight", "highlight_colour", "? 0xf015 : 0xf000", "? 0xf014 : 0xf000")
+        add("row-step-tail", "op_row_mask", "tail = current.y;",
+            "if (tail == row.first)\n            tail = current.y;")
+        # The X and Y reject paths share a return in the explicit point.
+        add("row-reject-tail", "point", "return vertex.x;",
+            "return (int32_t)(vertex.x ^ (0u - (vertex.x >> 31))) >= "
+            "(int32_t)vertex.depth ? 0x800 : vertex.x;")
+    else:
+        add("point-project-z-plus-one", "point",
+            "{ uint32_t t = ebp; ebp = ebx; ebx = t; }",
+            "{ uint32_t t = ebp; ebp = ebx; ebx = t + 1; }")
+        add("text-point-effects", "value_point", "    edi = G;",
+            "    M8(M32(V(0x206f9161))) &= 0x7f;\n    edi = G;")
+        original = entries["text-point-effects"]
+        start = source.index("static void value_point(void)")
+        end = source.index("\n}", start)
+        before = source[start:end]
+        after = before.replace("    edi = G;", "    M8(M32(V(0x206f9161))) &= 0x7f;\n    edi = G;")
+        after = after.replace("    ebx = eax;\n", """    ebx = eax;
+    if (M16(edi + 0x1286) & 0xff) {
+        uint32_t b = ebx, c = ecx;
+        ebx >>= 16;
+        ecx >>= 16;
+        highlight_colour();
+        ebx = b;
+        ecx = c;
+    }
+""")
+        assert after != before and original[1] in before
+        entries["text-point-effects"] = ("text-point-effects", before, after)
+        add("row-step-sign-divisor", "row_steps", "ecx = CX;", "ecx = (uint32_t)(int32_t)(int16_t)CX;")
+        add("row-table-widen-end", "op_row_table",
+            "    SET_AX(AX - 1);\n    SET_AX(AX << 4);\n    eax = (uint32_t)(int32_t)(int16_t)AX;",
+            "    eax = (ecx - 1u) * 16u;")
+        add("row-mask-stride", "op_row_mask", "esi += 1 + carry;", "esi += 1;")
+        if observed:
+            base = "observe_line(0x206e2452);\n    if ((int32_t)eax >= (int32_t)ebp)\n        return ebx;"
+            add("point-cone", "point", base, base.replace(">=", ">"))
+            add("row-reject-tail", "point", base, base.replace("return ebx;", "return 0x800;"))
+            add("point-depth", "point", "\n        div32(ecx);", "\n        idiv32(ecx);")
+    return entries
+
+
+# Checkpoint pins are (variant, phase, occurrence, field, CD value, mutant value).
+LINE_FIELDS = {
+    "point-project-z-plus-one": (
+        (0, 0x206e24d7, 0, 1, 0x002b0000, 0x002af783),
+        (0, 0x206e253f, 0, 2, 0x0000002b, 0x0000002a),
+    ),
+    "row-step-sign-divisor": (
+        (0, 0x206e4049, 0, 1, 0x00000000, 0xffff0000),
+        (0, 0x206e4049, 0, 4, 0xfffffffe, 0x00020000),
+    ),
+    "row-table-widen-end": (
+        (0, 0x206e3f9f, 0, 2, 0x000000f0, 0x000100f0),
+        (0, 0x206e3ff8, 0, 2, 0x000000f0, 0x000100f0),
+    ),
+    "row-mask-stride": (
+        (0, 0x206e3f58, 8, 1, 0x00000027, 0x00000026),
+    ),
+    "line-index-new-sign": (
+        (0, 0x206e3b4b, 0, 1, 0x00080020, 0xfff80020),
+        (0, 0x206e2432, 0, 2, 0x002ed86f, 0x002d1e41),
+    ),
+    "line-index-old-sign": (
+        (0, 0x206e3b29, 0, 1, 0xfff00010, 0x10),
+        (1, 0x206e3b29, 0, 1, 0x80010, 0xfff80010),
+        (1, 0x206e2432, 0, 4, 0x002c6d61, 0x002b6412),
+    ),
+    "line-save-clipped-b": (
+        (0, 0x206e3903, 0, 2, 4, 0),
+        (0, 0x206e38f4, 1, 1, 0x0c000000, 0x076aaaaa),
+        (0, 0x206e2432, 1, 5, 0x0038c817, 0x00383c67),
+    ),
+    "line-cache-byte": (
+        (1, 0x206e2432, 0, 4, 0x00120093, 0x0027cb4b),
+        (1, 0x206e2432, 0, 5, 0x00245678, 0x00304dce),
+    ),
+    "line-mixed-priority": (
+        (8, 0x206e16e7, 1, 1, 0xffffffac, 0xffffffaa),
+        (8, 0x206e16e7, 1, 7, 9, 0xa),
+        (8, 0x206e2432, 0, 4, 0x00155a5b, 0x001522cc),
+    ),
+    "line-b-swap-back": (
+        (4, 0x206e170a, 0, 1, 3, 0xffffff9a),
+        (4, 0x206e170a, 0, 4, 0xffffff9a, 3),
+        (4, 0x206e2432, 0, 2, 0x00122f3a, 0x00258f0f),
+    ),
+    "line-tries": ((0, 0x206e2206, 0, 7, 0x000f0005, 0x000f0004),),
+    "line-cached": ((1, 0x206e2432, 0, 4, 0x00120093, 0x0027cb4b),),
+    "continue-restore": ((0, 0x206e38f4, 1, 4, 4, 0),),
+    "index-swap": ((0, 0x206e3ae9, 0, 3, 0x8002, 1),),
+    "index-trivial": ((0, 0x206e3b80, 0, 7, 0x00040407, 0x00040400),),
+    "start-slot": ((0, 0x206e3888, 0, 7, 0x3e70, 0x3e60),),
+}
+
+# When a branch removes a checkpoint, pin the missing event in its entirety.
+LINE_EVENTS = {
+    "row-mask-stride": (
+        (0, "missing", 19, 0x206e2452, (0, 0, 0, 0, 0xc0, 0x800, 0, 0)),
+    ),
+    "point-map": (
+        (7, "extra", 0, 0x206e2452, (0, 0, 0, 0, 0, 0x800, 0, 0)),
+        (7, "extra", 2, 0x206e2485, (0, 0xfffffff3, 0, 0, 0, 0, 0, 0)),
+    ),
+    "continue-gate": (
+        (1, "missing", 1, 0x206e38c3, (1, 0xf, 0x1d, 0x65, 0x100, 0, 0, 0)),
+    ),
+    "line-mixed-priority": (
+        (8, "missing", 13, 0x206e1978, (8, 0xffffff2d, 0xc9, 0x65, 0x17, 0x11, 0x67, 0x90a)),
+    ),
+    "line-cache-byte": (
+        (1, "missing", 8, 0x206e2335, (8, 2, 0, 0, 0, 0, 0, 0)),
+        (1, "extra", 8, 0x206e2347, (8, 2, 0, 0, 0, 0, 0, 0)),
+    ),
+}
+
+
+def line_witness_rows(name):
+    case = (LINE_NEW | LINE_BROAD)[name]
+    fields = [f"G3D line {case} variant {variant} ours checkpoint {phase:08x} "
+              f"occurrence {occurrence} field {field}: {before:08x} != {after:08x}"
+              for variant, phase, occurrence, field, before, after in LINE_FIELDS.get(name, ())]
+    events = [f"G3D line {case} variant {variant} ours {kind} event {position} phase {phase:08x} payload "
+              + " ".join(f"{word:08x}" for word in values)
+              for variant, kind, position, phase, values in LINE_EVENTS.get(name, ())]
+    return fields + events
+
+
+# The stub only logs its arguments. The transcript tags window and GLOBAL
+# pointers by role and offset, and the effects are sampled after the call.
+def text_effect_witness_rows():
+    case = LINE_NEW["text-point-effects"]
+    args = "vpoint(win+80,0x25,0x34,0x924,G+188,0x91a1)"
+    return [
+        f"G3D line {case} variant {variant} {side} text effects: scene {scene} "
+        f"colour {colour} highlight {highlight}; submitted: {args}"
+        for variant in (1, 2)
+        for side, scene, colour, highlight in (("retail", "e5", "00006900", "1212"),
+                                               ("ours", "65", "0000f015", "00ff"))
+    ]
+
+
+def line_witness(name, output):
+    rows = output.splitlines()
+    pins = line_witness_rows(name)
+    if name == "text-point-effects":
+        pins += text_effect_witness_rows()
+        if not all(re.search(rf"^G3D line value-text-gates variant {variant} ours: .* DIFF$", output, re.M)
+                   for variant in (1, 2)):
+            return False
+    return bool(pins) and all(rows.count(pin) == 1 for pin in pins)
+
+
+def line_lane(output, focus=None):
+    summaries = re.findall(r"^G3D line directed: (\d+) cases, (\d+) differ, (\d+) faults$", output, re.M)
+    if len(summaries) != 1:
+        return False
+    cases, differ, faults = map(int, summaries[0])
+    variants = {focus: LINE_VARIANTS[focus]} if focus else LINE_VARIANTS
+    expected = {(name, str(variant), side) for name, count in variants.items()
+                for variant in range(count) for side in ("retail", "ours")}
+    rows = re.findall(r"^G3D line ([\w-]+) variant (\d+) (retail|ours): "
+                      r"events \d+ draws \d+ pc \d+ marker [\da-f]{8} (PASS|DIFF)$", output, re.M)
+    headers = re.findall(r"^G3D line [\w-]+ variant \d+ (?:retail|ours):", output, re.M)
+    bad = {name for name, _, _, verdict in rows if verdict == "DIFF"}
+    return (cases == len(variants) and differ == len(bad) and faults == 0
+            and len(headers) == len(rows) == len(expected) and {row[:3] for row in rows} == expected
+            and all(row[-1] == "PASS" for row in rows if row[2] == "retail"))
+
+
 def entries_for_source(source_text, broad=False):
     observed_flat = "_g3dflb" in source_text
     flat = {entry[0]: entry for entry in FLAT_BREAKS}
@@ -1025,13 +1348,20 @@ def entries_for_source(source_text, broad=False):
         flat["flat-quotient-ebp"] = surface_edit(source_text, "flat-quotient-ebp", "crossing", before, "")
         flat["flat-loop-signed-branch"] = surface_edit(source_text, "flat-loop-signed-branch", "op_plane_facet",
                                                        "} while (counter != 0);", "} while ((int32_t)counter > 0);")
+    if "_g3dlnb" in source_text:
+        for name, function, address in (("onto-y-low-neg", "onto_y_low", "0x206e18ee"),
+                                        ("onto-x-high-sub", "onto_x_high", "0x206e19be")):
+            before = f"ONTO_FLAT({function},"
+            flat[name] = (name, *(anchor.replace(before, f"{before} {address},") for anchor in flat[name][1:]))
     surface = surface_entries(source_text)
     available = {entry[0]: entry for entry in BREAKS}
     available.update(flat)
     available.update(surface)
+    available.update(line_entries(source_text))
+    available.update(point_row_entries(source_text))
     return [entry for name, entry in available.items()
             if all(observer in source_text for observer in ENTRY_OBSERVERS.get(name, ()))
-            and (broad or name in FOCUSED_BREAKS or name in surface)]
+            and (broad or name in FOCUSED_BREAKS or name in surface or name in LINE_NEW)]
 
 
 # The first odd X-high and Y-low crossings are outbound. The saved-slot
@@ -1301,6 +1631,32 @@ def prepare(w):
     shutil.copy(os.path.join(w.root, "bin/difftest/g3ddiff.exe"), os.path.join(w.root, "bin/difftest/g3ddiff_break.exe"))
 
 
+def run_line_matrix(name, w):
+    """Exercise the full new lane once without changing a scored mutation's verdict."""
+    folder = os.environ["P19G_BREAK_EVIDENCE"]
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, name)
+    try:
+        with open(w.env["P19G_WINE_LOCK"], "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            run = subprocess.run(["wine", "g3ddiff_break.exe", str(N), "0", "line:all"],
+                                 cwd=os.path.join(w.root, "bin/difftest"), capture_output=True,
+                                 text=True, errors="replace", timeout=LIMIT,
+                                 env=dict(w.env, WINEDEBUG="-all"))
+    except subprocess.TimeoutExpired as exc:
+        run = subprocess.CompletedProcess([], 124, (exc.stdout or b"").decode(errors="replace"),
+                                          (exc.stderr or b"").decode(errors="replace"))
+    for suffix, contents in (("log", run.stdout), ("err", run.stderr), ("status", f"{run.returncode}\n")):
+        with open(f"{path}.{suffix}", "w") as report:
+            report.write(contents)
+    summary = re.findall(r"^g3ddiff line focus all: (\d+) differ$", run.stdout, re.M)
+    lane = re.findall(r"^G3D line directed: \d+ cases, (\d+) differ, 0 faults$", run.stdout, re.M)
+    complete = (line_lane(run.stdout) and len(summary) == 1 and summary == lane
+                and run.returncode == (int(summary[0]) != 0))
+    result = "complete" if complete else "incomplete"
+    return (name, result), f"{name:<28} {result} (exit {run.returncode})\n"
+
+
 def one(entry, w):
     """One break rooted at w.root -> ((name, result), text)."""
     name, old, new = entry[:3]
@@ -1317,11 +1673,17 @@ def one(entry, w):
     rec["build_exit"] = build.returncode
     if build.returncode != 0 or not os.path.exists(ours):
         return (name, "unbuilt"), "%-20s does not build:\n%s\n" % (name, build.stderr[-2000:])
+    if "--line-matrix" in sys.argv:
+        return run_line_matrix(name, w)
     # The destination break is compared through the real MAIN callback.
     dispatch = name == "native-drop-destination"
+    line_focus = (LINE_NEW | LINE_BROAD).get(name) if "_g3dlnb" in source else None
     if dispatch:
         args = ["maindiff.exe", str(N), "natives"]
         prefix = f"maindiff natives: {N} scenarios,"
+    elif line_focus:
+        args = ["g3ddiff_break.exe", str(N), "0", f"line:{line_focus}"]
+        prefix = f"g3ddiff line focus {line_focus}:"
     elif name in SURFACE_FOCUS:
         args = ["g3ddiff_break.exe", str(N), "0", name]
         prefix = f"g3ddiff surface focus {name}:"
@@ -1342,8 +1704,11 @@ def one(entry, w):
         rec.update(exit=run.returncode, summary=last[-1] if last else None, differ=break_pool.first_differ(run.stdout))
         # only a finished comparison that reports differences is a catch: a crash, a load failure
         # or a harness guard (exit 2-6) is not, as main_breaks.py learnt from 27 hidden misses
-        surface_consistent, surface_fault = ((True, False) if dispatch else
+        surface_consistent, surface_fault = ((True, False) if dispatch or line_focus else
                                              surface_lane(run.stdout, observed="_g3dsfb" in source, focus=name))
+        line_ok = (dispatch or name in SURFACE_FOCUS or line_lane(run.stdout, line_focus))
+        if line_focus:
+            line_ok = line_ok and line_witness(name, run.stdout)
         lane_fault = surface_fault or re.search(r"^G3D (?:facet fault|row fault or guard|shaded fault or guard|textured fault or guard|st fault or guard|flat fault or guard):", run.stdout, re.M) is not None or bv.fatal(run.stdout, run.stderr)
         witness = {
             "row-lookup-lost": "device-lookup",
@@ -1369,7 +1734,7 @@ def one(entry, w):
         completed_difference = (run.returncode == 1 and len(last) == 1 and
                                 re.search(r" [1-9][0-9]* differ$", last[-1]) is not None)
         flat_fields = flat_witness(name, run.stdout) if "_g3dflb" in source or name.startswith("facet-") else True
-        caught = (not lane_fault and completed_difference and bool(witnessed) and bool(flat_fields) and
+        caught = (not lane_fault and completed_difference and line_ok and bool(witnessed) and bool(flat_fields) and
                   st_pc_marker_witness(name, run.stdout) and surface_consistent and
                   surface_witness(name, run.stdout, observed="_g3dsfb" in source))
     except subprocess.TimeoutExpired:
@@ -1498,14 +1863,22 @@ def main():
     shutil.copy("bin/difftest/g3ddiff.exe", "bin/difftest/g3ddiff_break.exe")
     entries = [entry for entry in available if entry[0] in ONLY]
     prereq = PREREQ
-    if any(entry[0] == "native-drop-destination" for entry in entries):
+    if "--line-matrix" not in sys.argv and any(entry[0] == "native-drop-destination" for entry in entries):
         main_files = ["bin/difftest/" + file for file in
                       ("maindiff.exe", "MAIN_retail.dll", "MAIN_ours.dll", "NUMERIC_retail.dll")]
         if not all(os.path.isfile(file) for file in main_files):
             subprocess.run(["tools/ofs", "maindiff"], check=True)
         prereq = PREREQ + main_files
     results = break_pool.go("g3d", entries, one, pool_bin=POOL_BIN, prereq=prereq, prepare=prepare)
-    subprocess.run(["tools/ofs", "g3ddiff"], check=True)
+    restore = os.environ.get("G3D_BREAK_RESTORE_DLL")
+    if restore:
+        shutil.copyfile(restore, "bin/difftest/G3D_ours.dll")
+    else:
+        subprocess.run(["tools/ofs", "g3ddiff"], check=True)
+    if "--line-matrix" in sys.argv:
+        complete = sum(result == "complete" for _, result in results)
+        print(f"{complete}/{len(entries)} mutation runs completed every new fixture")
+        return complete != len(entries)
     missed = [n for n, r in results if r not in ("caught", "equivalent")]
     same = [n for n, r in results if r == "equivalent"]
     print("%d breaks, %d caught, %d proven equivalent (%s); missed: %s" %

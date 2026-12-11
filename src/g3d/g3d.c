@@ -294,41 +294,16 @@ static void cdq(void)
 
 /* ---- the transform core: .text+0x20..+0x535 ---------------------------------- */
 
-static uint32_t point_from_stream(uint32_t operand);
+static uint32_t point_from_stream(uint32_t operand, uint32_t destination);
 static void rotate_view(void);
 static void outcode_a(void);
 static void outcode_b(void);
 static void normalise(void);
 
-/* 0x206e1020 -- the instruction's point (at ebx) into the first vertex,
- * 0x206f90c0, and its outcode. */
-static void vertex_a(void)
-{
-    edi = V(0x206f90c0);
-    (void)point_from_stream(ebx);
-    outcode_a();
-}
-
-/* 0x206e1030 -- into the second vertex, 0x206f90cc, copied on to 0x206f90d8,
- * and its outcode. */
-static void vertex_b(void)
-{
-    edi = V(0x206f90cc);
-    (void)point_from_stream(ebx);
-    eax = M32(V(0x206f90cc));
-    M32(V(0x206f90d8)) = eax;
-    eax = M32(V(0x206f90d0));
-    M32(V(0x206f90dc)) = eax;
-    eax = M32(V(0x206f90d4));
-    M32(V(0x206f90e0)) = eax;
-    outcode_b();
-}
-
 /* 0x206e105e -- into the first vertex, no outcode. */
 static void vertex_a_only(void)
 {
-    edi = V(0x206f90c0);
-    (void)point_from_stream(ebx);
+    (void)point_from_stream(ebx, V(0x206f90c0));
 }
 
 /* 0x206e1069 -- the vector in the words at 0x206f912e..0x206f9132 by the view
@@ -414,11 +389,12 @@ static void outcode_b(void) { outcode(V(0x206f90cc), V(0x206f911e)); }
  * never enabled; ours keeps the branch. */
 static void point_relative_into(uint32_t out);
 
-static uint32_t point_from_stream(uint32_t operand)
+static uint32_t point_from_stream(uint32_t operand, uint32_t destination)
 {
-    uint32_t keep_edi = edi, successor;
+    uint32_t successor;
     unsigned bit;
 
+    edi = destination;
     SET_BP(M16(operand + 1));
     ebp <<= 16;
     bit = M8(V(0x206f9156)) & 1;
@@ -439,7 +415,7 @@ static uint32_t point_from_stream(uint32_t operand)
     /* 0x206e123f / 0x206e125b: publish before the transform reuses EBX. */
     ebx = successor;
     M32(V(0x206f9126)) = successor;
-    point_relative_into(keep_edi);
+    point_relative_into(destination);
     return successor;
 }
 
@@ -1589,8 +1565,6 @@ static void op_03(void)
 
 /* The drawing calls into HG2D, on the current window (GLOBAL +0x1194):
  * the record itself for +0x44, its surface at +0x80 for the rest. */
-#define HG2D_LINE(s, x1, y1, x2, y2)  (eax = import_call(M32(HG2D + 0x38), \
-                                       (const uint32_t[]){ s, x1, y1, x2, y2 }, 5, HG2D))
 #define HG2D_POLYGON(s)               (eax = IMP1(HG2D, 0x40, s))
 #define HG2D_VERTEX(rec, x, y, w)     (eax = IMP4(HG2D, 0x44, rec, x, y, w))
 #define HG2D_COLOUR(colour, out)      (eax = IMP2(HG2D, 0x88, colour, out))
@@ -1607,78 +1581,6 @@ static void div32(uint32_t d)
     }
     eax = 0xffffffffu;
     edx = 0xffffffffu;
-}
-
-static void clip_line_a(void);
-static void clip_line_b(void);
-static void line_cached(void);
-static void line_project(void);
-
-/* 0x206e168a -- a line from the vertex at 0x206f90c0 to the one at
- * 0x206f90cc, by their outcodes: dropped when both are off one side,
- * clipped end by end (five or ten tries at 0x206f9167), and drawn from the
- * cached first end (0x206f9120 clear) or projected afresh.  With
- * 0x206f90f6 2 it is drawn unclipped. */
-static void line(void)
-{
-    /* RETAIL BUG (kept): G3D-9 -- the unclipped path, taken only with 0x206f90f6 at 2, which G3D never writes. */
-    if (M16(V(0x206f90f6)) == 2)
-        goto draw;
-    SET_CL(M8(V(0x206f911c)));
-    SET_CH(M8(V(0x206f911e)));
-    SET_CH(CH & CL);
-    if (CH != 0)
-        goto done;
-    if (CL != 0)
-        goto clip_a;
-    M8(V(0x206f9167)) = 5;
-clip_b:                                         /* 0x206e16b3 */
-    SET_CH(M8(V(0x206f911e)));
-    if (CH != 0) {
-        clip_line_b();                          /* 0x206e1705 */
-        M8(V(0x206f9167)) = (uint8_t)(M8(V(0x206f9167)) - 1);
-        if (M8(V(0x206f9167)) != 0)
-            goto clip_b;
-        goto done;
-    }
-    ebx = M32(V(0x206f9161));
-    M8(ebx) = M8(ebx) & 0x7f;
-draw:                                           /* 0x206e16c6 */
-    if (M8(V(0x206f9120)) & 1)
-        line_project();
-    else
-        line_cached();
-    return;
-clip_a:                                         /* 0x206e16db */
-    M8(V(0x206f9167)) = 0xa;
-    for (;;) {
-        clip_line_a();                          /* 0x206e16e2 */
-        SET_CL(M8(V(0x206f911c)));
-        SET_CH(M8(V(0x206f911e)));
-        if (CL == 0)
-            break;
-        SET_CH(CH & CL);
-        if (CH != 0)
-            goto done;
-        M8(V(0x206f9167)) = (uint8_t)(M8(V(0x206f9167)) - 1);
-        if (M8(V(0x206f9167)) == 0)
-            goto done;
-    }
-    for (;;) {                                  /* 0x206e1714 */
-        SET_CH(M8(V(0x206f911e)));
-        if (CH == 0) {
-            ebx = M32(V(0x206f9161));
-            M8(ebx) = M8(ebx) & 0x7f;
-            line_project();
-            return;
-        }
-        clip_line_b();                          /* 0x206e172d */
-        M8(V(0x206f9167)) = (uint8_t)(M8(V(0x206f9167)) - 1);
-        if (M8(V(0x206f9167)) == 0)
-            break;
-    }
-done:                                           /* 0x206e173a */
-    M8(V(0x206f9120)) = 0;
 }
 
 /* 0x206e1742..0x206e1773: call/ret wrappers nothing reaches, left out. */
@@ -1704,13 +1606,62 @@ typedef struct {
     uint32_t successor;
 } flat_stream_point;
 
+static flat_stream_point decode_stream(uint32_t operand, uint32_t slot)
+{
+    uint32_t successor = point_from_stream(operand, V(slot));
+
+    return (flat_stream_point){load_flat(slot), successor};
+}
+
 static flat_stream_point decode_flat_stream(uint32_t operand)
 {
-    uint32_t successor;
+    return decode_stream(operand, 0x206f90c0);
+}
 
-    edi = V(0x206f90c0);
-    successor = point_from_stream(operand);
-    return (flat_stream_point){load_flat(0x206f90c0), successor};
+typedef struct {
+    flat_vertex vertex;
+    uint32_t successor;
+    uint8_t code;
+} line_stream_point;
+
+/* 0x206e1020: the first line endpoint and its outcode. */
+static line_stream_point vertex_a(uint32_t operand)
+{
+    flat_stream_point point = decode_flat_stream(operand);
+
+    outcode_a();
+    return (line_stream_point){point.vertex, point.successor, AL};
+}
+
+/* 0x206e1030: save uncut B before computing its outcode. */
+static line_stream_point vertex_b(uint32_t operand)
+{
+    flat_stream_point point = decode_stream(operand, 0x206f90cc);
+
+    store_flat(0x206f90d8, point.vertex);
+    eax = point.vertex.depth;
+    outcode_b();
+    return (line_stream_point){point.vertex, point.successor, AL};
+}
+
+/* The original word decoder also has callers that use its registers. */
+static flat_stream_point decode_word_point(uint32_t operand, uint32_t destination)
+{
+    uint32_t successor = operand + 6;
+
+    esi = operand;
+    edi = destination;
+    SET_AX(M16(operand));
+    SET_BX(M16(operand + 2));
+    SET_DX(M16(operand + 4));
+    point_from_words();
+    esi = successor;
+    flat_vertex vertex;
+
+    vertex.x = M32(destination);
+    vertex.y = M32(destination + 4);
+    vertex.depth = M32(destination + 8);
+    return (flat_stream_point){vertex, successor};
 }
 
 static void mirror_flat(flat_vertex vertex)
@@ -2090,201 +2041,304 @@ skip:                                           /* 0x206e20f0 */
     M16(eax + 0x2f4) = 0;
 }
 
-/* 0x206e21c7 -- clip the line's first end onto the plane its outcode says
- * it is beyond (y first), and its outcode again. */
-static void clip_line_a(void)
+/* 0x206e21c7: intersect the first slot with the selected cone plane. */
+static flat_vertex clip_line_plane(flat_vertex current, flat_vertex previous, uint8_t code)
 {
-    SET_AL(M8(V(0x206f911c)));
-    if ((int8_t)AL <= 3) {
-        if (AL & 1)
-            (void)onto_y_high(load_flat(0x206f90c0), load_flat(0x206f90cc));
-        else
-            (void)onto_y_low(load_flat(0x206f90c0), load_flat(0x206f90cc));
-    } else {
-        if (AL & 4)
-            (void)onto_x_high(load_flat(0x206f90c0), load_flat(0x206f90cc));
-        else
-            (void)onto_x_low(load_flat(0x206f90c0), load_flat(0x206f90cc));
-    }
+    SET_AL(code);
+    if ((int8_t)code <= 3)
+        return code & 1 ? onto_y_high(current, previous) : onto_y_low(current, previous);
+    return code & 4 ? onto_x_high(current, previous) : onto_x_low(current, previous);
+}
+
+typedef struct {
+    flat_vertex vertex;
+    uint8_t code;
+} line_end;
+
+static line_end clip_line_a(line_end a, flat_vertex b)
+{
+    a.vertex = clip_line_plane(a.vertex, b, a.code);
     outcode_a();
+    a.code = AL;
+    return a;
 }
 
-/* 0x206e2206 -- the same for the second end, by swapping the two. */
-static void swap_ends(void)
+/* The crossing helpers write through the first slot. Exchange each axis
+ * in image order, including the temporary writes of the B clip. */
+static void swap_ends(flat_vertex a, flat_vertex b)
 {
-    uint32_t i, t;
-
-    for (i = 0; i < 12; i += 4) {
-        t = M32(V(0x206f90c0) + i);
-        M32(V(0x206f90c0) + i) = M32(V(0x206f90cc) + i);
-        M32(V(0x206f90cc) + i) = t;
-    }
-    eax = M32(V(0x206f90d4));
+    M32(V(0x206f90c0)) = b.x;
+    M32(V(0x206f90cc)) = a.x;
+    M32(V(0x206f90c4)) = b.y;
+    M32(V(0x206f90d0)) = a.y;
+    M32(V(0x206f90c8)) = b.depth;
+    M32(V(0x206f90d4)) = a.depth;
+    eax = a.depth;
 }
 
-static void clip_line_b(void)
+/* 0x206e2206: B uses the same arithmetic and recomputes its own code. */
+static line_end clip_line_b(flat_vertex a, line_end b)
 {
-    swap_ends();
-    SET_AL(M8(V(0x206f911e)));
-    if ((int8_t)AL <= 3) {
-        if (AL & 1)
-            (void)onto_y_high(load_flat(0x206f90c0), load_flat(0x206f90cc));
-        else
-            (void)onto_y_low(load_flat(0x206f90c0), load_flat(0x206f90cc));
-    } else {
-        if (AL & 4)
-            (void)onto_x_high(load_flat(0x206f90c0), load_flat(0x206f90cc));
-        else
-            (void)onto_x_low(load_flat(0x206f90c0), load_flat(0x206f90cc));
-    }
-    swap_ends();
+    swap_ends(a, b.vertex);
+    b.vertex = clip_line_plane(b.vertex, a, b.code);
+    swap_ends(b.vertex, a);
     outcode_b();
+    b.code = AL;
+    return b;
 }
 
-/* 0x206e2347 / 0x206e2398 -- the line projected: x = vx << 16 * x / (z + 1)
- * + cx << 16, y likewise (the view block at GLOBAL +0x1198: +0, +4 x's
- * scale and centre, +8, +0xc y's), both ends, the second's cached at
- * 0x206f92e6/0x206f92ea for the next line to start from; to HG2D +0x38. */
-static uint32_t project(uint32_t coord, uint32_t z, uint32_t scale_at)
-{
-    uint32_t view = M32(G + 0x1198);
+typedef struct {
+    uint32_t x, y;
+} line_pair;
 
-    ebx = M32(view + scale_at);
-    ebp = M32(view + scale_at + 4);
-    eax = coord;
-    ecx = z;
-    ebx <<= 16;
-    imul32(ebx);
-    ecx++;
-    idiv32(ecx);
-    ebp <<= 16;
-    eax += ebp;
+static uint32_t project(uint32_t coord, uint32_t depth, uint32_t scale, uint32_t centre)
+{
+    uint32_t divisor = depth + 1u;
+    uint64_t product = (uint64_t)((int64_t)(int32_t)coord * (int32_t)scale);
+    uint32_t remainder;
+    uint32_t quotient = fs98_idiv32((uint32_t)(product >> 32), (uint32_t)product,
+                                    divisor, &remainder);
+
+    ebx = scale;
+    ecx = divisor;
+    edx = remainder;
+    ebp = centre;
+    eax = quotient + centre;
     return eax;
 }
 
-static void line_second(void)                   /* 0x206e2398 */
+/* Load the view parameters before the endpoint on each axis. */
+static uint32_t project_line_axis(uint32_t slot, uint32_t axis)
 {
-    uint32_t x2;
+    uint32_t view = M32(G + 0x1198);
+    uint32_t scale = M32(view + 2 * axis) << 16;
+    uint32_t centre = M32(view + 2 * axis + 4) << 16;
+    uint32_t coord = M32(V(slot + axis));
+    uint32_t depth = M32(V(slot + 8));
 
-    M8(V(0x206f9120)) = 0;
-    x2 = project(M32(V(0x206f90cc)), M32(V(0x206f90d4)), 0);
-    edx = project(M32(V(0x206f90d0)), M32(V(0x206f90d4)), 8);
-    ecx = x2;
-    M32(V(0x206f92e6)) = ecx;
-    M32(V(0x206f92ea)) = edx;
-    eax = G;
-    ebx = M32(eax + 0x1194);
-    ebx += 0x80;
-    HG2D_LINE(ebx, ecx, edx, esi, edi);
+    return project(coord, depth, scale, centre);
 }
 
-static void line_project(void)
+static line_pair line_project(void)              /* 0x206e2347 */
 {
+    line_pair a;
+
     edi = G;
-    esi = project(M32(V(0x206f90c0)), M32(V(0x206f90c8)), 0);
-    edi = G;
-    edi = project(M32(V(0x206f90c4)), M32(V(0x206f90c8)), 8);
-    line_second();
+    a.x = project_line_axis(0x206f90c0, 0);
+    esi = a.x;
+    a.y = project_line_axis(0x206f90c0, 4);
+    edi = a.y;
+    return a;
 }
 
-/* 0x206e2335 */
-static void line_cached(void)
+static line_pair line_cached(void)               /* 0x206e2335 */
 {
     esi = M32(V(0x206f92e6));
     edi = M32(V(0x206f92ea));
-    line_second();
+    return (line_pair){esi, edi};
 }
 
-/* 0x206f4359 -- with GLOBAL +0x1286 set, the line colour (+0x2ec) 0xf015
- * for the highlighted index (0x206fd1fe), else 0xf000; +0x1206 0xff. */
-static void highlight_colour(void)
+static void line_second(line_pair a)             /* 0x206e2398 */
 {
-    SET_SI(M16(V(0x206fd200)));
-    eax = 0xf000;
-    if (SI == M16(V(0x206fd1fe)))
-        eax = 0xf015;
-    M32(edi + 0x2ec) = eax;
-    M16(edi + 0x1206) = 0xff;
-}
+    line_pair b;
+    fs98_addr surface;
 
-/* 0x206e2439 -- the point at 0x206f90c0, when |x| and |y| (one's
- * complement) are within z: projected, its depth z << GLOBAL +0xd42 /
- * GLOBAL +0x320 (unsigned, the host's repair on a fault), to HG2D +0x24. */
-static uint32_t point(void)
-{
-    ebx = M32(V(0x206f90c0));
-    ecx = M32(V(0x206f90c4));
-    ebp = M32(V(0x206f90c8));
-    eax = ebx;
-    cdq();
-    eax ^= edx;
-    if ((int32_t)eax >= (int32_t)ebp)
-        return ebx;
-    eax = ecx;
-    cdq();
-    eax ^= edx;
-    if ((int32_t)eax >= (int32_t)ebp)
-        return ebx;
-    esi = M32(V(0x206f9161));
-    M8(esi) = M8(esi) & 0x7f;
-    { uint32_t t = ebp; ebp = ebx; ebx = t; }
-    edi = G;
-    eax = M32(edi + 0x1198);
-    esi = M32(eax + 8);
-    M32(V(0x206f92f6)) = esi;
-    esi = M32(eax + 0xc);
-    M32(V(0x206f92f2)) = esi;
-    eax = M32(V(0x206f92f6));
-    eax <<= 16;
-    imul32(ecx);
-    idiv32(ebx);
-    esi = M32(V(0x206f92f2));
-    esi <<= 16;
-    eax += esi;
-    ecx = eax;
-    eax = M32(edi + 0x1198);
-    esi = M32(eax);
-    M32(V(0x206f92f6)) = esi;
-    esi = M32(eax + 4);
-    M32(V(0x206f92f2)) = esi;
-    eax = M32(V(0x206f92f6));
-    eax <<= 16;
-    imul32(ebp);
-    idiv32(ebx);
-    esi = M32(V(0x206f92f2));
-    esi <<= 16;
-    eax += esi;
-    ebx = eax;
-    if (M16(edi + 0x1286) & 0xff) {
-        uint32_t b = ebx, c = ecx;
-
-        ebx >>= 16;
-        ecx >>= 16;
-        highlight_colour();
-        ecx = c, ebx = b;
-    }
-    {
-        uint32_t c = ecx;
-
-        eax = M32(V(0x206f90c8));
-        SET_CX(M16(edi + 0xd42));
-        eax = shl32(eax, CL);
-        ecx = M32(edi + 0x320);
-        edx = 0;
-        div32(ecx);
-        ecx = c;
-    }
-    edi = M32(edi + 0x1194);
-    edi += 0x80;
-    ebx >>= 16;
-    ecx >>= 16;
-    esi = eax;
+    M8(V(0x206f9120)) = 0;
+    b.x = project_line_axis(0x206f90cc, 0);
+    b.y = project_line_axis(0x206f90cc, 4);
+    ecx = b.x;
+    edx = b.y;
+    M32(V(0x206f92e6)) = b.x;
+    M32(V(0x206f92ea)) = b.y;
+    eax = G;
+    surface = M32(eax + 0x1194) + 0x80;
+    ebx = surface;
 #if defined(FS98_RETAIL_ABI)
-    return import_depth_point(HG2D, edi, ebx, ecx, esi);
+    const uint32_t args[] = {surface, b.x, b.y, a.x, a.y};
+
+    eax = import_call(M32(HG2D + 0x38), args, 5, HG2D);
+#else
+    fs98_hg2d_fixed_line draw = (fs98_hg2d_fixed_line)(uintptr_t)M32(HG2D + 0x38);
+
+    draw(surface, b.x, b.y, a.x, a.y);
+#endif
+}
+
+/* 0x206e168a: A retests before spending an attempt, while B spends
+ * the attempt before retesting. A and B share the original byte budget. */
+static void line(line_end a, line_end b)
+{
+    int clipped_a = 0;
+    uint8_t budget;
+
+    /* RETAIL BUG (kept): G3D-9 -- G3D never enables the raw line path. */
+    if (M16(V(0x206f90f6)) == 2)
+        goto draw;
+
+    SET_CL(a.code);
+    SET_CH(a.code & b.code);
+    if ((a.code & b.code) != 0)
+        goto reject;
+
+    clipped_a = a.code != 0;
+    budget = clipped_a ? 10 : 5;
+
+    M8(V(0x206f9167)) = budget;
+    while (a.code != 0) {
+        a = clip_line_a(a, b.vertex);
+        SET_CL(a.code);
+        SET_CH(b.code);
+        if (a.code == 0)
+            break;
+        SET_CH(a.code & b.code);
+        if ((a.code & b.code) != 0)
+            goto reject;
+        M8(V(0x206f9167)) = --budget;
+        if (budget == 0)
+            goto reject;
+    }
+    for (;;) {
+        SET_CH(b.code);
+        if (b.code == 0)
+            break;
+        b = clip_line_b(a.vertex, b);
+        M8(V(0x206f9167)) = --budget;
+        if (budget == 0)
+            goto reject;
+    }
+    ebx = M32(V(0x206f9161));
+    M8(ebx) = M8(ebx) & 0x7f;
+draw:                                           /* 0x206e16c6 */
+    line_second(clipped_a || (M8(V(0x206f9120)) & 1) ? line_project() : line_cached());
+    return;
+
+reject:                                         /* 0x206e173a */
+    M8(V(0x206f9120)) = 0;
+}
+
+/* 0x206f4359: compare the entire index word. */
+static void highlight_colour(uint32_t globals, uint16_t index)
+{
+    uint32_t colour = index == M16(V(0x206fd1fe)) ? 0xf015 : 0xf000;
+
+    SET_SI(index);
+    eax = colour;
+    M32(globals + 0x2ec) = colour;
+    M16(globals + 0x1206) = 0xff;
+}
+
+static int point_in_cone(flat_vertex vertex)
+{
+    uint32_t x_sign = 0u - (vertex.x >> 31);
+    uint32_t x_bound = vertex.x ^ x_sign;
+
+    ebx = vertex.x;
+    ecx = vertex.y;
+    ebp = vertex.depth;
+    eax = x_bound;
+    edx = x_sign;
+    if ((int32_t)x_bound >= (int32_t)vertex.depth)
+        return 0;
+    uint32_t y_sign = 0u - (vertex.y >> 31);
+    uint32_t y_bound = vertex.y ^ y_sign;
+
+    eax = y_bound;
+    edx = y_sign;
+    return (int32_t)y_bound < (int32_t)vertex.depth;
+}
+
+static uint32_t project_point_axis(uint32_t globals, uint32_t offset, uint32_t coordinate,
+                                   uint32_t depth)
+{
+    uint32_t view = M32(globals + 0x1198);
+    M32(V(0x206f92f6)) = M32(view + offset);
+    M32(V(0x206f92f2)) = M32(view + offset + 4);
+    uint32_t scale = M32(V(0x206f92f6)) << 16;
+    uint64_t product = (uint64_t)((int64_t)(int32_t)scale * (int32_t)coordinate);
+    uint32_t remainder;
+    uint32_t quotient = fs98_idiv32((uint32_t)(product >> 32), (uint32_t)product,
+                                    depth, &remainder);
+    uint32_t centre = M32(V(0x206f92f2)) << 16;
+    uint32_t screen = quotient + centre;
+
+    esi = centre;
+    edx = remainder;
+    eax = screen;
+    return screen;
+}
+
+static line_pair project_point(flat_vertex vertex, uint32_t globals)
+{
+    line_pair screen;
+
+    ebp = vertex.x;
+    ebx = vertex.depth;
+    edi = globals;
+    screen.y = project_point_axis(globals, 8, vertex.y, vertex.depth);
+    ecx = screen.y;
+    screen.x = project_point_axis(globals, 0, vertex.x, vertex.depth);
+    ebx = screen.x;
+    return screen;
+}
+
+typedef struct {
+    uint32_t quotient, remainder;
+} point_depth;
+
+static point_depth scale_point_depth(uint32_t depth, uint16_t shift, uint32_t divisor)
+{
+    point_depth result;
+
+    result.quotient = fs98_div32(0, shl32(depth, shift), divisor, &result.remainder);
+    eax = result.quotient;
+    edx = result.remainder;
+    return result;
+}
+
+static void clear_point_scene_bit(void)
+{
+    esi = M32(V(0x206f9161));
+    M8(esi) &= 0x7f;
+}
+
+static void highlight_point(uint32_t globals, line_pair screen)
+{
+    if (M16(globals + 0x1286) & 0xff) {
+        ebx = screen.x >> 16;
+        ecx = screen.y >> 16;
+        highlight_colour(globals, M16(V(0x206fd200)));
+        ecx = screen.y;
+        ebx = screen.x;
+    }
+}
+
+/* 0x206e2439: project the captured XYZ, then reload depth for the
+ * unsigned divide. The scene bit may have changed the stored Z. */
+static uint32_t point(flat_vertex vertex)
+{
+    if (!point_in_cone(vertex))
+        return vertex.x;
+    clear_point_scene_bit();
+    uint32_t globals = G;
+    line_pair screen = project_point(vertex, globals);
+
+    highlight_point(globals, screen);
+    uint32_t depth = M32(V(0x206f90c8));
+    uint16_t shift = M16(globals + 0xd42);
+    point_depth scaled = scale_point_depth(depth, shift, M32(globals + 0x320));
+    fs98_addr surface = M32(globals + 0x1194) + 0x80;
+    uint32_t x = screen.x >> 16, y = screen.y >> 16;
+
+    edi = surface;
+    ebx = x;
+    ecx = y;
+    esi = scaled.quotient;
+#if defined(FS98_RETAIL_ABI)
+    return import_depth_point(HG2D, surface, x, y, scaled.quotient);
 #else
     fs98_hg2d_depth_point submit = (fs98_hg2d_depth_point)(uintptr_t)M32(HG2D + 0x24);
 
-    return submit(edi, ebx, ecx, esi);
+    return submit(surface, x, y, scaled.quotient);
 #endif
 }
 
@@ -2326,25 +2380,22 @@ static void op_start(void)
         polygon_first_vertex(point.vertex);
         return;
     }
-    vertex_a();                                 /* 0x206e3828 */
-    SET_AL(M8(V(0x206f911c)));
-    M8(V(0x206f911f)) = AL;
-    eax = M32(V(0x206f90c0));
-    M32(V(0x206f90e4)) = eax;
-    eax = M32(V(0x206f90c4));
-    M32(V(0x206f90e8)) = eax;
-    eax = M32(V(0x206f90c8));
-    M32(V(0x206f90ec)) = eax;
+    line_stream_point point = vertex_a(operand); /* 0x206e3828 */
+
+    M8(V(0x206f911f)) = point.code;
+    store_flat(0x206f90e4, point.vertex);
     M8(V(0x206f9120)) = 1;
     M16(V(0x206fd6ca)) = 0x3e7;
-    esi = M32(V(0x206f912a));
-    esi += 0x3e70;
+    uint32_t slot = M32(V(0x206f912a)) + 0x3e70;
+
+    esi = slot;
+    /* The table can overlap the source slot. Keep each load by its store. */
     eax = M32(V(0x206f90c0));
-    M32(esi) = eax;
+    M32(slot) = eax;
     eax = M32(V(0x206f90c4));
-    M32(esi + 4) = eax;
+    M32(slot + 4) = eax;
     eax = M32(V(0x206f90c8));
-    M32(esi + 8) = eax;
+    M32(slot + 8) = eax;
 }
 
 /* 0x206e3889 -- 0x07, continue point: the polygon's next vertex, or a line
@@ -2378,9 +2429,11 @@ static void op_continue(void)
         SET_AL(M8(V(0x206f911d)));
         M8(V(0x206f911c)) = AL;
     }
-    vertex_b();
-    M8(V(0x206f911d)) = AL;
-    line();
+    line_stream_point b = vertex_b(operand);
+    line_end a = {load_flat(0x206f90c0), M8(V(0x206f911c))};
+
+    M8(V(0x206f911d)) = b.code;
+    line(a, (line_end){b.vertex, b.code});
 }
 
 /* 0x206e3904 -- 0x08, closure: the polygon closed and drawn (in the map,
@@ -2514,34 +2567,43 @@ static void op_start_index(void)
 
 /* 0x206e3b19 -- a line between table points eax (whose high half is the
  * new index's sign, as the exchange left it) and ebx. */
-static void table_line(void)
+static flat_vertex copy_line_slot(uint32_t source, uint32_t slot)
 {
-    eax <<= 4;
-    eax += M32(V(0x206f912a));
-    esi = eax;
-    lods32();
-    M32(V(0x206f90c0)) = eax;
-    lods32();
-    M32(V(0x206f90c4)) = eax;
-    lods32();
-    M32(V(0x206f90c8)) = eax;
-    ebx <<= 4;
-    ebx += M32(V(0x206f912a));
-    esi = ebx;
-    lods32();
-    M32(V(0x206f90cc)) = eax;
-    lods32();
-    M32(V(0x206f90d0)) = eax;
-    lods32();
-    M32(V(0x206f90d4)) = eax;
+    flat_vertex vertex;
+
+    vertex.x = M32(source);
+    M32(V(slot)) = vertex.x;
+    vertex.y = M32(source + 4);
+    M32(V(slot + 4)) = vertex.y;
+    vertex.depth = M32(source + 8);
+    M32(V(slot + 8)) = vertex.depth;
+    esi = source + 12;
+    eax = vertex.depth;
+    return vertex;
+}
+
+static void table_line(uint32_t first, uint32_t second)
+{
+    uint32_t a_slot = M32(V(0x206f912a)) + (first << 4);
+    uint32_t b_slot;
+    flat_vertex a, b;
+
+    eax = a_slot;
+    a = copy_line_slot(a_slot, 0x206f90c0);
+    b_slot = M32(V(0x206f912a)) + (second << 4);
+    ebx = b_slot;
+    b = copy_line_slot(b_slot, 0x206f90cc);
     outcode_a();
+    uint8_t a_code = AL;
     outcode_b();
-    SET_AL(M8(V(0x206f911c)));
-    SET_AL(AL & M8(V(0x206f911e)));
-    if (AL != 0)
+    uint8_t b_code = AL;
+    uint8_t common = a_code & b_code;
+
+    SET_AL(common);
+    if (common != 0)
         return;
     M8(V(0x206f9120)) = 1;
-    line();
+    line((line_end){a, a_code}, (line_end){b, b_code});
 }
 
 /* 0x206e3aa7 -- 0x10, continue at a table point: the polygon's next vertex,
@@ -2561,9 +2623,14 @@ static void op_continue_index(void)
     edi = G;
     if (M32(edi + 0x2ec) != 0x6900 && M16(edi + 0xdca) != 0)
         return;
-    ebx = AX;
-    { uint16_t t = M16(V(0x206fd6ca)); M16(V(0x206fd6ca)) = AX; SET_AX(t); }
-    table_line();
+    uint16_t old = M16(V(0x206fd6ca));
+    uint32_t next = (uint16_t)index;
+    uint32_t previous = (index & 0xffff0000u) | old;
+
+    M16(V(0x206fd6ca)) = (uint16_t)index;
+    eax = previous;
+    ebx = next;
+    table_line(previous, next);
 }
 
 /* 0x206e3b81 -- 0x11, a coloured point into the table: HG2D +0x88 turns the
@@ -2700,33 +2767,27 @@ static void op_point(void)
 {
     edi = G;
     if (M16(edi + 0xdca) == 0) {
-        esi += 2;
-        edi = V(0x206f90c0);
-        SET_AX(M16(esi));
-        SET_BX(M16(esi + 2));
-        SET_DX(M16(esi + 4));
-        point_from_words();
-        esi += 6;
-        point();
+        flat_stream_point operand = decode_word_point(esi + 2, V(0x206f90c0));
+
+        (void)point(operand.vertex);
     }
     M32(V(0x206f9126)) += 8;
 }
 
-/* 0x206e442c -- 0x80, a table point drawn. */
+/* 0x206e442c -- 0x80, a zero-extended table index. */
 static void op_point_index(void)
 {
     edi = G;
     if (M16(edi + 0xdca) == 0) {
-        ebx = M16(esi + 2);
-        ebx <<= 4;
-        ebx += M32(V(0x206f912a));
-        eax = M32(ebx);
-        ecx = M32(ebx + 4);
-        edx = M32(ebx + 8);
-        M32(V(0x206f90c0)) = eax;
-        M32(V(0x206f90c4)) = ecx;
-        M32(V(0x206f90c8)) = edx;
-        point();
+        uint32_t index = M16(esi + 2);
+        uint32_t entry = M32(V(0x206f912a)) + (index << 4);
+        flat_vertex vertex;
+
+        vertex.x = M32(entry);
+        vertex.y = M32(entry + 4);
+        vertex.depth = M32(entry + 8);
+        store_flat(0x206f90c0, vertex);
+        (void)point(vertex);
     }
     M32(V(0x206f9126)) += 4;
 }
@@ -5585,113 +5646,113 @@ static void op_light_6e(void)
 
 /* ---- rows of points: .text+0x2ef0..+0x30a3 -------------------------------------------- */
 
-/* 0x206e3ffe -- a row's step: from the point at ebx to the one at edi in cx
- * points, the first to 0x206f90c0 and the step per point to 0x206f90f8..
- * 0x206f9100 (each axis over cx - 1 by idiv; nothing when cx is 1). */
-static void row_steps(void)
+static uint32_t row_delta(uint32_t last, uint32_t first, uint32_t divisor)
 {
-    uint16_t keep = CX;
+    uint32_t difference = last - first;
+    uint32_t remainder;
+    uint32_t quotient = fs98_idiv32(0u - (difference >> 31), difference, divisor, &remainder);
 
-    eax = M32(edi);
-    edx = M32(ebx);
-    M32(V(0x206f90c0)) = edx;
-    eax -= edx;
-    cdq();
-    SET_CX(CX - 1);
-    if (CX == 0) {
-        eax = 0;
-        M32(V(0x206f90f8)) = eax;
-        M32(V(0x206f90fc)) = eax;
-        M32(V(0x206f9100)) = eax;
-        edx = M32(ebx + 4);
-        eax = M32(ebx + 8);
-        M32(V(0x206f90c4)) = edx;
-        M32(V(0x206f90c8)) = eax;
-        SET_CX(keep);
-        return;
+    eax = quotient;
+    edx = remainder;
+    return quotient;
+}
+
+/* 0x206e3ffe: load the endpoints after both decodes. Each current-axis
+ * store precedes the next pair of loads, even when endpoints overlap it. */
+static flat_vertex row_steps(uint32_t first, uint32_t last, uint32_t count)
+{
+    uint32_t last_x = M32(last);
+    flat_vertex current;
+    uint32_t divisor = (uint16_t)(count - 1u);
+
+    current.x = M32(first);
+    M32(V(0x206f90c0)) = current.x;
+    SET_CX(divisor);
+    if (divisor == 0) {
+        store_flat(0x206f90f8, (flat_vertex){0, 0, 0});
+        current.y = M32(first + 4);
+        current.depth = M32(first + 8);
+        M32(V(0x206f90c4)) = current.y;
+        M32(V(0x206f90c8)) = current.depth;
+        eax = current.depth;
+        edx = current.y;
+    } else {
+        ecx = divisor;
+        M32(V(0x206f90f8)) = row_delta(last_x, current.x, divisor);
+        uint32_t last_y = M32(last + 4);
+
+        current.y = M32(first + 4);
+        M32(V(0x206f90c4)) = current.y;
+        M32(V(0x206f90fc)) = row_delta(last_y, current.y, divisor);
+        uint32_t last_depth = M32(last + 8);
+
+        current.depth = M32(first + 8);
+        M32(V(0x206f90c8)) = current.depth;
+        M32(V(0x206f9100)) = row_delta(last_depth, current.depth, divisor);
     }
-    ecx = CX;
-    idiv32(ecx);
-    M32(V(0x206f90f8)) = eax;
-    eax = M32(edi + 4);
-    edx = M32(ebx + 4);
-    M32(V(0x206f90c4)) = edx;
-    eax -= edx;
-    cdq();
-    idiv32(ecx);
-    M32(V(0x206f90fc)) = eax;
-    eax = M32(edi + 8);
-    edx = M32(ebx + 8);
-    M32(V(0x206f90c8)) = edx;
-    eax -= edx;
-    cdq();
-    idiv32(ecx);
-    M32(V(0x206f9100)) = eax;
-    SET_CX(keep);
+    SET_CX(count);
+    return current;
 }
 
-/* 0x206e3fc8 -- a row's two ends, three words each at esi, as points into
- * ebx and edi; then its steps. */
-static uint32_t row_ends(void)
+typedef struct {
+    flat_vertex current;
+    uint32_t first, successor, count;
+} row_start;
+
+/* 0x206e3fc8: two three-word operands, then the step between their slots. */
+static row_start row_ends(uint32_t operand, uint32_t first, uint32_t last, uint32_t count)
 {
-    uint32_t keep_ecx = ecx, keep_edi = edi;
+    flat_stream_point begin = decode_word_point(operand, first);
 
-    edi = ebx;
-    SET_AX(M16(esi));
-    SET_BX(M16(esi + 2));
-    SET_DX(M16(esi + 4));
-    point_from_words();
-    esi += 6;
-    ebx = keep_edi;
-    keep_edi = edi;
-    edi = ebx;
-    SET_AX(M16(esi));
-    SET_BX(M16(esi + 2));
-    SET_DX(M16(esi + 4));
-    point_from_words();
-    esi += 6;
-    ebx = keep_edi;
-    ecx = keep_ecx;
-    row_steps();
-    return ebx;
+    ebx = last;
+    flat_stream_point end = decode_word_point(begin.successor, last);
+    ebx = first;
+    ecx = count;
+    flat_vertex current = row_steps(first, last, count);
+
+    return (row_start){current, first, end.successor, ecx};
 }
 
-/* 0x206e406f -- the next point along the row (x, y, z left in eax, ebx,
- * edx). */
-static uint32_t row_next(void)
+/* 0x206e406f: load each axis and step in image order. The table can alias
+ * the scratch cells, so read the step cells again on each advance. */
+static flat_vertex row_next(void)
 {
-    eax = M32(V(0x206f90c0));
-    eax += M32(V(0x206f90f8));
-    M32(V(0x206f90c0)) = eax;
-    ebx = M32(V(0x206f90c4));
-    ebx += M32(V(0x206f90fc));
-    M32(V(0x206f90c4)) = ebx;
-    edx = M32(V(0x206f90c8));
-    edx += M32(V(0x206f9100));
-    M32(V(0x206f90c8)) = edx;
-    return ebx;
+    flat_vertex current;
+
+    current.x = M32(V(0x206f90c0));
+    current.x += M32(V(0x206f90f8));
+    eax = current.x;
+    M32(V(0x206f90c0)) = current.x;
+    current.y = M32(V(0x206f90c4));
+    current.y += M32(V(0x206f90fc));
+    ebx = current.y;
+    M32(V(0x206f90c4)) = current.y;
+    current.depth = M32(V(0x206f90c8));
+    current.depth += M32(V(0x206f9100));
+    edx = current.depth;
+    M32(V(0x206f90c8)) = current.depth;
+    return current;
 }
 
-/* 0x206e3ef0 -- 0x35, a row of points: two ends and a count (the word at
- * +0xe), each point drawn, counted in 0x206fd200.  loop on the count: 0
- * walks four billion. */
+/* 0x206e3ef0: a full-width count, with highlight index incremented after
+ * each point. A zero count wraps after the first draw. */
 static void op_row(void)
 {
     M16(V(0x206fd200)) = 0;
-    ecx = M16(esi + 0xe);
-    esi += 2;
-    ebx = V(0x206f9104);
-    edi = V(0x206f9110);
-    row_ends();
-    for (;;) {
-        uint32_t keep = ecx;
+    uint32_t count = M16(esi + 0xe);
+    row_start row = row_ends(esi + 2, V(0x206f9104), V(0x206f9110), count);
+    flat_vertex current = row.current;
 
-        point();
+    count = row.count;
+    for (;;) {
+        (void)point(current);
         M16(V(0x206fd200)) += 1;
-        ecx = keep;
-        if (--ecx == 0)
+        ecx = count;
+        count--;
+        ecx = count;
+        if (count == 0)
             break;
-        row_next();
+        current = row_next();
     }
     M32(V(0x206f9126)) += 0x10;
 }
@@ -5722,87 +5783,79 @@ void (*g3d_row_observer)(uint32_t tail, uint32_t pc, uint32_t remaining) __asm__
  * RETAIL BUG (kept): G3D-8 -- the mask walk's adc esi,1 and the counter from ebx as the last point left it. */
 static void op_row_mask(void)
 {
-    uint32_t keep_esi, tail;
+    uint32_t count = M16(esi + 0xe);
+    row_start row = row_ends(esi + 2, V(0x206f9104), V(0x206f9110), count);
+    flat_vertex current = row.current;
+    uint32_t cursor = row.successor + 0x10;
+    uint32_t tail = row.first;
+    uint8_t mask = 1;
 
-    ecx = M16(esi + 0xe);
-    esi += 2;
-    ebx = V(0x206f9104);
-    edi = V(0x206f9110);
-    tail = row_ends();
-    keep_esi = esi;
-    esi += 0x10;
-    SET_AL(1);
+    count = row.count;
+    esi = cursor;
+    SET_AL(mask);
     for (;;) {
-        if (M8(esi) & AL) {
-            uint32_t a = eax, c = ecx, s = esi;
+        if (M8(cursor) & mask) {
+            uint32_t saved_eax = eax;
 
-            tail = point();
-            esi = s, ecx = c, eax = a;
+            tail = point(current);
+            esi = cursor;
+            ecx = count;
+            eax = saved_eax;
         }
-        if (--ecx == 0)
+        ecx = --count;
+        if (count == 0)
             break;
-        if (ecx == UINT32_MAX && g3d_row_observer)
-            g3d_row_observer(tail, 0, ecx);
-        {
-            uint32_t carry = AL >> 7;
+        if (count == UINT32_MAX && g3d_row_observer)
+            g3d_row_observer(tail, 0, count);
+        uint32_t carry = mask >> 7;
+        mask = (uint8_t)(mask << 1 | carry);
+        SET_AL(mask);
+        cursor += 1 + carry;
+        esi = cursor;
+        uint32_t saved_eax = eax;
 
-            SET_AL((uint8_t)(AL << 1 | carry));
-            esi += 1 + carry;
-        }
-        {
-            uint32_t a = eax;
-
-            tail = row_next();
-            eax = a;
-        }
+        current = row_next();
+        tail = current.y;
+        eax = saved_eax;
     }
-    esi = keep_esi;
+    esi = row.successor;
     SET_AX(M16(esi + 0xe));
     ebx = (tail + 15u) >> 4;
-    eax = ebx + esi + 0x10;
+    eax = ebx + row.successor + 0x10;
     M32(V(0x206f9126)) = eax;
     if (g3d_row_observer)
         g3d_row_observer(tail, eax, 0);
 }
 
-/* 0x206e3f7e -- 0x31, a row into the point table: from the index for the
- * count (the end at index + count - 1, a word's arithmetic), the ends from
- * the two points, the rest stepped between them. */
+/* 0x206e3f7e: the initial index is signed, and the far displacement is
+ * word-sized. The loop decrements CX while preserving ECX's high half. */
 static void op_row_table(void)
 {
-    esi += 2;
-    lods16();
-    eax = (uint32_t)(int32_t)(int16_t)AX;
-    ebx = M32(V(0x206f912a));
-    eax <<= 4;
-    ebx += eax;
-    edi = ebx;
-    lods16();
-    ecx = AX;
-    SET_AX(AX - 1);
-    SET_AX(AX << 4);
-    eax = (uint32_t)(int32_t)(int16_t)AX;
-    edi += eax;
-    row_ends();
-    {
-        int16_t was = (int16_t)CX;              /* sub cx,2 / jle: signed */
+    uint32_t operand = esi + 2;
+    uint32_t index = (uint32_t)(int32_t)(int16_t)M16(operand);
+    uint32_t first = M32(V(0x206f912a)) + (index << 4);
+    uint16_t count = M16(operand + 2);
+    uint32_t displacement = (uint32_t)(int32_t)(int16_t)(uint16_t)((count - 1u) * 16u);
 
-        SET_CX(CX - 2);
-        if (was <= 2)
-            goto out;
-    }
-    {
-        esi = ebx;
+    eax = displacement;
+    row_start row = row_ends(operand + 4, first, first + displacement, count);
+    uint16_t remaining = (uint16_t)(row.count - 2u);
+
+    SET_CX(remaining);
+    if ((int16_t)row.count > 2) {
+        uint32_t cursor = row.first;
+
         do {
-            esi += 0x10;
-            row_next();
-            M32(esi) = eax;
-            M32(esi + 4) = ebx;
-            M32(esi + 8) = edx;
-            SET_CX(CX - 1);
-        } while (CX != 0);
+            cursor += 0x10;
+            esi = cursor;
+            flat_vertex current = row_next();
+
+            M32(cursor) = current.x;
+            M32(cursor + 4) = current.y;
+            M32(cursor + 8) = current.depth;
+            SET_CX(--remaining);
+        } while (remaining != 0);
     }
-out:
     M32(V(0x206f9126)) += 0x12;
 }
 
@@ -5843,94 +5896,62 @@ static void op_defer_far(void)
     defer_program();
 }
 
-#define HG2D_VALUE_POINT(s, x, y, z, var, word) \
-    (eax = import_call(M32(HG2D + 0x28), (const uint32_t[]){ s, x, y, z, var, word }, 6, HG2D))
-
-/* 0x206e4613 -- the point at 0x206f90c0 projected as point() does (without
- * its GLOBAL +0x1286 highlight and 0x206f9161 write), to HG2D +0x28 with
- * the variable's address (0x206fd6d4) and the word at 0x206fd6d8. */
-static void value_point(void)
+/* 0x206e4613: the text projection shares point geometry, with no scene
+ * bit clear or highlight. The text address refers to a pointer word. */
+static void value_point(flat_vertex vertex)
 {
-    ebx = M32(V(0x206f90c0));
-    ecx = M32(V(0x206f90c4));
-    ebp = M32(V(0x206f90c8));
-    eax = ebx;
-    cdq();
-    eax ^= edx;
-    if ((int32_t)eax >= (int32_t)ebp)
+    if (!point_in_cone(vertex))
         return;
-    eax = ecx;
-    cdq();
-    eax ^= edx;
-    if ((int32_t)eax >= (int32_t)ebp)
-        return;
-    { uint32_t t = ebp; ebp = ebx; ebx = t; }
-    edi = G;
-    eax = M32(edi + 0x1198);
-    esi = M32(eax + 8);
-    M32(V(0x206f92f6)) = esi;
-    esi = M32(eax + 0xc);
-    M32(V(0x206f92f2)) = esi;
-    eax = M32(V(0x206f92f6));
-    eax <<= 16;
-    imul32(ecx);
-    idiv32(ebx);
-    esi = M32(V(0x206f92f2));
-    esi <<= 16;
-    eax += esi;
-    ecx = eax;
-    eax = M32(edi + 0x1198);
-    esi = M32(eax);
-    M32(V(0x206f92f6)) = esi;
-    esi = M32(eax + 4);
-    M32(V(0x206f92f2)) = esi;
-    eax = M32(V(0x206f92f6));
-    eax <<= 16;
-    imul32(ebp);
-    idiv32(ebx);
-    esi = M32(V(0x206f92f2));
-    esi <<= 16;
-    eax += esi;
-    ebx = eax;
-    {
-        uint32_t c = ecx;
+    uint32_t globals = G;
+    line_pair screen = project_point(vertex, globals);
+    uint32_t depth = M32(V(0x206f90c8));
+    uint16_t shift = M16(globals + 0xd42);
+    point_depth scaled = scale_point_depth(depth, shift, M32(globals + 0x320));
+    fs98_addr surface = M32(globals + 0x1194) + 0x80;
+    uint32_t x = screen.x >> 16, y = screen.y >> 16;
 
-        eax = M32(V(0x206f90c8));
-        SET_CX(M16(edi + 0xd42));
-        eax = shl32(eax, CL);
-        ecx = M32(edi + 0x320);
-        edx = 0;
-        div32(ecx);
-        ecx = c;
-    }
-    edi = M32(edi + 0x1194);
-    edi += 0x80;
-    ebx >>= 16;
-    ecx >>= 16;
-    esi = eax;
-    HG2D_VALUE_POINT(edi, ebx, ecx, esi, M32(V(0x206fd6d4)), M16(V(0x206fd6d8)));
+    fs98_addr address = M32(V(0x206fd6d4));
+    uint16_t flags = M16(V(0x206fd6d8));
+
+    edi = surface;
+    ebx = x;
+    ecx = y;
+    esi = scaled.quotient;
+#if defined(FS98_RETAIL_ABI)
+    const uint32_t args[] = {surface, x, y, scaled.quotient, address, flags};
+
+    eax = import_call(M32(HG2D + 0x28), args, 6, HG2D);
+#else
+    fs98_hg2d_text submit = (fs98_hg2d_text)(uintptr_t)M32(HG2D + 0x28);
+
+    submit(surface, x, y, scaled.quotient, address, flags);
+#endif
 }
 
-/* 0x206e459d -- 0x91, a value at a point: outside the map, with the
- * variable (+8) nonzero, the point (+2) through value_point(), the word at
- * +0xa with it.  Twelve bytes. */
+static fs98_addr value_operand(uint32_t operand)
+{
+    variable_at(operand);
+    return ebx;
+}
+
+/* 0x206e459d -- 0x91: publish the resolved address and flags before
+ * testing the pointed dword. Publish the successor after the drawing call. */
 static void op_value_point(void)
 {
+    uint32_t opcode = esi;
+
     edi = G;
     if (M16(edi + 0xdca) == 0) {
-        variable_at(esi + 8);
-        M32(V(0x206fd6d4)) = ebx;
-        SET_AX(M16(esi + 0xa));
-        M16(V(0x206fd6d8)) = AX;
-        if (M32(ebx) != 0) {
-            esi += 2;
-            edi = V(0x206f90c0);
-            SET_AX(M16(esi));
-            SET_BX(M16(esi + 2));
-            SET_DX(M16(esi + 4));
-            point_from_words();
-            esi += 6;
-            value_point();
+        fs98_addr address = value_operand(opcode + 8);
+        M32(V(0x206fd6d4)) = address;
+        uint16_t flags = M16(opcode + 0xa);
+
+        SET_AX(flags);
+        M16(V(0x206fd6d8)) = flags;
+        if (M32(address) != 0) {
+            flat_stream_point operand = decode_word_point(opcode + 2, V(0x206f90c0));
+
+            value_point(operand.vertex);
         }
     }
     M32(V(0x206f9126)) += 0xc;
@@ -7779,7 +7800,7 @@ static void op_light_point(void)
         esi += 4;
         edi = V(0x206f90c0);
         point_from_esi();
-        point();
+        (void)point(load_flat(0x206f90c0));
         goto done;
     }
     {
@@ -8453,46 +8474,51 @@ static uint32_t eye_distance_sq(uint32_t p)
 /* 0x206f4f06 -- a row of lights from table point ax to bx in cx steps
  * (each axis's difference over cx by idiv), the line colour 0xf011: cx - 1
  * points, the ends left out. */
-static void edge_lights(void)
+static void edge_lights(uint16_t first_index, uint16_t last_index, uint16_t steps)
 {
     edi = G;
     M32(edi + 0x2ec) = 0xf011;
-    eax = AX;
-    SET_AX(AX << 4);
-    eax += M32(V(0x206f912a));
-    esi = eax;
-    ebx = BX;
-    ebx <<= 4;
-    ebx += M32(V(0x206f912a));
-    ecx = CX;
-    eax = M32(ebx) - M32(esi);
-    cdq();
-    idiv32(ecx);
-    M32(V(0x206f90f8)) = eax;
-    eax = M32(ebx + 4) - M32(esi + 4);
-    cdq();
-    idiv32(ecx);
-    M32(V(0x206f90fc)) = eax;
-    eax = M32(ebx + 8) - M32(esi + 8);
-    cdq();
-    idiv32(ecx);
-    M32(V(0x206f9100)) = eax;
-    eax = M32(esi);
-    ebx = M32(esi + 4);
-    edx = M32(esi + 8);
-    M32(V(0x206f90c0)) = eax;
-    M32(V(0x206f90c4)) = ebx;
-    M32(V(0x206f90c8)) = edx;
-    ecx--;
-    do {                                        /* dec ecx, then loop: one step */
-        uint32_t c;                             /* walks four billion; callers */
-                                                /* pass three or more */
-        row_next();
-        c = ecx;
-        point();
-        ecx = c;
-    } while (--ecx != 0);
+    uint32_t first = M32(V(0x206f912a)) + (uint16_t)(first_index << 4);
+    uint32_t last = M32(V(0x206f912a)) + ((uint32_t)last_index << 4);
+    uint32_t remaining = steps;
+
+    esi = first;
+    ebx = last;
+    ecx = steps;
+    uint32_t last_x = M32(last), first_x = M32(first);
+    M32(V(0x206f90f8)) = row_delta(last_x, first_x, steps);
+    uint32_t last_y = M32(last + 4), first_y = M32(first + 4);
+    M32(V(0x206f90fc)) = row_delta(last_y, first_y, steps);
+    uint32_t last_depth = M32(last + 8), first_depth = M32(first + 8);
+    M32(V(0x206f9100)) = row_delta(last_depth, first_depth, steps);
+    flat_vertex current;
+
+    current.x = M32(first);
+    current.y = M32(first + 4);
+    current.depth = M32(first + 8);
+    eax = current.x;
+    ebx = current.y;
+    edx = current.depth;
+    store_flat(0x206f90c0, current);
+    ecx = --remaining;
+    do {
+        /* The strip computes all three sums before storing current XYZ. */
+        current.x = M32(V(0x206f90c0));
+        current.x += M32(V(0x206f90f8));
+        current.y = M32(V(0x206f90c4));
+        current.y += M32(V(0x206f90fc));
+        current.depth = M32(V(0x206f90c8));
+        current.depth += M32(V(0x206f9100));
+        eax = current.x;
+        ebx = current.y;
+        edx = current.depth;
+        store_flat(0x206f90c0, current);
+        (void)point(current);
+        ecx = remaining;
+        ecx = --remaining;
+    } while (remaining != 0);
 }
+
 
 /* 0x206f48f0 -- a segment of the strip.  Outside the edge-lights mode
  * (0x20710aa2) the line colour from GLOBAL +0x3c0 and the shade from
@@ -8594,7 +8620,7 @@ line:
     table_point();
     eax = 0;
     ebx = 1;
-    table_line();
+    table_line(0, 1);
     goto marks;
 quad:
     {
@@ -8715,11 +8741,11 @@ marks:
 
                 SET_AX(1);
                 SET_BX(2);
-                edge_lights();
+                edge_lights(AX, BX, CX);
                 SET_CX(c);
                 SET_AX(0);
                 SET_BX(3);
-                edge_lights();
+                edge_lights(AX, BX, CX);
             }
         }
     }

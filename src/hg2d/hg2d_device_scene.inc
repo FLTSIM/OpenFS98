@@ -13,11 +13,19 @@ uint32_t STDCALL __attribute__((used)) hg2d_device_dispatch(uint32_t table)
 #else
         WORD(0x28880 + 0x24) = ADDRESS(device_depth_point_native);
 #endif
+#if defined(FS98_RETAIL_ABI)
         WORD(0x28880 + 0x28) = ADDRESS(hg2d_device_text);
+#else
+        WORD(0x28880 + 0x28) = ADDRESS(device_text_native);
+#endif
         WORD(0x28880 + 0x2c) = ADDRESS(hg2d_device_horizontal);
         WORD(0x28880 + 0x30) = ADDRESS(hg2d_device_vertical);
         WORD(0x28880 + 0x34) = ADDRESS(hg2d_device_line);
+#if defined(FS98_RETAIL_ABI)
         WORD(0x28880 + 0x38) = ADDRESS(hg2d_device_fixed_line);
+#else
+        WORD(0x28880 + 0x38) = ADDRESS(device_fixed_line_native);
+#endif
         WORD(0x28880 + 0x3c) = ADDRESS(hg2d_device_frame);
 #if defined(FS98_RETAIL_ABI)
         WORD(0x28880 + 0x40) = ADDRESS(hg2d_device_commit);

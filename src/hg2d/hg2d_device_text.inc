@@ -32,3 +32,12 @@ uint32_t STDCALL __attribute__((used)) hg2d_device_text(uint32_t surface, uint32
     device = POINTER(WORD(0x289d0)); table = POINTER(device[0]);
     return ((call_one)(uintptr_t)table[10])(ADDRESS(device));
 }
+
+
+#if !defined(FS98_RETAIL_ABI)
+static void FS98_STDCALL device_text_native(fs98_addr surface, uint32_t x, uint32_t y,
+                                           uint32_t depth, fs98_addr text, uint32_t flags)
+{
+    hg2d_device_text(surface, x, y, depth, POINTER(text), (uint16_t)flags);
+}
+#endif

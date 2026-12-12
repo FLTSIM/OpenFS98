@@ -1632,6 +1632,31 @@ S0(hg2d_64, "hg2d+0x64")
 S0(atc_24, "atc+0x24")
 static uint32_t STDCALL demo_24(uint32_t which, uint32_t value)
 { return logc("demo+0x24", 2, which & 0xffff, value & 0xffff, 0, 0, 0, 0); }
+static struct {
+    uintptr_t caller;
+    uint32_t which, value, calls;
+/* Keep the observer in initialized data so it leaves the historical
+ * CHAIN fixture's BSS addresses and pointer-relative pins intact. */
+} pilot_capture = { 0, 0, 0, UINT32_MAX };
+
+void STDCALL capture_pilot(uint32_t which, uint32_t value, uintptr_t caller)
+{
+    pilot_capture.caller = caller;
+    pilot_capture.which = (uint16_t)which;
+    pilot_capture.value = (uint16_t)value;
+    pilot_capture.calls++;
+}
+
+uint32_t STDCALL capture_pilot_entry(uint32_t which, uint32_t value);
+__asm__(".text\n\t.p2align 4\n"
+        "_capture_pilot_entry@8:\n\t"
+        "pushl %edi\n\t"
+        "pushl 12(%esp)\n\t"
+        "pushl 12(%esp)\n\t"
+        "call _capture_pilot@12\n\t"
+        "xorl %eax, %eax\n\t"
+        "ret $8\n");
+
 static uint32_t adv_ctr;
 static uint32_t STDCALL advdrv_18(uint32_t pstate)
 { uint32_t v = (adv_ctr++ & 1) ? 0x20 : 0; *(uint32_t *)(uintptr_t)pstate = v; put("\n  advdrv+0x18()=%#x", v); return v != 0; }
@@ -2550,6 +2575,36 @@ static void dv_exit(uint32_t v)
     util_alert_answer = 0x40;
 }
 
+/* Only this vector uses the EDI observer. Existing transcripts and CHAIN
+ * pins retain their original stub and seeds. */
+static void dv_pilot(uint32_t v)
+{
+    static const uint32_t gates[] = { 0, 1, 0x10000, 0x80000000u };
+    static const uint32_t ids[] = { 10, 12, 17, 0x13, 0x14, 0xffff };
+    struct regs in = seeds(), out;
+    uint32_t gate = gates[v % 4], id = ids[v / 4];
+    uint32_t args[2] = { 0xa51e0000u | id, 0xd042u | (v << 16) };
+    uint32_t calls = gate != 0, caller, words, ok;
+
+    in.edi = (uint32_t)(uintptr_t)(global + 0x100);
+    G32(0x760) = gate;
+    memset(&pilot_capture, 0, sizeof pilot_capture);
+    SET_SLOT(demo, 0x24, capture_pilot_entry);
+    sc((uint32_t)(uintptr_t)SVC(0x40), 2, args, &in, &out);
+    SET_SLOT(demo, 0x24, demo_24);
+    put_regs("pilot +0x40", &out, 2, 0);
+    caller = pilot_capture.caller == (uintptr_t)global;
+    words = pilot_capture.which == (uint16_t)args[0] &&
+            pilot_capture.value == (uint16_t)args[1];
+    ok = pilot_capture.calls == calls && (!calls || (caller && words));
+    printf("pilot-demo-context %u %s gate=%08x calls=%u caller=%u which=%04x value=%04x %s complete\n",
+           v, cur->name, gate, pilot_capture.calls, caller,
+           pilot_capture.which, pilot_capture.value, ok ? "match" : "mismatch");
+    put("\n#pilot gate=%08x calls=%u caller=%u which=%04x value=%04x",
+        gate, pilot_capture.calls, caller, pilot_capture.which, pilot_capture.value);
+    if (!ok) put("\n#pilot failed on %s", cur->name);
+}
+
 static const struct dv {
     const char *name;
     void (*fn)(uint32_t);
@@ -2558,6 +2613,7 @@ static const struct dv {
     { "zoom-24", dv_zoom, 32 }, { "cells", dv_cells, 45 }, { "chain-edx", dv_chain, 96 },
     { "mouse-hook", dv_mouse, 64 }, { "reentrant", dv_reent, 10 },
     { "smoke-off", dv_smoke, 4 }, { "exit-confirm", dv_exit, 5 },
+    { "pilot-demo-context", dv_pilot, 24 },
 };
 
 /* drop the leftover lines (see put_regs) from a side's transcript */
@@ -2590,6 +2646,7 @@ static void dv_side(struct side *s, uint32_t vec, uint32_t variant)
     put("\n");
     faulted = 0; inside = 1;
     if (__builtin_setjmp(fault_jb) == 0) dvs[vec].fn(variant);
+    SET_SLOT(demo, 0x24, demo_24);
     inside = 0;
     put_state();
     fx_dump();

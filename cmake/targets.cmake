@@ -637,6 +637,7 @@ ofs_target(multip-acceptance
 ofs_target(demodiff-run
   DEPENDS openfs98 difftests
   COMMANDS
+    [==[cp orig/Modules/CONTROLS.DLL bin/difftest/CONTROLS_retail.dll]==]
     [==[cp orig/Modules/DEMO.DLL bin/difftest/DEMO_retail.dll]==]
     [==[cp bin/DEMO.DLL bin/difftest/DEMO_ours.dll]==]
     [==[cp orig/Modules/UTIL.DLL bin/difftest/UTIL_retail.dll]==]

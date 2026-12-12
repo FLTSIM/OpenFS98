@@ -31,6 +31,7 @@
 #include <stdint.h>
 
 #include "fs98/linkage.h"
+#include "fs98/demo.h"
 #include "controls.h"
 
 struct controls_regs controls_regs;
@@ -3759,6 +3760,7 @@ static void h_6f7d(void)                    /* BRAKES_RIGHT */
  * GLOBAL. */
 static void pilot_event(uint32_t which, uint32_t value)
 {
+#if defined(FS98_RETAIL_ABI)
     SAVE_REGS;
 
     edi = G;
@@ -3767,6 +3769,19 @@ static void pilot_event(uint32_t which, uint32_t value)
     if (GD(0x760) != 0)
         XCALL(SVC(DEMO, 0x24), (uint16_t)which, (uint16_t)value);
     RESTORE_REGS;
+#else
+    fs98_addr caller_global = G;
+
+    if (M32(caller_global + 0x760) != 0) {
+        struct controls_regs saved = controls_regs;
+
+        fs98_call(SVC(DEMO, 0x24), demo_record_pilot_event)(
+            (uint16_t)which, (uint16_t)value, caller_global);
+        /* Recording can re-enter CONTROLS. In particular, keep the flap
+         * position loaded by flaps_to for the paired video command. */
+        controls_regs = saved;
+    }
+#endif
 }
 
 void controls_event(uint32_t which, uint32_t value)
@@ -4165,7 +4180,35 @@ ENTRY1(trim_entry, trim_body);
 ENTRY2(engines_by_entry, engines_by_body);
 ENTRY2(engines_to_entry, engines_to_body);
 ENTRY2(event_entry, event_body);
+#if defined(FS98_RETAIL_ABI)
 ENTRY2(dispatch_entry, dispatch_entry_body);
+#else
+controls_dispatch_scalar dispatch_entry;
+controls_dispatch_continuation controls_dispatch_pair;
+
+static uint32_t dispatch_with_result(uint32_t id, uint32_t value, int pair)
+{
+    struct controls_regs saved = controls_regs;
+    uint32_t result;
+
+    CT_ZERO();
+    dispatch_entry_body(id, value);
+    result = pair ? ecx : eax;
+    controls_regs = saved;
+    return result;
+}
+
+uint32_t dispatch_entry(uint32_t id, uint32_t value)
+{
+    return dispatch_with_result(id, value, 0);
+}
+
+/* DEMO-3: only the first dispatch of a 0x40 pair takes the continuation. */
+uint32_t controls_dispatch_pair(uint32_t id, uint32_t value)
+{
+    return dispatch_with_result(id, value, 1);
+}
+#endif
 ENTRY0(radios_entry, report_radios);
 
 /* the C half's entries (controls_input.c) */

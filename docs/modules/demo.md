@@ -92,6 +92,26 @@ to 0xffe0 where a control jitters). The header goes into a temporary file in
 PILOTS. On stopping, the finished dialog (0x14040001) reviews, discards,
 saves (renaming over any file of that name) or goes on.
 
+## ABI-off command and event edges
+
+DEMO resolves `OpenFS98ControlsContinuationV1` during init, after the loader
+binds ImportTable id 16. The owning module must export the exact bound
+`Linkage` address with id 16. An invalid Linkage or missing companion
+makes ABI-off init return 0 before registering callbacks. File playback,
+memory parsing, instant replay and recording require a successful init
+(return value 1). In a `0x40` record, the first command returns its full
+continuation for the scalar second command (DEMO-3). Other table and fixed
+handlers use scalar `+0x44`, and the `0x2004` word pair sends the original
+word to both scalar calls.
+
+ABI-off `+0x24` is `record_pilot_event(which, value, caller_global)`.
+It decodes both low words and passes the caller's GLOBAL to the event
+handler. Events 10, 12 and 17 each read the dword at caller `+0x11a0`
+at event time (DEMO-4). Event `0x13` records the flap word independently
+of the view. HOST write, HOST refill and UTIL alert supply the measured
+continuations as typed results in the PE32 probe. HOST integration waits
+for the host ABI migration.
+
 ## Instant replay
 
 List 3 copies GLOBAL's position block into the ring every frame unless the
@@ -192,6 +212,16 @@ loaded, 27,369 messages shown and 1,835 sound cues. The dialog stand-in ran
 89,457 list, 20,066 replay, 17,304 finished and 1,791 message dialogs. Both
 sides took 1,143 faults alike. 50,461 ops were cut at the fixed count, and
 retail left a file open 172 times.
+
+Story 1.9h2b1 adds `DEMO_DV=demo-40-pair` (148 variants with CD CONTROLS
+and CD DEMO's event writer on both sides) and `DEMO_DV=demo-event-context`
+(122 calls). Both directed runs and the full N=20000 difftest had zero
+differences on both frozen trees. The 1.9h2b1 queue caught all three
+directed DEMO mutations on each tree. The separate ABI-off probe replays
+131 frozen CD rows, checks the typed bindings and re-entry, and exercises
+full write, short-write alert and refill at typed boundaries. The mixed
+retail writer difference is recorded in
+[deferred work](../implementation/deferred-work.md).
 
 Deliberate breaks, each built into `DEMO_ours.dll` and run over 300
 scenarios (1,000 for the three register reproductions): **26 tried, 25

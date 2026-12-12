@@ -32,6 +32,7 @@
 
 #include "fs98/linkage.h"
 #include "fs98/host.h"
+#include "fs98/demo.h"
 
 #define DEMO_IMAGE_SIZE 0x1168          /* .data's 0x1165, rounded */
 #define DEMO_IMPORTS    0x000
@@ -274,7 +275,11 @@ static void movs(uint32_t n, uint32_t size)
     }
 }
 
+#if defined(FS98_RETAIL_ABI)
 static void alert(uint32_t tag, uint32_t id);
+#else
+static uint32_t alert(uint32_t tag, uint32_t id);
+#endif
 static void record_flush(void);
 static void disk_check(void);
 static void record_end(void);
@@ -303,6 +308,10 @@ static uint32_t FS98_STDCALL demo_message(uint32_t text);
 static void FS98_STDCALL file_insert(uint32_t file, uint32_t pos,
                                      uint32_t buf, uint32_t n);
 static uint32_t playing_this(uint32_t path);
+
+#if !defined(FS98_RETAIL_ABI)
+static controls_dispatch_continuation *controls_continuation;
+#endif
 static void fault_div(void);
 
 /* ---- writing: .text+0x1113..+0x121d ------------------------------------------- */
@@ -377,6 +386,7 @@ static void put_flag(void)
 
 /* Host and UTIL calls through a thunk that takes back the edx the callee
  * left: the flush below keeps only eax and ecx. */
+#if defined(FS98_RETAIL_ABI)
 uint32_t demo_callee_edx;
 uint32_t FS98_STDCALL demo_call4_edx(uint32_t fn, uint32_t a, uint32_t b,
                                      uint32_t c, uint32_t d);
@@ -392,6 +402,7 @@ __asm__(".text\n\t.p2align 4\n"
         "movl %ecx, _demo_callee_ecx4\n\t"
         "ret $20\n");
 uint32_t demo_callee_ecx4;
+#endif
 
 /* .text+0x117e -- write the buffer out.  A short write stops the recording,
  * saying so once.  Only eax and ecx are kept: edx comes back as the host's
@@ -405,14 +416,24 @@ static void record_flush(void)
      * left it, and a word event that fills the buffer with its tag writes that as its value. */
     if (M32(S_REC_FILE) != 0 && M32(S_BUF_FILL) != 0) {
         disk_check();
+#if defined(FS98_RETAIL_ABI)
         demo_call4_edx(M32(HOST + 0x1b0), M32(S_REC_FILE), S_BUF, M32(S_BUF_FILL),
                        fs98_handle(&wrote));
         edx = demo_callee_edx;
+#else
+        demo_io_result result = fs98_call(M32(HOST + 0x1b0), demo_host_io)(
+            M32(S_REC_FILE), S_BUF, M32(S_BUF_FILL), fs98_handle(&wrote));
+        edx = result.data_continuation;
+#endif
         ecx = M32(S_BUF_FILL);
         M32(S_BUF_FILL) = 0;
         if (ecx != wrote && M32(S_WRITE_ERR) == 0) {
+#if defined(FS98_RETAIL_ABI)
             alert(2, 0xf413);
             edx = demo_callee_edx;
+#else
+            edx = alert(2, 0xf413);
+#endif
             M32(S_STOP) = 1;
             M32(S_WRITE_ERR) = 1;
         }
@@ -444,6 +465,7 @@ static void disk_check(void)
 /* ---- recording: .text+0x272..+0x1014 ------------------------------------------- */
 
 /* .text+0x2ac5 -- an alert with string `id`. */
+#if defined(FS98_RETAIL_ABI)
 uint32_t FS98_STDCALL demo_call8_edx(uint32_t fn, uint32_t a, uint32_t b,
                                      uint32_t c, uint32_t d, uint32_t e,
                                      uint32_t f, uint32_t g, uint32_t h);
@@ -469,6 +491,18 @@ static void alert(uint32_t tag, uint32_t id)
     H_LOADSTRING(id, fs98_handle(text), 0x100);
     demo_call8_edx(M32(UTIL + 0xa4), 1, tag, fs98_handle(text), 0, 0, 0, 0, 0);
 }
+#else
+static uint32_t alert(uint32_t tag, uint32_t id)
+{
+    char text[0x100];
+    demo_io_result result;
+
+    H_LOADSTRING(id, fs98_handle(text), sizeof text);
+    result = fs98_call(M32(UTIL + 0xa4), demo_util_alert)(
+        1, tag, fs98_handle(text), 0, 0, 0, 0, 0);
+    return result.data_continuation;
+}
+#endif
 
 /* .text+0x272 -- start recording to a temporary file in PILOTS (string
  * 0x9002): the header, then every frame from here. */
@@ -1121,6 +1155,10 @@ static uint32_t FS98_STDCALL play(uint32_t name, uint32_t dialog)
     uint32_t keep;
     SAVE_REGS;
 
+#if !defined(FS98_RETAIL_ABI)
+    if (controls_continuation == NULL)
+        return UINT32_MAX;
+#endif
     edi = G;
     keep = M32(edi + 0x750);
     M32(S_DIALOG) = 0;
@@ -1208,6 +1246,11 @@ static void play_recording(void)
 static void FS98_STDCALL demo_play_frame(void)
 {
     SAVE_REGS;
+
+#if !defined(FS98_RETAIL_ABI)
+    if (controls_continuation == NULL)
+        return;
+#endif
 
     for (;;) {
         edi = G;
@@ -1351,10 +1394,17 @@ static void f_refill(void)
     uint32_t got, keep = eax;
 
     /* RETAIL BUG (kept): DEMO-7 -- only eax is kept: ecx comes back as the host's read left it. */
+#if defined(FS98_RETAIL_ABI)
     demo_call4_edx(M32(HOST + 0x19c), M32(S_PLAY_FILE), S_BUF, 0x200,
                    fs98_handle(&got));
     ecx = demo_callee_ecx4;
     edx = demo_callee_edx;
+#else
+    demo_io_result result = fs98_call(M32(HOST + 0x19c), demo_host_io)(
+        M32(S_PLAY_FILE), S_BUF, 0x200, fs98_handle(&got));
+    ecx = result.count_continuation;
+    edx = result.data_continuation;
+#endif
     eax = got;
     M32(S_BUF_VALID) = eax;
     if (eax != 0x200) {
@@ -1640,6 +1690,12 @@ static void FS98_STDCALL parse_memory(uint32_t cursor, uint32_t end,
 {
     SAVE_REGS;
 
+#if !defined(FS98_RETAIL_ABI)
+    if (controls_continuation == NULL) {
+        M32(done) = 1;
+        return;
+    }
+#endif
     /* RETAIL BUG (kept): DEMO-5 -- the reader table is shared: this (and instant replay) switches it to
      * memory and nothing switches it back until the next +0x28, so a video playing meanwhile reads memory
      * (a looping one rewinds to nothing and spins for ever).  The harness keeps the three apart. */
@@ -2262,6 +2318,7 @@ static void fault_div(void)
 /* .text+0x2902 -- CONTROLS +0x44, command eax with value ecx.  CONTROLS
  * leaves ecx as it likes, and the 0x40 handler sends its second command
  * with that: a thunk takes it back. */
+#if defined(FS98_RETAIL_ABI)
 uint32_t demo_callee_ecx;
 uint32_t FS98_STDCALL demo_call2(uint32_t a, uint32_t b, uint32_t fn);
 __asm__(".text\n\t.p2align 4\n"
@@ -2278,6 +2335,30 @@ static void controls(void)
     eax = demo_call2(eax, ecx, M32(CONTROLS + 0x44));
     ecx = demo_callee_ecx;
 }
+#else
+/* Init runs after the loader has filled ImportTable. Match the exported
+ * Linkage address before reading the id, including for interior pointers. */
+static controls_dispatch_continuation *bind_controls_continuation(void)
+{
+    fs98_addr linkage = CONTROLS;
+    HMODULE module;
+
+    if (linkage == 0 ||
+        !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            fs98_ptr(linkage), &module))
+        return NULL;
+    if ((void *)GetProcAddress(module, "Linkage") != fs98_ptr(linkage) || M32(linkage) != 16)
+        return NULL;
+    return (controls_dispatch_continuation *)(uintptr_t)
+        GetProcAddress(module, FS98_CONTROLS_CONTINUATION_EXPORT);
+}
+
+static void controls(void)
+{
+    eax = fs98_call(M32(CONTROLS + 0x44), controls_dispatch_scalar)(eax, ecx);
+}
+#endif
 
 #define TABLE_CMD(name, table) \
     static void name(void) { eax = M32(eax * 4 + D + (table)); controls(); }
@@ -2296,12 +2377,21 @@ TABLE_CMD(h_77c, 0x77c)
 static void h_770_77c(void)
 {
     /* RETAIL BUG (kept): DEMO-3 -- the 0x40 handler saves eax round the first command, not ecx, so the
-     * second is sent with the ecx CONTROLS' +0x44 left (src/controls/controls.c:344); ours takes it back
-     * through demo_call2. */
+     * second is sent with the full continuation from CONTROLS' dispatch_entry_body. */
+#if defined(FS98_RETAIL_ABI)
     uint32_t keep = eax;
     h_770();
     eax = keep;
     h_77c();
+#else
+    uint32_t nibble = eax;
+    uint32_t first_id = M32(D + 0x770 + 4 * nibble);
+    uint32_t second_id = M32(D + 0x77c + 4 * nibble);
+    uint32_t next_value;
+
+    next_value = controls_continuation(first_id, ecx);
+    eax = fs98_call(M32(CONTROLS + 0x44), controls_dispatch_scalar)(second_id, next_value);
+#endif
 }
 TABLE_CMD(h_788, 0x788)
 static void h_6a0(void)
@@ -2417,12 +2507,21 @@ static void w_37c(void) { M16(edi + 0x37c) = AX; }
 static void w_36e(void) { M8(edi + 0x36e) = AL; }
 
 /* The events +0x24 records, tag and value; edx is the value. */
+#if defined(FS98_RETAIL_ABI)
+#define EVENT_ARGS void
+#define EVENT_VIEW_ADDR edi
+typedef demo_fn demo_event_handler;
+#else
+#define EVENT_ARGS fs98_addr caller_global __attribute__((unused))
+#define EVENT_VIEW_ADDR caller_global
+typedef void (*demo_event_handler)(fs98_addr);
+#endif
 #define EV_WORD(name, tag) \
-    static void name(void) { SET_AX(tag); put_tag(); SET_AX(DX); put16(); }
+    static void name(EVENT_ARGS) { SET_AX(tag); put_tag(); SET_AX(DX); put16(); }
 #define EV_BIT(name, tag) \
-    static void name(void) { SET_AX((tag) + (DX & 1)); put_tag(); }
-static void e_none(void) { }
-static void e_none2(void) { }      /* a second ret of retail's own */
+    static void name(EVENT_ARGS) { SET_AX((tag) + (DX & 1)); put_tag(); }
+static void e_none(EVENT_ARGS) { }
+static void e_none2(EVENT_ARGS) { }      /* a second ret of retail's own */
 EV_WORD(e_200e, 0x200e)
 EV_WORD(e_200b, 0x200b)
 EV_WORD(e_2006, 0x2006)
@@ -2432,26 +2531,25 @@ EV_WORD(e_200c, 0x200c)
 EV_WORD(e_200d, 0x200d)
 EV_WORD(e_2010, 0x2010)
 EV_WORD(e_2011, 0x2011)
-/* These three test +0x11a0 of edi -- the caller's edi, which +0x24 never
- * sets: see demo_event_entry. */
-static void e_view(void)
+/* Events 10, 12 and 17 read the caller's GLOBAL at event time. */
+static void e_view(EVENT_ARGS)
 {
-    /* RETAIL BUG (kept): DEMO-4 -- the test reads +0x11a0 of the caller's edi (see demo_event_entry).
+    /* RETAIL BUG (kept): DEMO-4 -- the test reads +0x11a0 of the caller's GLOBAL.
      * RETAIL BUG (kept): DEMO-8 -- the tag is 0x80 + the view value, unbounded, and put_tag writes it high
      * byte first: values up to 0x7f00 write 00 xx, one command; a tag with high byte 0x84 (value 0x8400,
      * bytes 84 80) is taken as a message and one with 0x92 (value 0x9200, bytes 92 80) is what parse_frame
      * stops on. */
-    ecx = M32(edi + 0x11a0);
+    ecx = M32(EVENT_VIEW_ADDR + 0x11a0);
     if (ecx != 0) {
         SET_AX(0x80 + DX);
         put_tag();
     }
 }
 EV_WORD(e_200f, 0x200f)
-static void e_2007(void)
+static void e_2007(EVENT_ARGS)
 {
-    /* RETAIL BUG (kept): DEMO-4 -- reads +0x11a0 of the caller's edi (see demo_event_entry). */
-    ecx = M32(edi + 0x11a0);
+    /* RETAIL BUG (kept): DEMO-4 -- reads +0x11a0 of the caller's GLOBAL. */
+    ecx = M32(EVENT_VIEW_ADDR + 0x11a0);
     if (ecx != 0) {
         SET_AX(0x2007); put_tag();
         SET_AX(DX); put16();
@@ -2460,10 +2558,10 @@ static void e_2007(void)
 EV_BIT(e_150, 0x150)
 EV_BIT(e_160, 0x160)
 EV_BIT(e_170, 0x170)
-static void e_mode(void)
+static void e_mode(EVENT_ARGS)
 {
-    /* RETAIL BUG (kept): DEMO-4 -- reads +0x11a0 of the caller's edi (see demo_event_entry). */
-    ecx = M32(edi + 0x11a0);
+    /* RETAIL BUG (kept): DEMO-4 -- reads +0x11a0 of the caller's GLOBAL. */
+    ecx = M32(EVENT_VIEW_ADDR + 0x11a0);
     if (ecx == 0)
         return;
     eax = 0x60;
@@ -2487,6 +2585,7 @@ EV_BIT(e_140, 0x140)
 EV_WORD(e_2017, 0x2017)
 
 /* .text+0x2927 -- +0x24: record event `which` with `value`, both words. */
+#if defined(FS98_RETAIL_ABI)
 void FS98_STDCALL demo_event(uint32_t which, uint32_t value);
 void FS98_STDCALL demo_event(uint32_t which, uint32_t value)
 {
@@ -2509,7 +2608,7 @@ uint32_t demo_caller_edi;
 void FS98_STDCALL demo_event_body(uint32_t which, uint32_t value);
 void FS98_STDCALL demo_event_body(uint32_t which, uint32_t value)
 {
-    /* RETAIL BUG (kept): DEMO-4 -- edi is the caller's (CONTROLS' pilot_event, src/controls/controls.c:3702),
+    /* RETAIL BUG (kept): DEMO-4 -- edi is the caller's (CONTROLS' pilot_event),
      * which events 10, 12 and 17 read +0x11a0 of; retail's +0x24 never sets it. */
     edi = demo_caller_edi;
     demo_event(which, value);
@@ -2519,6 +2618,33 @@ __asm__(".text\n\t.p2align 4\n"
         "movl %edi, _demo_caller_edi\n\t"
         "jmp _demo_event_body@8\n");
 extern void demo_event_entry(void);
+
+#else
+static demo_record_pilot_event record_pilot_event;
+
+static void record_pilot_event(uint32_t which, uint32_t value, fs98_addr caller_global)
+{
+    uint32_t saved_eax = eax, saved_ecx = ecx, saved_edx = edx;
+    int saved_cf = cf;
+    SAVE_REGS;
+
+    if (controls_continuation == NULL)
+        return;
+    eax = (uint16_t)which;
+    if (eax < 0x14) {
+        demo_event_handler handler = (demo_event_handler)(uintptr_t)M32(S_EVENTS + 4 * eax);
+
+        edx = (uint16_t)value;
+        handler(caller_global);
+    }
+    /* An import can record another event while this writer is live. */
+    eax = saved_eax;
+    ecx = saved_ecx;
+    edx = saved_edx;
+    cf = saved_cf;
+    RESTORE_REGS;
+}
+#endif
 
 /* ---- inserting into a video: .text+0x2b41, +0x2e64 ------------------------------- */
 
@@ -2928,6 +3054,10 @@ static uint32_t replay_begin(void)
  * replay says so (0xf550). */
 static uint32_t FS98_STDCALL replay_dialog(void)
 {
+#if !defined(FS98_RETAIL_ABI)
+    if (controls_continuation == NULL)
+        return 0;
+#endif
     if (M32(G + 0x630) == 0) {
         UTIL_ALERT(1, 1, 0xf550, 0, 0, 0, 0, 0);
         return 0;
@@ -3002,6 +3132,10 @@ static uint32_t FS98_STDCALL video_dialog(void)
         uint32_t play, record, one, x1c, rate, loop, pick, count, data;
     } block;
 
+#if !defined(FS98_RETAIL_ABI)
+    if (controls_continuation == NULL)
+        return 0;
+#endif
     if (catalogue(fs98_handle(&block.count),
                   fs98_handle(&block.data)) == 0)
         return 0;
@@ -3287,9 +3421,21 @@ static uint32_t FS98_STDCALL ask_check(uint32_t block)
 
 /* ---- init and deinit: .text+0x20, +0x122 ------------------------------------------ */
 
+#if defined(FS98_RETAIL_ABI)
 static void demo_init(void)
+#else
+static demo_init_entry demo_init;
+
+static uint32_t demo_init(void)
+#endif
 {
     SAVE_REGS;
+
+#if !defined(FS98_RETAIL_ABI)
+    controls_continuation = bind_controls_continuation();
+    if (controls_continuation == NULL)
+        return 0;
+#endif
 
     CHAIN_ADD(1, fs98_handle(demo_tick));
     CHAIN_ADD(0xd, fs98_handle(demo_paused));
@@ -3299,11 +3445,19 @@ static void demo_init(void)
     CHAIN_ADD(2, fs98_handle(demo_sample));
     ring_reset();
     RESTORE_REGS;
+#if !defined(FS98_RETAIL_ABI)
+    return 1;
+#endif
 }
 
 static void demo_deinit(void)
 {
     SAVE_REGS;
+
+#if !defined(FS98_RETAIL_ABI)
+    if (controls_continuation == NULL)
+        return;
+#endif
 
     record_discard();
     M32(S_DIALOG) = 0;
@@ -3317,6 +3471,9 @@ static void demo_deinit(void)
     CHAIN_REMOVE(3, fs98_handle(demo_frame));
     CHAIN_REMOVE(2, fs98_handle(demo_sample));
     RESTORE_REGS;
+#if !defined(FS98_RETAIL_ABI)
+    controls_continuation = NULL;
+#endif
 }
 
 /* ---- the image ------------------------------------------------------------------------ */
@@ -3360,7 +3517,7 @@ static void demo_install(void)
         w_100b1, w_100aa, w_100ab, w_100ac, w_100ad, w_100b2, w_100b3,
         w_100b4, w_100b5, w_c00, w_bc8, w_none, w_37c, w_36e, w_100a2
     };
-    static void (*const events[0x14])(void) = {
+    static const demo_event_handler events[0x14] = {
         e_none, e_200e, e_200b, e_2006, e_130, e_b0, e_200c, e_200d, e_2010,
         e_2011, e_view, e_200f, e_2007, e_150, e_160, e_170, e_none2, e_mode,
         e_140, e_2017
@@ -3389,7 +3546,11 @@ static void demo_install(void)
     M32(D + DEMO_LINKAGE + 0x18) = fs98_handle(demo_play_frame);
     M32(D + DEMO_LINKAGE + 0x1c) = fs98_handle(interpolate);
     M32(D + DEMO_LINKAGE + 0x20) = fs98_handle(parse_memory);
+#if defined(FS98_RETAIL_ABI)
     M32(D + DEMO_LINKAGE + 0x24) = fs98_handle(demo_event_entry);
+#else
+    M32(D + DEMO_LINKAGE + 0x24) = fs98_handle(record_pilot_event);
+#endif
     M32(D + DEMO_LINKAGE + 0x28) = fs98_handle(play);
     M32(D + DEMO_LINKAGE + 0x2c) = fs98_handle(video_dialog);
     M32(D + DEMO_LINKAGE + 0x30) = fs98_handle(replay_dialog);

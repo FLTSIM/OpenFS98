@@ -90,8 +90,13 @@ the table is committed C (`src/controls/controls_table.inc`), taken from
   each of the 19 entries (15 Linkage cells, the three CHAIN callbacks, the mouse hook) is a typed function with
   retail's arity that zeroes the model, runs the body and returns eax. The one caller register an entry reads is
   `+0x24`'s AX when there is no view or its kind is above 4 (CTL-10): a fixed 0 ABI-off. The internal model stays.
-  ABI-off CONTROLS runs only in the PE32 probe until CHAIN and the host are ABI-off (open-differences.md lists what
-  is handed to Story 1.9h2b: DEMO-3's ecx, DEMO-4's edi, CHAIN-1's edx).
+  Story 1.9h2b1 gives DEMO a typed companion for the first command of a video `0x40` pair.
+  `OpenFS98ControlsContinuationV1` shares `dispatch_entry_body` with scalar `+0x44` and returns the full continuation;
+  an ABI-off link exports it through `src/controls/controls-abi-off.def` (no retail export changes).
+  Scalar `+0x44` returns EAX. `pilot_event` passes the caller's GLOBAL with the two zero-extended words through DEMO `+0x24`
+  when the dword at GLOBAL `+0x760` is nonzero. This typed call preserves the live dispatch model across recording and
+  any nested call, including the flap position used by the companion. The remaining 61 XCALL sites still use the generic
+  bridge. ABI-off runs in PE32 probes while CHAIN and the host retain their retail ABI.
 - **The MINUS/PLUS keys and their shifted forms** index one of four 21-entry
   jump tables (`.text+0x3637`, `+0x36ab`, `+0x3c11`, `+0x3c85`) by `+0x288`,
   which records which radio, view or setting the last key selected — so `+`
@@ -296,14 +301,16 @@ a shared array and UTIL/NUMERIC to retail, and drives:
   second start (the second part needs the device up, crashes enabled, the
   joysticks on and no slew: 31 in the full run's 20,000 scenarios).
 
-Directed vectors (Story 1.9h2a) run once before the scenarios, on both sides, through a thunk that seeds eax..edi and
+Directed vectors (Stories 1.9h2a and 1.9h2b1) run once before the scenarios, on both sides, through a thunk that seeds eax..edi and
 records them and the stack after the call (`seedcall`): `zoom-24` (`+0x24` with no view and kinds 0..4, 5, 7 over
 AX 0, 0x1234, 0xffff and a word with eax's top half set), `cells` (the 15 cells), `chain-edx` (the callbacks of lists
 0xb, 2, 3 entered with distinct edx), `mouse-hook` (called directly), `reentrant` (WINDOW `+0x40/+0x48/+0x58` calling
-back into `+0x24`/`+0x40` with seeded ebx/esi/edi), `smoke-off` (MAIN `+0x8c`) and `exit-confirm` (UTIL `+0xa4`,
-stubbed). ebx, esi, edi and the stack delta are compared; eax/ecx/edx are `leftover` lines left out of the comparison
-(`CONTROLS_LEFTOVERS=1` compares them), except `+0x44`'s ecx. Callback edx is recorded, not compared (CHAIN-1);
-`CONTROLS_EDX=1` compares it on all but variants 6, 13, 25 and 38, which differ in the unchanged build.
+back into `+0x24`/`+0x40` with seeded ebx/esi/edi), `smoke-off` (MAIN `+0x8c`), `exit-confirm` (UTIL `+0xa4`,
+stubbed), and `pilot-demo-context` (24 variants checking the recording gate, caller provenance and low words).
+The comparison includes ebx, esi, edi, the stack delta, dispatch ecx at `+0x44` and zoom eax/ecx/edx in `zoom-24`.
+`CONTROLS_LEFTOVERS=1` also compares the recorded leftover registers. Callback edx normally stays record-only
+(CHAIN-1). `CONTROLS_EDX=1` checks all 96 variants and requires variants 6, 13, 25 and 38 to retain their
+measured retail and OpenFS98 values. `CONTROLS_PINLOG=1` prints all eight values. A clean run reports `0 moved`.
 `CONTROLS_NOECX=1` drops the ecx `+0x44` leaves (the Phase A poison audit), `CONTROLS_DIRECTED_ONLY=1` skips the
 scenarios, `CONTROLS_DV=name` runs one vector.
 
@@ -342,8 +349,8 @@ Three breaks in `tools/ofs controls-breaks` are proven equivalences:
 
 Two findings beyond the handlers, both reproduced:
 - **JOYSTICK_CALIBRATE's `+0x44` leaves `ecx` 0**, because `controls_joystick`
-  ends in `axis_reset`'s `rep stosd`; DEMO reads the `ecx` `+0x44` leaves
-  (docs/modules/demo.md), so `axis_reset` sets `ecx = 0`.
+  ends in `axis_reset`'s `rep stosd`, so `axis_reset` sets `ecx = 0`.
+  Calibration falls outside DEMO's `0x40` pairs.
 - **the pilot-event words to DEMO carry retail stack garbage in their top
   halves**; DEMO reads only the words, and OpenFS98 zero-extends (so the
   harness compares the words).
@@ -356,6 +363,12 @@ the 74 stock flights flown with no input, and the `controls` (PARIS), `views` (N
 retail on both trees; `tools/reg_contracts.sh CONTROLS` called `+0x04`, `+0x24` (40 calls), `+0x28`..`+0x38`, `+0x4c` and `+0x5c` and left
 the same findings on both trees. `+0x08`, `+0x18`..`+0x20`, `+0x40`, `+0x44`, `+0x48`, the mouse hook and the CHAIN callbacks'
 returned registers were not exercised that way; their evidence is the directed vectors and the scenarios.
+
+Story 1.9h2b1 rechecked the full 20,000-scenario baseline with equal coverage
+and zero differences on both trees. Its acceptance queue adds the
+`pilot-drop-edi` mutation to the 86 checked by the repository runner. Each
+tree caught 84 of 87 rows, with three equivalents. See the
+[1.9h2b1 verification record](../implementation/spec-1-9h2b1-demo-pair-and-event-context-explicit.md#verification).
 
 ## What is left
 

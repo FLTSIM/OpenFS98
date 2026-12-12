@@ -229,8 +229,8 @@ static void axis_reset(void)
         for (i = 0; i < 0x10; i++)
             M32(p + i * 4) = 0xffff8000u;
     }
-    /* RETAIL BUG (kept): CTL-9 -- the rep stosd leaves ecx 0, which JOYSTICK_CALIBRATE's +0x44 (h_4b16) leaves
-     * for DEMO to read; passed in no register by design. */
+    /* RETAIL BUG (kept): CTL-9 -- the rep stosd leaves ecx 0, which JOYSTICK_CALIBRATE's +0x44 (h_4b16) returns.
+     * Calibration is outside DEMO's 0x40 command pairs. */
     ecx = 0;
 }
 

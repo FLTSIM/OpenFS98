@@ -1,0 +1,5 @@
+LIBRARY CONTROLS.DLL
+EXPORTS
+    Linkage DATA
+    ImportTable DATA
+    OpenFS98ControlsContinuationV1=controls_dispatch_pair

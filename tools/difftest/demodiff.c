@@ -163,6 +163,9 @@ static uint32_t op_reads, op_alerts;
 static HANDLE main_thread;
 static volatile DWORD op_started;
 static unsigned long cover_hangs;
+static uint8_t directed_flush[0x200];
+static uint32_t directed_writes;
+static int directed_write;
 static void cut_op(void);
 
 static unsigned long cover_ops[16], cover_frames, cover_controls, cover_main,
@@ -780,6 +783,14 @@ int32_t STDCALL h_write_body(struct file *f, const void *buf, uint32_t n, uint32
     DWORD k = 0;
     BOOL ok;
 
+    if (directed_write) {
+        if (f != files || n != sizeof directed_flush || wrote == NULL)
+            ExitProcess(2);
+        memcpy(directed_flush, buf, n);
+        *wrote = n;
+        directed_writes++;
+        return 0;
+    }
     if (wrote) *wrote = 0;
     if (f == NULL || f < files || f >= files + 12 || !f->open) return -1;
     ok = WriteFile(f->h, buf, n, &k, NULL);
@@ -2158,6 +2169,8 @@ static LONG WINAPI on_fault(EXCEPTION_POINTERS *e)
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
+#include "demodiff_directed.inc"
+
 int main(int argc, char **argv)
 {
     uint32_t n = argc > 1 ? (uint32_t)arg_count(argv[1]) : 20000;
@@ -2183,6 +2196,8 @@ int main(int argc, char **argv)
     load_util("UTIL_retail.dll");
     load_side(&retail, "DEMO_retail.dll", "retail");
     load_side(&ours, "DEMO_ours.dll", "ours");
+
+    if (getenv("DEMO_DV")) return demo_directed(getenv("DEMO_DV"));
 
     for (i = first; i < first + n; i++) {
         make_scenario(i);

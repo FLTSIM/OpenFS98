@@ -4126,8 +4126,10 @@ static unsigned check_masked_rows(unsigned *faults)
             unsigned offset, marker;
             int bad, allow_stop;
 
-            if (vector->address_tail)
+            if (vector->address_tail) {
                 tail = (uint32_t)(uintptr_t)(side->image + 0x104);
+                printf("G3D row first end %s: %08x\n", side->name, tail);
+            }
             offset = row_offset(tail);
             allow_stop = remaining || offset >= ROW_CODE_SIZE - 8;
             memset(&row_seen, 0, sizeof row_seen);
@@ -9883,6 +9885,8 @@ static unsigned check_lines(unsigned *faults, const char *focus)
     return differs;
 }
 
+#include "g3d_transform_suite.inc"
+
 int main(int argc, char **argv)
 {
     uint32_t n = argc > 1 ? (uint32_t)arg_count(argv[1]) : 20000;
@@ -9910,6 +9914,12 @@ int main(int argc, char **argv)
     const char *focus = argc > 3 ? argv[3] : NULL;
     if (focus) {
         unsigned faults = 0;
+
+        if (!strncmp(focus, "transform:", 10)) {
+            differ = check_transforms(&faults, strcmp(focus + 10, "all") ? focus + 10 : NULL);
+            printf("g3ddiff transform focus %s: %u differ\n", focus + 10, differ);
+            return faults ? 2 : differ != 0;
+        }
 
         if (!strncmp(focus, "line:", 5)) {
             if (!ours_coff_symbol("_g3dlnb"))
@@ -10023,9 +10033,21 @@ int main(int argc, char **argv)
     differ += check_lines(&line_faults, NULL);
     if (line_faults)
         return 2;
+    /* The transform lane needs the observed build's table-code entry; plain
+     * DLLs keep their ordinary footer. */
+    if (ours_coff_symbol("_g3dtoc")) {
+        unsigned transform_faults = 0;
+
+        differ += check_transforms(&transform_faults, NULL);
+        if (transform_faults)
+            return 2;
+    }
     memcpy(cover_drawn, line_draw_coverage, sizeof cover_drawn);
     cover_divfix = inherited_divfix;
     cover_faults = inherited_faults;
+    printf("G3D layout: harness %p retail %p ours %p arena %p programs %p context %p heap %p\n",
+           (void *)GetModuleHandleA(NULL), (void *)retail.module, (void *)ours.module,
+           (void *)arena, (void *)programs, (void *)context, (void *)GetProcessHeap());
     printf("g3ddiff: %u scenarios, %u differ\n", n, differ);
     printf("  ops (+3c +40 +44 +5c +64 textures programs): %lu %lu %lu %lu %lu %lu %lu\n",
            cover_ops[0], cover_ops[1], cover_ops[2], cover_ops[3], cover_ops[4],

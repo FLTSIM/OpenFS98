@@ -144,6 +144,17 @@ HG2D `+0x50` and `+0x54` use typed void entries with ABI off. The retail
 G3D bridge still captures ECX/EDX and the software fallback's hardware
 EBX/ESI/EDI rotation remains a standalone HG2D contract.
 
+**G3D normalisation flags (Story 1.9g2j).** Retail-ABI G3D `+0x3c`
+retains g2i's arithmetic flags from the service adapter's
+`addl $4,%esp`. The CD returns flags from the normalisation path.
+The 2026-12-11 decision allows that exact measured discrepancy.
+The only shipped caller, WINDOW at `0x209061bd`, immediately executes
+`add (%esp),%esp`, overwriting those flags. The mixed probe pins the
+eight masked CD results and checks the rebuilt arithmetic flags against
+its recorded stack operand. See
+`~/openfs98-verify/p19g2j/part1.kGTNkb/flags-mapped/samples.log` and
+`~/openfs98-verify/p19g2j/run.8KPTVu/window-probe.log`.
+
 **MAIN register boundaries (Story 1.9g).** `+0xc0` restores incoming ecx
 and edx on every OpenFS98 path. Retail does so on guarded paths and can
 return HG2D's ecx and edx after drawing at `207e17ce` or `207e18b8`.

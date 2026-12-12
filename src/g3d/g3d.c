@@ -294,348 +294,357 @@ static void cdq(void)
 
 /* ---- the transform core: .text+0x20..+0x535 ---------------------------------- */
 
-static uint32_t point_from_stream(uint32_t operand, uint32_t destination);
-static void rotate_view(void);
-static void outcode_a(void);
-static void outcode_b(void);
-static void normalise(void);
+typedef struct {
+    uint32_t x, y, depth;
+} flat_vertex;
 
-/* 0x206e105e -- into the first vertex, no outcode. */
+typedef struct {
+    flat_vertex vertex;
+    uint32_t successor;
+} flat_stream_point;
+
+typedef struct {
+    flat_vertex vertex;
+    uint32_t x_magnitude, magnitude, count;
+    uint8_t shift;
+    int writes_shift;
+} normalised_vertex;
+
+typedef struct {
+    uint16_t x, y, z;
+} point_words;
+
+static flat_vertex read_vertex(uint32_t address)
+{
+    flat_vertex vertex;
+
+    vertex.x = M32(address);
+    vertex.y = M32(address + 4);
+    vertex.depth = M32(address + 8);
+    return vertex;
+}
+
+static point_words read_point_words(uint32_t address)
+{
+    point_words words;
+
+    words.x = M16(address);
+    words.y = M16(address + 2);
+    words.z = M16(address + 4);
+    return words;
+}
+
+static flat_vertex fixed_point(point_words words)
+{
+    return (flat_vertex){(uint32_t)words.x << 16, (uint32_t)words.y << 16,
+                         (uint32_t)words.z << 16};
+}
+
+/* 0x206e13a2: one's-complement magnitudes, including zero for -1. */
+static uint32_t point_magnitude(uint32_t value)
+{
+    return value ^ sar32(value, 31);
+}
+
+static normalised_vertex normalise(flat_vertex vertex)
+{
+    uint32_t x = point_magnitude(vertex.x);
+    uint32_t magnitude = x | point_magnitude(vertex.y) | point_magnitude(vertex.depth);
+    normalised_vertex result = {vertex, x, magnitude, vertex.depth, 0, 0};
+    uint32_t bit;
+
+    if (magnitude == 0) {
+        result.shift = M8(V(0x206f9122));
+        return result;
+    }
+    bit = 31u - (uint32_t)__builtin_clz(magnitude);
+    result.count = bit;
+    result.writes_shift = 1;
+    if (bit <= 27) {
+        uint32_t count = bit <= 3 ? 25 : 28 - bit;
+
+        result.count = count;
+        result.shift = (uint8_t)count;
+        result.vertex = (flat_vertex){shl32(vertex.x, count), shl32(vertex.y, count),
+                                      shl32(vertex.depth, count)};
+    } else if (bit > 28) {
+        uint32_t count = bit - 28;
+
+        result.shift = (uint8_t)(0u - count);
+        result.vertex = (flat_vertex){sar32(vertex.x, count), sar32(vertex.y, count),
+                                      sar32(vertex.depth, count)};
+    }
+    return result;
+}
+
+static void publish_normalisation(normalised_vertex result)
+{
+    eax = result.x_magnitude;
+    ebx = result.magnitude;
+    ecx = result.count;
+    ebp = result.vertex.x;
+    edi = result.vertex.y;
+    edx = result.vertex.depth;
+    if (result.writes_shift)
+        M8(V(0x206f9122)) = result.shift;
+}
+
+typedef struct {
+    uint32_t value, borrow;
+    int overflow;
+} point_difference;
+
+static point_difference subtract_point(uint32_t value, uint32_t eye)
+{
+    uint32_t difference = value - eye;
+
+    return (point_difference){difference, value < eye,
+                              ((value ^ eye) & (value ^ difference)) >> 31};
+}
+
+static uint32_t recover_half(point_difference difference)
+{
+    return (difference.value >> 1) | ((difference.borrow ^ 1u) << 31);
+}
+
+static uint32_t difference_of_halves(uint32_t value, uint32_t eye_half)
+{
+    return sar32(sar32(value, 1) - eye_half, 2);
+}
+
+/* 0x206e1069: reread scratch and coefficients for every row. Each row
+ * writes two independently addressable words before the next row reads. */
+static void rotate_row(uint32_t globals, uint32_t row, uint32_t out)
+{
+    int16_t x_word = (int16_t)M16(V(0x206f912e));
+    uint32_t x = (uint32_t)((int32_t)x_word * (int16_t)M16(globals + 0xce8 + row));
+    int16_t y_word = (int16_t)M16(V(0x206f9130));
+    uint32_t y = (uint32_t)((int32_t)y_word * (int16_t)M16(globals + 0xcee + row));
+    int16_t z_word = (int16_t)M16(V(0x206f9132));
+    uint32_t z = (uint32_t)((int32_t)z_word * (int16_t)M16(globals + 0xcf4 + row));
+    uint32_t doubled = (x + y + z) << 1;
+
+    M16(out) = (uint16_t)doubled;
+    M16(out + 2) = (uint16_t)(doubled >> 16);
+    SET_BX(x + y);
+    SET_AX(doubled);
+    SET_DX(doubled >> 16);
+}
+
+static void rotate_view(uint32_t out)
+{
+    uint32_t globals = G;
+    uint16_t shift;
+
+    rotate_row(globals, 0, out);
+    rotate_row(globals, 2, out + 4);
+    rotate_row(globals, 4, out + 8);
+    shift = M16(globals + 0xd42);
+    SET_CX(shift);
+    M32(out + 8) = sar32(M32(out + 8), shift);
+}
+
+/* 0x206e127b: subtract the eye before normalization. If an axis
+ * overflows, the earlier differences lose three bits and the later
+ * differences use independently halved operands. */
+static flat_vertex point_relative_into(flat_vertex vertex, uint32_t out)
+{
+    uint32_t globals;
+    point_difference x, y, z;
+
+    ebp = vertex.x;
+    edi = vertex.y;
+    edx = vertex.depth;
+    if (M16(V(0x206f9159)) != 0) {
+        uint16_t shift = M16(V(0x206f9159));
+
+        SET_CX(shift);
+        vertex = (flat_vertex){sar32(vertex.x, shift), sar32(vertex.y, shift),
+                               sar32(vertex.depth, shift)};
+    }
+    globals = G;
+    ebx = globals;
+    x = subtract_point(vertex.x, M32(globals + 0xcdc));
+    if (x.overflow) {                            /* 0x206e12dc */
+        vertex.x = sar32(recover_half(x), 2);
+        vertex.y = difference_of_halves(vertex.y, sar32(M32(globals + 0xce0), 1));
+        cf = x.borrow;
+        goto z_halved;
+    }
+    y = subtract_point(vertex.y, M32(globals + 0xce0));
+    if (y.overflow) {                            /* 0x206e12f3 */
+        vertex.x = sar32(x.value, 3);
+        vertex.y = sar32(recover_half(y), 2);
+        cf = y.borrow;
+z_halved:                                        /* 0x206e12fc */
+        eax = sar32(M32(globals + 0xce4), 1);
+        vertex.depth = difference_of_halves(vertex.depth, eax);
+        goto overflowed;
+    }
+    z = subtract_point(vertex.depth, M32(globals + 0xce4));
+    cf = z.borrow;
+    if (z.overflow) {                            /* 0x206e130d */
+        vertex = (flat_vertex){sar32(x.value, 3), sar32(y.value, 3),
+                               sar32(recover_half(z), 2)};
+        goto overflowed;
+    }
+    {
+        normalised_vertex result = normalise((flat_vertex){x.value, y.value, z.value});
+
+        publish_normalisation(result);
+        vertex = result.vertex;
+    }
+    goto halves;
+overflowed:
+    M8(V(0x206f9122)) = 0xfd;
+halves:                                          /* 0x206e12a8 */
+    edx = vertex.depth >> 16;
+    M16(V(0x206f9132)) = DX;
+    edi = vertex.y >> 16;
+    M16(V(0x206f9130)) = DI;
+    ebp = vertex.x >> 16;
+    M16(V(0x206f912e)) = BP;
+    edi = out;
+    rotate_view(out);
+    return read_vertex(out);
+}
+
+/* 0x206e121e: publish the successor before the eye-relative transform.
+ * RETAIL BUG (kept): G3D-7 -- this byte starts at zero and shifts right
+ * on every call, so the two-word form cannot be enabled by the decoder. */
+static flat_stream_point point_from_stream(uint32_t operand, uint32_t destination)
+{
+    point_words words;
+    uint32_t successor;
+    uint8_t flag;
+
+    edi = destination;
+    words.x = M16(operand + 1);
+    flag = M8(V(0x206f9156));
+    M8(V(0x206f9156)) = flag >> 1;
+    if (!(flag & 1)) {
+        words.y = M16(operand + 3);
+        words.z = M16(operand + 5);
+        successor = operand + 7;
+    } else {
+        words.y = M16(V(0x206f9157));
+        words.z = M16(operand + 3);
+        successor = operand + 5;
+    }
+    /* The decoded words sit in EBP/EDI/EDX when the successor is published. */
+    flat_vertex decoded = fixed_point(words);
+
+    ebp = decoded.x;
+    edi = decoded.y;
+    edx = decoded.depth;
+    ebx = successor;
+    M32(V(0x206f9126)) = successor;
+    return (flat_stream_point){point_relative_into(decoded, destination), successor};
+}
+
+/* 0x206e105e -- shaded first/next transform adapters, without an outcode. */
 static void vertex_a_only(void)
 {
     (void)point_from_stream(ebx, V(0x206f90c0));
 }
 
-/* 0x206e1069 -- the vector in the words at 0x206f912e..0x206f9132 by the view
- * matrix (GLOBAL +0xce8..+0xcf8, 2.14), into the three dwords at edi as
- * 2 * the 16x16 sums, in 16-bit halves; z then down by GLOBAL +0xd42. */
-static void rotate_row(uint32_t m0, uint32_t m1, uint32_t m2, uint32_t out)
+/* 0x206e1263: the ESI decoder advances before the transform. */
+static flat_stream_point point_from_esi(uint32_t operand, uint32_t destination)
 {
-    uint32_t s;
+    flat_vertex vertex = fixed_point(read_point_words(operand));
+    uint32_t successor = operand + 6;
 
-    SET_AX(M16(V(0x206f912e)));
-    imul16(M16(esi + m0));
-    SET_BX(AX);
-    SET_CX(DX);
-    SET_AX(M16(V(0x206f9130)));
-    imul16(M16(esi + m1));
-    s = (uint32_t)BX + AX;
-    SET_BX(s);
-    SET_CX(CX + DX + (s >> 16));
-    SET_AX(M16(V(0x206f9132)));
-    imul16(M16(esi + m2));
-    s = (uint32_t)AX + BX;
-    SET_AX(s);
-    SET_DX(DX + CX + (s >> 16));
-    s = (uint32_t)AX + AX;
-    SET_AX(s);
-    SET_DX(DX + DX + (s >> 16));
-    M16(out) = AX;
-    M16(out + 2) = DX;
+    esi = successor;
+    return (flat_stream_point){point_relative_into(vertex, destination), successor};
 }
 
-static void rotate_view(void)
+/* 0x206e1150 / 0x206e118c: strict signed comparisons against Z and -Z. */
+static uint8_t outcode(flat_vertex vertex, uint32_t out)
 {
-    uint32_t keep_esi = esi;
+    uint32_t negative_depth = 0u - vertex.depth;
+    int32_t low = (int32_t)negative_depth, high = (int32_t)vertex.depth;
+    int32_t x = (int32_t)vertex.x, y = (int32_t)vertex.y;
+    uint8_t code = (uint8_t)(((x < low) << 3) | ((x > high) << 2) |
+                             ((y < low) << 1) | (y > high));
 
-    esi = G;
-    rotate_row(0xce8, 0xcee, 0xcf4, edi);
-    rotate_row(0xcea, 0xcf0, 0xcf6, edi + 4);
-    rotate_row(0xcec, 0xcf2, 0xcf8, edi + 8);
-    SET_CX(M16(esi + 0xd42));
-    M32(edi + 8) = sar32(M32(edi + 8), CL);
-    esi = keep_esi;
+    ebx = vertex.x;
+    ecx = vertex.y;
+    edx = vertex.depth;
+    esi = negative_depth;
+    SET_AL(code);
+    M8(out) = code;
+    return code;
 }
 
-/* 0x206e1150 / 0x206e118c -- the outcode of the vertex at 0x206f90c0 (into
- * 0x206f911c) or 0x206f90cc (into 0x206f911e): four bits, x left and right
- * of the cone |x| <= z, then y below and above. */
-static void outcode(uint32_t vertex, uint32_t out)
+static uint8_t outcode_a(flat_vertex vertex) { return outcode(vertex, V(0x206f911c)); }
+static uint8_t outcode_b(flat_vertex vertex) { return outcode(vertex, V(0x206f911e)); }
+
+/* 0x206e11c8, 0x206e11d8, 0x206e1404 and 0x206e155f..0x206e1576 have
+ * no reachable callers and remain omitted. */
+
+static uint32_t sub_half(uint32_t value, uint32_t eye)
 {
-    ebx = M32(vertex);
-    ecx = M32(vertex + 4);
-    edx = M32(vertex + 8);
-    esi = (uint32_t)-(int32_t)edx;
-    SET_AL(0);
-    if ((int32_t)ebx < (int32_t)esi)
-        SET_AL(AL + 1);
-    SET_AL(AL + AL);
-    if ((int32_t)ebx > (int32_t)edx)
-        SET_AL(AL + 1);
-    SET_AL(AL + AL);
-    if ((int32_t)ecx < (int32_t)esi)
-        SET_AL(AL + 1);
-    SET_AL(AL + AL);
-    if ((int32_t)ecx > (int32_t)edx)
-        SET_AL(AL + 1);
-    M8(out) = AL;
+    point_difference difference = subtract_point(value, eye);
+
+    cf = difference.borrow;
+    return difference.overflow ? recover_half(difference) : sar32(difference.value, 1);
 }
 
-static void outcode_a(void) { outcode(V(0x206f90c0), V(0x206f911c)); }
-static void outcode_b(void) { outcode(V(0x206f90cc), V(0x206f911e)); }
-
-/* 0x206e11c8 (a lods/stos string copy) and 0x206e11d8 (each axis's step
- * between two points, divided by cx) are not reached from anywhere -- no
- * call, no address taken in code or .data -- and are left out.  So are the
- * call/ret stubs at 0x206e155f..0x206e1576, and 0x206e1404, which only one
- * of them calls (it loads cx where 0x206e1411 reads dx). */
-
-/* 0x206e121e -- the point of the instruction at ebx: three words from +1
- * (bit 0 of 0x206f9156 clear), or x and z from +1 and +3 with y the word at
- * 0x206f9157 (bit set; the byte is shifted down either way).  The program
- * counter goes past it.  Then relative to the eye, rotated, into edi.
- * RETAIL BUG (kept): G3D-7 -- the decoder writes 0x206f9156 back shifted right on every call; it starts at 0
- * and a shift cannot set a bit, so the two-word form (x and z from the instruction, y from 0x206f9157) is
- * never enabled; ours keeps the branch. */
-static void point_relative_into(uint32_t out);
-
-static uint32_t point_from_stream(uint32_t operand, uint32_t destination)
+/* 0x206e147c: SHRD 15 of the signed 16x32 row sum. */
+static uint32_t rotate_row32(uint32_t globals, uint32_t row)
 {
-    uint32_t successor;
-    unsigned bit;
+    int16_t x_coefficient = (int16_t)M16(globals + 0xce8 + row);
+    int64_t first = (int64_t)x_coefficient * (int32_t)M32(V(0x206fd210));
+    int16_t y_coefficient = (int16_t)M16(globals + 0xcee + row);
+    int64_t second = (int64_t)y_coefficient * (int32_t)M32(V(0x206fd214));
+    int16_t z_coefficient = (int16_t)M16(globals + 0xcf4 + row);
+    int64_t third = (int64_t)z_coefficient * (int32_t)M32(V(0x206fd218));
+    uint64_t pair = (uint64_t)(first + second);
+    uint64_t sum = pair + (uint64_t)third;
+
+    ebx = (uint32_t)pair;
+    ecx = (uint32_t)(pair >> 32);
+    edx = (uint32_t)(sum >> 32);
+    return (uint32_t)(sum >> 15);
+}
+
+/* 0x206e1411: halve each difference, then rotate using the 2.15 matrix.
+ * Each output can alias scratch or coefficients used by later rows. */
+static flat_vertex transform_words(point_words words, uint32_t destination)
+{
+    flat_vertex vertex = fixed_point(words);
+    uint32_t keep_esi = esi, globals, row;
+    uint8_t shift;
 
     edi = destination;
-    SET_BP(M16(operand + 1));
-    ebp <<= 16;
-    bit = M8(V(0x206f9156)) & 1;
-    M8(V(0x206f9156)) = M8(V(0x206f9156)) >> 1;
-    if (!bit) {
-        SET_DI(M16(operand + 3));
-        edi <<= 16;
-        SET_DX(M16(operand + 5));
-        edx <<= 16;
-        successor = operand + 7;
-    } else {
-        SET_DI(M16(V(0x206f9157)));
-        edi <<= 16;
-        SET_DX(M16(operand + 3));
-        edx <<= 16;
-        successor = operand + 5;
-    }
-    /* 0x206e123f / 0x206e125b: publish before the transform reuses EBX. */
-    ebx = successor;
-    M32(V(0x206f9126)) = successor;
-    point_relative_into(destination);
-    return successor;
-}
-
-/* 0x206e1263 -- the same from three words at esi, which moves past them. */
-static void point_from_esi(void)
-{
-    uint32_t keep_edi = edi;
-
-    SET_BP(M16(esi));
-    ebp <<= 16;
-    SET_DI(M16(esi + 2));
-    edi <<= 16;
-    SET_DX(M16(esi + 4));
-    edx <<= 16;
-    esi += 6;
-    point_relative_into(keep_edi);
-}
-
-/* sub r32,[m] then jo: the difference, and whether it overflowed; the carry
- * is the borrow. */
-static uint32_t sub_ov(uint32_t a, uint32_t b, int *ov)
-{
-    uint32_t r = a - b;
-
-    *ov = (int)((((a ^ b) & (a ^ r)) >> 31) & 1);
-    cf = a < b;
-    return r;
-}
-
-/* cmc / rcr r,1 */
-static uint32_t cmc_rcr(uint32_t r)
-{
-    return (r >> 1) | ((cf ^ 1) << 31);
-}
-
-/* 0x206e127b..0x206e1320 -- (ebp, edi, edx), 16.16 world units, down by the
- * word at 0x206f9159, less the eye (GLOBAL +0xcdc..+0xce4), normalised, and
- * their top halves to 0x206f912e..0x206f9132 for the rotation into `out`.
- * A difference that overflows is halved through the carry and the other two
- * scaled to match, and the normalising is skipped: the shift recorded at
- * 0x206f9122 is then 0xfd. */
-static void point_relative_into(uint32_t out)
-{
-    int ov;
-
-    if (M16(V(0x206f9159)) != 0) {
-        SET_CX(M16(V(0x206f9159)));
-        ebp = sar32(ebp, CL);
-        edi = sar32(edi, CL);
-        edx = sar32(edx, CL);
-    }
-    ebx = G;
-    ebp = sub_ov(ebp, M32(ebx + 0xcdc), &ov);
-    if (ov) {                                   /* 0x206e12dc */
-        ebp = cmc_rcr(ebp);
-        ebp = sar32(ebp, 2);
-        eax = M32(ebx + 0xce0);
-        edi = sar32(edi, 1);
-        eax = sar32(eax, 1);
-        edi -= eax;
-        edi = sar32(edi, 2);
-        goto z_halved;
-    }
-    edi = sub_ov(edi, M32(ebx + 0xce0), &ov);
-    if (ov) {                                   /* 0x206e12f3 */
-        edi = cmc_rcr(edi);
-        edi = sar32(edi, 2);
-        ebp = sar32(ebp, 3);
-z_halved:                                       /* 0x206e12fc */
-        eax = M32(ebx + 0xce4);
-        edx = sar32(edx, 1);
-        eax = sar32(eax, 1);
-        edx -= eax;
-        edx = sar32(edx, 2);
-        goto overflowed;
-    }
-    edx = sub_ov(edx, M32(ebx + 0xce4), &ov);
-    if (ov) {                                   /* 0x206e130d */
-        edx = cmc_rcr(edx);
-        edx = sar32(edx, 2);
-        ebp = sar32(ebp, 3);
-        edi = sar32(edi, 3);
-        goto overflowed;
-    }
-    normalise();
-    goto halves;
-overflowed:                                     /* 0x206e1319 */
-    M8(V(0x206f9122)) = 0xfd;
-halves:                                         /* 0x206e12a8 */
-    edx >>= 16;
-    M16(V(0x206f9132)) = DX;
-    edi >>= 16;
-    M16(V(0x206f9130)) = DI;
-    ebp >>= 16;
-    M16(V(0x206f912e)) = BP;
-    edi = out;
-    rotate_view();
-}
-
-/* 0x206e13a2 -- normalise (ebp, edi, edx) so the largest magnitude has its
- * top bit at bit 28: shift left by 28 - (its bit), but by 25 when that bit
- * is below 4; right by 1 or 2 when it is at 29 or above.  The shift goes to
- * 0x206f9122 as a signed byte (0, 25..1, -1, -2).  All three zero: nothing
- * changes, 0x206f9122 included.  The jump table at 0x206e1322 is the switch. */
-static void normalise(void)
-{
-    uint32_t bit;
-
-    ecx = edx;
-    eax = ecx;
-    cdq();
-    eax ^= edx;
-    ebx = eax;
-    eax = edi;
-    cdq();
-    eax ^= edx;
-    ebx |= eax;
-    eax = ebp;
-    cdq();
-    eax ^= edx;
-    ebx |= eax;
-    edx = ecx;
-    if (ebx == 0)
-        return;
-    bit = 31 - (uint32_t)__builtin_clz(ebx);
-    ecx = bit;
-    if (bit <= 3) {                             /* 0x206e13c7 */
-        SET_CL(0x19);
-    } else if (bit <= 27) {                     /* 0x206e13cb */
-        SET_CL(0x1c - CL);
-    } else if (bit == 28) {                     /* 0x206e13dd */
-        M8(V(0x206f9122)) = 0;
-        return;
-    } else if (bit == 29) {                     /* 0x206e13e5 */
-        ebp = sar32(ebp, 1);
-        edi = sar32(edi, 1);
-        edx = sar32(edx, 1);
-        M8(V(0x206f9122)) = 0xff;
-        return;
-    } else {                                    /* 0x206e13f3 */
-        ebp = sar32(ebp, 2);
-        edi = sar32(edi, 2);
-        edx = sar32(edx, 2);
-        M8(V(0x206f9122)) = 0xfe;
-        return;
-    }
-    ebp = shl32(ebp, CL);                       /* 0x206e13d0 */
-    edi = shl32(edi, CL);
-    edx = shl32(edx, CL);
-    M8(V(0x206f9122)) = CL;
-}
-
-/* 0x206e1411 -- a point from the words in ax, bx and dx, as 16.16 values
- * with no fraction (shrd and the xor leave each as word << 16), in
- * 0x206f9159's scale, less the eye with each difference halved (through the
- * carry when it overflows), to 0x206fd210..0x206fd218, and through the view
- * matrix, 2.15 this time, into edi's three dwords.  The shift recorded at
- * 0x206f9122 is 1. */
-static uint32_t sub_half(uint32_t a, uint32_t b)
-{
-    int ov;
-    uint32_t r = sub_ov(a, b, &ov);
-
-    return ov ? cmc_rcr(r) : sar32(r, 1);
-}
-
-static void rotate_row32(uint32_t m0, uint32_t m1, uint32_t m2)
-{
-    int64_t s;
-
-    eax = (uint32_t)(int32_t)(int16_t)M16(esi + m0);
-    imul32(M32(V(0x206fd210)));
-    ebx = eax;
-    ecx = edx;
-    s = (int64_t)(((uint64_t)ecx << 32) | ebx);
-    eax = (uint32_t)(int32_t)(int16_t)M16(esi + m1);
-    imul32(M32(V(0x206fd214)));
-    s += (int64_t)(((uint64_t)edx << 32) | eax);
-    ebx = (uint32_t)s;
-    ecx = (uint32_t)((uint64_t)s >> 32);
-    eax = (uint32_t)(int32_t)(int16_t)M16(esi + m2);
-    imul32(M32(V(0x206fd218)));
-    s += (int64_t)(((uint64_t)edx << 32) | eax);
-    eax = (uint32_t)s;
-    edx = (uint32_t)((uint64_t)s >> 32);
-    eax = (eax >> 15) | (edx << 17);            /* shrd eax,edx,15 */
+    M8(V(0x206f9122)) = 1;
+    shift = M8(V(0x206f9159));
+    globals = G;
+    vertex.x = sub_half(sar32(vertex.x, shift), M32(globals + 0xcdc));
+    vertex.y = sub_half(sar32(vertex.y, shift), M32(globals + 0xce0));
+    vertex.depth = sub_half(sar32(vertex.depth, shift), M32(globals + 0xce4));
+    eax = ebp = vertex.x;
+    esi = vertex.y;
+    edx = vertex.depth;
+    M32(V(0x206fd210)) = vertex.x;
+    M32(V(0x206fd214)) = vertex.y;
+    M32(V(0x206fd218)) = vertex.depth;
+    esi = globals;
+    row = rotate_row32(globals, 0);
+    M32(destination) = row;
+    row = rotate_row32(globals, 2);
+    M32(destination + 4) = row;
+    row = rotate_row32(globals, 4);
+    SET_CX(M16(globals + 0xd42));
+    eax = sar32(row, CL);
+    M32(destination + 8) = eax;
+    esi = keep_esi;
+    return read_vertex(destination);
 }
 
 static void point_from_words(void)
 {
-    uint32_t keep_esi = esi;
-
-    M8(V(0x206f9122)) = 1;
-    ebp = (ebp >> 16) | (eax << 16);            /* shrd ebp,eax,16 */
-    SET_BP(0);
-    esi = (esi >> 16) | (ebx << 16);            /* shrd esi,ebx,16 */
-    SET_SI(0);
-    edx <<= 16;
-    SET_CL(M8(V(0x206f9159)));
-    ebp = sar32(ebp, CL);
-    esi = sar32(esi, CL);
-    edx = sar32(edx, CL);
-    ebx = G;
-    ebp = sub_half(ebp, M32(ebx + 0xcdc));
-    esi = sub_half(esi, M32(ebx + 0xce0));
-    edx = sub_half(edx, M32(ebx + 0xce4));
-    eax = ebp;
-    M32(V(0x206fd210)) = eax;
-    M32(V(0x206fd214)) = esi;
-    M32(V(0x206fd218)) = edx;
-    esi = ebx;
-    rotate_row32(0xce8, 0xcee, 0xcf4);
-    M32(edi) = eax;
-    rotate_row32(0xcea, 0xcf0, 0xcf6);
-    M32(edi + 4) = eax;
-    rotate_row32(0xcec, 0xcf2, 0xcf8);
-    SET_CX(M16(esi + 0xd42));
-    eax = sar32(eax, CL);
-    M32(edi + 8) = eax;
-    esi = keep_esi;
+    (void)transform_words((point_words){AX, BX, DX}, edi);
 }
 
 /* ---- imports -------------------------------------------------------------------- */
@@ -1585,13 +1594,9 @@ static void div32(uint32_t d)
 
 /* 0x206e1742..0x206e1773: call/ret wrappers nothing reaches, left out. */
 
-typedef struct {
-    uint32_t x, y, depth;
-} flat_vertex;
-
 static flat_vertex load_flat(uint32_t slot)
 {
-    return (flat_vertex){M32(V(slot)), M32(V(slot + 4)), M32(V(slot + 8))};
+    return read_vertex(V(slot));
 }
 
 static void store_flat(uint32_t slot, flat_vertex vertex)
@@ -1601,16 +1606,9 @@ static void store_flat(uint32_t slot, flat_vertex vertex)
     M32(V(slot + 8)) = vertex.depth;
 }
 
-typedef struct {
-    flat_vertex vertex;
-    uint32_t successor;
-} flat_stream_point;
-
 static flat_stream_point decode_stream(uint32_t operand, uint32_t slot)
 {
-    uint32_t successor = point_from_stream(operand, V(slot));
-
-    return (flat_stream_point){load_flat(slot), successor};
+    return point_from_stream(operand, V(slot));
 }
 
 static flat_stream_point decode_flat_stream(uint32_t operand)
@@ -1629,8 +1627,9 @@ static line_stream_point vertex_a(uint32_t operand)
 {
     flat_stream_point point = decode_flat_stream(operand);
 
-    outcode_a();
-    return (line_stream_point){point.vertex, point.successor, AL};
+    uint8_t code = outcode_a(point.vertex);
+
+    return (line_stream_point){point.vertex, point.successor, code};
 }
 
 /* 0x206e1030: save uncut B before computing its outcode. */
@@ -1640,8 +1639,9 @@ static line_stream_point vertex_b(uint32_t operand)
 
     store_flat(0x206f90d8, point.vertex);
     eax = point.vertex.depth;
-    outcode_b();
-    return (line_stream_point){point.vertex, point.successor, AL};
+    uint8_t code = outcode_b(point.vertex);
+
+    return (line_stream_point){point.vertex, point.successor, code};
 }
 
 /* The original word decoder also has callers that use its registers. */
@@ -1650,17 +1650,9 @@ static flat_stream_point decode_word_point(uint32_t operand, uint32_t destinatio
     uint32_t successor = operand + 6;
 
     esi = operand;
-    edi = destination;
-    SET_AX(M16(operand));
-    SET_BX(M16(operand + 2));
-    SET_DX(M16(operand + 4));
-    point_from_words();
-    esi = successor;
-    flat_vertex vertex;
+    flat_vertex vertex = transform_words(read_point_words(operand), destination);
 
-    vertex.x = M32(destination);
-    vertex.y = M32(destination + 4);
-    vertex.depth = M32(destination + 8);
+    esi = successor;
     return (flat_stream_point){vertex, successor};
 }
 
@@ -2058,8 +2050,7 @@ typedef struct {
 static line_end clip_line_a(line_end a, flat_vertex b)
 {
     a.vertex = clip_line_plane(a.vertex, b, a.code);
-    outcode_a();
-    a.code = AL;
+    a.code = outcode_a(a.vertex);
     return a;
 }
 
@@ -2082,8 +2073,7 @@ static line_end clip_line_b(flat_vertex a, line_end b)
     swap_ends(a, b.vertex);
     b.vertex = clip_line_plane(b.vertex, a, b.code);
     swap_ends(b.vertex, a);
-    outcode_b();
-    b.code = AL;
+    b.code = outcode_b(b.vertex);
     return b;
 }
 
@@ -2374,7 +2364,7 @@ static void op_start(void)
     if (M8(V(0x206f9125)) != 0) {
         flat_stream_point point = decode_flat_stream(operand);
 
-        outcode_a();
+        outcode_a(point.vertex);
         store_flat(0x206f90e4, point.vertex);
         eax = point.vertex.depth;
         polygon_first_vertex(point.vertex);
@@ -2475,21 +2465,18 @@ static void op_09(void)
  * last held, the normaliser's shift (+0xd). */
 static void op_define_point(void)
 {
-    esi += 2;
-    lods16();
-    eax = (uint32_t)(int32_t)(int16_t)AX;
-    eax <<= 4;
-    eax += M32(V(0x206f912a));
-    edi = eax;
-    SET_AX(M16(esi));
-    SET_BX(M16(esi + 2));
-    SET_DX(M16(esi + 4));
-    point_from_words();
-    esi += 6;
+    uint32_t cursor = esi + 2;
+    uint32_t index = (uint32_t)(int32_t)(int16_t)M16(cursor);
+    uint32_t destination = M32(V(0x206f912a)) + 16u * index;
+
+    cursor += 2;
+    esi = cursor;
+    (void)transform_words(read_point_words(cursor), destination);
+    esi = cursor + 6;
     SET_AL(M8(V(0x206f911c)));
-    M8(edi + 0xc) = AL;
+    M8(destination + 0xc) = AL;
     SET_AL(M8(V(0x206f9122)));
-    M8(edi + 0xd) = AL;
+    M8(destination + 0xd) = AL;
     M32(V(0x206f9126)) += 0xa;
 }
 
@@ -2593,10 +2580,8 @@ static void table_line(uint32_t first, uint32_t second)
     b_slot = M32(V(0x206f912a)) + (second << 4);
     ebx = b_slot;
     b = copy_line_slot(b_slot, 0x206f90cc);
-    outcode_a();
-    uint8_t a_code = AL;
-    outcode_b();
-    uint8_t b_code = AL;
+    uint8_t a_code = outcode_a(a);
+    uint8_t b_code = outcode_b(b);
     uint8_t common = a_code & b_code;
 
     SET_AL(common);
@@ -2638,38 +2623,34 @@ static void op_continue_index(void)
  * from its three words. */
 static void op_colour_point(void)
 {
-    uint16_t index;
+    uint32_t cursor = esi + 2;
+    uint16_t index = M16(cursor);
+    uint16_t colour = M16(cursor + 2);
+    uint32_t destination;
 
-    esi += 2;
-    lods16();
-    index = AX;                                 /* push ax */
-    lods16();
-    HG2D_COLOUR(AX, V(0x206fd6c4));
+    cursor += 4;
+    esi = cursor;
+    SET_AX(colour);
+    HG2D_COLOUR(colour, V(0x206fd6c4));
     eax = M32(V(0x206fd6c4));
     M32(V(0x206f90f0)) = eax;
-    edi = V(0x206f90c0);
-    SET_AX(M16(esi));
-    SET_BX(M16(esi + 2));
-    SET_DX(M16(esi + 4));
-    point_from_words();
-    esi += 6;
+    (void)transform_words(read_point_words(cursor), V(0x206f90c0));
+    esi = cursor + 6;
     M32(V(0x206f9126)) += 0xc;
-    SET_BX(index);                              /* pop bx */
-    ebx = BX;
-    ebx <<= 4;
-    ebx += M32(V(0x206f912a));
+    destination = M32(V(0x206f912a)) + 16u * index;
+    ebx = destination;
     eax = M32(V(0x206f90c0));
-    M32(ebx) = eax;
+    M32(destination) = eax;
     eax = M32(V(0x206f90c4));
-    M32(ebx + 4) = eax;
+    M32(destination + 4) = eax;
     eax = M32(V(0x206f90c8));
-    M32(ebx + 8) = eax;
+    M32(destination + 8) = eax;
     SET_AL(M8(V(0x206f911c)));
-    M8(ebx + 0xc) = AL;
+    M8(destination + 0xc) = AL;
     SET_AL(M8(V(0x206f9122)));
-    M8(ebx + 0xd) = AL;
+    M8(destination + 0xd) = AL;
     SET_AX(M16(V(0x206f90f0)));
-    M16(ebx + 0xe) = AX;
+    M16(destination + 0xe) = AX;
 }
 
 /* 0x206e3d21 -- the bounding sphere at (ax, bx, dx) of radius (the word
@@ -5597,9 +5578,10 @@ static void op_reject_points(void)
         M32(V(0x206f90c0)) = M32(esi);
         M32(V(0x206f90c4)) = M32(esi + 4);
         M32(V(0x206f90c8)) = M32(esi + 8);
-        outcode_a();
-        M8(V(0x207087f0)) &= AL;
-        M8(V(0x207087f1)) |= AL;
+        uint8_t code = outcode_a(load_flat(0x206f90c0));
+
+        M8(V(0x207087f0)) &= code;
+        M8(V(0x207087f1)) |= code;
         esi = s, ecx = c;
         esi += 2;
     } while (--ecx != 0);
@@ -7442,34 +7424,44 @@ out:
     edi = keep;
 }
 
+/* The shared ground projection still has its original AX/BX/DX ABI. */
+static point_words ground_words(point_words words, uint32_t destination)
+{
+    SET_AX(words.x);
+    SET_BX(words.y);
+    SET_DX(words.z);
+    edi = destination;
+    onto_ground();
+    return (point_words){AX, BX, DX};
+}
+
 /* 0x206e3e4b -- 0x1a, points into the table from an index for a count,
  * onto the ground in the map; each point's shift byte at +0xd. */
 static void op_ground_points(void)
 {
-    esi += 2;
-    eax = 0;
-    lods16();
-    eax <<= 4;
-    eax += M32(V(0x206f912a));
-    edi = eax;
-    lods16();
-    SET_CX(AX);
-    ecx = CX;
-    do {
-        uint32_t c = ecx, s = esi;
+    uint32_t cursor = esi + 2;
+    uint32_t index = M16(cursor);
+    uint32_t destination = M32(V(0x206f912a)) + 16u * index;
+    uint32_t count = M16(cursor + 2);
 
-        SET_AX(M16(esi));
-        SET_BX(M16(esi + 2));
-        SET_DX(M16(esi + 4));
-        onto_ground();
-        point_from_words();
+    cursor += 4;
+    eax = (destination & 0xffff0000u) | count;
+    ecx = count;
+    do {
+        point_words words;
+
+        esi = cursor;
+        words = ground_words(read_point_words(cursor), destination);
+        (void)transform_words(words, destination);
         SET_AL(M8(V(0x206f9122)));
-        M8(edi + 0xd) = AL;
-        esi = s, ecx = c;
-        esi += 6;
-        edi += 0x10;
-    } while (--ecx != 0);
-    M32(V(0x206f9126)) = esi;
+        M8(destination + 0xd) = AL;
+        cursor += 6;
+        destination += 16;
+        esi = cursor;
+        edi = destination;
+        ecx = --count;
+    } while (count != 0);
+    M32(V(0x206f9126)) = cursor;
 }
 
 /* 0x206e6e0b -- 0x29, the same with a normal after each point: its shade
@@ -7477,41 +7469,38 @@ static void op_ground_points(void)
  * dec ecx / jne: a count of 0 walks four billion. */
 static void op_shaded_points(void)
 {
-    esi += 2;
-    lods16();
-    eax = AX;
-    eax <<= 4;
-    eax += M32(V(0x206f912a));
-    edi = eax;
-    lods16();
-    SET_CX(AX);
-    ecx = CX;
-    do {
-        uint32_t c = ecx, s = esi;
-        int32_t t;
-        uint32_t sum;
+    uint32_t cursor = esi + 2;
+    uint32_t index = M16(cursor);
+    uint32_t destination = M32(V(0x206f912a)) + 16u * index;
+    uint32_t count = M16(cursor + 2);
 
+    cursor += 4;
+    eax = (destination & 0xffff0000u) | count;
+    ecx = count;
+    do {
+        point_words words;
+        uint16_t light, range;
+        uint32_t doubled;
+
+        esi = cursor;
         M8(V(0x206f9122)) = 0;
-        SET_AX(M16(esi));
-        SET_BX(M16(esi + 2));
-        SET_DX(M16(esi + 4));
-        onto_ground();
-        point_from_words();
-        esi = s;
-        esi += 6;
-        shade();
-        SET_BX(0x7fff - M16(V(0x206f91bb)));
-        t = (int32_t)(int16_t)AX * (int16_t)BX;
-        sum = (uint32_t)t << 1;
-        SET_AX(sum);
-        SET_DX(sum >> 16);
-        SET_DX(DX + M16(V(0x206f91bb)));
-        M16(edi + 0xe) = DX;
-        ecx = c;
-        esi += 6;
-        edi += 0x10;
-    } while (--ecx != 0);
-    M32(V(0x206f9126)) = esi;
+        words = ground_words(read_point_words(cursor), destination);
+        (void)transform_words(words, destination);
+        esi = cursor + 6;
+        light = shade_core(cursor + 6);
+        range = (uint16_t)(0x7fff - M16(V(0x206f91bb)));
+        SET_BX(range);
+        doubled = (uint32_t)((int32_t)(int16_t)light * (int16_t)range) << 1;
+        SET_AX(doubled);
+        SET_DX((doubled >> 16) + M16(V(0x206f91bb)));
+        M16(destination + 0xe) = DX;
+        cursor += 12;
+        destination += 16;
+        esi = cursor;
+        edi = destination;
+        ecx = --count;
+    } while (count != 0);
+    M32(V(0x206f9126)) = cursor;
 }
 
 #define WINDOW_ANGLES_MATRIX(p, b, h, out) (eax = IMP4(WINDOW, 0x2c, p, b, h, out))
@@ -7799,8 +7788,9 @@ static void op_light_point(void)
     if (AH == 1) {
         esi += 4;
         edi = V(0x206f90c0);
-        point_from_esi();
-        (void)point(load_flat(0x206f90c0));
+        flat_stream_point decoded = point_from_esi(esi, edi);
+
+        (void)point(decoded.vertex);
         goto done;
     }
     {
@@ -7808,7 +7798,7 @@ static void op_light_point(void)
 
         esi += 4;
         edi = V(0x206f90c0);
-        point_from_esi();
+        (void)point_from_esi(esi, edi);
         esi = G;
         esi = M32(esi + 0x1198);
         ebx = M32(esi);
@@ -8427,11 +8417,13 @@ static void table_point(void)
  * fast routines' (x, y and z biased by 2^31 and compared unsigned). */
 static void table_outcode(void)
 {
-    SET_AX(fast_outcode(M32(edi), M32(edi + 4), M32(edi + 8)));
-    ebx = M32(edi) + 0x80000000u;
-    ecx = M32(edi + 4) + 0x80000000u;
-    edx = 0x80000000u - M32(edi + 8);
-    ebp = M32(edi + 8) - 1 + 0x80000000u;
+    flat_vertex vertex = read_vertex(edi);
+
+    SET_AX(fast_outcode(vertex.x, vertex.y, vertex.depth));
+    ebx = vertex.x + 0x80000000u;
+    ecx = vertex.y + 0x80000000u;
+    edx = 0x80000000u - vertex.depth;
+    ebp = vertex.depth - 1 + 0x80000000u;
 }
 
 /* 0x206f48c4 -- a rough length of (eax, ebx, ecx): the largest of the
@@ -15166,19 +15158,31 @@ static void step_2a8_body(const uint32_t *arg)
 /* ---- the Linkage's small services ---------------------------------------- */
 
 /* 0x206e1536 -- +0x3c: normalise the three dwords at (v) in place. */
+#if defined(FS98_RETAIL_ABI)
 SERVICE(normalise_vector, 4);
 static void normalise_vector_body(const uint32_t *arg)
 {
-    ebx = arg[0];
-    ebp = M32(ebx);
-    edi = M32(ebx + 4);
-    edx = M32(ebx + 8);
-    normalise();
-    ebx = arg[0];
-    M32(ebx) = ebp;
-    M32(ebx + 4) = edi;
-    M32(ebx + 8) = edx;
+    uint32_t address = arg[0];
+    normalised_vertex result = normalise(read_vertex(address));
+
+    publish_normalisation(result);
+    ebx = address;
+    M32(address) = result.vertex.x;
+    M32(address + 4) = result.vertex.y;
+    M32(address + 8) = result.vertex.depth;
 }
+#else
+static void FS98_STDCALL normalise_vector(fs98_addr address)
+{
+    normalised_vertex result = normalise(read_vertex(address));
+
+    if (result.writes_shift)
+        M8(V(0x206f9122)) = result.shift;
+    M32(address) = result.vertex.x;
+    M32(address + 4) = result.vertex.y;
+    M32(address + 8) = result.vertex.depth;
+}
+#endif
 
 /* 0x206e36e7 -- +0x40: the dword at 0x206f912a. */
 static uint32_t FS98_STDCALL get_912a_body(void) __attribute__((used, noinline));

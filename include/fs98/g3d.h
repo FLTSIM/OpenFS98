@@ -4,6 +4,10 @@
 
 #include "abi.h"
 
+#if !defined(FS98_RETAIL_ABI)
+typedef void (FS98_STDCALL *fs98_g3d_normalise)(fs98_addr vertex);
+#endif
+
 typedef uint32_t (FS98_STDCALL *fs98_g3d_get_point_table)(void);
 typedef uint32_t (FS98_STDCALL *fs98_g3d_scale)(uint32_t depth);
 typedef void (FS98_STDCALL *fs98_g3d_native_callback)(uint8_t *destination);

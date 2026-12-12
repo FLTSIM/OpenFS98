@@ -498,7 +498,11 @@ CHANGED_FUNCTIONS = {'tools/cmake_verify.py': ('need', 'break_verdict', 'is_brea
 # reviewed facet-gate-word re-pin (field 4 -> field 7, address-free) as the only changed SURFACE_WITNESSES entry
 ADDED['tools/g3d_breaks.py'] = ('LINE_NEW', 'LINE_PENDING', 'LINE_BROAD', 'LINE_BROAD_PENDING', 'LINE_VARIANTS',
                                 'LINE_PART2_CASES', 'LINE_FIELDS', 'LINE_EVENTS')
-CHANGED_FUNCTIONS['tools/g3d_breaks.py'] = ('add', 'entries_for_source', 'main', 'one', 'surface_edit')
+CHANGED_FUNCTIONS['tools/g3d_breaks.py'] = ('add', 'entries_for_source', 'main', 'one', 'surface_edit', 'surface_entries')
+# Story 1.9g2j adds transform cases and reanchors unchanged inherited edits.
+# No inherited witness entry changes in this slice.
+ADDED['tools/g3d_breaks.py'] += ('TRANSFORM_MUTATIONS', 'TRANSFORM_BROAD', 'TRANSFORM_VARIANTS',
+                                 'TRANSFORM_FIELDS', 'TRANSFORM_COLLATERAL')
 # dict tables whose named entries may change; every other entry, and the table's other keys, are still compared
 CHANGED_ENTRIES = {'tools/g3d_breaks.py': {'SURFACE_WITNESSES': ('facet-gate-word',)}}
 # Story 1.9g2i, this gate itself: CHANGED_ENTRIES, added-table subscripts, and the preservation base moved to ca40f7e

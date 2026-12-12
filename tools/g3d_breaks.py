@@ -30,9 +30,10 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import break_pool
 
-_SEL = break_select.Sel("g3d_breaks.py", "[N] [--broad] [NAME...] | [N] --portable")
+_SEL = break_select.Sel("g3d_breaks.py", "[N] [--broad] [--line-matrix] [NAME...] | [N] --portable")
 _PORTABLE = _SEL.switch("--portable")
 _BROAD = _SEL.switch("--broad")
+_SEL.switch("--line-matrix")  # read from sys.argv below; registered so the selection check accepts it
 _N = _SEL.number()
 N = 2000 if _N is None else _N
 ONLY = _SEL.args
@@ -891,7 +892,8 @@ def surface_entries(source_text):
             "metadata = first ? M16(entry + 12) : M8(entry + 12);\n"
             "    eax = (vertex.depth & (first ? 0xffff0000u : 0xffffff00u)) | metadata;")
         add("stream-next-outcode", "op_continue", "flat_stream_point point = decode_flat_stream(operand);",
-            "flat_stream_point point = decode_flat_stream(operand);\n\n        outcode_a();")
+            "flat_stream_point point = decode_flat_stream(operand);\n\n        " +
+            ("outcode_a(point.vertex);" if "outcode_a(flat_vertex vertex)" in source_text else "outcode_a();"))
         add("stream-first-copy", "op_start", "        store_flat(0x206f90e4, point.vertex);\n", "")
         add("surface-flag", "op_surface", "(uint16_t)(modifier + 1u)", "modifier")
     else:
@@ -1332,6 +1334,213 @@ def line_lane(output, focus=None):
             and all(row[-1] == "PASS" for row in rows if row[2] == "retail"))
 
 
+TRANSFORM_MUTATIONS = {
+    "norm-absolute": "norm-boundaries",
+    "relative-overflow-borrow": "relative-overflow",
+    "rotate16-drop-carry": "rotate16-order",
+    "rotate32-round": "rotate32-order",
+    "rotate32-hoist-row": "rotate32-order",
+    "outcode-inclusive": "four-plane-code",
+    "table-code-depth": "table-code",
+    "define-zext": "define-signed",
+    "define-fresh-code": "define-signed",
+    "colour-snapshot-xyz": "colour-overlap",
+    "ground-count-word": "ground-stride",
+    "shaded-wrong-stride": "shaded-stride",
+}
+TRANSFORM_BROAD = dict.fromkeys(("norm-clamp", "norm-clamp-edge", "norm-shift", "norm-zero"),
+                               "norm-boundaries")
+
+# Witnesses are full exact field pairs from the focused fixture. Keep
+# identity and mutation edits independent of the observer implementation.
+TRANSFORM_VARIANTS = {
+    "stream-decode": 2, "relative-overflow": 6, "norm-boundaries": 9,
+    "rotate16-order": 4, "rotate32-order": 6, "four-plane-code": 8,
+    "table-code": 4, "define-signed": 2, "colour-overlap": 4,
+    "ground-stride": 7, "shaded-stride": 8, "light-point": 3,
+}
+
+TRANSFORM_FIELDS = {
+    "norm-absolute": ((1, "shift", "5a", "19"),),
+    "norm-clamp": ((2, "shift", "19", "1a"),),
+    "norm-shift": ((2, "shift", "19", "18"),),
+    "norm-zero": ((0, "shift", "5a", "00"),),
+    "relative-overflow-borrow": ((0, "half", "00001000/00000000/00000002",
+                                          "0000f000/00000000/00000002"),
+                                 (0, "xyz", "08000000/00000000/00010000",
+                                          "f8000000/00000000/00010000"),
+                                 (0, "code", "0004", "0008")),
+    "rotate16-drop-carry": ((0, "xyz", "09230400/f1c6d200/0c74aa00",
+                                      "09220400/f1c6d200/0c74aa00"),),
+    "rotate32-round": ((0, "x", "000150c6", "000150c7"),
+                       (0, "xyz", "000150c6/fffe71d0/000292d5", "000150c7/fffe71d0/000292d5")),
+    "rotate32-hoist-row": ((4, "z", "ffffcd5b", "000292d5"),
+                           (4, "xyz", "000150c6/fffe71d0/ffffcd5b", "000150c6/fffe71d0/000292d5"),
+                           (4, "admitted", "0", "31")),
+    "outcode-inclusive": ((4, "reduction", "0400", "0404"),
+                          (4, "marker", "8b000504", "8b620024"),
+                          (4, "admitted", "31", "0")),
+    "table-code-depth": ((3, "eax", "11110004", "11110000"),),
+    "define-zext": ((0, "metadata", "4a55016d", "4a55ff13"),),
+    "define-fresh-code": ((0, "metadata", "4a55016d", "4a550100"),),
+    "colour-snapshot-xyz": ((0, "y", "00014000", "0001c000"),),
+    "ground-count-word": ((6, "remaining", "ffffffff", "0000ffff"),),
+    "shaded-wrong-stride": ((1, "marker", "8b000a01", "8b290006"), (1, "shade", "7c78", "1234"),
+                            (1, "next", "00014000/00024000/00078000/7c78b3b3",
+                                        "0dd14000/0ff04000/0023c000/1234b3b3")),
+}
+
+TRANSFORM_COLLATERAL = {
+    "norm-absolute": (8,), "norm-shift": (3,), "norm-zero": (1,),
+    "relative-overflow-borrow": (1, 2, 3, 4, 5),
+    "rotate16-drop-carry": (1, 2, 3),
+    "rotate32-round": (1, 2, 3, 4, 5), "rotate32-hoist-row": (5,),
+    "outcode-inclusive": (0, 1, 2, 3, 6), "table-code-depth": (0, 1, 2),
+    "define-zext": (1,), "define-fresh-code": (1,),
+    "colour-snapshot-xyz": (), "shaded-wrong-stride": (0, 2, 3, 4, 5, 6, 7),
+}
+
+
+def transform_lane(output, focus=None, observer=True):
+    summaries = re.findall(r"^G3D transform directed: (\d+) cases, (\d+) differ, (\d+) faults$", output, re.M)
+    assert len(summaries) == 1, summaries
+    cases, differences, faults = map(int, summaries[0])
+    inventory = {focus: TRANSFORM_VARIANTS[focus]} if focus else TRANSFORM_VARIANTS
+    expected = {(name, variant, side) for name, total in inventory.items()
+                for variant in range(total - int(not observer and name in ("ground-stride", "shaded-stride")))
+                for side in ("retail", "ours")}
+    rows = re.findall(r"^G3D transform ([\w-]+) variant (\d+) (retail|ours): (.+) (PASS|DIFF)$",
+                      output, re.M)
+    fields = {}
+    for name, variant, side, values, verdict in rows:
+        items = values.split()
+        assert len(items) % 2 == 0, (name, variant, side, values)
+        assert len(items) == len(set(items[::2])) * 2, (name, variant, side)
+        fields[name, int(variant), side] = dict(zip(items[::2], items[1::2]), verdict=verdict)
+    assert len(fields) == len(rows) == len(expected) and fields.keys() == expected
+    assert cases == len(inventory) and faults == 0
+    assert all(row["verdict"] == "PASS" for (_, _, side), row in fields.items() if side == "retail")
+    bad_cases = {name for (name, _, _), row in fields.items() if row["verdict"] == "DIFF"}
+    assert differences == len(bad_cases), summaries
+    return differences, fields
+
+
+def transform_witness(name, output, observed):
+    case = (TRANSFORM_MUTATIONS | TRANSFORM_BROAD)[name]
+    try:
+        differences, fields = transform_lane(output, case, observed)
+        pins = TRANSFORM_FIELDS[name]
+        allowed = {variant for variant, _, _, _ in pins} | set(TRANSFORM_COLLATERAL.get(name, ()))
+        bad = {variant for (_, variant, side), row in fields.items()
+               if side == "ours" and row["verdict"] == "DIFF"}
+        return differences == 1 and bad <= allowed and all(
+            fields[case, variant, "ours"]["verdict"] == "DIFF" and
+            fields[case, variant, "retail"][field] == before and
+            fields[case, variant, "ours"][field] == after for variant, field, before, after in pins)
+    except (AssertionError, KeyError):
+        return False
+
+
+def transform_entries(source_text):
+    entries = {}
+    explicit = "static normalised_vertex normalise(" in source_text
+
+    def add(name, owner, before, after):
+        entries[name] = surface_edit(source_text, name, owner, before, after)
+
+    if explicit:
+        add("norm-absolute", "point_magnitude", "return value ^ sar32(value, 31);",
+            "return (int32_t)value < 0 ? 0u - value : value;")
+        for name, limit in (("norm-clamp", 1), ("norm-clamp-edge", 2)):
+            add(name, "normalise", "bit <= 3 ? 25", f"bit <= {limit} ? 25")
+        add("norm-shift", "normalise", "bit <= 3 ? 25", "bit <= 3 ? 24")
+        add("norm-zero", "normalise", "result.shift = M8(V(0x206f9122));",
+            "result.shift = 0; result.writes_shift = 1;")
+        add("relative-overflow-borrow", "recover_half", "(difference.borrow ^ 1u)", "difference.borrow")
+        add("rotate16-drop-carry", "rotate_row", "uint32_t doubled = (x + y + z) << 1;",
+            "uint32_t sum = x + y + z;\n    uint32_t doubled = (sum << 1) - ((sum & 0x8000) << 1);")
+        add("rotate32-round", "rotate_row32", "uint64_t sum = pair + (uint64_t)third;",
+            "uint64_t sum = pair + (uint64_t)third + 0x4000;")
+        add("outcode-inclusive", "outcode", "((x > high) << 2)", "((x >= high) << 2)")
+        add("define-zext", "op_define_point", "(uint32_t)(int32_t)(int16_t)M16(cursor)", "M16(cursor)")
+        destination = "destination"
+        add("colour-word", "op_colour_point", "SET_AX(M16(V(0x206f90f0)));",
+            "SET_AX(M16(V(0x206f90f2)));")
+        add("define-shift", "op_define_point",
+            "    SET_AL(M8(V(0x206f9122)));\n    M8(destination + 0xd) = AL;\n", "")
+        first_copy = "eax = M32(V(0x206f90c0));"
+        later_copy = "eax = M32(V(0x206f90c4));"
+        last_copy = "eax = M32(V(0x206f90c8));"
+        add("ground-count-word", "op_ground_points", "ecx = --count;", "ecx = count = (uint16_t)(count - 1u);")
+        add("shaded-wrong-stride", "op_shaded_points", "cursor += 12;", "cursor += 20;")
+    else:
+        # Anchored on text that observer injection leaves alone.
+        add("norm-zero", "normalise", "    edx = ecx;\n    if (ebx == 0)",
+            "    edx = ecx;\n    if (ebx == 0)\n        M8(V(0x206f9122)) = 0;\n    if (ebx == 0)")
+        anchor = ("    ecx = edx;\n    eax = ecx;\n    cdq();\n    eax ^= edx;\n"
+                  "    ebx = eax;\n    eax = edi;\n    cdq();\n    eax ^= edx;\n    ebx |= eax;\n"
+                  "    eax = ebp;\n    cdq();\n    eax ^= edx;\n    ebx |= eax;")
+        add("norm-absolute", "normalise", anchor,
+            "    ecx = edx;\n    ebx = (int32_t)edx < 0 ? 0u - edx : edx;\n"
+            "    ebx |= (int32_t)edi < 0 ? 0u - edi : edi;\n"
+            "    eax = (int32_t)ebp < 0 ? 0u - ebp : ebp;\n    ebx |= eax;")
+        add("relative-overflow-borrow", "cmc_rcr", "((cf ^ 1) << 31)", "(cf << 31)")
+        add("rotate16-drop-carry", "rotate_row", "SET_DX(DX + DX + (s >> 16));", "SET_DX(DX + DX);")
+        add("rotate32-round", "rotate_row32", "eax = (uint32_t)s;\n    edx", "s += 0x4000;\n    eax = (uint32_t)s;\n    edx")
+        add("outcode-inclusive", "outcode", "if ((int32_t)ebx > (int32_t)edx)",
+            "if ((int32_t)ebx >= (int32_t)edx)")
+        add("define-zext", "op_define_point", "eax = (uint32_t)(int32_t)(int16_t)AX;", "eax = AX;")
+        destination = "edi"
+        first_copy = "eax = M32(V(0x206f90c0));"
+        later_copy = "eax = M32(V(0x206f90c4));"
+        last_copy = "eax = M32(V(0x206f90c8));"
+        if "_g3dtfb" in source_text:
+            add("ground-count-word", "op_ground_points", "observe_transform_edge(--ecx,",
+                "observe_transform_edge((ecx = (uint16_t)(ecx - 1u)),")
+        else:
+            add("ground-count-word", "op_ground_points", "} while (--ecx != 0);",
+                "} while ((ecx = (uint16_t)(ecx - 1u)) != 0);")
+        add("shaded-wrong-stride", "op_shaded_points", "ecx = c;\n        esi += 6;",
+            "ecx = c;\n        esi += 14;")
+
+    add("table-code-depth", "fast_outcode", "s -= 1;", "s -= 0;")
+    fresh = ("int32_t x = (int32_t)M32(DEST);\n"
+             "    int32_t y = (int32_t)M32(DEST + 4);\n"
+             "    int32_t z = (int32_t)M32(DEST + 8);\n"
+             "    int32_t low = (int32_t)(0u - (uint32_t)z);\n"
+             "    SET_AL(((x < low) << 3) | ((x > z) << 2) | ((y < low) << 1) | (y > z));")
+    add("define-fresh-code", "op_define_point", "SET_AL(M8(V(0x206f911c)));",
+        fresh.replace("DEST", destination))
+    copies = ("ebx" if not explicit else "destination")
+    before = (f"{first_copy}\n    M32({copies}) = eax;\n    {later_copy}\n"
+              f"    M32({copies} + 4) = eax;\n    {last_copy}")
+    after = ("uint32_t x = M32(V(0x206f90c0));\n    uint32_t y = M32(V(0x206f90c4));\n"
+             f"    eax = M32(V(0x206f90c8));\n    M32({copies}) = x;\n    M32({copies} + 4) = y;")
+    add("colour-snapshot-xyz", "op_colour_point", before, after)
+
+    owner_start = source_text.index("static " + ("uint32_t" if explicit else "void") + " rotate_row32(")
+    reader = "static flat_vertex transform_words(" if explicit else "static void point_from_words(void)"
+    owner_end = source_text.index("\n}", source_text.index(reader, owner_start)) + 2
+    before = source_text[owner_start:owner_end]
+    after = before.replace("uint32_t row)" if explicit else "uint32_t m2)",
+                           "uint32_t row, const uint32_t *input)" if explicit else
+                           "uint32_t m2, const uint32_t *input)")
+    split = after.index(reader)
+    rotate, transform = after[:split], after[split:]
+    for axis, scratch in enumerate((0x206fd210, 0x206fd214, 0x206fd218)):
+        value = f"M32(V({scratch:#x}))"
+        rotate = rotate.replace(value, f"input[{axis}]")
+    after = rotate + transform
+    first_row = "    row = rotate_row32(globals, 0);" if explicit else "    rotate_row32(0xce8, 0xcee, 0xcf4);"
+    snapshot = "    uint32_t input[] = {M32(V(0x206fd210)), M32(V(0x206fd214)), M32(V(0x206fd218))};\n"
+    after = after.replace(first_row, snapshot + first_row)
+    after = re.sub(r"(rotate_row32\((?:globals|0x)[^\n;]+)\);", r"\1, input);", after)
+    entries["rotate32-hoist-row"] = ("rotate32-hoist-row", before, after)
+    if explicit:
+        entries["norm-clamp-edge"] += ("bit 3 shifts by 25 in either arm",)
+    return entries
+
+
 def entries_for_source(source_text, broad=False):
     observed_flat = "_g3dflb" in source_text
     flat = {entry[0]: entry for entry in FLAT_BREAKS}
@@ -1359,9 +1568,13 @@ def entries_for_source(source_text, broad=False):
     available.update(surface)
     available.update(line_entries(source_text))
     available.update(point_row_entries(source_text))
+    transforms = transform_entries(source_text)
+    available.update((name, transforms[name]) for name in TRANSFORM_MUTATIONS)
+    available.update((name, entry) for name, entry in transforms.items() if name not in TRANSFORM_MUTATIONS)
     return [entry for name, entry in available.items()
             if all(observer in source_text for observer in ENTRY_OBSERVERS.get(name, ()))
-            and (broad or name in FOCUSED_BREAKS or name in surface or name in LINE_NEW)]
+            and (name != "ground-count-word" or "_g3dtfb" in source_text)
+            and (broad or name in FOCUSED_BREAKS or name in surface or name in LINE_NEW or name in TRANSFORM_MUTATIONS)]
 
 
 # The first odd X-high and Y-low crossings are outbound. The saved-slot
@@ -1678,9 +1891,13 @@ def one(entry, w):
     # The destination break is compared through the real MAIN callback.
     dispatch = name == "native-drop-destination"
     line_focus = (LINE_NEW | LINE_BROAD).get(name) if "_g3dlnb" in source else None
+    transform_focus = (TRANSFORM_MUTATIONS | TRANSFORM_BROAD).get(name)
     if dispatch:
         args = ["maindiff.exe", str(N), "natives"]
         prefix = f"maindiff natives: {N} scenarios,"
+    elif transform_focus:
+        args = ["g3ddiff_break.exe", str(N), "0", f"transform:{transform_focus}"]
+        prefix = f"g3ddiff transform focus {transform_focus}:"
     elif line_focus:
         args = ["g3ddiff_break.exe", str(N), "0", f"line:{line_focus}"]
         prefix = f"g3ddiff line focus {line_focus}:"
@@ -1704,11 +1921,19 @@ def one(entry, w):
         rec.update(exit=run.returncode, summary=last[-1] if last else None, differ=break_pool.first_differ(run.stdout))
         # only a finished comparison that reports differences is a catch: a crash, a load failure
         # or a harness guard (exit 2-6) is not, as main_breaks.py learnt from 27 hidden misses
-        surface_consistent, surface_fault = ((True, False) if dispatch or line_focus else
+        surface_consistent, surface_fault = ((True, False) if dispatch or line_focus or transform_focus else
                                              surface_lane(run.stdout, observed="_g3dsfb" in source, focus=name))
-        line_ok = (dispatch or name in SURFACE_FOCUS or line_lane(run.stdout, line_focus))
+        line_ok = (dispatch or transform_focus or name in SURFACE_FOCUS or line_lane(run.stdout, line_focus))
         if line_focus:
             line_ok = line_ok and line_witness(name, run.stdout)
+        transform_ok = True
+        if transform_focus and name != "norm-clamp-edge":
+            transform_ok = transform_witness(name, run.stdout, "_g3dtfb" in source)
+        elif transform_focus:
+            try:
+                transform_ok = transform_lane(run.stdout, transform_focus, "_g3dtfb" in source)[0] == 0
+            except AssertionError:
+                transform_ok = False
         lane_fault = surface_fault or re.search(r"^G3D (?:facet fault|row fault or guard|shaded fault or guard|textured fault or guard|st fault or guard|flat fault or guard):", run.stdout, re.M) is not None or bv.fatal(run.stdout, run.stderr)
         witness = {
             "row-lookup-lost": "device-lookup",
@@ -1734,7 +1959,7 @@ def one(entry, w):
         completed_difference = (run.returncode == 1 and len(last) == 1 and
                                 re.search(r" [1-9][0-9]* differ$", last[-1]) is not None)
         flat_fields = flat_witness(name, run.stdout) if "_g3dflb" in source or name.startswith("facet-") else True
-        caught = (not lane_fault and completed_difference and line_ok and bool(witnessed) and bool(flat_fields) and
+        caught = (not lane_fault and completed_difference and transform_ok and line_ok and bool(witnessed) and bool(flat_fields) and
                   st_pc_marker_witness(name, run.stdout) and surface_consistent and
                   surface_witness(name, run.stdout, observed="_g3dsfb" in source))
     except subprocess.TimeoutExpired:
@@ -1745,7 +1970,7 @@ def one(entry, w):
         last = ["hung past %d s" % LIMIT]
         rec.update(exit=124, summary=last[0])
     crashed = lane_fault or (not completed_difference and run.returncode != 0)
-    same = run.returncode == 0 and surface_consistent and len(last) == 1 and last[0].endswith(" 0 differ")
+    same = run.returncode == 0 and surface_consistent and transform_ok and len(last) == 1 and last[0].endswith(" 0 differ")
     verdict = ("caught" if caught else "CRASHED (exit %d)" % run.returncode if crashed
                else "equivalent" if len(entry) > 3 and same else "MISSED")
     evidence = w.env.get("P19G_BREAK_EVIDENCE")

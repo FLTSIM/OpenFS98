@@ -785,7 +785,18 @@
       "flat-reenter-stale",
       "flat-raw-clamp",
       "flat-close-skip-y-low",
-      "flat-loop-signed-branch"
+      "flat-loop-signed-branch",
+      "norm-absolute",
+      "relative-overflow-borrow",
+      "rotate16-drop-carry",
+      "rotate32-round",
+      "rotate32-hoist-row",
+      "outcode-inclusive",
+      "table-code-depth",
+      "define-zext",
+      "define-fresh-code",
+      "colour-snapshot-xyz",
+      "shaded-wrong-stride"
     ],
     "gauge_breaks.py": [
       "737flaps-install-order",

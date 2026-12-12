@@ -423,6 +423,47 @@ values, and taken and exit edges with stack deltas. The paired run
 passed with zero differences or directed faults. See
 `~/openfs98-verify/p19g2i/run.jmyO6I/comparison.log`.
 
+Story 1.9g2j passes XYZ as a `flat_vertex` through `normalise`,
+`point_relative_into` and `outcode`. `normalise` returns XYZ, the shift
+and whether to write it, along with the values used by
+`publish_normalisation` to restore the modeled register results.
+`rotate_row` and `rotate_row32` reload scratch and coefficients for each
+row so earlier output stores can affect later rows. `transform_words`
+takes explicit word operands and a destination and returns the committed
+XYZ. `point_from_words` retains the AX/BX/DX and EDI entry contract.
+`outcode_a` and `outcode_b` take explicit XYZ for the four-plane code,
+and `table_outcode` and the fast tests use `fast_outcode` for the
+five-bit code. The `0x62` loop retains its wrapped index and AND/OR reduction.
+
+`point_from_stream` returns the committed XYZ and successor. At the
+successor publication sites (`0x206e123f` and `0x206e125b`), EBP/EDI/EDX
+hold the decoded fixed-point XYZ, EBX holds the successor, and ESI is
+preserved. `point_from_esi` advances ESI before the eye-relative transform.
+Both decoding paths in `op_light_point` (`0x28`) advance past the
+four-byte header and set EDI to A before entering that decoder. The
+larger-light path restores ESI, and all sizes restore the saved PC and
+advance it by ten.
+
+`op_define_point` (`0x0e`) uses a signed index and writes the saved A
+code and shift after XYZ. `op_colour_point` (`0x11`) uses an unsigned
+index, calls HG2D's colour remap and advances PC before reloading the table
+base. Its interleaved XYZ reads and stores and its late metadata reads
+preserve record overlaps. `op_ground_points` (`0x1a`) and
+`op_shaded_points` (`0x29`) carry local counts, cursors and destinations.
+Both step through 16-byte records with the original 32-bit zero-count
+underflow. The ground writer stores the shift at `+0xd`. The shaded writer
+reads the normal through `shade_core` after the XYZ stores and writes shade
+at `+0xe`.
+
+`g3d_install` binds Linkage `+0x3c` to `normalise_vector`. The retail
+build keeps its `SERVICE` entry and the ABI-off build uses the typed
+`fs98_g3d_normalise` entry (void, one `fs98_addr`, XYZ updated in place).
+WINDOW's `look_vector` uses the same ABI-off type for `G3D_NORMAL`.
+The 12-case transform lane, the mixed WINDOW probe and both writer
+transfer controls passed their expected outcomes. See
+`~/openfs98-verify/p19g2j/run.8KPTVu/comparison.log`,
+`window-probe.log` and `writers-probe*.log` in that run.
+
 ## Divides into the host's repair
 
 G3D divides by zero and into overflow and relies on the host's filter

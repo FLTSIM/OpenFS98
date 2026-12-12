@@ -137,6 +137,19 @@ view `+0x56` naming the transition (0x8, 0x14, 0x1e, 0x28, 0x32, 0x3c,
 the stars (when the sky is dark and G3D has the file), the aircraft's model,
 MAIN's scene between the cloud layers, and the frame presented.
 
+Story 1.9g2j gives `G3D_NORMAL` the typed `fs98_g3d_normalise` binding
+for ABI-off builds. `aim` calls `look_vector`, which passes the address
+of its three dwords to G3D Linkage `+0x3c` and uses the in-place result
+for the two UTIL hypot calls. The retail call at `0x209061bd` returns
+with `ret 4` to WINDOW's saved stack adjustment. WINDOW then executes
+`add (%esp),%esp`, overwriting the arithmetic flags. The relocated
+ABI-off probe checks a plain `ret` with caller cleanup. Both hypot
+argument pairs and the resulting heading and pitch matched across CD,
+rebuilt retail ABI and relocated ABI-off. WINDOW also matched in all
+20,000 differential scenarios per tree. See
+`~/openfs98-verify/p19g2j/run.8KPTVu/window-probe.log` and
+`window-{baseline,candidate}.log` in that run.
+
 ## Retail behaviour worth knowing
 
 All reproduced.

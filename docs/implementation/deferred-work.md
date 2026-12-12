@@ -309,6 +309,16 @@
   summary: g2j owns normalization, rotations, outcode arithmetic, point writers `0x0e/11/1a/29` and G3D `+0x3c`. g2k owns mesh traversal, G3D `+0x38` mesh compilation and the `+0x64` successor.
   evidence: Boundaries & Constraints in the source spec and trace sections A and C in `~/openfs98-verify/p19g2i/trace.out`.
 
+- source_spec: `docs/implementation/spec-1-9g2j-g3d-transform-and-point-writers-explicit.md`
+  summary: RESOLVED. Story 1.9g2j passes explicit values through G3D's transforms, outcodes and point writers, and binds typed ABI-off G3D `+0x3c` through WINDOW's `look_vector`.
+  evidence: Full proof passed 2026-12-12 (`~/openfs98-verify/p19g2j/run.8KPTVu/queue.done` and `comparison.log`, with queue exit 0 in `~/openfs98-verify/p19g2j/queue-run.log`). Identity compared 1,231 artifacts with zero unexpected differences. Paired N=200 smoke and N=20000 G3D under `setarch -R` passed with 12 transform cases. All 18 HG2D suites, separate colours and WINDOW differential runs, and mixed PE32, WINDOW and writer probes passed. Scored breaks caught 140/141 per tree with the historical `plane-facet-skip` crash as the sole miss. Broad transforms caught 3/4 with `norm-clamp-edge` proven equivalent. Both 74-flight software modes passed per tree with matching paired no-sound controls, Direct3D passed 8/8 per tree with empty retry lists, and the G3D register reports were equal.
+- source_spec: `docs/implementation/spec-1-9g2j-g3d-transform-and-point-writers-explicit.md`
+  summary: Transform checkpoints use the observed-only `_g3dtoc` wrapper for `table_outcode`. Plain DLLs skip the transform lane and retain the rest of the G3D comparison.
+  evidence: `~/openfs98-verify/p19g2j/implementer.md` (Risks and Fix round item 1) and `plain-{baseline,candidate}.log` in the same directory.
+- source_spec: `docs/implementation/spec-1-9g2j-g3d-transform-and-point-writers-explicit.md`
+  summary: PF is the likeliest source of a transient `+0x3c` flag-gate failure because the rebuilt check derives parity from the recorded stack operand. One transient parity mismatch during the fix round stopped reproducing after a rebuild. The exact allowance stays in force.
+  evidence: `~/openfs98-verify/p19g2j/implementer.md` (Fix round item 5) and the passing `run.8KPTVu/window-probe.log`.
+
 - source_spec: `docs/implementation/spec-cleanup-5-break-verdicts-strict.md`
   summary: Cleanup 5d: harness C diagnostics separate retail/fixture failures and guards from candidate mismatches with a distinct exit (WORLD ownership guard per call site and facilities font, ALERTS/HELP/SIM/VIEWS/WORLD UI init, warning/suction and collection gauges, ADVDRV `BREAK=10` clean comparison and DLL restore), and the FLIGHTS alternate-DLL route distinguishes worker, driver, tool and retail errors from candidate differences; needs frozen-tree Wine runs before any count changes.
   evidence: split from cleanup 5 on 2026-12-10 (user); review findings 6 and 7 in `~/openfs98-verify/cleanup5/spec-review.out`.

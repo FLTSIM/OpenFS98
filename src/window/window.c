@@ -32,6 +32,7 @@
 
 #include "fs98/linkage.h"
 #include "fs98/host.h"
+#include "fs98/g3d.h"
 #define FS98_DATA_IMAGE window_image.import
 #include "fs98/arena.h"
 
@@ -133,7 +134,11 @@ typedef uint32_t (FS98_STDCALL *f8)(uint32_t, uint32_t, uint32_t, uint32_t,
 #define G3D_FRAME_A  CALL(G3D, 0x2c, f0)
 #define G3D_FRAME_B  CALL(G3D, 0x30, f0)
 #define G3D_LAYER    CALL(G3D, 0x34, f3)
+#if defined(FS98_RETAIL_ABI)
 #define G3D_NORMAL   CALL(G3D, 0x3c, f1)
+#else
+#define G3D_NORMAL   CALL(G3D, 0x3c, fs98_g3d_normalise)
+#endif
 #define G3D_BEGIN    CALL(G3D, 0x5c, f0)
 #define MAIN_SAVE_OPEN CALL(MAIN, 0x5c, f2)  /* (tag, size) */
 #define MAIN_SAVE_PUT CALL(MAIN, 0x60, f3)   /* (src, size, 0) */
@@ -3233,7 +3238,11 @@ static void look_vector(void)
     sub48(esi + 0x12);
     to_24_8();
     M32(D + 0x354) = edx;
+#if defined(FS98_RETAIL_ABI)
     eax = G3D_NORMAL(D + 0x350);
+#else
+    G3D_NORMAL(D + 0x350);
+#endif
     eax = M32(D + 0x350) >> 0x10;
     ecx = M32(D + 0x358) >> 0x10;
     eax = U_HYPOT(AX, CX);

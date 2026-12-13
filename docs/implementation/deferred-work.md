@@ -64,12 +64,11 @@
   evidence: slice 15 code review; `cset=` checks only that the slots are zero in the image.
 - source_spec: `docs/implementation/spec-1-4o-main-data.md`
   summary: Type more of `src/main/main_image.inc` by structure:
-    - the G3D command blocks at +0x2386..+0x34fa, as `OP()` lines from the entry points in `main_natives.inc:770-822`, with a re-parse as G3D has;
     - the radio retuning records, using `radio_retune()`'s layout;
     - the clock and other dialog descriptors, using `main_clockdlg.inc` and `main_dialogs.inc`.
 
     Until then, relabel those regions "layout known, not yet typed".
-  evidence: slice 15 code review. A linear parse from +0x2386 stops at once, so the block boundaries come from the entry table, not from a single walk.
+  evidence: slice 15 code review.
 - source_spec: `docs/implementation/spec-1-4p-host-data.md`
   summary: Check whether `gen_host_resources.py` (which reads `orig/FLTSIM98.EXE` in the `OPENFS98.EXE` build step) gives the same resources from another pressing. Add a pin or a pressing-independent check if it doesn't.
   evidence: slice 16 code review. `gen_host_data.py` used to stop the build on any EXE but the reference; now only `host-rt-tables-check` and the image headers name the reference sha256.

@@ -223,3 +223,10 @@ Entries moved from `deferred-work.md` once resolved (2026-11-25), unchanged and 
   summary: RESOLVED by spec-cleanup-6a-data-image-guards.md (2026-12-10): Guard `src/hg2d/hg2d_projective_tables.inc`, the tail tables from retail's `.text` whose words are retail code addresses, with a check against retail's `.text` at the addresses its header lists, and a per-build hash.
   evidence: slice 13 Codex review; once `gen_hg2d_data.py` is gone, only DLL identity proves them.
   resolved: Cleanup 6a, 2026-12-10 (`tails=hg2d`: 12 arrays against retail's `.text` spans, hashed per build; `docs/implementation/spec-cleanup-6a-data-image-guards.md`).
+
+## Resolved by spec-cleanup-6c (2026-12-13)
+
+- source_spec: `docs/implementation/spec-1-4o-main-data.md`
+  summary: RESOLVED by spec-cleanup-6c-main-g3d-blocks.md (2026-12-13): the first bullet of deferred-work.md's "Type more of `src/main/main_image.inc` by structure" — the G3D command blocks at +0x2386..+0x34fa as `OP()` lines from the entry points in `main_natives.inc`, with a re-parse as G3D has. The span [+0x2384,+0x3500) is now 686 `OP()` lines and nine data lines between the `MAIN G3D span` markers, and `main_bytecode_problems` re-parses it against retail's opcode table, relocations and image bytes (four self-test cases: canonical, one-byte, wrong-length, dropped-line). The radio retuning and dialog descriptor bullets stay open.
+  evidence: slice 15 code review.
+  resolved: Cleanup 6c, 2026-12-13 (`src/main/main_image.inc`'s G3D span and `tools/check_data_image.py`'s `main_bytecode_problems`; `docs/implementation/spec-cleanup-6c-main-g3d-blocks.md`).

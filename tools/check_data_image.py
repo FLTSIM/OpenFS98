@@ -1625,10 +1625,15 @@ def opcode_length(table, b):
         return None
     return n if n > 0 else None
 
+def opcode_table(rb, rs):
+    """The 148 length dwords of retail G3D's opcode table at +0x4220 in .data, the length rule of service +0x64."""
+    va = rs[".data"][1]
+    return [struct.unpack("<I", read_rva(rb, rs, va + G3D_OPCODE_TABLE + 8 * i + 4, 4))[0] for i in range(148)]
+
 def bytecode_problems(rb, base, rs, rt, text):
     """Problems with the OP() lines of g3d_image.inc's two programs against retail's opcode table and relocations; [] if none."""
     va, tva = rs[".data"][1], rs[".text"]
-    table = [struct.unpack("<I", read_rva(rb, rs, va + G3D_OPCODE_TABLE + 8 * i + 4, 4))[0] for i in range(148)]
+    table = opcode_table(rb, rs)
     code = {r - va for r in rt if va <= r < va + rs[".data"][0]
             and tva[1] <= struct.unpack("<I", read_rva(rb, rs, r, 4))[0] - base < tva[1] + tva[0]}
     try:
@@ -1669,6 +1674,188 @@ def bytecode_problems(rb, base, rs, rt, text):
             probs.append("program +0x%x..+0x%x: the OP() lines stop at +0x%x" % (lo, hi, cursor))
     for r in sorted(c for c in code if any(lo <= c < hi for lo, hi in G3D_PROGRAMS) and c not in seen_code):
         probs.append("embedded code address at +0x%x is not the U32 operand at instruction +2 of an OP(0x8c) line" % r)
+    return probs
+
+# --- MAIN's first deferred image bullet, re-parsed as G3D instructions from src/main/main_image.inc
+
+MAIN_IMAGE_INC = "src/main/main_image.inc"
+MAIN_G3D_SPAN = (0x2384, 0x3500)  # the byte span, image offsets; ends after the return at +0x34fe
+MAIN_G3D_COMMANDS = ((0x2384, 0x2eb6, 508), (0x2eba, 0x3380, 172), (0x34bc, 0x3500, 6))  # (start, end, OP() lines)
+MAIN_G3D_DATA = ((0x2eb6, 0x2eba), (0x3402, 0x3412), (0x3468, 0x3474), (0x349c, 0x34bc))  # the typed data runs
+MAIN_G3D_DATA_LINES = (0x2eb6, 0x3402, 0x3406, 0x340a, 0x340e, 0x3468, 0x346c, 0x349c, 0x34ac)  # the nine data rows
+MAIN_G3D_ATS = (0x2384, 0x2eb6, 0x2eba, 0x3402, 0x3468, 0x349c, 0x34bc)  # the seven in-span designators
+MAIN_G3D_MARKERS = ("/* MAIN G3D span begin */", "/* MAIN G3D span end */")
+MAIN_G3D_LINE = re.compile(r"^\s*(?:AT\(0x[0-9a-fA-F]+\)[ \t]*)?(?:(?:OP|W|U8|U16|U32)\(0x[0-9a-fA-F]+\),[ \t]*)+$")
+MAIN_G3D_AT = re.compile(r"^[ \t]*AT\((0x[0-9a-fA-F]+)\)")
+
+def main_bytecode_problems(orig, text):
+    """Problems with the OP() and data lines of main_image.inc's MAIN G3D span against retail's opcode table,
+    relocations and image bytes; [] if none.  The span is rebuilt from the source — its zero gaps from a
+    zero-initialized buffer — and compared with the CD's [+0x2384,+0x3500) after zeroing the verified
+    data-pointer dwords the initializer leaves to main.c; the 53 OP(0x8c) operands stay raw."""
+    lo, hi = MAIN_G3D_SPAN
+    rb, _, _, gsecs = load(os.path.join(orig, "Modules", "G3D.DLL"))
+    table = opcode_table(rb, gsecs)
+    mb, mbase, mdirs, msecs = load(os.path.join(orig, "Modules", "MAIN.DLL"))
+    dva = msecs[".data"][1]
+    tva, tvs = msecs[".text"][1], msecs[".text"][0]
+    probs = []
+    mk = [[m.start() for m in re.finditer(r"(?m)^%s[ \t]*$" % re.escape(k), text)] for k in MAIN_G3D_MARKERS]
+    nb, ne = len(mk[0]), len(mk[1])
+    if nb != 1 or ne != 1 or mk[0][0] > mk[1][0] or text.count(MAIN_G3D_MARKERS[0]) + text.count(MAIN_G3D_MARKERS[1]) != 2:
+        return ["MAIN G3D span: %d begin and %d end markers, want one ordered pair on lines of their own" % (nb, ne)]
+    ib, ie = mk[0][0], mk[1][0]
+    if "\\\n" in text:
+        return ["MAIN G3D: a backslash line splice in the initializer; C would join the lines"]
+    # one scan, so whichever of /* and // opens first wins as in C; a comment becomes a space plus one newline
+    # per newline in it, so tokens stay separated and lines never join
+    body = re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: " " + "\n" * m.group(0).count("\n"),
+                  text[ib + len(MAIN_G3D_MARKERS[0]):ie], flags=re.S)
+    outside = re.sub(r"/\*.*?\*/|//[^\n]*", " ", text[:ib] + "\n" + text[ie:], flags=re.S)
+    for m in re.finditer(r"\bAT\((0x[0-9a-fA-F]+)\)", outside):
+        if lo <= hexint(m.group(1)) < hi:
+            return ["MAIN G3D +0x%04x: an AT() outside the span markers writes into the span" % hexint(m.group(1))]
+    ats, bad = [], []
+    for line in body.split("\n"):
+        if not line.strip():
+            continue
+        if not MAIN_G3D_LINE.match(line):
+            bad.append("MAIN G3D span: a line that is not an optional AT() then comma-terminated value macros: %s" % line.strip())
+            continue
+        m = MAIN_G3D_AT.match(line)
+        if m:
+            ats.append(hexint(m.group(1)))
+    if bad:
+        return bad
+    if tuple(ats) != MAIN_G3D_ATS:
+        return ["MAIN G3D span: the in-span AT() designators are %s, want %s"
+                % (", ".join("+0x%04x" % a for a in ats), ", ".join("+0x%04x" % a for a in MAIN_G3D_ATS))]
+    try:
+        lines = inc_lines(body)
+    except ValueError as e:
+        return [str(e)]
+    buf, written = bytearray(hi - lo), bytearray(hi - lo)  # the reconstruction; the zero gaps stay zero
+    cursors = [a for a, _, _ in MAIN_G3D_COMMANDS]
+    counts = [0] * len(MAIN_G3D_COMMANDS)
+    run_writes = [[] for _ in MAIN_G3D_DATA]
+    data_lines = []  # start of each U32() data line; the spec pins nine rows
+    ptr89, code8c, zero_data = {}, {}, {}  # operand position -> value of the 0x89/0x8c lines; U32(0) data writes
+    for start, toks, end in lines:
+        if start < lo or end > hi:
+            probs.append("MAIN G3D +0x%04x: the line at +0x%04x..+0x%04x writes outside the span [+0x%04x,+0x%04x)"
+                         % (start, start, end, lo, hi))
+            continue
+        if any(written[start - lo:end - lo]):
+            probs.append("MAIN G3D +0x%04x: the line at +0x%04x..+0x%04x overlaps bytes an earlier line wrote" % (start, start, end))
+            continue
+        written[start - lo:end - lo] = b"\1" * (end - start)
+        wide = [(name, value, pos) for name, value, pos in toks if not 0 <= value < 1 << 8 * INC_SIZES[name]]
+        if wide:  # the line's bytes, each operand inside its declared width
+            probs.extend("MAIN G3D +0x%04x: %s(0x%x) does not fit its %d-byte width" % (pos, name, value, INC_SIZES[name])
+                         for name, value, pos in wide)
+            continue
+        for name, value, pos in toks:
+            buf[pos - lo:pos - lo + INC_SIZES[name]] = value.to_bytes(INC_SIZES[name], "little")
+        names = [t[0] for t in toks]
+        if "OP" not in names:
+            run = next((i for i, (a, b) in enumerate(MAIN_G3D_DATA) if a <= start < b), None)
+            if run is None:
+                probs.append("MAIN G3D +0x%04x: a data line outside the typed data runs" % start)
+            elif any(n != "U32" for n in names):
+                probs.append("MAIN G3D +0x%04x: a data line whose macros are not U32()" % start)
+            else:
+                run_writes[run].extend((pos, 4) for _, _, pos in toks)
+                data_lines.append(start)
+                zero_data.update((pos, value) for _, value, pos in toks if not value)
+            continue
+        if names[0] != "OP" or names.count("OP") != 1:
+            probs.append("MAIN G3D +0x%04x: the line is not one leading OP() per physical line" % start)
+            continue
+        op, ops = toks[0][1], toks[1:]
+        form = len(ops) == 1 and ops[0][0] == "U32" if op in (0x89, 0x8c) else all(t[0] == "W" for t in ops)
+        if not form:
+            probs.append("MAIN G3D +0x%04x: OP(0x%02x) takes W() operands, except the single U32() after 0x89 or 0x8c" % (start, op))
+        iv = next((i for i, (a, b, _) in enumerate(MAIN_G3D_COMMANDS) if a <= start < b), None)
+        if iv is None:
+            probs.append("MAIN G3D +0x%04x: OP(0x%02x) is outside the three command intervals" % (start, op))
+        elif cursors[iv] != start:
+            probs.append("MAIN G3D +0x%04x: the OP() line at +0x%04x does not follow the one before (expected +0x%04x)"
+                         % (start, start, cursors[iv]))
+        elif end > MAIN_G3D_COMMANDS[iv][1]:
+            probs.append("MAIN G3D +0x%04x: the OP() line at +0x%04x runs past the interval end +0x%04x"
+                         % (start, start, MAIN_G3D_COMMANDS[iv][1]))
+        else:
+            b = b"".join(v.to_bytes(INC_SIZES[n], "little") for n, v, _ in toks)
+            got = opcode_length(table, b)
+            if got != len(b):
+                probs.append("MAIN G3D +0x%04x: OP(0x%02x) is %d bytes, the opcode table's rule gives %s" % (start, op, len(b), got))
+            counts[iv] += 1
+            cursors[iv] = end
+        if form and len(ops) == 1:
+            if op == 0x89:
+                ptr89[start + 2] = ops[0][1]
+            elif op == 0x8c:
+                code8c[start + 2] = ops[0][1]
+    if tuple(data_lines) != MAIN_G3D_DATA_LINES:
+        probs.append("MAIN G3D span: data lines start at %s, want %s"
+                     % (", ".join("+0x%04x" % a for a in data_lines), ", ".join("+0x%04x" % a for a in MAIN_G3D_DATA_LINES)))
+    for i, (a, b) in enumerate(MAIN_G3D_DATA):  # each data run tiled by its U32() lines
+        pos, ok = a, True
+        for p, sz in sorted(run_writes[i]):
+            if p != pos:
+                ok = False
+                break
+            pos = p + sz
+        if not ok or pos != b:
+            probs.append("MAIN G3D +0x%04x..+0x%04x: the data run is not covered contiguously by its U32() lines" % (a, b))
+    for i, (a, b, _) in enumerate(MAIN_G3D_COMMANDS):  # the final cursors, before the counts and the bytes
+        if cursors[i] != b:
+            probs.append("MAIN G3D +0x%04x: OP() lines stop here, expected end +0x%04x" % (cursors[i], b))
+    for i, (a, b, n) in enumerate(MAIN_G3D_COMMANDS):
+        if counts[i] != n:
+            probs.append("MAIN G3D +0x%04x..+0x%04x: %d OP() lines, the pinned count is %d" % (a, b, counts[i], n))
+    rt = set(targets(mb, mdirs, msecs))
+    raw = lambda rva: struct.unpack("<I", read_rva(mb, msecs, rva, 4))[0]
+    code_cells = {r - dva for r in rt if dva + lo <= r < dva + hi and tva <= raw(r) - mbase < tva + tvs}
+    data_cells = {r - dva for r in rt if dva + lo <= r < dva + hi} - code_cells
+    if set(code8c) != code_cells:
+        probs.append("MAIN G3D +0x%04x: the %d OP(0x8c) U32() operands are not exactly retail's %d code-relocation cells"
+                     % (lo, len(code8c), len(code_cells)))
+    for pos, val in sorted(code8c.items()):
+        if val != raw(dva + pos):
+            probs.append("MAIN G3D +0x%04x: the OP(0x8c) operand 0x%08x is not retail's raw 0x%08x" % (pos, val, raw(dva + pos)))
+        elif not tva <= val - mbase < tva + tvs:
+            probs.append("MAIN G3D +0x%04x: the OP(0x8c) retail target 0x%x is outside MAIN's .text" % (pos, val - mbase))
+    for pos, val in sorted(ptr89.items()):
+        if val:
+            probs.append("MAIN G3D +0x%04x: the OP(0x89) U32() operand is 0x%08x, want U32(0) installed from main_pointers.inc" % (pos, val))
+    ents, err = parse_ptrs("src/main/main_pointers.inc")
+    if err:
+        probs.append(err)
+    rows = [(e[1], e[2]) for e in ents or [] if len(e) == 3 and e[0] == "MAIN_DATA_POINTER" and lo <= e[1] < hi]
+    if sorted(off for off, _ in rows) != sorted(data_cells):
+        probs.append("MAIN G3D +0x%04x: the %d in-span MAIN_DATA_POINTER rows are not retail's %d data-relocation slots"
+                     % (lo, len(rows), len(data_cells)))
+    verified = []
+    for off, tgt in rows:
+        if dva + off not in rt:
+            probs.append("MAIN G3D +0x%04x: a MAIN_DATA_POINTER slot retail does not relocate" % off)
+            continue
+        if raw(dva + off) != mbase + dva + tgt:
+            probs.append("MAIN G3D +0x%04x: retail's raw 0x%08x is not the image VA plus target 0x%x" % (off, raw(dva + off), tgt))
+            continue
+        verified.append(off)
+    gap2 = MAIN_G3D_DATA[1]
+    if set(ptr89) | {p for p in zero_data if gap2[0] <= p < gap2[1]} != data_cells:
+        probs.append("MAIN G3D +0x%04x: the U32(0) data-pointer dwords are not exactly retail's %d data-relocation slots"
+                     % (lo, len(data_cells)))
+    expected = bytearray(read_rva(mb, msecs, dva + lo, hi - lo))
+    for off in verified:  # only the verified data-pointer dwords go to main.c at attach
+        expected[off - lo:off - lo + 4] = bytes(4)
+    for i in range(hi - lo):
+        if buf[i] != expected[i]:
+            probs.append("MAIN G3D +0x%04x: byte mismatch (expected 0x%02x, got 0x%02x)" % (lo + i, expected[i], buf[i]))
+            break
     return probs
 
 # --- self-test
@@ -1963,6 +2150,30 @@ def self_test(orig, manifest):
         check("70 bytecode: an embedded address moved off its operand",
               text.replace("OP(0x8c), U32(0x206f28b7),", "OP(0x8c), W(0x28b7), W(0x206f),", 1), "embedded code address")
         cases[0] += 4
+
+    def main_bytecode_cases():  # the MAIN G3D span: the canonical source plus the three pinned in-memory edits
+        text = open(MAIN_IMAGE_INC).read()
+        def check(name, edited, first):
+            probs = main_bytecode_problems(orig, edited)
+            if first is None:
+                if probs:
+                    fails.append("%s: %r" % (name, probs[:3]))
+            elif not probs or probs[0] != first:
+                fails.append("%s: first diagnostic %r, want %r" % (name, probs[0] if probs else None, first))
+        literal = "OP(0x3a), W(0xff62), W(0x0000), W(0x0000), W(0x0000), W(0xf7fe),"
+        assert text.count(literal) == 1
+        one_byte = text.replace(literal, literal.replace("W(0x0000), W(0x0000)", "W(0x0000), W(0x0001)", 1), 1)
+        wrong_length = text.replace(literal, literal.removesuffix(" W(0xf7fe),"), 1)
+        dropped, n = re.subn(r"(?m)^[ \t]*OP\(0x22\),[ \t]*\n(?=/\* MAIN G3D span end \*/$)", "", text)
+        assert n == 1
+        check("293 bytecode: the MAIN span re-parses", text, None)
+        check("294 bytecode: a same-size one-byte edit at +0x239a", one_byte,
+              "MAIN G3D +0x239a: byte mismatch (expected 0x00, got 0x01)")
+        check("295 bytecode: a wrong-length OP(0x3a) line at +0x2394", wrong_length,
+              "MAIN G3D +0x2394: OP(0x3a) is 10 bytes, the opcode table's rule gives 12")
+        check("296 bytecode: the final return line at +0x34fe dropped", dropped,
+              "MAIN G3D +0x34fe: OP() lines stop here, expected end +0x3500")
+        cases[0] += 3  # case() counts the fourth
 
     def zero_range_twice():  # retail zeros past REALITY's .rdata sit in our zero pad many times
         row = dict(rows["REALITY"])
@@ -2492,6 +2703,7 @@ def self_test(orig, manifest):
                 listcase("G3D", lambda t, o: re.sub(r"G3D_CODE_TARGET\([^\n]*\n", "", t), "71 ptrs: every G3D_CODE_TARGET removed",
                          "but not listed", "pointer list"),
                 bytecode_cases,
+                main_bytecode_cases,
                 rawptrs_header_edit,
                 listcase("HOST", raw_code(lambda l: ""), "96 rawptrs: a HOST_RT_CODE_POINTER row removed",
                          "is not listed", "raw pointer rows", 1, "rawptrs"),

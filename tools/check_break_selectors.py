@@ -317,7 +317,22 @@ def runners(tree):
             if script == 'panels_breaks.py':
                 bad += [['5', '6', '7', '8'], ['--cases'], ['--freeze', ''], ['--freeze', 'f', '--cases', 'g']]
             if script == 'g3d_breaks.py':
-                bad += [['--portable', 'x'], ['--portable', '--broad']]
+                bad += [['--portable', 'x'], ['--portable', '--broad'],
+                        ['--jobs'], ['--jobs', ''], ['--jobs', '0'], ['--jobs', '-1'],
+                        ['--jobs', '+2'], ['--jobs', '٢'], ['--jobs', '1.0'],
+                        ['--jobs', '1', '--jobs', '2'], ['--portable', '--jobs', '1'],
+                        ['--jobs', '2', 'x']]
+                for jobs in ('1', '2', '008'):
+                    selected = accepts(tree, script + ' jobs ' + jobs,
+                                       py + ['--check-selection', '--jobs', jobs], {'BREAK_JOBS': 'bad'})
+                    if selected != expected:
+                        fail(script + ': --jobs changed the stored selection')
+                selected = accepts(tree, script + ' BREAK_JOBS', py + ['--check-selection'], {'BREAK_JOBS': '2'})
+                if selected != expected:
+                    fail(script + ': BREAK_JOBS changed the stored selection')
+                for env in ({'BREAK_JOBS': '0'}, {'BREAK_JOBS': 'bad'},
+                            {'P19G_WINE_LOCK': tree.outside, 'BREAK_JOBS': '2'}):
+                    rejects(tree, '%s %s' % (script, env), py, env)
         elif kind == 'B':
             bad = [[''], ['abc'], ['100', ''], ['100', 'x'], ['100', first, first], ['100', first, 'x']]
         elif kind == 'K':

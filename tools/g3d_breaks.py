@@ -22,18 +22,38 @@ import break_select
 from contextlib import nullcontext
 import fcntl
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import break_pool
+import private_workers as private
 
-_SEL = break_select.Sel("g3d_breaks.py", "[N] [--broad] [--line-matrix] [NAME...] | [N] --portable")
+_SEL = break_select.Sel("g3d_breaks.py", "[N] [--broad] [--line-matrix] [--jobs N] [NAME...] | [N] --portable")
 _PORTABLE = _SEL.switch("--portable")
 _BROAD = _SEL.switch("--broad")
-_SEL.switch("--line-matrix")  # read from sys.argv below; registered so the selection check accepts it
+_LINE_MATRIX = _SEL.switch("--line-matrix")
+_JOBS_FLAG = _SEL.flag("--jobs")
+if "--jobs" in _SEL.args:
+    _SEL.die("duplicate --jobs")
+if _PORTABLE and _JOBS_FLAG is not None:
+    _SEL.die("--portable cannot use --jobs")
+_JOBS_VALUE = _JOBS_FLAG if _JOBS_FLAG is not None else (None if _PORTABLE else os.environ.get("BREAK_JOBS") or None)
+if _JOBS_VALUE is not None:
+    if not re.fullmatch(r"[0-9]+", _JOBS_VALUE):
+        _SEL.die("jobs must be a positive ASCII integer")
+    try:
+        _JOBS = int(_JOBS_VALUE)
+    except ValueError:
+        _SEL.die("jobs must be a positive ASCII integer")
+    if not _JOBS:
+        _SEL.die("jobs must be a positive ASCII integer")
+else:
+    _JOBS = 1
 _N = _SEL.number()
 N = 2000 if _N is None else _N
 ONLY = _SEL.args
@@ -1839,149 +1859,227 @@ POOL_BIN = ["difftest", "G3D.DLL", "g3d.res"]
 PREREQ = ["bin/difftest/" + f for f in ("g3ddiff.exe", "G3D_retail.dll", "UTIL_retail.dll", "G3D_ours.dll", "WINDOW_retail.dll")] + ["bin/g3d.res", "bin/G3D.DLL"]
 
 
+MAIN_PREREQ = ["bin/difftest/" + file for file in
+               ("maindiff.exe", "MAIN_retail.dll", "MAIN_ours.dll", "NUMERIC_retail.dll")]
+
+
 def prepare(w):
     # its own copy, so a hang can be killed without touching other runs
     shutil.copy(os.path.join(w.root, "bin/difftest/g3ddiff.exe"), os.path.join(w.root, "bin/difftest/g3ddiff_break.exe"))
 
 
-def run_line_matrix(name, w):
-    """Exercise the full new lane once without changing a scored mutation's verdict."""
-    folder = os.environ["P19G_BREAK_EVIDENCE"]
-    os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, name)
-    try:
-        with open(w.env["P19G_WINE_LOCK"], "a") as lock:
+def prepare_main(w):
+    w.checked(["tools/ofs", "maindiff"], w.root, "prepare-maindiff", timeout=None)
+    if not all(Path(w.root, file).is_file() for file in MAIN_PREREQ):
+        raise break_pool.SetupFailed(f"{w.root}: Wine-free maindiff build did not stage its inputs")
+    prepare(w)
+
+
+G3D_FATAL = re.compile(
+    r"^G3D (?:(?:facet fault|(?:row|shaded|textured|st|flat) fault or guard|st trap guard):"
+    r"|(?:surface|line|transform) [\w-]+ variant [0-9]+ \w+ fault or guard\b)", re.M)
+DIRECTED = re.compile(r"G3D .* directed: .*")
+COVERAGE = re.compile(r"  (?:ops \(.*|\+3c by magnitude bits: .*|\+44 with .*|\+64 opcodes covered: .*|"
+                      r"programs .*|opcodes emitted: .*|drawn: .*)")
+
+
+def fatal(run):
+    return bv.fatal(run.stdout, run.stderr) or G3D_FATAL.search(run.stdout) or G3D_FATAL.search(run.stderr)
+
+
+def fixture_verdict(run, summaries, legacy=False):
+    footer = re.findall(r"^G3D line directed: \d+ cases, (\d+) differ, 0 faults$", run.stdout, re.M)
+    complete = ((legacy or not fatal(run)) and line_lane(run.stdout) and len(summaries) == 1
+                and [summaries[0].split()[-2]] == footer
+                and run.returncode == int(int(footer[0]) > 0))
+    return "complete" if complete else "incomplete"
+
+
+def scored_verdict(entry, run, last, dispatch, line_focus, transform_focus, source_text, legacy=False):
+    name = entry[0]
+    # only a finished comparison that reports differences is a catch: a crash, a load failure
+    # or a harness guard (exit 2-6) is not, as main_breaks.py learnt from 27 hidden misses
+    surface_consistent, surface_fault = ((True, False) if dispatch or line_focus or transform_focus else
+                                         surface_lane(run.stdout, observed="_g3dsfb" in source_text, focus=name))
+    line_ok = (dispatch or transform_focus or name in SURFACE_FOCUS or line_lane(run.stdout, line_focus))
+    if line_focus:
+        line_ok = line_ok and line_witness(name, run.stdout)
+    transform_ok = True
+    if transform_focus and name != "norm-clamp-edge":
+        transform_ok = transform_witness(name, run.stdout, "_g3dtfb" in source_text)
+    elif transform_focus:
+        try:
+            transform_ok = transform_lane(run.stdout, transform_focus, "_g3dtfb" in source_text)[0] == 0
+        except AssertionError:
+            transform_ok = False
+    guard = (re.search(r"^G3D (?:facet fault|(?:row|shaded|textured|st|flat) fault or guard):",
+                       run.stdout, re.M) or bv.fatal(run.stdout, run.stderr)) if legacy else fatal(run)
+    lane_fault = surface_fault or guard
+    witness = {
+        "row-lookup-lost": "device-lookup",
+        "row-step-tail": "step-after-lookup",
+        "row-reject-tail": "reject-x-equality",
+    }.get(name)
+    witnessed = not witness or re.search(rf"^G3D row {witness} ours: .* DIFF$", run.stdout, re.M)
+    shaded_witness = SHADED_WITNESSES.get(name)
+    if shaded_witness:
+        witnessed = re.search(rf"^G3D shaded {shaded_witness} ours: .* DIFF$", run.stdout, re.M)
+    textured_witness = TEXTURED_WITNESSES.get(name)
+    if textured_witness:
+        witnessed = re.search(rf"^G3D textured {textured_witness} ours: .* DIFF$", run.stdout, re.M)
+    st_witness = ST_WITNESSES.get(name)
+    if st_witness:
+        witnessed = re.search(rf"^G3D st {st_witness} ours: .* DIFF$", run.stdout, re.M)
+        field = ST_INTERSECTION_FIELDS.get(name)
+        if field:
+            values = re.findall(
+                rf"^G3D st {st_witness} ours ST_INTERSECTION {field} event \d+: "
+                r"([0-9a-f]{8}) != ([0-9a-f]{8})$", run.stdout, re.M)
+            witnessed = witnessed and any(expected != actual for expected, actual in values)
+    completed_difference = (run.returncode == 1 and len(last) == 1 and
+                            re.search(r" [1-9][0-9]* differ$", last[-1]) is not None)
+    flat_fields = flat_witness(name, run.stdout) if "_g3dflb" in source_text or name.startswith("facet-") else True
+    caught = (not lane_fault and completed_difference and transform_ok and line_ok and bool(witnessed) and bool(flat_fields) and
+              st_pc_marker_witness(name, run.stdout) and surface_consistent and
+              surface_witness(name, run.stdout, observed="_g3dsfb" in source_text))
+    crashed = lane_fault or (not completed_difference and run.returncode != 0)
+    same = (run.returncode == 0 and surface_consistent and transform_ok
+            and len(last) == 1 and last[0].endswith(" 0 differ"))
+    return ("caught" if caught else "CRASHED (exit %d)" % run.returncode if crashed
+            else "equivalent" if len(entry) > 3 and same else "MISSED")
+
+
+def harness_spec(name, n, line_matrix, source_text, *, private_lane=False):
+    dispatch = name == "native-drop-destination"
+    line_focus = (LINE_NEW | LINE_BROAD).get(name) if "_g3dlnb" in source_text else None
+    transform_focus = (TRANSFORM_MUTATIONS | TRANSFORM_BROAD).get(name)
+    args = ["wine", "g3ddiff_break.exe", str(n)]
+    if line_matrix:
+        args += ["0", "line:all"]
+        prefix = "g3ddiff line focus all:"
+    elif dispatch:
+        args = ["wine", "maindiff.exe", str(n), "natives"]
+        prefix = f"maindiff natives: {n} scenarios,"
+    elif transform_focus:
+        args += ["0", f"transform:{transform_focus}"]
+        prefix = f"g3ddiff transform focus {transform_focus}:"
+    elif line_focus:
+        args += ["0", f"line:{line_focus}"]
+        prefix = f"g3ddiff line focus {line_focus}:"
+    elif name in SURFACE_FOCUS:
+        args += ["0", name]
+        prefix = f"g3ddiff surface focus {name}:"
+    else:
+        prefix = f"g3ddiff: {n} scenarios,"
+    if private_lane:
+        args = ["setarch", "-R", *args]
+    return args, prefix, dispatch, line_focus, transform_focus
+
+
+def classify_case(entry, run, spec, line_matrix, source_text, legacy=False):
+    _, prefix, dispatch, line_focus, transform_focus = spec
+    rows = run.stdout.splitlines() if legacy else run.stdout.split("\n")
+    number = r"\d+" if legacy else "[0-9]+"
+    summaries = [line for line in rows if re.fullmatch(rf"{prefix} ({number}) differ", line)]
+    verdict = (fixture_verdict(run, summaries, legacy) if line_matrix
+               else scored_verdict(entry, run, summaries, dispatch, line_focus, transform_focus, source_text, legacy))
+    return summaries, verdict
+
+
+def serial_harness(w, argv, cwd):
+    folder = os.environ["P19G_BREAK_EVIDENCE"] if _LINE_MATRIX else w.env.get("P19G_BREAK_EVIDENCE")
+    if _LINE_MATRIX:
+        os.makedirs(folder, exist_ok=True)
+    lock_path = w.env["P19G_WINE_LOCK"] if _LINE_MATRIX else w.env.get("P19G_WINE_LOCK")
+    with open(lock_path, "a") if lock_path or _LINE_MATRIX else nullcontext() as lock:
+        if lock is not None:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            run = subprocess.run(["wine", "g3ddiff_break.exe", str(N), "0", "line:all"],
-                                 cwd=os.path.join(w.root, "bin/difftest"), capture_output=True,
-                                 text=True, errors="replace", timeout=LIMIT,
-                                 env=dict(w.env, WINEDEBUG="-all"))
+        return subprocess.run(argv, cwd=cwd, capture_output=True, text=True, errors="replace",
+                              timeout=LIMIT, env=dict(w.env, WINEDEBUG="-all"))
+
+
+def serial_case(entry, w, rec, spec, cwd):
+    try:
+        run = serial_harness(w, spec[0], cwd)
     except subprocess.TimeoutExpired as exc:
-        run = subprocess.CompletedProcess([], 124, (exc.stdout or b"").decode(errors="replace"),
-                                          (exc.stderr or b"").decode(errors="replace"))
-    for suffix, contents in (("log", run.stdout), ("err", run.stderr), ("status", f"{run.returncode}\n")):
-        with open(f"{path}.{suffix}", "w") as report:
-            report.write(contents)
-    summary = re.findall(r"^g3ddiff line focus all: (\d+) differ$", run.stdout, re.M)
-    lane = re.findall(r"^G3D line directed: \d+ cases, (\d+) differ, 0 faults$", run.stdout, re.M)
-    complete = (line_lane(run.stdout) and len(summary) == 1 and summary == lane
-                and run.returncode == (int(summary[0]) != 0))
-    result = "complete" if complete else "incomplete"
-    return (name, result), f"{name:<28} {result} (exit {run.returncode})\n"
+        if not _LINE_MATRIX:
+            detail = f"hung past {LIMIT} s"
+            run = subprocess.CompletedProcess([], 124, detail, "")
+        else:
+            run = subprocess.CompletedProcess([], 124, (exc.stdout or b"").decode(errors="replace"),
+                                              (exc.stderr or b"").decode(errors="replace"))
+    else:
+        detail = None
+    if _LINE_MATRIX:
+        folder = os.environ["P19G_BREAK_EVIDENCE"]
+        _, verdict = classify_case(entry, run, spec, True, source, legacy=True)
+    else:
+        folder = w.env.get("P19G_BREAK_EVIDENCE")
+        if detail is None:
+            last, verdict = classify_case(entry, run, spec, False, source, legacy=True)
+            rec.update(exit=run.returncode, summary=last[-1] if last else None,
+                       differ=break_pool.first_differ(run.stdout))
+            detail = last[0] if last else run.stdout.strip()[-200:]
+        else:
+            verdict = "CRASHED (exit 124)"
+            rec.update(exit=124, summary=detail)
+        if folder:
+            folder = os.path.join(folder, "fields")
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+        for suffix, contents in (("log", run.stdout), ("err", run.stderr), ("status", f"{run.returncode}\n")):
+            with open(os.path.join(folder, f"{entry[0]}.{suffix}"), "w") as report:
+                report.write(contents)
+    return case_result(entry, verdict, run.returncode, None if _LINE_MATRIX else detail)
+
+
+def case_result(entry, verdict, status, detail):
+    name = entry[0]
+    if _LINE_MATRIX:
+        return (name, verdict), f"{name:<28} {verdict} (exit {status})\n"
+    reason = "  (" + entry[3] + ")" if len(entry) > 3 and verdict != "caught" else ""
+    return (name, verdict.lower()), f"{name:<20} {verdict}  {detail}{reason}\n"
 
 
 def one(entry, w):
-    """One break rooted at w.root -> ((name, result), text)."""
+    """Apply, build, run and classify one mutation through either lane."""
     name, old, new = entry[:3]
+    private_lane = hasattr(w, "prefix")
     rec = dict(name=name, unit="g3d.c", build_exit=None, exit=None, summary=None, differ=None)
+    if private_lane:
+        rec.update(directed=[], coverage=[], verdict="unapplied")
     w.rec = rec
+    before_harness = getattr(w, "before_first_harness", None)
     if old == new or source.count(old) != 1:
+        if before_harness is not None:
+            before_harness()
         return (name, "unapplied"), "%-20s cannot apply: %d matches\n" % (name, source.count(old))
-    open(os.path.join(w.root, TMP), "w").write(source.replace(old, new))
-    ours = os.path.join(w.root, "bin/difftest/G3D_ours.dll")
-    if os.path.exists(ours):
-        os.remove(ours)
-    build = subprocess.run(["tools/ofs", "g3d-break-build", "G3D_SRC=" + TMP],
-                           capture_output=True, text=True, cwd=w.root, env=w.env)
-    rec["build_exit"] = build.returncode
-    if build.returncode != 0 or not os.path.exists(ours):
-        return (name, "unbuilt"), "%-20s does not build:\n%s\n" % (name, build.stderr[-2000:])
-    if "--line-matrix" in sys.argv:
-        return run_line_matrix(name, w)
-    # The destination break is compared through the real MAIN callback.
-    dispatch = name == "native-drop-destination"
-    line_focus = (LINE_NEW | LINE_BROAD).get(name) if "_g3dlnb" in source else None
-    transform_focus = (TRANSFORM_MUTATIONS | TRANSFORM_BROAD).get(name)
-    if dispatch:
-        args = ["maindiff.exe", str(N), "natives"]
-        prefix = f"maindiff natives: {N} scenarios,"
-    elif transform_focus:
-        args = ["g3ddiff_break.exe", str(N), "0", f"transform:{transform_focus}"]
-        prefix = f"g3ddiff transform focus {transform_focus}:"
-    elif line_focus:
-        args = ["g3ddiff_break.exe", str(N), "0", f"line:{line_focus}"]
-        prefix = f"g3ddiff line focus {line_focus}:"
-    elif name in SURFACE_FOCUS:
-        args = ["g3ddiff_break.exe", str(N), "0", name]
-        prefix = f"g3ddiff surface focus {name}:"
+    Path(w.root, TMP).write_text(source.replace(old, new))
+    ours = Path(w.root, "bin/difftest/G3D_ours.dll")
+    ours.unlink(missing_ok=True)
+    build_args = ["tools/ofs", "g3d-break-build", "G3D_SRC=" + TMP]
+    if private_lane:
+        evidence = Path(w.env.get("P19G_BREAK_EVIDENCE") or w.path, "cases", name)
+        build = w.run(build_args, w.root, evidence.with_name(name + ".build"))
     else:
-        args = ["g3ddiff_break.exe", str(N)]
-        prefix = f"g3ddiff: {N} scenarios,"
-    summary = rf"{prefix} (\d+) differ"
-    # Wait in the runner so the Wine timeout starts only after acquiring the lock.
-    lock_path = w.env.get("P19G_WINE_LOCK")
-    try:
-        with open(lock_path, "a") if lock_path else nullcontext() as lock:
-            if lock is not None:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-            run = subprocess.run(["wine", *args], cwd=os.path.join(w.root, "bin/difftest"),
-                                 capture_output=True, text=True, errors="replace", timeout=LIMIT,
-                                 env=dict(w.env, WINEDEBUG="-all"))
-        last = [l for l in run.stdout.splitlines() if re.fullmatch(summary, l)]
-        rec.update(exit=run.returncode, summary=last[-1] if last else None, differ=break_pool.first_differ(run.stdout))
-        # only a finished comparison that reports differences is a catch: a crash, a load failure
-        # or a harness guard (exit 2-6) is not, as main_breaks.py learnt from 27 hidden misses
-        surface_consistent, surface_fault = ((True, False) if dispatch or line_focus or transform_focus else
-                                             surface_lane(run.stdout, observed="_g3dsfb" in source, focus=name))
-        line_ok = (dispatch or transform_focus or name in SURFACE_FOCUS or line_lane(run.stdout, line_focus))
-        if line_focus:
-            line_ok = line_ok and line_witness(name, run.stdout)
-        transform_ok = True
-        if transform_focus and name != "norm-clamp-edge":
-            transform_ok = transform_witness(name, run.stdout, "_g3dtfb" in source)
-        elif transform_focus:
-            try:
-                transform_ok = transform_lane(run.stdout, transform_focus, "_g3dtfb" in source)[0] == 0
-            except AssertionError:
-                transform_ok = False
-        lane_fault = surface_fault or re.search(r"^G3D (?:facet fault|row fault or guard|shaded fault or guard|textured fault or guard|st fault or guard|flat fault or guard):", run.stdout, re.M) is not None or bv.fatal(run.stdout, run.stderr)
-        witness = {
-            "row-lookup-lost": "device-lookup",
-            "row-step-tail": "step-after-lookup",
-            "row-reject-tail": "reject-x-equality",
-        }.get(name)
-        witnessed = not witness or re.search(rf"^G3D row {witness} ours: .* DIFF$", run.stdout, re.M)
-        shaded_witness = SHADED_WITNESSES.get(name)
-        if shaded_witness:
-            witnessed = re.search(rf"^G3D shaded {shaded_witness} ours: .* DIFF$", run.stdout, re.M)
-        textured_witness = TEXTURED_WITNESSES.get(name)
-        if textured_witness:
-            witnessed = re.search(rf"^G3D textured {textured_witness} ours: .* DIFF$", run.stdout, re.M)
-        st_witness = ST_WITNESSES.get(name)
-        if st_witness:
-            witnessed = re.search(rf"^G3D st {st_witness} ours: .* DIFF$", run.stdout, re.M)
-            field = ST_INTERSECTION_FIELDS.get(name)
-            if field:
-                values = re.findall(
-                    rf"^G3D st {st_witness} ours ST_INTERSECTION {field} event \d+: "
-                    r"([0-9a-f]{8}) != ([0-9a-f]{8})$", run.stdout, re.M)
-                witnessed = witnessed and any(expected != actual for expected, actual in values)
-        completed_difference = (run.returncode == 1 and len(last) == 1 and
-                                re.search(r" [1-9][0-9]* differ$", last[-1]) is not None)
-        flat_fields = flat_witness(name, run.stdout) if "_g3dflb" in source or name.startswith("facet-") else True
-        caught = (not lane_fault and completed_difference and transform_ok and line_ok and bool(witnessed) and bool(flat_fields) and
-                  st_pc_marker_witness(name, run.stdout) and surface_consistent and
-                  surface_witness(name, run.stdout, observed="_g3dsfb" in source))
-    except subprocess.TimeoutExpired:
-        if w.pooled:
-            w.kill_hang()
-        run = subprocess.CompletedProcess([], 124, "hung past %d s" % LIMIT, "")
-        caught = lane_fault = completed_difference = surface_consistent = False
-        last = ["hung past %d s" % LIMIT]
-        rec.update(exit=124, summary=last[0])
-    crashed = lane_fault or (not completed_difference and run.returncode != 0)
-    same = run.returncode == 0 and surface_consistent and transform_ok and len(last) == 1 and last[0].endswith(" 0 differ")
-    verdict = ("caught" if caught else "CRASHED (exit %d)" % run.returncode if crashed
-               else "equivalent" if len(entry) > 3 and same else "MISSED")
-    evidence = w.env.get("P19G_BREAK_EVIDENCE")
-    if evidence:
-        evidence = os.path.join(evidence, "fields")
-        os.makedirs(evidence, exist_ok=True)
-        for suffix, contents in (("log", run.stdout), ("err", run.stderr), ("status", f"{run.returncode}\n")):
-            with open(os.path.join(evidence, f"{name}.{suffix}"), "w") as report:
-                report.write(contents)
-    return (name, verdict.lower()), "%-20s %s  %s%s\n" % (name, verdict, last[0] if last else run.stdout.strip()[-200:],
-                                                          "  (" + entry[3] + ")" if len(entry) > 3 and not caught else "")
+        build = subprocess.run(build_args, capture_output=True, text=True, cwd=w.root, env=w.env)
+    rec["build_exit"] = build.returncode
+    if before_harness is not None:
+        before_harness()
+    if build.returncode != 0 or not ours.exists():
+        if private_lane:
+            rec["verdict"] = "unbuilt"
+        return (name, "unbuilt"), "%-20s does not build:\n%s\n" % (name, build.stderr[-2000:])
+    spec = harness_spec(name, N, _LINE_MATRIX, source, private_lane=private_lane)
+    if not private_lane:
+        return serial_case(entry, w, rec, spec, os.path.join(w.root, "bin/difftest"))
+    run = w.run(spec[0], ours.parent, evidence, min(720, LIMIT), grace=15, backstop=LIMIT)
+    last, verdict = classify_case(entry, run, spec, _LINE_MATRIX, source)
+    rec.update(exit=run.returncode, summary=last[0] if len(last) == 1 else None,
+               directed=[line for line in run.stdout.split("\n") if DIRECTED.fullmatch(line)],
+               coverage=[line for line in run.stdout.split("\n") if COVERAGE.fullmatch(line)],
+               differ=break_pool.first_differ(run.stdout), verdict=verdict)
+    return case_result(entry, verdict, run.returncode, last[0] if last else run.stdout.strip()[-200:])
 
 
 # Breaks of the portable (software x87) mesh arithmetic, built as g3ddiff-meshc-run builds it.
@@ -2073,6 +2171,51 @@ def portable_main():
         shutil.rmtree(PORTABLE_DIR, ignore_errors=True)
 
 
+def run_private(entries):
+    prereq = PREREQ
+    prepare_worker = prepare
+    staged = Path("bin/difftest/G3D_ours.dll")
+    restore = Path(os.environ.get("G3D_BREAK_RESTORE_DLL") or staged)
+    saved = restore.read_bytes()
+    mode = restore.stat().st_mode & 0o777
+    private.private_path(staged)
+    evidence = os.environ.get("P19G_BREAK_EVIDENCE")
+    if evidence:
+        private.private_path(evidence)
+    else:
+        evidence = tempfile.mkdtemp(prefix="g3d-evidence-", dir=Path("bin").resolve())
+        os.environ["P19G_BREAK_EVIDENCE"] = evidence
+    os.environ.setdefault("BREAK_POOL_RECORD", str(Path(evidence, "records.json")))
+    private.private_path(os.environ["BREAK_POOL_RECORD"])
+    if not _LINE_MATRIX and any(entry[0] == "native-drop-destination" for entry in entries):
+        if all(os.path.isfile(file) for file in MAIN_PREREQ):
+            prereq = PREREQ + MAIN_PREREQ
+        else:
+            prepare_worker = prepare_main
+
+    error = None
+    try:
+        return break_pool.go_private(
+            entries, one, _JOBS, Path.cwd(), POOL_BIN, prereq, prepare_worker,
+            os.environ.get("G3D_BREAK_SCRATCH", "bin/g3d-private"),
+            os.environ.get("G3D_BREAK_SEED"))
+    except BaseException as exc:
+        error = exc
+        raise
+    finally:
+        with private.preserve_quarantine(error):
+            if not staged.is_file() or staged.read_bytes() != saved:
+                with tempfile.NamedTemporaryFile(dir=staged.parent, prefix=".g3d-restore-", delete=False) as stream:
+                    temporary = Path(stream.name)
+                    try:
+                        stream.write(saved)
+                        stream.close()
+                        temporary.chmod(mode)
+                        temporary.replace(staged)
+                    finally:
+                        temporary.unlink(missing_ok=True)
+
+
 def main():
     global source, ONLY
     if _PORTABLE:
@@ -2084,23 +2227,35 @@ def main():
         source = source_file.read()
     available = entries_for_source(source, broad=_BROAD)
     ONLY = _SEL.resolve([entry[0] for entry in available], ONLY)
-    # its own copy, so a hang can be killed without touching other runs
-    shutil.copy("bin/difftest/g3ddiff.exe", "bin/difftest/g3ddiff_break.exe")
     entries = [entry for entry in available if entry[0] in ONLY]
-    prereq = PREREQ
-    if "--line-matrix" not in sys.argv and any(entry[0] == "native-drop-destination" for entry in entries):
-        main_files = ["bin/difftest/" + file for file in
-                      ("maindiff.exe", "MAIN_retail.dll", "MAIN_ours.dll", "NUMERIC_retail.dll")]
-        if not all(os.path.isfile(file) for file in main_files):
-            subprocess.run(["tools/ofs", "maindiff"], check=True)
-        prereq = PREREQ + main_files
-    results = break_pool.go("g3d", entries, one, pool_bin=POOL_BIN, prereq=prereq, prepare=prepare)
-    restore = os.environ.get("G3D_BREAK_RESTORE_DLL")
-    if restore:
-        shutil.copyfile(restore, "bin/difftest/G3D_ours.dll")
+    explicit_private = os.environ.get("G3D_BREAK_PRIVATE") == "1"
+    private_lane = explicit_private or _JOBS > 1
+    if private_lane and os.environ.get("P19G_WINE_LOCK"):
+        _SEL.die("private workers cannot use P19G_WINE_LOCK")
+    if not private_lane:
+        prepare(break_pool.Serial())
+        prereq = PREREQ
+        if not _LINE_MATRIX and any(entry[0] == "native-drop-destination" for entry in entries):
+            if not all(os.path.isfile(file) for file in MAIN_PREREQ):
+                subprocess.run(["tools/ofs", "maindiff"], check=True)
+            prereq = PREREQ + MAIN_PREREQ
+        results = break_pool.go("g3d", entries, one, pool_bin=POOL_BIN, prereq=prereq, prepare=prepare, jobs=1)
+        restore = os.environ.get("G3D_BREAK_RESTORE_DLL")
+        if restore:
+            shutil.copyfile(restore, "bin/difftest/G3D_ours.dll")
+        else:
+            subprocess.run(["tools/ofs", "g3ddiff"], check=True)
     else:
-        subprocess.run(["tools/ofs", "g3ddiff"], check=True)
-    if "--line-matrix" in sys.argv:
+        try:
+            results = run_private(entries)
+        except private.Quarantine as exc:
+            private.report_quarantine(f"g3d_breaks: {exc}")
+            return 3
+        except (private.Cancelled, break_pool.SetupFailed, OSError, ValueError, RuntimeError,
+                subprocess.SubprocessError) as exc:
+            print(f"g3d_breaks: {exc}", file=sys.stderr)
+            return 2
+    if _LINE_MATRIX:
         complete = sum(result == "complete" for _, result in results)
         print(f"{complete}/{len(entries)} mutation runs completed every new fixture")
         return complete != len(entries)

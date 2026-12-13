@@ -154,21 +154,68 @@ the queue lock. A second verifier on one results directory is refused (`flock` o
 tree or hold `cmake`, `docs`, `include`, `src` or `tools`. The inventory records a FIFO, socket or device as `special:<mode>` without opening it,
 and an unreadable subtree stops the run. Limits: a process that called `setsid` itself, a reused pid inside the scan's window, a zombie
 group leader with live threads and a crash with power loss (no directory fsync) are not covered.
-**Parallel break runners.** `host-breaks`, `g3d-breaks`, `options-breaks` and `sim1r-breaks` run their breaks on a worker pool
-when `BREAK_JOBS=N` is set (unset or 1: serial in the tree, exactly as before; `main-breaks` stays out, its suites are separate
-Baselines lines). `tools/break_pool.py` makes up to N workers (never more than there are breaks) under
-`bin/break-pool/<runner>-<pid>/<k>` in the runner's tree: a copy of its top level (not `bin`, `build`, `game`, `cd`, `.git`), the
-`bin/` paths the runner declares (`POOL_BIN`/`POOL_LINK`), its own `cmake` configure and a private copy of the runner's wine
-prefix (`WINEPREFIX`, default `~/.wine`; Options' own `bin/options-diff/wineprefix`), so a hang is killed with `wineserver -k` in
-that prefix, never `pkill`. The verdict lines, their order and the summary equal the serial run's. `BREAK_POOL_KEEP=1` keeps the
-workers' files (their processes are still stopped); `BREAK_POOL_RECORD=FILE` writes one JSON object per break (index, name, unit,
-build exit, harness exit, the harness's summary line, the first `DIFFER` line) on the serial path too, which is how a parallel run
-is compared with a serial one. There is no setting for the pool's directory. Budget: about 3-4 GB of disk per worker (the prefix,
-the copied `bin` paths; sim1r also builds `openfs98 difftests` once per worker), and wine processes are about `-j` slots times
-`BREAK_JOBS`: at most 6 in all on a 12-core host. The break's own files (Options' `<name>.c|.exe|.log`) reach the runner's tree in
-serial order; files a break writes under a fixed name (g3d's `g3d_retail.txt` and `g3d_ours.txt`) stay in the worker and are not
-copied back. A SIGINT or SIGTERM stops the queue and SIGKILLs the workers' processes within 30 s; any survivor gives exit 2.
-Self-tests: `python3 tools/slots.py --self-test`, `python3 tools/break_pool.py --self-test`.
+**Private G3D verification.** Run `python3 -B tools/g3d_breaks.py --jobs N [N_SCENARIOS] [NAME...]`
+from a frozen tree with the staged G3D harness and DLLs. The flag takes precedence over `BREAK_JOBS`,
+and the direct runner defaults to one. It accepts a single positive ASCII integer and rejects
+`--jobs` with `--portable`. Direct width one runs in the tree. Widths above one use
+`tools/break_pool.py`'s private pool and its RAM and disk caps. The queue explicitly uses that pool
+at every width. The private scored and line-fixture harnesses run under `setarch -R wine`.
+`--line-matrix` checks the complete line fixture inventory for every selected mutation.
+A build failure, guard, incomplete comparison or timeout cannot score.
+The runner keeps catalogue order. The in-tree serial runner retains its late DLL restore or rebuild
+and its original evidence paths. With `P19G_BREAK_EVIDENCE` set, scored logs, errors and status files
+are under `fields/` and line-matrix evidence is at the evidence directory root. Set
+`P19G_WINE_LOCK` for serial story locking. Private runs use their own lease gate.
+
+Each private worker copies the frozen tree, configures a fresh Win32 cache and uses one compiler job
+inside its slot. The private runner saves the staged DLL or the supplied `G3D_BREAK_RESTORE_DLL`
+and restores those bytes on exit if the caller's staged DLL is missing or differs from the saved copy.
+The seed starts as a copy of `~/.wine` in scratch. The runner checks procfs for the shared wineserver
+before and during the copy and refuses a live server. The copy retains the original Wine architecture.
+The seed and slot prefixes use private Xvfb displays starting at :200. The runner sets and verifies
+`ShowCrashDialog` as DWORD zero in the seed and each slot, drains the seed, and freezes it read-only.
+The shared prefix and its value of 1 are left alone. Scratch and prefix paths must be outside
+`~/.wine` and free of symlinks.
+
+The private lifecycle in `tools/private_workers.py` tracks the worker token and verified PID/start-time
+ancestry. Linux child subreapers
+keep detached Wine and build descendants attributable to their worker until they exit. Cleanup allows
+up to 30 s for the private server to drain, then stops Xvfb. A cleanly drained timeout is a miss.
+Exit 3 names a quarantined worker. Its registry entry remains even if further evidence writes fail.
+Once the lease is abandoned, use `python3 -B tools/private_workers.py --recover WORKER_DIR` to retry
+verified cleanup. The direct pool keeps its inventories under `bin/g3d-private`. The lifecycle
+self-test (`python3 -B tools/private_workers.py --self-test`) uses Xvfb, xdpyinfo and Wine stubs.
+
+The queue template in `~/openfs98-verify/cleanup7` defaults to `nproc`, reserves 8 GiB of available RAM
+and 13 GiB of scratch, and budgets 4 GiB RAM and 4 GB disk per slot. It recomputes capacity after
+staging and seeding. Direct and template runs share reservations and worker leases through
+`~/openfs98-verify/private-leases/`. In template `run` mode, `--locked-plan` runs flights, frames,
+Direct3D, register checks and sound controls serially under `~/openfs98-verify/wine.lock`. The locked
+phase starts after the private phase has drained and requires the exclusive gate and an empty worker
+registry. The template records phase timings, sampled peak RSS and scratch by worker, and timestamped
+harness overlap. In the private lane, `BREAK_POOL_RECORD` is an ordered JSON array with build and
+harness exits, verdicts, matched summaries, directed footers and coverage. It defaults to `records.json`
+in the evidence directory. Set `P19G_BREAK_EVIDENCE` to select the directory. By default the direct
+private runner creates a fresh directory in `bin/`. Named raw streams, argv, status and timestamps
+are under `cases/`. The comparator verifies the complete argv and checks each named break's exit,
+verdict and required witnesses against the g2j archive. The archived breaks used a randomised layout.
+Widths 1 and N require byte-identical `compare.tsv` files, including summaries, directed footers and
+coverage. Corpus results retain their exact archive pins.
+
+The archived private proof passed at widths 1 and 12 in **12153 s and 3741 s**, respectively, a
+**3.25×** speedup. Both widths caught 140/141 scored breaks with the archived `plane-facet-skip`
+miss and completed all 118 inherited and all 8 broad fixture runs. The locked steps are outside
+these timings. [Cleanup 7 proof and launch command](implementation/spec-cleanup-7-parallel-queue.md#verification)
+
+**Legacy break pools.** HOST, OPTIONS and SIM1R still use `BREAK_JOBS=N` for a pool and width one for the
+in-tree runner. The pool copies the prefix into
+`bin/break-pool/<runner>-<pid>/<slot>` along with the source tree and needed bin inputs.
+`BREAK_POOL_KEEP=1` keeps cleaned workspaces. `BREAK_POOL_RECORD=FILE` writes ordered results.
+`Worker.kill_hang` and `slots.cleanup` use prefix-targeted `wineserver -k`. Legacy stale reaping invokes
+`slots.cleanup` on abandoned pools. HOST's serial timeout still uses `pkill -f hostdiff.exe`.
+The locked HG2D frame wrapper retains its existing prefix, display and `wineserver -k` cleanup.
+These cleanup calls belong to the legacy paths. Private G3D and corpus workers use the leased lifecycle above.
+Legacy self-tests are `python3 tools/slots.py --self-test` and `python3 tools/break_pool.py --self-test`.
 `--factor` scales only the verifier's own limit; two harnesses also stop themselves, and in parallel slots they run slower,
 so raise their limits for a `-j` run: `CONTROLS_TIMEOUT=SECONDS` (`controlsdiff-run`, default 3600) and `HG2D_TIMEOUT=SECONDS`
 (`hg2ddiff-run`, default 7200) in the environment.

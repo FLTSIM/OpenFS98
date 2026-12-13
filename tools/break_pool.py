@@ -318,10 +318,10 @@ def run(entries, one, ws, tree, artifacts=None):
 
 
 def go(runner, entries, one, artifacts=None, tree=None, pool_bin=(), pool_link=(), skip=(), prereq=(), prepare=None,
-       prefix=None, configure=True):
+       prefix=None, configure=True, jobs=None):
     """The runner's loop: serial in the tree (BREAK_JOBS unset or 1) or on a pool. -> results in entry order."""
     tree = os.path.realpath(tree or os.getcwd())
-    jobs = min(int(os.environ.get('BREAK_JOBS') or 1), len(entries))
+    jobs = min(int(os.environ.get('BREAK_JOBS') or 1) if jobs is None else jobs, len(entries))
     rec_path = os.environ.get('BREAK_POOL_RECORD')
     recs = []
     try:
@@ -366,6 +366,123 @@ def go(runner, entries, one, artifacts=None, tree=None, pool_bin=(), pool_link=(
         if rec_path:
             with open(rec_path, 'w') as f:
                 json.dump(recs, f, indent=1)
+
+
+def go_private(entries, one, jobs, tree, pool_bin, prereq, prepare, scratch, seed_prefix=None):
+    """Admit the run before creating a seed or starting workers."""
+    from pathlib import Path
+    import private_workers as private
+
+    scratch = private.private_path(scratch)
+    scratch.mkdir(parents=True, exist_ok=True)
+    budget_fd = os.environ.get("G3D_BREAK_BUDGET_FD")
+    with private.registry_lock("gate", private.fcntl.LOCK_SH | private.fcntl.LOCK_NB), \
+            private.Budget(scratch, None if budget_fd is None else int(budget_fd)) as budget:
+        return _go_private(entries, one, jobs, tree, pool_bin, prereq, prepare, scratch, seed_prefix, budget)
+
+
+def _go_private(entries, one, jobs, tree, pool_bin, prereq, prepare, scratch, seed_prefix, budget):
+    """Run G3D's private lane without entering the legacy worker lifecycle."""
+    from concurrent.futures import ThreadPoolExecutor
+    from pathlib import Path
+    import private_workers as private
+
+    tree = Path(tree).resolve()
+    rec_path = os.environ.get('BREAK_POOL_RECORD')
+    completed = {}
+    pending = deque(enumerate(entries))
+    mutex = threading.Lock()
+    failures = []
+
+    if os.environ.get('P19G_WINE_LOCK'):
+        raise SetupFailed('private G3D workers cannot use P19G_WINE_LOCK')
+    if not seed_prefix:
+        private.preflight()
+        for run in scratch.glob('g3d-*'):
+            for inventory in run.glob('*/inventory.json'):
+                if not private.worker_entry(inventory.parent).exists():
+                    continue
+                try:
+                    private.recover(inventory.parent)
+                except BlockingIOError:
+                    pass
+    for required in prereq:
+        if not (tree / required).is_file():
+            raise SetupFailed(f'missing private G3D prerequisite: {required}')
+    jobs = min(jobs, len(entries))
+    fits, ram, disk = budget.fit(jobs if seed_prefix else 1, scratch,
+                                 reserve=not seed_prefix and budget.stream is not None)
+    if not fits:
+        raise SetupFailed(f'no private G3D slots available (RAM {ram}, disk {disk})')
+    base = Path(tempfile.mkdtemp(prefix='g3d-', dir=scratch))
+
+    with private.cancellation() as (stop, received):
+        def private_work(index, seed_path):
+            try:
+                w = private.Worker(base / f'worker-{index}', stop)
+                def before_first_harness():
+                    w.before_first_harness = None
+                    harness_ready.wait(timeout=180)
+
+                with w.lifetime():
+                    w.before_first_harness = before_first_harness
+                    w.setup(seed_path)
+                    w.root = str(w.prefix / 'drive_c' / 'tree')
+                    w.env.update(OFS_BUILD=str(Path(w.root) / 'build/win32-retail'),
+                                 CMAKE_BUILD_PARALLEL_LEVEL='1')
+                    # Output is per invocation and absolute. The child does not inherit other story settings.
+                    evidence = os.environ.get('P19G_BREAK_EVIDENCE')
+                    if evidence:
+                        w.env['P19G_BREAK_EVIDENCE'] = str(Path(evidence).resolve())
+                    private.copy_tree(tree, Path(w.root), pool_bin)
+                    w.checked(private.CONFIGURE, w.root, 'configure')
+                    prepare(w)
+                    ready.wait(timeout=180)
+                    while True:
+                        with mutex:
+                            if stop.is_set() or not pending:
+                                break
+                            i, entry = pending.popleft()
+                        w.rec = None
+                        result, text = one(entry, w)
+                        with mutex:
+                            completed[i] = (result, text, dict(w.rec or {}, index=i))
+                private.discard_payload(w)
+            except BaseException as exc:
+                with mutex:
+                    failures.append(exc)
+                    stop.set()
+                    ready.abort()
+                    harness_ready.abort()
+
+        error = None
+        try:
+            seed_path = private.verify_seed(seed_prefix) if seed_prefix else private.seed(base / 'seed', stop)
+            jobs, ram, disk = budget.fit(jobs, scratch, reserve=budget.stream is not None)
+            if not jobs:
+                raise SetupFailed(f'no private G3D slots after seeding (RAM {ram}, disk {disk})')
+            ready = threading.Barrier(jobs)
+            harness_ready = threading.Barrier(jobs)
+            with ThreadPoolExecutor(max_workers=jobs) as threads:
+                tasks = [threads.submit(private_work, i, seed_path) for i in range(jobs)]
+                for task in tasks:
+                    task.result()
+        except BaseException as exc:
+            error = exc
+        quarantined = next((e for e in failures if isinstance(e, private.Quarantine)), None)
+        ordered = [completed[i] for i in sorted(completed)]
+        with private.preserve_quarantine(quarantined or error):
+            for _, text, _ in ordered:
+                print(text, end='', flush=True)
+            if rec_path:
+                private.write_json(Path(rec_path), [rec for _, _, rec in ordered])
+        if quarantined or error:
+            raise (quarantined or error)
+        if received:
+            raise SystemExit(128 + received[0])
+        if failures:
+            raise failures[0]
+    return [result for result, _, _ in ordered]
 
 
 # ---- self-test: a fake `one`, no wine ---------------------------------------------------------------------------

@@ -422,6 +422,237 @@ def runner_paths():
         sys.argv = old_argv
 
 
+def g3d_live_paths():
+    """Exercise the private orchestration with Wine and builds mocked."""
+    import contextlib
+    import io
+    from unittest import mock
+    import break_pool
+    import g3d_breaks as g3
+    import private_workers as private
+
+    fixture_rows = [f'G3D line {case} variant {variant} {side}: events 1 draws 0 pc 1 marker 00000001 PASS'
+                    for case, variants in g3.LINE_VARIANTS.items() for variant in range(variants)
+                    for side in ('retail', 'ours')]
+    fixture_summary = 'g3ddiff line focus all: 0 differ'
+    fixture_footer = f'G3D line directed: {len(g3.LINE_VARIANTS)} cases, 0 differ, 0 faults'
+    fixture = '\n'.join([*fixture_rows, fixture_footer, fixture_summary]) + '\n'
+    surface_inventory = {case: count for case, count in g3.SURFACE_VARIANTS.items()
+                         if case not in g3.SURFACE_BOUNDED_CASES}
+    surface_rows = [f'G3D surface {case} variant {variant} {side}: events 1 writes 1 closes 1 pc 1 marker 00000001 PASS'
+                    for case, variants in surface_inventory.items() for variant in range(variants)
+                    for side in ('retail', 'ours')]
+    surface_footer = f'G3D surface directed: {len(surface_inventory)} cases, 0 differ, 0 faults'
+    scored_summary = '\n'.join([*fixture_rows, fixture_footer, *surface_rows, surface_footer,
+                                 'g3ddiff: 2000 scenarios, 1 differ']) + '\n'
+    fatal = 'FAULT scenario=1 op=1 (x) side=1 code=0\n'
+    positive_fixture = (fixture.replace('ours: events 1 draws 0 pc 1 marker 00000001 PASS',
+                                        'ours: events 1 draws 0 pc 1 marker 00000001 DIFF', 1)
+                        .replace('0 differ', '1 differ'))
+    guard = 'G3D st trap guard: failed\n'
+    good_row = 'G3D row device-lookup ours: fields DIFF\n'
+    scenarios = [
+        (False, 'point-cone', False, 1, scored_summary, '', 'caught'),
+        (False, 'point-cone', False, 1, scored_summary * 2, '', 'CRASHED (exit 1)'),
+        (False, 'point-cone', False, 1, scored_summary, fatal, 'CRASHED (exit 1)'),
+        (False, 'point-cone', False, None, scored_summary, '', 'CRASHED (exit 124)'),
+        (False, 'row-lookup-lost', False, 1, scored_summary, '', 'MISSED'),
+        (False, 'row-lookup-lost', False, 1, scored_summary + good_row, '', 'caught'),
+        (False, 'point-cone', False, 0, scored_summary.replace('2000 scenarios, 1 differ', '2000 scenarios, 0 differ'), '', 'MISSED'),
+        (False, 'point-cone', True, 0, scored_summary.replace('2000 scenarios, 1 differ', '2000 scenarios, 0 differ'), '', 'equivalent'),
+        (True, 'point-cone', False, 0, fixture, '', 'complete'),
+        (True, 'point-cone', False, 1, positive_fixture, '', 'complete'),
+        (True, 'point-cone', False, 1, positive_fixture.replace(fixture_footer.replace('0 differ', '1 differ'),
+                                                            fixture_footer), '', 'incomplete'),
+        (True, 'point-cone', False, 0, fixture + fixture_summary + '\n', '', 'incomplete'),
+        (True, 'point-cone', False, 0, fixture + fixture_footer + '\n', '', 'incomplete'),
+        (True, 'point-cone', False, 0, fixture, guard, 'incomplete'),
+        (True, 'point-cone', False, 0, fixture + fatal, '', 'incomplete'),
+        (True, 'point-cone', False, 0, fixture.split('\n', 1)[1], '', 'incomplete'),
+        (True, 'point-cone', False, 1, fixture, '', 'incomplete'),
+        (True, 'point-cone', False, None, fixture, '', 'incomplete'),
+    ]
+
+    def banned(*args, **kwargs):
+        raise AssertionError('private G3D entered legacy cleanup')
+
+    def setup(worker, _):
+        (worker.prefix / 'drive_c').mkdir(parents=True)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        tree = base / 'tree'
+        staged = tree / 'bin/difftest'
+        staged.mkdir(parents=True)
+        (staged / 'g3ddiff.exe').touch()
+        for i, (matrix, name, equivalent, rc, out, err, want) in enumerate(scenarios):
+            evidence = base / str(i)
+            evidence.mkdir()
+            rec_path = evidence / 'records.json'
+            entry = (name, 'old', 'new') + (('declared equivalent',) if equivalent else ())
+            def fake_g3d(argv, cwd, **kwargs):
+                if argv[0] == 'tools/ofs':
+                    (Path(cwd) / 'bin/difftest/G3D_ours.dll').touch()
+                    return subprocess.CompletedProcess(argv, 0, '', '')
+                if argv[0] != 'wine':
+                    raise AssertionError(f'unexpected command: {argv}')
+                if rc is None:
+                    raise subprocess.TimeoutExpired(argv, 1, out.encode(), err.encode())
+                return subprocess.CompletedProcess(argv, rc, out, err)
+
+            def private_run(worker, argv, cwd, path, timeout=None, **kwargs):
+                if argv[0] != 'tools/ofs':
+                    if argv[:3] != ['setarch', '-R', 'wine']:
+                        raise AssertionError(f'unexpected private harness launcher: {argv}')
+                    argv = argv[2:]
+                try:
+                    return fake_g3d(argv, cwd)
+                except subprocess.TimeoutExpired as exc:
+                    return subprocess.CompletedProcess(argv, 124, exc.stdout.decode(), exc.stderr.decode())
+
+            with mock.patch.dict(os.environ, {'BREAK_POOL_RECORD': str(rec_path),
+                                              'P19G_BREAK_EVIDENCE': str(evidence), 'P19G_WINE_LOCK': ''}), \
+                    mock.patch.object(private, 'registry', return_value=base / 'registry'), \
+                    mock.patch.object(private, 'capacity', return_value=(1, 1, 1)), \
+                    mock.patch.object(g3, 'source', 'old', create=True), mock.patch.object(g3, 'N', 2000), \
+                    mock.patch.object(g3, '_LINE_MATRIX', matrix), mock.patch.object(subprocess, 'run', fake_g3d), \
+                    mock.patch.object(private, 'verify_seed', return_value=base), \
+                    mock.patch.object(private.Worker, 'setup', setup), \
+                    mock.patch.object(private.Worker, 'run', private_run), \
+                    mock.patch.object(private.Worker, 'checked'), \
+                    mock.patch.object(break_pool.Worker, 'kill_hang', banned), \
+                    mock.patch.object(break_pool, 'cleanup', banned), \
+                    mock.patch.object(break_pool, '_reap_stale', banned), \
+                    mock.patch.object(break_pool, 'kill', banned), \
+                    mock.patch.object(break_pool.slots, 'cleanup', banned), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                break_pool.go_private([entry], g3.one, 1, tree, ['difftest'], [],
+                                      g3.prepare, evidence / 'workers', base)
+            rec = json.loads(rec_path.read_text())[0]
+            count('G3D live lane cases')
+            if rec['verdict'] != want or rec['build_exit'] != 0:
+                fail(f'G3D private matrix={matrix} case {i}: expected {want}, got {rec}')
+
+
+        (tree / 'source.c').write_text('old')
+        original_dll = staged / 'G3D_ours.dll'
+        for exit_code in (2, 3):
+            original_dll.write_bytes(b'original DLL')
+            def fail_after_write(*args, **kwargs):
+                original_dll.write_bytes(b'interrupted build')
+                if exit_code == 3:
+                    raise private.Quarantine('mock quarantined worker')
+                raise break_pool.SetupFailed('mock build failure')
+
+            sel = g3.break_select.Sel('test', 'NAME', ['chosen'])
+            with contextlib.chdir(tree), contextlib.redirect_stderr(io.StringIO()), \
+                    mock.patch.object(g3, '_SEL', sel), mock.patch.object(g3, 'ONLY', sel.args), \
+                    mock.patch.object(g3, '_PORTABLE', False), mock.patch.object(g3, '_LINE_MATRIX', False), \
+                    mock.patch.object(g3, '_JOBS', 1), mock.patch.object(g3, '_BROAD', False), \
+                    mock.patch.object(g3, 'entries_for_source', return_value=[('chosen', 'old', 'new')]), \
+                    mock.patch.object(break_pool, 'go', fail_after_write), \
+                    mock.patch.object(break_pool, 'go_private', fail_after_write), \
+                    mock.patch.dict(os.environ, {'G3D_PROBE_SOURCE': 'source.c', 'P19G_WINE_LOCK': '',
+                                                 'P19G_BREAK_EVIDENCE': str(base),
+                                                 'BREAK_POOL_RECORD': str(base / 'unused.json'),
+                                                 'G3D_BREAK_PRIVATE': '1'}):
+                status = g3.main()
+            count('G3D staged restore cases')
+            if status != exit_code or original_dll.read_bytes() != b'original DLL':
+                fail(f'G3D private: expected exit {exit_code} and restored staged DLL, got exit {status}')
+
+
+def g3d_serial_baseline():
+    """Compare direct runner behavior and every generated byte against 22b02c3."""
+    import contextlib
+    import io
+    import types
+    from unittest import mock
+
+    historical = '22b02c3'
+    original = {}
+    for name in ('break_pool', 'g3d_breaks'):
+        original[name] = subprocess.check_output(['git', 'show', f'{historical}:tools/{name}.py'], cwd=ROOT)
+    current = (TOOLS / 'g3d_breaks.py').read_bytes()
+    old_pool = types.ModuleType('break_pool')
+    old_pool.__file__ = str(TOOLS / 'break_pool.py')
+    exec(compile(original['break_pool'], old_pool.__file__, 'exec'), old_pool.__dict__)
+
+    def invoke(program, old, argv, scenario):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+            cwd = Path(tmp)
+            folder = Path('bin/difftest')
+            folder.mkdir(parents=True)
+            (folder / 'g3ddiff.exe').write_bytes(b'staged harness')
+            probe = Path('source.c')
+            probe.write_bytes((ROOT / 'src/g3d/g3d.c').read_bytes())
+            staged = folder / 'G3D_ours.dll'
+            stdout, stderr = io.StringIO(), io.StringIO()
+            env = dict(os.environ, G3D_PROBE_SOURCE=str(probe), P19G_BREAK_EVIDENCE='evidence',
+                       BREAK_POOL_RECORD='records.json', P19G_WINE_LOCK='wine.lock')
+            for key in ('BREAK_JOBS', 'G3D_BREAK_PRIVATE', 'G3D_BREAK_RESTORE_DLL'):
+                env.pop(key, None)
+            if scenario == 'lazy-restore':
+                env['G3D_BREAK_RESTORE_DLL'] = 'late.dll'
+            commands = []
+
+            def stub(args, **kwargs):
+                commands.append((args, kwargs.get('cwd'), kwargs.get('timeout')))
+                if args[:2] == ['tools/ofs', 'g3d-break-build']:
+                    assert not staged.exists()
+                    if scenario == 'build-failure':
+                        return subprocess.CompletedProcess(args, 1, '', 'cannot compile')
+                    staged.write_bytes(b'mutant')
+                elif args == ['tools/ofs', 'g3ddiff']:
+                    staged.write_bytes(b'rebuilt')
+                elif args[0] == 'wine':
+                    assert staged.read_bytes() == b'mutant'
+                    if scenario == 'timeout':
+                        assert kwargs['timeout'] == 900
+                        raise subprocess.TimeoutExpired(args, 900, b'partial output', b'partial error')
+                    if scenario == 'lazy-restore':
+                        Path('late.dll').write_bytes(b'late restore input')
+                    if scenario == 'fixture':
+                        return subprocess.CompletedProcess(args, 0, 'g3ddiff line focus all: 0 differ\n', '')
+                    return subprocess.CompletedProcess(args, 1, 'g3ddiff: 4 scenarios, 1 differ\n',
+                                                       'stub stderr\n')
+                else:
+                    raise AssertionError(args)
+                return subprocess.CompletedProcess(args, 0, '', '')
+
+            with contextlib.ExitStack() as stack:
+                if old:
+                    stack.enter_context(mock.patch.dict(sys.modules, {'break_pool': old_pool}))
+                stack.enter_context(mock.patch.object(sys, 'argv', ['g3d_breaks.py', *argv]))
+                stack.enter_context(mock.patch.dict(os.environ, env, clear=True))
+                stack.enter_context(mock.patch.object(subprocess, 'run', stub))
+                stack.enter_context(contextlib.redirect_stdout(stdout))
+                stack.enter_context(contextlib.redirect_stderr(stderr))
+                namespace = {'__file__': str(TOOLS / 'g3d_breaks.py'), '__name__': 'serial_stub'}
+                exec(compile(program, namespace['__file__'], 'exec'), namespace)
+                try:
+                    result = namespace['main']()
+                except SystemExit as exc:
+                    result = exc.code
+            outputs = {str(path.relative_to(cwd)): path.read_bytes() for path in cwd.rglob('*') if path.is_file()}
+            if scenario == 'timeout':
+                assert b'hung past 900 s' == outputs['evidence/fields/point-cone.log']
+            return result, stdout.getvalue(), stderr.getvalue(), commands, outputs
+
+    for scenario in ('no-staged-dll', 'lazy-restore', 'timeout', 'build-failure', 'fixture'):
+        args = [*(['--line-matrix'] if scenario == 'fixture' else []), '4', 'point-cone']
+        expected = invoke(original['g3d_breaks'], True, args, scenario)
+        if expected[0] == 2 or not expected[3]:
+            fail(f'G3D baseline did not run {scenario}: {expected[:4]!r}')
+        for flags in ([], ['--jobs', '1']):
+            actual = invoke(current, False, flags + args, scenario)
+            count('G3D serial byte comparisons')
+            if actual != expected:
+                for label, before, after in zip(('exit', 'stdout', 'stderr', 'commands', 'files'), expected, actual):
+                    if before != after:
+                        fail(f'G3D serial {scenario}, {flags}, {label}: {before!r} != {after!r}')
+
+
 # --- 3. tables against their harness sources -----------------------------------------------------------------------------------
 def consistency():
     def eq(name, got, want):
@@ -492,7 +723,8 @@ ADDED['tools/cmake_verify.py'] = ('WANT_FORMS', 'TARGET_FORM', 'SCRIPT_FORM', 'C
 # Cleanup 6a, tools/check_data_image.py (a data-image checker, not a break verdict): its new owner, fold and tail tables
 ADDED['tools/check_data_image.py'] = ('EXCEPTION', 'WINDOW_OWNERS', 'GAUGE_LAYOUT', 'SWITCH_WINDOWS', 'NO_WINDOW_GAUGES', 'FOLD_ROWS', 'ADV_ADD',
                                       'HEXFLOAT', 'FOLD_SOURCES', 'HG2D_TAILS', 'TAILS_ROWS')
-RETIRED_FUNCTIONS = {'tools/cmake_verify.py': ('break_counts',)}
+RETIRED_FUNCTIONS = {'tools/cmake_verify.py': ('break_counts',),
+                     'tools/g3d_breaks.py': ('run_line_matrix',)}
 CHANGED_FUNCTIONS = {'tools/cmake_verify.py': ('need', 'break_verdict', 'is_break', 'execute')}
 # Story 1.9g2i, tools/g3d_breaks.py: the new line-lane tables, the runner functions that wire them in, and the
 # reviewed facet-gate-word re-pin (field 4 -> field 7, address-free) as the only changed SURFACE_WITNESSES entry
@@ -502,12 +734,14 @@ CHANGED_FUNCTIONS['tools/g3d_breaks.py'] = ('add', 'entries_for_source', 'main',
 # Story 1.9g2j adds transform cases and reanchors unchanged inherited edits.
 # No inherited witness entry changes in this slice.
 ADDED['tools/g3d_breaks.py'] += ('TRANSFORM_MUTATIONS', 'TRANSFORM_BROAD', 'TRANSFORM_VARIANTS',
-                                 'TRANSFORM_FIELDS', 'TRANSFORM_COLLATERAL')
+                                 'TRANSFORM_FIELDS', 'TRANSFORM_COLLATERAL', 'MAIN_PREREQ')
 # dict tables whose named entries may change; every other entry, and the table's other keys, are still compared
 CHANGED_ENTRIES = {'tools/g3d_breaks.py': {'SURFACE_WITNESSES': ('facet-gate-word',)}}
 # Story 1.9g2i, this gate itself: CHANGED_ENTRIES, added-table subscripts, and the preservation base moved to ca40f7e
-ADDED['tools/check_break_verdicts.py'] = ('CHANGED_ENTRIES', 'ADDED', 'CHANGED_FUNCTIONS')  # allowlists grow per story by design
+ADDED['tools/check_break_verdicts.py'] = ('CHANGED_ENTRIES', 'ADDED', 'CHANGED_FUNCTIONS', 'RETIRED_FUNCTIONS')  # allowlists grow per story by design
 CHANGED_FUNCTIONS['tools/check_break_verdicts.py'] = ('main', 'preservation', 'tables_of')
+CHANGED_FUNCTIONS['tools/break_pool.py'] = ('go',)
+CHANGED_FUNCTIONS['tools/check_break_selectors.py'] = ('runners',)
 
 
 def preservation(base):
@@ -568,6 +802,8 @@ def main():
     special_fixtures()
     function_fixtures()
     runner_paths()
+    g3d_live_paths()
+    g3d_serial_baseline()
     consistency()
     for key, value in sorted(COUNTS.items()):
         print('%-28s %d' % (key, value))

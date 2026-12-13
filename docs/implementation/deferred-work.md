@@ -54,6 +54,7 @@
   evidence: slice 14 code review; `cset=` proves only that the slot is zero in the image, so deleting its assignment in C passes.
 - source_spec: none
   summary: Parallel verification, what is left after verifier slots and `-j N` (the break runners' worker pool, `BREAK_JOBS`, exists too): the break runners should restore their mutation on SIGTERM, and each runner should mutate its own tree copy, never the tree it was started from. Runner work waits for slice 6b0, which edits the runners.
+  cleanup 7: G3D's private path now uses isolated trees and restores the caller's staged DLL after workers stop. See the migration item below.
   evidence: Story 1.3's Baselines run (p13) took about 44 h serially; the p13 leftover `sim1r-breaks` mutant (found 2026-11-21) is now stopped by `cmake_verify.py`'s tree guards (spec-cleanup-3b), but a runner killed at a timeout still leaves its mutant in a tree it was started from.
 - source_spec: `docs/implementation/spec-1-4o-main-data.md`
   summary: MAIN's `main_image.inc` types only the ImportTable, Linkage, month and season tables and the situation records by structure; the rest (menus, dialogs, strings and state, about 30 kB) is typed words marked "meaning not yet known". Describe them as the slices that read them settle their layout. The `tail=` window's retail-relocation allowance (the spec asked for none overlapping; retail's code there has 2,309) can tighten once the tail goes.
@@ -331,3 +332,31 @@
 - source_spec: `docs/implementation/spec-cleanup-6a-data-image-guards.md`
   summary: HOST's 0x200-byte `.rdata` window (`rdata=0x16000:0x200`, `src/host/runtime/host_rt_rdata.inc`) has no proven owner object: `tools/check_data_image.py` keeps the unique linked-byte check for it (`WINDOW_OWNERS`, `EXCEPTION`), while every other `rdata=` and `switch=` window is read from its pinned owner. The copy WinMain maps (`s_rdata` in `src/host/host_rt_exe.c`, linked at 0x4302a744) is a compiler-made literal; an `FS98_IMAGE_END_IN(s_rdata)` marker in WinMain makes gcc emit a second, named 0x200-byte object and changes `.text` and `.rdata`, so the strict byte-identity gate fails.
   evidence: scratch compile 2026-12-10 of `host_rt_exe.c` with and without the marker (`.rdata` 0x2d20 to 0x2f20, disassembly differs). Anchoring needs the copy to be one named object that `map_image` reads (for example a non-static array in its own TU) and the identity gate rerun.
+
+## Cleanup 7 parallel queue
+
+- source_spec: `docs/implementation/spec-cleanup-7-parallel-queue.md`
+  summary: RESOLVED. The reusable queue template runs G3D/HG2D corpora and G3D mutation matrices in leased private workers. Flights, frames, Direct3D, register checks and sound controls use the serial phase under `wine.lock`.
+  evidence: `~/openfs98-verify/cleanup7/run-proof.log` records exit 0 at both widths and for the diff. The width-one archive pins and width-12 parity passed in 12153.36 s and 3740.77 s (3.25×). Both widths caught 140/141 scored breaks with `plane-facet-skip` as the archived sole miss and completed 118/118 inherited and 8/8 broad fixture runs. See `proof-1.log`, `proof-wide.log`, both proof directories and the empty `compare.diff` in the same directory. The reusable entry point is `queue-template.sh` there.
+
+### Deferred from Cleanup 7
+
+- Migrate the HOST, OPTIONS and SIM1R pools to the leased private lifecycle. Until then, their
+  legacy `Worker.kill_hang`, `slots.cleanup` and stale reaping paths retain prefix-targeted
+  `wineserver -k`. HOST's serial `pkill -f hostdiff.exe` and the locked `hg2d_frames.sh`
+  cleanup retain their existing behavior.
+- Time the g2k queue end to end against the 3–4 h target. Record the capped and observed width,
+  host contention, and the private and locked timings. The archived g2j baseline took 11:03:23
+  overall, with about 8:56 eligible for the private lane and about 95 min locked.
+- Exercise the 12-minute mutation and 35-minute corpus watchdogs at their configured durations,
+  and run the template's locked plan with real game commands. The lifecycle checks used shortened
+  timeouts and active and quarantined worker sentinels for the locked gate. The archived proof
+  completed the private phases. See `~/openfs98-verify/cleanup7/implementer.md` (Remaining and Fix
+  round), `fix-active-gate.log` and `fix-private-workers-self-test.log`.
+- The concurrent N=4 smoke repeat differed in the `point-depth` scored footer's retail-fault count
+  (3 at width one and 5 at width two). Eight focused reruns reported 5, and the full proof matched
+  byte for byte. The exact coverage gate remains in force. See
+  `~/openfs98-verify/cleanup7/{fix-smoke-coverage.diff,fix-fault-probe.log,compare.diff}`.
+- After the wide proof, `~/openfs98-verify/private-leases/` held one unlocked stale budget file,
+  `70883b6a969e40de843aefe3516bbbd3.budget`, containing `[66308, 12]`. The run releases the lock at
+  exit and leaves its own budget file on disk. The next acquirer reclaims it when it checks capacity.

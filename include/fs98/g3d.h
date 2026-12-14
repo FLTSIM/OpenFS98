@@ -6,6 +6,7 @@
 
 #if !defined(FS98_RETAIL_ABI)
 typedef void (FS98_STDCALL *fs98_g3d_normalise)(fs98_addr vertex);
+typedef fs98_addr (*fs98_g3d_next_instruction)(fs98_addr program);
 #endif
 
 typedef uint32_t (FS98_STDCALL *fs98_g3d_get_point_table)(void);

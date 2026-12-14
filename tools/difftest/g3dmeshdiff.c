@@ -16,6 +16,7 @@
  *
  * Usage: g3dmeshdiff [N [first]] */
 #include "argcount.h"
+#include "../../src/g3d/g3d_mesh.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -32,8 +33,8 @@
 
 static HMODULE retail;
 static uint32_t (STDCALL *g3d_compile_mesh)(uint32_t program);
-uint32_t g3d_mesh_hw(uint32_t program, uint32_t points, uint32_t (STDCALL *next)(uint32_t));
-uint32_t g3d_mesh_soft(uint32_t program, uint32_t points, uint32_t (STDCALL *next)(uint32_t));
+uint32_t g3d_mesh_hw(fs98_addr program, fs98_addr points, g3d_mesh_successor next);
+uint32_t g3d_mesh_soft(fs98_addr program, fs98_addr points, g3d_mesh_successor next);
 extern int g3d_mesh_precision;
 
 static int32_t points[NPOINTS][4];
@@ -41,13 +42,49 @@ static uint8_t base[PROGRAM], side[3][PROGRAM];
 
 /* +0x64 for the three opcodes the compiler steps over, lengths of the
  * harness's own (each side calls the same one). */
-uint32_t STDCALL next_instruction(uint32_t p) __asm__("_next_instruction");
-uint32_t STDCALL next_instruction(uint32_t p)
+static fs98_addr next_instruction(fs98_addr p)
 {
     uint16_t op;
 
     memcpy(&op, (void *)(uintptr_t)p, 2);
     return op == 0x1e ? p + 4 : op == 0x7d ? p + 6 : op == 0x81 ? p + 8 : 0;
+}
+
+static fs98_addr STDCALL retail_next_instruction(fs98_addr program)
+{
+    return next_instruction(program);
+}
+
+/* Live lane: CD's own decoder (4/2/4 for 0x1e/0x7d/0x81) stays in place and the C lanes call it. */
+static int live_lengths;
+static uint8_t original_sibling[5];
+
+static fs98_addr live_next_instruction(fs98_addr program)
+{
+    return ((fs98_addr (STDCALL *)(fs98_addr))(void *)G3D_AT(0x206e2850))(program);
+}
+
+/* Integrated lane: the C lanes call the rebuilt G3D's own +0x64 (retail stdcall adapter, G3D_ours.dll) and the
+ * compiled programs are walked with it. */
+static fs98_addr (STDCALL *ours_slot)(fs98_addr);
+
+static fs98_addr integrated_next_instruction(fs98_addr program)
+{
+    return ours_slot(program);
+}
+
+/* The dispatch order over a compiled program: instruction offsets from its first word, by the integrated successor. */
+static uint32_t walk(const uint8_t *buffer, uint32_t *offsets)
+{
+    uint32_t count = 0, at = (uint32_t)(uintptr_t)buffer + 0x10;
+
+    while (count < 8 && at >= (uint32_t)(uintptr_t)buffer + 0x10 && at < (uint32_t)(uintptr_t)buffer + PROGRAM) {
+        offsets[count++] = at - (uint32_t)(uintptr_t)buffer;
+        at = integrated_next_instruction(at);
+        if (!at)
+            break;
+    }
+    return count;
 }
 
 static uint32_t seed;
@@ -163,7 +200,7 @@ static const char *make_program(void)
     put16(&p, 0x38);
     skips = rnd() % 3 ? 0 : 1 + rnd() % 3;
     for (i = 0; i < skips; i++) {
-        uint32_t op = rnd() % 3, len = op == 0 ? 4 : op == 1 ? 6 : 8, k;
+        uint32_t op = rnd() % 3, len = op == 0 ? 4 : op == 1 ? (live_lengths ? 2 : 6) : (live_lengths ? 4 : 8), k;
 
         put16(&p, op == 0 ? 0x1e : op == 1 ? 0x7d : 0x81);
         for (k = 2; k < len; k += 2)
@@ -210,6 +247,23 @@ static const char *make_program(void)
  * call to the +0x64 sibling (0x206e2850, the instruction lengths) goes to
  * the harness's, as the C's does; its _CIacos (import slot 0x20712070) is
  * the CD's. */
+static void sibling_patch(int test_lengths)
+{
+    uint8_t *sibling = G3D_AT(0x206e2850);
+    int32_t rel = (int32_t)((uintptr_t)retail_next_instruction - ((uintptr_t)sibling + 5));
+    DWORD old;
+
+    VirtualProtect(sibling, 5, PAGE_EXECUTE_READWRITE, &old);
+    if (test_lengths) {
+        sibling[0] = 0xe9;
+        memcpy(sibling + 1, &rel, 4);
+    } else {
+        memcpy(sibling, original_sibling, 5);
+    }
+    VirtualProtect(sibling, 5, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), sibling, 5);
+}
+
 static void retail_load(void)
 {
     HMODULE crt;
@@ -230,7 +284,8 @@ static void retail_load(void)
         exit(2);
     }
     sibling = G3D_AT(0x206e2850);
-    rel = (int32_t)((uintptr_t)next_instruction - ((uintptr_t)sibling + 5));
+    rel = (int32_t)((uintptr_t)retail_next_instruction - ((uintptr_t)sibling + 5));
+    memcpy(original_sibling, sibling, 5);
     VirtualProtect(sibling, 5, PAGE_EXECUTE_READWRITE, &old);
     sibling[0] = 0xe9;
     memcpy(sibling + 1, &rel, 4);
@@ -246,15 +301,31 @@ int main(int argc, char **argv)
 {
     uint32_t n = argc > 1 ? (uint32_t)arg_count(argv[1]) : 100000;
     uint32_t first = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 0) : 0, s, k;
-    uint32_t differ[2] = { 0, 0 }, meshes = 0, refused = 0, by_pc[3] = { 0, 0, 0 };
+    uint32_t live_differ[3][2] = {{ 0, 0 }, { 0, 0 }, { 0, 0 }}, lane, meshes = 0, refused = 0, by_pc[3] = { 0, 0, 0 };
     static const uint16_t words[3] = { 0x007f, 0x027f, 0x037f };
     static const int bits[3] = { 24, 53, 64 };
     uint32_t table = (uint32_t)(uintptr_t)points;
     uint16_t saved = control_word();
 
+    {
+        HMODULE ours = LoadLibraryA("G3D_ours.dll");
+        uint8_t *link = ours ? (uint8_t *)(uintptr_t)GetProcAddress(ours, "Linkage") : NULL;
+
+        if (!link) {
+            printf("cannot load G3D_ours.dll's Linkage\n");
+            return 2;
+        }
+        ours_slot = *(fs98_addr (STDCALL **)(fs98_addr))(void *)(link + 0x64);
+    }
     retail_load();
     memcpy(G3D_AT(0x206f9000 + 0x12a), &table, 4);
+    for (lane = 0; lane < 3; lane++)
     for (s = first; s < first + n; s++) {
+        g3d_mesh_successor callback = lane == 2 ? integrated_next_instruction : lane ? live_next_instruction : next_instruction;
+
+        live_lengths = lane != 0;
+        if (s == first)
+            sibling_patch(lane == 0);
         const char *kind;
         uint32_t pc;
         uint16_t cw[3];
@@ -272,13 +343,13 @@ int main(int argc, char **argv)
         g3d_compile_mesh((uint32_t)(uintptr_t)(side[0] + 0x10));
         cw[0] = control_word();
         set_control_word(words[pc]);
-        g3d_mesh_hw((uint32_t)(uintptr_t)(side[1] + 0x10), table, next_instruction);
+        g3d_mesh_hw((uint32_t)(uintptr_t)(side[1] + 0x10), table, callback);
         cw[1] = control_word();
         set_control_word(words[pc]);
-        g3d_mesh_soft((uint32_t)(uintptr_t)(side[2] + 0x10), table, next_instruction);
+        g3d_mesh_soft((uint32_t)(uintptr_t)(side[2] + 0x10), table, callback);
         cw[2] = control_word();
         set_control_word(saved);
-        by_pc[pc]++;
+        by_pc[pc] += !lane;
         if (memchr(side[0], 0x90, PROGRAM) && memcmp(side[0], base, PROGRAM) != 0) {
             uint32_t i;
 
@@ -286,27 +357,41 @@ int main(int argc, char **argv)
                 if (side[0][i] == 0x90 && side[0][i + 1] == 0 && base[i] != 0x90)
                     break;
             if (i + 1 < PROGRAM)
-                meshes++;
+                meshes += !lane;
             else
-                refused++;
+                refused += !lane;
         } else {
-            refused++;
+            refused += !lane;
+        }
+        if (lane == 2) {
+            uint32_t seq[3][8], len[3];
+
+            for (k = 0; k < 3; k++)
+                len[k] = walk(side[k], seq[k]);
+            for (k = 1; k < 3; k++)
+                if (len[0] != len[k] || memcmp(seq[0], seq[k], len[0] * 4))
+                    live_differ[lane][k - 1]++;
         }
         for (k = 1; k < 3; k++)
-            if (memcmp(side[0], side[k], PROGRAM) != 0 || cw[0] != cw[k]) {
+            if (memcmp(side[0], side[k], PROGRAM) != 0 || cw[0] != words[pc] || cw[k] != words[pc]) {
                 uint32_t i;
 
-                if (differ[k - 1]++ < 5) {
+                if (live_differ[lane][k - 1]++ < 5) {
                     for (i = 0; i < PROGRAM && side[0][i] == side[k][i]; i++)
                         ;
-                    printf("scenario %u (%s, %d-bit): %s differs at byte %#x (%02x, %02x), cw %04x %04x\n",
-                           s, kind, bits[pc], k == 1 ? "x87 C" : "software C", i,
+                    printf("%s scenario %u (%s, %d-bit): %s differs at byte %#x (%02x, %02x), cw %04x %04x\n",
+                           lane == 2 ? "integrated" : lane ? "live" : "patched", s, kind, bits[pc], k == 1 ? "x87 C" : "software C", i,
                            i < PROGRAM ? side[0][i] : 0, i < PROGRAM ? side[k][i] : 0, cw[0], cw[k]);
                 }
             }
     }
     printf("g3dmeshdiff: %u polygons (24/53/64-bit: %u %u %u), %u meshed, %u not; "
            "x87 C %u differ, software C %u differ\n",
-           n, by_pc[0], by_pc[1], by_pc[2], meshes, refused, differ[0], differ[1]);
-    return differ[0] || differ[1];
+           n, by_pc[0], by_pc[1], by_pc[2], meshes, refused, live_differ[0][0], live_differ[0][1]);
+    printf("g3dmeshdiff live decoder (4/2/4): x87 C %u differ, software C %u differ\n",
+           live_differ[1][0], live_differ[1][1]);
+    printf("g3dmeshdiff integrated successor and dispatch order (4/2/4): x87 C %u differ, software C %u differ\n",
+           live_differ[2][0], live_differ[2][1]);
+    return live_differ[0][0] || live_differ[0][1] || live_differ[1][0] || live_differ[1][1] ||
+           live_differ[2][0] || live_differ[2][1];
 }

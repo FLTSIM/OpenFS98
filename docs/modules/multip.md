@@ -299,6 +299,14 @@ filesystem; guarded path inputs produce 34,958 pointer-fault outcomes in
 the list count and returns the original list pointer; it does not free or
 reset the backing array.
 
+Story 1.9g2k gives `multip_texture_catalogue` the typed
+`fs98_g3d_next_instruction` call to G3D Linkage `+0x64` in ABI-off
+builds. The retail build retains its stdcall entry. The CD-backed
+texture fixture passed 20,000 scenarios with 34,958 matching pointer
+faults per tree. The relocated MULTIP catalogue walk is deferred.
+See `~/openfs98-verify/p19g2k/run.XUPYCx/multip-{baseline,candidate}.log`
+and [deferred work](../implementation/deferred-work.md#story-19g2k-deferred-by-user-decision-2026-12-13).
+
 `multip_texture_receive.inc` covers 101d/e/f and both linked-list levels.
 The 101d wire fields are size at +0x18, texture ID at +0x1c, and segments at
 +0x20. The internal add signature is owner/name/size/ID/segments. Removing a

@@ -736,6 +736,9 @@ CHANGED_FUNCTIONS['tools/g3d_breaks.py'] = ('add', 'entries_for_source', 'main',
 ADDED['tools/g3d_breaks.py'] += ('TRANSFORM_MUTATIONS', 'TRANSFORM_BROAD', 'TRANSFORM_VARIANTS',
                                  'TRANSFORM_FIELDS', 'TRANSFORM_COLLATERAL', 'MAIN_PREREQ')
 # dict tables whose named entries may change; every other entry, and the table's other keys, are still compared
+# Story 1.9g2k adds the mesh reader/compiler mutations and the runner function wiring them in.
+ADDED['tools/g3d_breaks.py'] += ('MESH_MUTATIONS', 'MESH_WITNESSES', 'MESH_INVENTORY', 'MESH_NEXT_LENGTHS', 'MESH_NEXT_RETAIL', 'LENGTH_WITNESSES', '_rows')
+CHANGED_FUNCTIONS['tools/g3d_breaks.py'] += ('scored_verdict',)
 CHANGED_ENTRIES = {'tools/g3d_breaks.py': {'SURFACE_WITNESSES': ('facet-gate-word',)}}
 # Story 1.9g2i, this gate itself: CHANGED_ENTRIES, added-table subscripts, and the preservation base moved to ca40f7e
 ADDED['tools/check_break_verdicts.py'] = ('CHANGED_ENTRIES', 'ADDED', 'CHANGED_FUNCTIONS', 'RETIRED_FUNCTIONS')  # allowlists grow per story by design
@@ -749,6 +752,13 @@ CHANGED_FUNCTIONS['tools/check_data_image.py'] = ('bytecode_problems', 'check', 
 # Cleanup 6e3, tools/check_modules_ofs.py (a tools/ofs fixture, not a break verdict): built-in target names after 5b's validation
 ADDED['tools/check_modules_ofs.py'] = ('SHIM',)
 CHANGED_FUNCTIONS['tools/check_modules_ofs.py'] = ('check_ofs', 'self_test', 'tree')
+# Cleanup 6e5, tools/check_raw_dumps.py (a raw-dumps lint, not a break verdict): the scanned-path table, and the
+# HEAD-rules run returning HEAD's SCANNED for the scope-aware flag check
+ADDED['tools/check_raw_dumps.py'] = ('SCANNED',)
+CHANGED_FUNCTIONS['tools/check_raw_dumps.py'] = ('head_flags', 'real_stricter', 'rules_flags')
+# Story 1.9g2k full queue: concurrent lanes start their private-display probe at a random offset (no verdict effect)
+ADDED['tools/private_workers.py'] = ('DISPLAY_SPREAD',)
+CHANGED_FUNCTIONS['tools/private_workers.py'] = ('display',)
 
 
 def preservation(base):
@@ -802,7 +812,7 @@ def preservation(base):
 
 def main():
     args = sys.argv[1:]
-    base = args[args.index('--preservation-base') + 1] if '--preservation-base' in args else 'ca40f7e'  # cleanups 5a-5c and 6a, committed
+    base = args[args.index('--preservation-base') + 1] if '--preservation-base' in args else 'b0a9114'  # cleanup 7, committed (story 1.9g2k)
     replay_dir = Path(args[args.index('--replay') + 1]) if '--replay' in args else Path.home() / 'openfs98-verify'
     entries_gate()
     lane_fixtures()

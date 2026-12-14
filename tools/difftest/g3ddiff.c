@@ -7407,7 +7407,7 @@ enum surface_fixture {
     SURFACE_ALT_MAP, SURFACE_MAP_CARRY, SURFACE_SHADE_WRAP, SURFACE_SHADE_AMBIENT,
     SURFACE_SEPARATION, SURFACE_ORDINARY_LOOP, SURFACE_AWAY, SURFACE_MAP_CLOSE,
     SURFACE_PLANE_GATE, SURFACE_WRAPPER_SEPARATION, SURFACE_WRAPPER_SHADE,
-    SURFACE_MESH_FACING
+    SURFACE_MESH_FACING, SURFACE_MESH_BYTES
 };
 
 struct surface_case {
@@ -7467,6 +7467,24 @@ static const struct surface_case surface_cases[] = {
     {"wrapper-mesh_facing", SURFACE_MESH_FACING, 0x90, 6},
 };
 _Static_assert(sizeof surface_cases / sizeof *surface_cases == 51, "surface case inventory");
+
+/* The `mesh:` lane runs 0x90's facing fixture again with GLOBAL +0x0dca holding only a high byte
+ * (0x0100): the map word is tested whole.  Its variants are wrapper-mesh_facing's six. */
+static const struct surface_case mesh_cases[] = {
+    {"mesh-map-word", SURFACE_MESH_FACING, 0x90, 6},
+    {"mesh-fans", SURFACE_MESH_BYTES, 0x90, 7},
+    {"mesh-polygons", SURFACE_MESH_BYTES, 0x90, 7},
+    {"mesh-successor", SURFACE_MESH_BYTES, 0x90, 7},
+    {"mesh-compile", SURFACE_MESH_BYTES, 0x38, 9},
+    {"mesh-fan-unmarked", SURFACE_MESH_BYTES, 0x90, 1},
+    /* The same programs again 0x40 bytes lower: second placement. */
+    {"mesh-fans@b", SURFACE_MESH_BYTES, 0x90, 7},
+    {"mesh-polygons@b", SURFACE_MESH_BYTES, 0x90, 7},
+    {"mesh-successor@b", SURFACE_MESH_BYTES, 0x90, 7},
+    {"mesh-compile@b", SURFACE_MESH_BYTES, 0x38, 9},
+};
+_Static_assert(sizeof mesh_cases / sizeof *mesh_cases == 10, "mesh case inventory");
+static unsigned mesh_lane;      /* 1 while check_mesh drives check_surfaces over mesh_cases */
 
 enum {
     SURFACE_OP_IN = 0x206e25ee, SURFACE_OP_OUT = 0x206e25f0,
@@ -7550,7 +7568,7 @@ static unsigned surface_track_opcode, surface_track_part2;
 static unsigned surface_track_alias, surface_track_texture, surface_track_tagged_close, surface_track_plane_cx;
 static unsigned surface_track_loop, surface_bounded_loop, surface_stopped, surface_track_exits;
 static unsigned surface_bound_face, surface_bound_separation;
-static unsigned surface_stop_at, surface_facet_vertex_end;
+static unsigned surface_stop_at, surface_facet_vertex_end, surface_bound_odd;
 static uint32_t surface_header_sp;
 static uint32_t surface_mesh_ebx, surface_mesh_esi, surface_mesh_edi;
 
@@ -7818,7 +7836,8 @@ static void surface_observer(uint32_t at, uint32_t first, uint32_t second)
     default:
         surface_record(at, regs, first);
         if ((surface_bound_face && at == (SURFACE_FACE_SKIP | SURFACE_AFTER)) ||
-            (surface_bound_separation && at == SURFACE_OP_OUT && surface_opcode == 0x25)) {
+            (surface_bound_separation && at == SURFACE_OP_OUT && surface_opcode == 0x25) ||
+            (surface_bound_odd && at == SURFACE_OP_OUT)) {
             surface_stop_at = at;
             fault_land();
         }
@@ -7875,7 +7894,8 @@ static LONG WINAPI surface_breakpoint(EXCEPTION_POINTERS *exception)
             surface_record(at, regs, (c->EFlags >> 7) & 1);
             break;
         }
-        if (surface_bound_separation && at == SURFACE_OP_OUT && surface_opcode == 0x25) {
+        if ((surface_bound_separation && at == SURFACE_OP_OUT && surface_opcode == 0x25) ||
+            (surface_bound_odd && at == SURFACE_OP_OUT)) {
             surface_stop_at = at;
             c->Eip = (DWORD)(uintptr_t)fault_land;
             c->Esp = saved_esp - 64;
@@ -7923,11 +7943,143 @@ static unsigned surface_stream(uint8_t *code, unsigned opcode, int x, int y, int
     return short_form ? 6 : 8;
 }
 
+
+/* Mesh byte programs of the `mesh:` lane: 0x90 fans and polygons (bit 4 of GLOBAL +0x12a4 selects the fan), count
+ * vectors with the successor at odd and even counts, and 0x38 compile programs with the 4/2/4 skip chain.
+ * Every stream byte stays inside the program (read-ahead cases use count 2 so the third byte is below the
+ * successor). */
+static unsigned mesh_bit4;
+static unsigned mesh_free_pc, mesh_odd;   /* 0x38 rewrites its program and ends where the compiled mesh does */
+
+static unsigned mesh_shift;     /* second placement: the program sits 0x40 bytes lower */
+
+static int mesh_is(const char *name, const char *base)
+{
+    return !strncmp(name, base, strlen(base));
+}
+
+/* Rejected 0x90 with the wide count 0x8002: the whole 32 KB stream is skipped unread. */
+static unsigned mesh_wide_case(const struct surface_case *test, unsigned variant)
+{
+    return test->fixture == SURFACE_MESH_BYTES &&
+           ((mesh_is(test->name, "mesh-fans") && variant == 5) || (mesh_is(test->name, "mesh-polygons") && variant == 6));
+}
+
+static unsigned mesh_bytes(const struct surface_case *test, unsigned variant, uint8_t *code)
+{
+    static const uint8_t pattern[] = { 0x80, 1, 2, 0, 1, 2 };
+    const char *name = test->name;
+    unsigned count = 0, reject = 0;
+
+    mesh_bit4 = 1;
+    mesh_free_pc = mesh_odd = 0;
+    mesh_shift = strchr(name, '@') ? 0x40 : 0;
+    if (mesh_is(name, "mesh-fans")) {
+        static const uint8_t stream[7][6] = {{0x80, 1, 2, 1, 2}, {0}, {0x80, 1, 2}, {0x80, 1, 2}, {0x80, 1, 2, 1},
+                                             {0}, {0x80, 1, 2}};
+        static const unsigned counts[7] = {5, 0, 3, 2, 4, 0x8002, 1};
+        count = counts[variant];
+        reject = variant == 2 || variant == 5;
+        memcpy(code + 0xf, stream[variant], 6);
+    } else if (mesh_is(name, "mesh-polygons")) {
+        static const uint8_t stream[7][6] = {{0x80, 1, 2, 0x81, 2, 0}, {0}, {0x80, 1, 2}, {0x80, 1, 2},
+                                             {0x80, 1, 2, 0}, {0x80, 1, 2}, {0}};
+        static const unsigned counts[7] = {6, 0, 2, 3, 4, 3, 0x8002};
+        mesh_bit4 = 0;
+        count = counts[variant];
+        reject = variant == 3 || variant == 6;
+        memcpy(code + 0xf, stream[variant], 6);
+    } else if (mesh_is(name, "mesh-fan-unmarked")) {
+        /* Characterization only: the first index byte has no marker bit, so retail draws from a centre nothing
+         * set (G3D-16) while ours starts at zero.  Bounded: three indices, all inside the seeded table. */
+        static const uint8_t stream[4] = { 1, 2, 0, 1 };
+        count = 4;
+        memcpy(code + 0xf, stream, 4);
+    } else if (mesh_is(name, "mesh-successor")) {
+        mesh_bit4 = variant & 1;
+        count = 3 + (variant >> 1);
+        memcpy(code + 0xf, pattern, 6);
+        if (variant == 6) {
+            /* Odd program address, count two: the late PC reload publishes (A + 2 + 0x10) & ~1 = A + 17 (the
+             * unaligned mutant A + 18).  Both arms stop at the handler's return, before that fetch. */
+            static const uint8_t pair[2] = { 0, 1 };
+
+            mesh_bit4 = 0;
+            mesh_odd = 1;
+            count = 2;
+            memcpy(code + 0xf, pair, 2);
+            w16(code, 0x90);
+            w16(code + 2, count);
+            return 17;
+        }
+    } else {
+        /* mesh-compile: 0x38, then a program the compiler rewrites in place.  Variants 0-3: gate on, gate off,
+         * the 4/2/4 skip chain, a short chain, each before a four-vertex facet.  4-9: facet of three (short
+         * success, no packing), facet of six, face, surface, an unsupported word and the 0x18 surface. */
+        static const uint16_t chain[4][6] = {{0}, {0}, {0x1e, 0, 0x7d, 0x81, 0, 0}, {0x1e, 0}};
+        unsigned at = 2, skipped = variant == 2 ? 5 : variant == 3 ? 2 : 0, n = 4;
+
+        mesh_bit4 = variant != 1;
+        mesh_free_pc = 1;
+        w16(code, 0x38);
+        for (unsigned i = 0; i < skipped; i++)
+            w16(code + at + 2 * i, chain[variant][i]);
+        at += skipped * 2;
+        if (variant == 4) n = 3;
+        if (variant == 5) n = 6;
+        if (variant >= 7 && variant != 8) {
+            if (variant == 9) {
+                w16(code + at, 0x18);
+                for (unsigned i = 2; i < 0x18; i += 2)
+                    w16(code + at + i, 2);
+                at += 0x18;
+            } else {
+                w16(code + at, 0x05);
+                at += 2;
+            }
+            for (unsigned i = 0; i < 4; i++, at += 4) {
+                w16(code + at, i ? 0x10 : 0x0f);
+                w16(code + at + 2, i % 3);
+            }
+            w16(code + at, 0x08);
+            return at + 2;
+        }
+        if (variant == 8) {                 /* a word the compiler does not step over: refusal, then nops */
+            for (unsigned i = 0; i < 6; i++)
+                w16(code + at + 2 * i, 2);
+            return at + 12;
+        }
+        if (variant == 6) {
+            w16(code + at, 0x1d); w16(code + at + 2, n);
+            for (unsigned i = 0; i < 6; i++)
+                w16(code + at + 4 + 2 * i, i == 0 ? 0x4000 : 0);
+            for (unsigned i = 0; i < n; i++)
+                w16(code + at + 16 + 2 * i, i % 3);
+            return at + 16 + 2 * n;
+        }
+        w16(code + at, 0x3e); w16(code + at + 2, n);
+        for (unsigned i = 0; i < 5; i++)
+            w16(code + at + 4 + 2 * i, i == 0 ? 0x4000 : 0);
+        for (unsigned i = 0; i < n; i++)
+            w16(code + at + 14 + 2 * i, i % 3);
+        return at + 14 + 2 * n;
+    }
+    w16(code, 0x90);
+    w16(code + 2, count);
+    if (reject) {
+        w16(code + 4, 0x4000);
+        w32(code + 10, 1);
+    }
+    return (0x10 + count) & ~1u;
+}
+
 static unsigned surface_program_bytes(const struct surface_case *test, unsigned variant,
                                      uint8_t *code, struct textured_vector *texture)
 {
     unsigned at = 0, op = test->opcode;
     switch (test->fixture) {
+    case SURFACE_MESH_BYTES:
+        return mesh_bytes(test, variant, code);
     case SURFACE_STREAM: case SURFACE_SHORT:
         w16(code, 5);
         at = 2 + surface_stream(code + 2, 6, 3, 11, 128, test->fixture == SURFACE_SHORT);
@@ -8225,7 +8377,7 @@ static void surface_seed(struct side *side, const struct surface_case *test, uns
                 w16(points + 16 + 0xe, 0x9abc);
             w16(side->image + 0x17aa8, 0x9753);
         } else {
-            w16(global + 0xdca, variant == 2 || variant == 3 || variant == 5);
+            w16(global + 0xdca, (variant == 2 || variant == 3 || variant == 5) ? (mesh_lane ? 0x0100 : 1) : 0);
             w32(global + 0x1298, variant == 3 ? 0x10000 : 0);
             w16(global + 0xb2a, variant == 5 ? 1 : 0xc000);
         }
@@ -8309,6 +8461,8 @@ static void surface_seed(struct side *side, const struct surface_case *test, uns
         w16(side->image + 0x48eb, 0x1000);
         w16(side->image + 0x48ed, 0xe0ff);
     }
+    if (test->fixture == SURFACE_MESH_BYTES)
+        w16(global + 0x12a4, mesh_bit4 ? 0x10 : 0);
     if (test->fixture == SURFACE_MESH && !strcmp(test->name, "wrapper-mesh_triangle"))
         w16(global + 0x12a4, 0x10);
     if (test->fixture == SURFACE_GRID ||
@@ -8824,6 +8978,8 @@ static int surface_witness(const struct surface_case *test, const struct side *s
         bad |= flat_seen.closes != draw;
         break;
     }
+    default:
+        break;
     }
 #undef EXPECT
     return bad;
@@ -8932,9 +9088,14 @@ static unsigned check_surfaces(unsigned *faults, const char *focus)
     surface_bound_separation = focus && !strcmp(focus, "plane-distance");
     if (count_observer)
         *count_observer = surface_shaded_count;
-    for (unsigned i = 0; i < sizeof surface_cases / sizeof *surface_cases; i++) {
-        const struct surface_case *test = surface_cases + i;
+    const struct surface_case *table = mesh_lane ? mesh_cases : surface_cases;
+    const unsigned table_size = mesh_lane ? sizeof mesh_cases / sizeof *mesh_cases : sizeof surface_cases / sizeof *surface_cases;
+    const char *lane = mesh_lane ? "mesh" : "surface";
+    for (unsigned i = 0; i < table_size; i++) {
+        const struct surface_case *test = table + i;
         int case_bad = 0;
+        if (mesh_lane && focus && strcmp(focus, test->name))
+            continue;
         if ((surface_bound_face && (test->fixture != SURFACE_AWAY || test->opcode != 0x1d)) ||
             (surface_bound_separation && test->fixture != SURFACE_SEPARATION))
             continue;
@@ -8946,10 +9107,15 @@ static unsigned check_surfaces(unsigned *faults, const char *focus)
         for (unsigned variant = 0; variant < test->variants; variant++) {
             struct textured_vector texture = {test->name, 0, 0, {{0}}};
             unsigned wrapped_facet = test->fixture == SURFACE_FACET && variant == 3;
-            unsigned code_size = test->fixture == SURFACE_AWAY || wrapped_facet ? WIDE_PROGRAM : 128;
+            unsigned code_size = test->fixture == SURFACE_AWAY || wrapped_facet || mesh_wide_case(test, variant) ? WIDE_PROGRAM : 128;
             uint8_t *program = program_limit - code_size;
             memset(code, 0, code_size);
             unsigned end = surface_program_bytes(test, variant, code, &texture);
+            if (test->fixture == SURFACE_MESH_BYTES && mesh_odd)
+                program -= 1;
+            if (test->fixture == SURFACE_MESH_BYTES && code_size == 128)
+                program -= mesh_shift;
+            surface_bound_odd = test->fixture == SURFACE_MESH_BYTES && mesh_odd;
             surface_facet_vertex_end = test->fixture == SURFACE_FACET ? (wrapped_facet ? 32 + 18 : 18) : 0;
             unsigned marker = test->fixture == SURFACE_LINE_MAP && variant == 0 ? 0 : FLAT_MARKER;
             unsigned final_pc = end + (marker ? 8 : 2);
@@ -9000,14 +9166,15 @@ static unsigned check_surfaces(unsigned *faults, const char *focus)
                 if (shaded_point)
                     memcpy(saved_points + (points - (guard + 0x100000)) + 16, points + 16, 16);
                 if (faulted || (!surface_stopped && !surface_stop_at && esp_after != saved_esp) || surface_pending || flat_pending ||
-                    surface_seen.overflow || flat_seen.overflow || memcmp(program, code, code_size) ||
+                    surface_seen.overflow || flat_seen.overflow ||
+                    (!(test->fixture == SURFACE_MESH_BYTES && mesh_free_pc) && memcmp(program, code, code_size)) ||
                     ((!writable_points || shaded_point) &&
                      memcmp(saved_points, guard + 0x100000, sizeof saved_points)) ||
                     decoys[0] != fnv(guard + 0x1000, 0x1000) || decoys[1] != fnv(guard + 0x201000, 0x1000) ||
                     window_rec[0x7f] != FLAT_CANARY || window_rec[0x81] != FLAT_CANARY ||
                     tile[7] != FLAT_CANARY || tile[sizeof saved_tile - 1] != FLAT_CANARY) {
-                    printf("G3D surface %s variant %u %s fault or guard (fault %u, ESP delta %ld)\n",
-                           test->name, variant, side->name, faulted,
+                    printf("G3D %s %s variant %u %s fault or guard (fault %u, ESP delta %ld)\n",
+                           lane, test->name, variant, side->name, faulted,
                            (long)(int32_t)(esp_after - saved_esp));
                     pair_faults++;
                     break;
@@ -9015,13 +9182,14 @@ static unsigned check_surfaces(unsigned *faults, const char *focus)
                 uint32_t pc = r32(side->image + 0x126) - (uint32_t)(uintptr_t)program;
                 uint32_t actual_marker = r32(global + 0x1298);
                 int bad = surface_stop_at == SHADED_COUNT_BRANCH || surface_stopped != surface_bounded_loop ||
-                          pc != (surface_stopped ? 2 : surface_stop_at ? end : final_pc) ||
+                          (!(test->fixture == SURFACE_MESH_BYTES && mesh_free_pc) &&
+                           pc != (surface_stopped ? 2 : surface_stop_at ? end : final_pc)) ||
                           actual_marker != (surface_stopped || surface_stop_at ? 0 : marker);
                 if (observer) {
                     bad |= surface_witness(test, side, variant, end);
                     if (flat_seen.invalid || cover_divfix - repairs_before != flat_retail_repairs)
-                        printf("G3D surface %s %s clip accounting differ: invalid %u, repairs %lu, clip repairs %u\n",
-                               test->name, side->name, flat_seen.invalid,
+                        printf("G3D %s %s %s clip accounting differ: invalid %u, repairs %lu, clip repairs %u\n",
+                               lane, test->name, side->name, flat_seen.invalid,
                                cover_divfix - repairs_before, flat_retail_repairs);
                     bad |= flat_seen.invalid || cover_divfix - repairs_before != flat_retail_repairs;
                 }
@@ -9039,8 +9207,8 @@ static unsigned check_surfaces(unsigned *faults, const char *focus)
                         bad |= memcmp(output_points, guard + 0x100000, sizeof output_points) != 0;
                     unsigned offset = pair_differs(image[0], image[1], IMAGE_SIZE);
                     if (offset < IMAGE_SIZE) {
-                        printf("G3D surface %s image +%#x: %02x != %02x\n",
-                               test->name, offset, image[0][offset], image[1][offset]);
+                        printf("G3D %s %s image +%#x: %02x != %02x\n",
+                               lane, test->name, offset, image[0][offset], image[1][offset]);
                         bad = 1;
                     }
                     bad |= pair_differs(globals, global, sizeof globals) != sizeof globals ||
@@ -9054,8 +9222,36 @@ static unsigned check_surfaces(unsigned *faults, const char *focus)
                         }
                     }
                 }
-                printf("G3D surface %s variant %u %s: events %u writes %u closes %u pc %u marker %08x %s\n",
-                       test->name, variant, side->name, surface_seen.count, flat_seen.writes,
+                if (mesh_lane && test->fixture == SURFACE_MESH_BYTES) {
+                    /* Rewritten program bytes (0x38 compiles in place), compared retail against ours. */
+                    static uint32_t rewritten[2];
+                    uint32_t bytes = fnv(program, code_size == 128 ? 128 : 64);
+
+                    rewritten[j] = bytes;
+                    if (j)
+                        bad |= rewritten[0] != rewritten[1];
+                    /* Per-case budgets: bridge events and recorded checkpoints stay bounded. */
+                    if (flat_seen.writes + flat_seen.closes > 64 || surface_seen.count > 256) {
+                        printf("G3D mesh %s variant %u %s budget exceeded (bridge %u, events %u)\n", test->name,
+                               variant, side->name, flat_seen.writes + flat_seen.closes, surface_seen.count);
+                        bad = 1;
+                    }
+                    if (mesh_is(test->name, "mesh-fan-unmarked")) {
+                        printf("G3D mesh %s variant %u %s: characterization events %u writes %u closes %u pc %u bytes %08x\n",
+                               test->name, variant, side->name, surface_seen.count, flat_seen.writes,
+                               flat_seen.closes, pc, bytes);
+                        continue;
+                    }
+                    printf("G3D %s %s variant %u %s: events %u writes %u closes %u pc %u marker %08x bytes %08x %s\n",
+                           lane, test->name, variant, side->name, surface_seen.count, flat_seen.writes,
+                           flat_seen.closes, pc, actual_marker, bytes, bad ? "DIFF" : "PASS");
+                    if (bad && side->length)
+                        printf("  imports: %.*s\n", (int)side->length, side->transcript);
+                    case_bad |= bad;
+                    continue;
+                }
+                printf("G3D %s %s variant %u %s: events %u writes %u closes %u pc %u marker %08x %s\n",
+                       lane, test->name, variant, side->name, surface_seen.count, flat_seen.writes,
                        flat_seen.closes, pc, actual_marker, bad ? "DIFF" : "PASS");
                 if (bad && side->length)
                     printf("  imports: %.*s\n", (int)side->length, side->transcript);
@@ -9082,7 +9278,93 @@ static unsigned check_surfaces(unsigned *faults, const char *focus)
     }
     VirtualFree(tile - (0x6000 - sizeof saved_tile), 0, MEM_RELEASE);
     VirtualFree(guard, 0, MEM_RELEASE);
-    printf("G3D surface directed: %u cases, %u differ, %u faults\n", cases, differs, *faults);
+    printf("G3D %s directed: %u cases, %u differ, %u faults\n", lane, cases, differs, *faults);
+    return differs;
+}
+
+/* +0x64 on directed programs.  Vectors override one opcode's (base, offset, multiplier) metadata in the data
+ * image (restored after each) and call the Linkage slot directly: signed metadata, the unsigned count word,
+ * grid-product wrap, an invalid opcode that must keep EDX, and a zero multiplier that must not read an
+ * inaccessible count word. */
+static unsigned check_next_lengths(unsigned *faults)
+{
+    static const struct { const char *name; unsigned op, base, offset, multiplier, override;
+                          uint16_t count, grid0, grid1; int guarded; } v[] = {
+        {"count-8002", 0x90, 0, 0, 0, 0, 0x8002, 0, 0, 0},
+        {"grid-wrap-3fff", 0x15, 0, 0, 0, 0, 0, 0xffff, 0x3fff, 0},
+        {"grid-wrap-ffff", 0x15, 0, 0, 0, 0, 0, 0xffff, 0xffff, 0},
+        {"grid-1-2", 0x15, 0, 0, 0, 0, 0, 1, 2, 0},
+        {"grid-large", 0x15, 0, 0, 0, 0, 0, 0xff, 0x1ff, 0},
+        {"top-opcode-93", 0x93, 0, 0, 0, 0, 0, 0, 0, 0},
+        {"invalid-190", 0x190, 0, 0, 0, 0, 0, 0, 0, 0},
+        {"invalid-ffff", 0xffff, 0, 0, 0, 0, 0, 0, 0, 0},
+        {"fixed-2-2-1-count4", 0x02, (uint16_t)-2, 2, 1, 1, 4, 0, 0, 0},
+        {"neg-offset-8-n2-1", 0x02, 8, (unsigned)-2, 1, 1, 3, 0, 0, 0},
+        {"neg-mult-8-2-n1", 0x02, 8, 2, (unsigned)-1, 1, 3, 0, 0, 0},
+        {"zero-mult-no-read", 0x02, (uint16_t)-2, 2, 0, 1, 0, 0, 0, 1},
+    };
+    unsigned differs = 0, cases = 0;
+    uint8_t *page = VirtualAlloc(NULL, 0x2000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    DWORD old;
+
+    if (!page || !VirtualProtect(page + 0x1000, 0x1000, PAGE_NOACCESS, &old))
+        exit(2);
+    for (unsigned i = 0; i < sizeof v / sizeof *v; i++) {
+        uint32_t result[2][7], esp_delta[2];
+        unsigned bad = 0, fault = 0;
+        uint8_t *at = v[i].guarded ? page + 0x1000 - 2 : page + 0x40;
+
+        memset(page, 0xa5, 0x1000);
+        if (v[i].op < 0x190) {
+            w16(at, v[i].op);
+            if (v[i].op == 0x15) { w16(at + 2, v[i].grid0); w16(at + 4, v[i].grid1); }
+            else if (!v[i].guarded) { w16(at + 2, v[i].count); w16(at - 2, v[i].count); }
+        } else {
+            w16(at, v[i].op);
+        }
+        for (unsigned j = 0; j < 2; j++) {
+            struct side *side = j ? &ours : &retail;
+            uint8_t *meta = side->image + 0x4224 + 8 * (v[i].op < 0x94 ? v[i].op : 0);
+            uint32_t saved[2] = { r32(meta), r32(meta + 4) };
+
+            if (v[i].override)
+                w32(meta, (uint16_t)v[i].base | (v[i].offset & 0xff) << 16 | (v[i].multiplier & 0xff) << 24);
+            call_directed(side, 0x64, 1, (uint32_t)(uintptr_t)at);
+            w32(meta, saved[0]); w32(meta + 4, saved[1]);
+            memcpy(result[j], regs_out, sizeof result[j]);
+            esp_delta[j] = esp_after - saved_esp;
+            fault |= faulted || esp_after != saved_esp;
+            if (j == 1 && memcmp(result[0], result[1], sizeof result[0]))
+                bad = 1;
+            printf("G3D mesh next-lengths %s %s: eax %08x ecx %08x edx %08x esp %d %s\n", v[i].name,
+                   side->name, result[j][0] ? result[j][0] - (uint32_t)(uintptr_t)at : 0, result[j][2],
+                   result[j][3], (int)esp_delta[j], j && (bad || fault) ? "DIFF" : "PASS");
+        }
+        cases++;
+        differs += bad;
+        *faults += fault;
+    }
+    VirtualFree(page, 0, MEM_RELEASE);
+    printf("G3D mesh next-lengths directed: %u cases, %u differ, %u faults\n", cases, differs, *faults);
+    return differs;
+}
+
+static unsigned check_mesh(unsigned *faults, const char *focus)
+{
+    unsigned differs, known = !focus || !strcmp(focus, "next-lengths");
+
+    for (unsigned i = 0; focus && i < sizeof mesh_cases / sizeof *mesh_cases; i++)
+        known |= !strcmp(focus, mesh_cases[i].name);
+    if (!known) {                       /* an unknown focus is a harness error, not a clean zero-case run */
+        printf("g3ddiff mesh focus %s: unknown case\n", focus);
+        ++*faults;
+        return 0;
+    }
+    mesh_lane = 1;
+    differs = check_surfaces(faults, focus);
+    mesh_lane = 0;
+    if (!focus || !strcmp(focus, "next-lengths"))
+        differs += check_next_lengths(faults);
     return differs;
 }
 
@@ -9921,6 +10203,14 @@ int main(int argc, char **argv)
             return faults ? 2 : differ != 0;
         }
 
+        if (!strncmp(focus, "mesh:", 5)) {
+            if (!ours_coff_symbol("_g3dsfb"))
+                return 2;
+            differ = check_mesh(&faults, strcmp(focus + 5, "all") ? focus + 5 : NULL);
+            printf("g3ddiff mesh focus %s: %u differ\n", focus + 5, differ);
+            return faults ? 2 : differ != 0;
+        }
+
         if (!strncmp(focus, "line:", 5)) {
             if (!ours_coff_symbol("_g3dlnb"))
                 return 2;
@@ -10040,6 +10330,14 @@ int main(int argc, char **argv)
 
         differ += check_transforms(&transform_faults, NULL);
         if (transform_faults)
+            return 2;
+    }
+    /* The mesh lane runs observed builds only, with its own setup and counters. */
+    if (ours_coff_symbol("_g3dsfb")) {
+        unsigned mesh_faults = 0;
+
+        differ += check_mesh(&mesh_faults, NULL);
+        if (mesh_faults)
             return 2;
     }
     memcpy(cover_drawn, line_draw_coverage, sizeof cover_drawn);

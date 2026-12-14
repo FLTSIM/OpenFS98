@@ -25,7 +25,7 @@
 #ifndef G3D_MESH_NAME
 #  define G3D_MESH_NAME g3d_mesh_compile
 #endif
-#include "fs98/abi.h"
+#include "g3d_mesh.h"
 
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(FS98_PORTABLE_FP)
 #  define MESH_X87 1
@@ -912,7 +912,7 @@ static int surface(uint32_t p, uint32_t points)
  * 0x81 (by next, +0x64) to a surface (its 0x05 a 0x02 too, or after a
  * 0x18's 0x18 bytes), face or facet, which becomes a mesh.  points is
  * .data+0x12a's table.  0, as retail's eax. */
-uint32_t G3D_MESH_NAME(uint32_t program, uint32_t points, uint32_t (FS98_STDCALL *next)(uint32_t))
+uint32_t G3D_MESH_NAME(fs98_addr program, fs98_addr points, g3d_mesh_successor next)
 {
     uint32_t a;
 

@@ -1,7 +1,9 @@
 /* Texture-name catalogue and host file services, .text+0x1d20..+0x2332. */
 typedef uint32_t (FS98_STDCALL *multip_list_clear_fn)(void *);
 typedef int32_t (FS98_STDCALL *multip_compare_fn)(const void *, const void *, uint32_t);
+#if defined(FS98_RETAIL_ABI)
 typedef void *(FS98_STDCALL *multip_g3d_next_fn)(const void *);
+#endif
 typedef int32_t (FS98_STDCALL *multip_current_path_fn)(char *);
 typedef uint32_t (FS98_STDCALL *multip_string_resource_fn)(uint32_t, char *, uint32_t);
 typedef int32_t (FS98_STDCALL *multip_split_path_fn)(const char *, char *, char *, char *, int32_t *);
@@ -83,7 +85,12 @@ int32_t FS98_STDCALL multip_texture_catalogue(const void *model, uint32_t size)
                 if (HOST_FN(0x21c, multip_copy_fn)(entry, name, 14) != 0) return -1;
             }
         }
+#if defined(FS98_RETAIL_ABI)
         record = (*(multip_g3d_next_fn *)(uintptr_t)(M32(0x2c) + 0x64))(record);
+#else
+        fs98_g3d_next_instruction next = *(fs98_g3d_next_instruction *)(uintptr_t)(M32(0x2c) + 0x64);
+        record = (const uint8_t *)(uintptr_t)next(ADDR(record));
+#endif
     }
     return 0;
 }

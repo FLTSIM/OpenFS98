@@ -18,6 +18,7 @@ Usage: tools/g3d_breaks.py [N] [name...]       (from the repository root,
        (src/g3d/g3d_mesh.c, FS98_PORTABLE_FP) that g3ddiff-meshc-run builds into G3D_ours.dll
 """
 import break_verdict as bv
+from collections import Counter
 import break_select
 from contextlib import nullcontext
 import fcntl
@@ -1421,6 +1422,163 @@ TRANSFORM_COLLATERAL = {
 }
 
 
+# Story 1.9g2k: the reader and 0x38 compiler interface.  Plain source edits, scored on the random corpus
+# (directed `mesh:` fixtures that name each witness are not built yet; see the story's implementer notes).
+MESH_MUTATIONS = {
+    "next-signed-count": "0x8002 successor",
+    "next-grid-product": "grid successor",
+    "mesh-compile-gate": "gate bit",
+    "mesh-compile-pc": "redispatch at the rewritten opcode",
+    "mesh-skip-next": "successor skips two bytes",
+    "mesh-fan-last": "second triangle",
+    "mesh-polygon-close": "inter-polygon close",
+    "mesh-first-latch": "next submission",
+    "mesh-map-width": "high-byte map word",
+    "mesh-handler-align": "odd PC and count",
+}
+
+
+def mesh_baseline_entries(source_text):
+    """The same ten edits in the b0a9114 text (registers and the +0x64 service body), for the paired run."""
+    if "static void op_mesh(void)" not in source_text:
+        return {}
+    entries = {}
+
+    def add(name, function, before, after):
+        entries[name] = surface_edit(source_text, name, function, before, after)
+
+    add("next-signed-count", "next_instruction_body", "SET_BX(M16(eax + edi));",
+        "ebx = (uint32_t)(int32_t)(int16_t)M16(eax + edi);")
+    add("next-grid-product", "next_instruction_body", "ecx += edx * 4;", "ecx += (uint16_t)edx * 4;")
+    add("mesh-compile-gate", "op_compile_mesh", "M8(eax + 0x12a4) & 0x10", "M8(eax + 0x12a4) & 0x08")
+    add("mesh-compile-pc", "op_compile_mesh", "        M16(V(0x206fd6c8)) = 0;\n        return;",
+        "        M16(V(0x206fd6c8)) = 0;\n        M32(V(0x206f9126)) += 2;\n        return;")
+    macro = "#define g3d_compile_mesh(p) g3d_mesh_compile((p), M32(V(0x206f912a)), g3d_next_instruction)"
+    assert source_text.count(macro) == 1
+    entries["mesh-skip-next"] = ("mesh-skip-next", macro,
+        "static uint32_t FS98_STDCALL mesh_skip_two(uint32_t p) { return p + 2; }\n"
+        "#define g3d_compile_mesh(p) g3d_mesh_compile((p), M32(V(0x206f912a)), mesh_skip_two)")
+    add("mesh-fan-last", "op_mesh", "                last = v;\n", "")
+    add("mesh-polygon-close", "op_mesh", "                        mesh_close();\n                        M16(V(0x206fd6c8)) = 0xffff;",
+        "                        M16(V(0x206fd6c8)) = 0xffff;")
+    add("mesh-first-latch", "mesh_vertex", "        M32(V(0x206fd6cc)) = 0;\n", "")
+    add("mesh-map-width", "mesh_facing", "        if (M16(edi + 0xdca) != 0)\n            goto map;\n        goto out;",
+        "        if (M8(edi + 0xdca) != 0)\n            goto map;\n        goto out;")
+    add("mesh-handler-align", "op_mesh", "eax = (count + M32(V(0x206f9126)) + 0x10) & ~1u;",
+        "eax = count + M32(V(0x206f9126)) + 0x10;")
+    return entries
+
+
+def mesh_entries(source_text):
+    if "static fs98_addr mesh_end(" not in source_text:
+        return mesh_baseline_entries(source_text)
+    entries = {}
+
+    def add(name, function, before, after):
+        entries[name] = surface_edit(source_text, name, function, before, after)
+
+    add("next-signed-count", "instruction_next", "uint16_t count = M16(program + (uint32_t)offset);",
+        "int16_t count = M16(program + (uint32_t)offset);")
+    add("next-grid-product", "instruction_next", "result.length += 4u * result.detail;",
+        "result.length += 4u * (uint16_t)result.detail;")
+    add("mesh-compile-gate", "op_compile_mesh", "M8(eax + 0x12a4) & 0x10", "M8(eax + 0x12a4) & 0x08")
+    add("mesh-compile-pc", "op_compile_mesh", "        M16(V(0x206fd6c8)) = 0;\n        return;",
+        "        M16(V(0x206fd6c8)) = 0;\n        M32(V(0x206f9126)) += 2;\n        return;")
+    add("mesh-skip-next", "mesh_successor", "return instruction_next(program, 0).address;", "return program + 2;")
+    add("mesh-fan-last", "mesh_fan", "        last = current;\n", "")
+    add("mesh-polygon-close", "mesh_polygons", "                mesh_close();\n                M16(V(0x206fd6c8)) = 0xffff;",
+        "                M16(V(0x206fd6c8)) = 0xffff;")
+    add("mesh-first-latch", "mesh_vertex", "        M32(V(0x206fd6cc)) = 0;\n", "")
+    add("mesh-map-width", "mesh_facing", "        if (M16(edi + 0xdca) != 0)\n            goto map;\n        goto out;",
+        "        if (M8(edi + 0xdca) != 0)\n            goto map;\n        goto out;")
+    add("mesh-handler-align", "mesh_end", "(late_program + count + 0x10u) & ~1u", "late_program + count + 0x10u")
+    # The inherited length edits, re-anchored on the shared successor calculation (same substitutions).
+    add("length-round", "instruction_next", "((uint32_t)product + 1u) & ~1u", "(uint32_t)product + 1u")
+    add("length-0x15", "instruction_next", "if (opcode == 0x15) {", "if (opcode == 0x16) {")
+    add("length-top", "instruction_next", "if (opcode <= 0x93) {", "if (opcode < 0x93) {")
+    add("leftover-ecx", "next_instruction_body", "    ecx = next.length;\n", "    ecx = 0;\n")
+    return entries
+
+
+# Named directed witnesses of the `mesh:` lane: mutation -> the exact `case:variant` rows that must DIFF on ours
+# (retail rows all PASS).  Rows are address-free case/variant names from the frozen inventory.
+MESH_INVENTORY = {"mesh-map-word": 6, "mesh-fans": 7, "mesh-polygons": 7, "mesh-successor": 7, "mesh-compile": 9,
+                  "mesh-fans@b": 7, "mesh-polygons@b": 7, "mesh-successor@b": 7, "mesh-compile@b": 9}
+MESH_NEXT_LENGTHS = ("count-8002", "grid-wrap-3fff", "grid-wrap-ffff", "grid-1-2", "grid-large", "top-opcode-93", "invalid-190",
+                     "invalid-ffff", "fixed-2-2-1-count4", "neg-offset-8-n2-1", "neg-mult-8-2-n1", "zero-mult-no-read")
+
+
+def _rows(case, variants):
+    return {f"{case}:{v}" for v in variants}
+
+
+MESH_WITNESSES = {
+    "next-signed-count": {"next-lengths:count-8002"},
+    "next-grid-product": {"next-lengths:grid-large"},
+    "mesh-compile-gate": {"mesh-compile:0", "mesh-compile:2", "mesh-compile:3", "mesh-compile:4", "mesh-compile:5", "mesh-compile:6", "mesh-compile:7", "mesh-compile:8", "mesh-compile@b:0", "mesh-compile@b:2", "mesh-compile@b:3", "mesh-compile@b:4", "mesh-compile@b:5", "mesh-compile@b:6", "mesh-compile@b:7", "mesh-compile@b:8"},
+    "mesh-compile-pc": {"mesh-compile:0", "mesh-compile:2", "mesh-compile:3", "mesh-compile:4", "mesh-compile:5", "mesh-compile:6", "mesh-compile:7", "mesh-compile:8", "mesh-compile@b:0", "mesh-compile@b:2", "mesh-compile@b:3", "mesh-compile@b:4", "mesh-compile@b:5", "mesh-compile@b:6", "mesh-compile@b:7", "mesh-compile@b:8"},
+    "mesh-skip-next": {"mesh-compile:2", "mesh-compile:3", "mesh-compile@b:2", "mesh-compile@b:3"},
+    "mesh-fan-last": {"mesh-compile:0", "mesh-compile:2", "mesh-compile:3", "mesh-compile:5", "mesh-compile:6", "mesh-compile:7", "mesh-compile@b:0", "mesh-compile@b:2", "mesh-compile@b:3", "mesh-compile@b:5", "mesh-compile@b:6", "mesh-compile@b:7", "mesh-fans:0", "mesh-fans:4", "mesh-fans@b:0", "mesh-fans@b:4", "mesh-successor:3", "mesh-successor:5", "mesh-successor@b:3", "mesh-successor@b:5"},
+    "mesh-polygon-close": {"mesh-polygons:0", "mesh-polygons@b:0"},
+    "mesh-first-latch": {"mesh-map-word:0", "mesh-map-word:1", "mesh-map-word:2", "mesh-polygons:0", "mesh-polygons:2", "mesh-polygons:4", "mesh-polygons:5", "mesh-polygons@b:0", "mesh-polygons@b:2", "mesh-polygons@b:4", "mesh-polygons@b:5", "mesh-successor:0", "mesh-successor:2", "mesh-successor:4", "mesh-successor:6", "mesh-successor@b:0", "mesh-successor@b:2", "mesh-successor@b:4", "mesh-successor@b:6"},
+    "mesh-map-width": {"mesh-map-word:2", "mesh-map-word:3"},
+    "mesh-handler-align": {"mesh-fans:0", "mesh-fans:2", "mesh-fans:6", "mesh-fans@b:0", "mesh-fans@b:2", "mesh-fans@b:6", "mesh-map-word:0", "mesh-map-word:1", "mesh-map-word:2", "mesh-map-word:3", "mesh-map-word:4", "mesh-map-word:5", "mesh-polygons:3", "mesh-polygons:5", "mesh-polygons@b:3", "mesh-polygons@b:5", "mesh-successor:0", "mesh-successor:1", "mesh-successor:4", "mesh-successor:5", "mesh-successor:6", "mesh-successor@b:0", "mesh-successor@b:1", "mesh-successor@b:4", "mesh-successor@b:5", "mesh-successor@b:6"},
+}
+# The re-anchored inherited length edits: the next-lengths rows that must differ on ours, on both trees.  Both
+# product parities appear (count 4 and 8002 are even and differ for length-round, count 3 is odd and does not);
+# leftover-ecx is the terminal-ECX edit and shows on every valid vector.
+LENGTH_WITNESSES = {
+    "length-round": {"next-lengths:count-8002", "next-lengths:fixed-2-2-1-count4"},
+    "length-0x15": {"next-lengths:grid-1-2", "next-lengths:grid-large", "next-lengths:grid-wrap-3fff"},
+    "length-top": {"next-lengths:top-opcode-93"},
+    "leftover-ecx": {"next-lengths:count-8002", "next-lengths:fixed-2-2-1-count4", "next-lengths:grid-1-2", "next-lengths:grid-large", "next-lengths:grid-wrap-3fff", "next-lengths:grid-wrap-ffff", "next-lengths:neg-mult-8-2-n1", "next-lengths:neg-offset-8-n2-1", "next-lengths:top-opcode-93", "next-lengths:zero-mult-no-read"},
+}
+
+
+# Retail rows of the next-lengths vectors, frozen: (eax, ecx, edx) with eax relative to the program.
+MESH_NEXT_RETAIL = {
+    "count-8002": ("00008011", "00008011", "00000001"), "grid-wrap-3fff": ("00000012", "00000012", "40000000"),
+    "grid-wrap-ffff": ("00000012", "00000012", "00000000"), "grid-1-2": ("0000002a", "0000002a", "00000006"),
+    "grid-large": ("00080012", "00080012", "00020000"), "top-opcode-93": ("00000004", "00000004", "00000000"),
+    "invalid-190": ("00000000", "00000000", "44444444"), "invalid-ffff": ("00000000", "00000000", "44444444"),
+    "fixed-2-2-1-count4": ("00000002", "00000002", "00000001"),
+    "neg-offset-8-n2-1": ("0000000c", "0000000c", "00000001"),
+    "neg-mult-8-2-n1": ("00000006", "00000006", "ffffffff"),
+    "zero-mult-no-read": ("00000000", "fffffffe", "00000000"),
+}
+
+
+def mesh_witness(name, output, observed):
+    """True unless the observed mesh lane fails its exact occurrence inventory (every case/variant/side row once,
+    every next-lengths row once with the frozen retail fields), or fails to show exactly the pinned rows
+    differing on ours, reconciled with both summaries."""
+    if name not in MESH_WITNESSES or not observed:
+        return True
+    rows = re.findall(r"^G3D mesh (mesh-[\w@-]+) variant (\d+) (retail|ours): .* (PASS|DIFF)$", output, re.M)
+    nrows = re.findall(r"^G3D mesh next-lengths ([\w-]+) (retail|ours): eax ([0-9a-f]{8}) ecx ([0-9a-f]{8}) "
+                       r"edx ([0-9a-f]{8}) esp 0 (PASS|DIFF)$", output, re.M)
+    want = Counter((c, str(v), side) for c, n in MESH_INVENTORY.items() for v in range(n) for side in ("retail", "ours"))
+    nwant = Counter((n, side) for n in MESH_NEXT_LENGTHS for side in ("retail", "ours"))
+    if Counter((c, v, side) for c, v, side, _ in rows) != want or Counter((n, side) for n, side, *_ in nrows) != nwant:
+        return False
+    if any(v != "PASS" for *_, side, v in rows if side == "retail"):
+        return False
+    for n, side, eax, ecx, edx, verdict in nrows:
+        if side == "retail" and (verdict != "PASS" or (eax, ecx, edx) != MESH_NEXT_RETAIL[n]):
+            return False
+        if side == "ours" and (verdict == "PASS") != ((eax, ecx, edx) == MESH_NEXT_RETAIL[n]):
+            return False                      # a DIFF row must show a different field, a PASS row the same ones
+    differing = ({f"{c}:{i}" for c, i, side, v in rows if side == "ours" and v == "DIFF"}
+                 | {f"next-lengths:{n}" for n, side, *_, v in nrows if side == "ours" and v == "DIFF"})
+    cases = {w.split(":")[0] for w in differing}
+    ndiff = len([w for w in differing if w.startswith("next-lengths")])
+    summary = re.findall(r"^G3D mesh directed: (\d+) cases, (\d+) differ, (\d+) faults$", output, re.M)
+    nsummary = re.findall(r"^G3D mesh next-lengths directed: (\d+) cases, (\d+) differ, (\d+) faults$", output, re.M)
+    return (differing == MESH_WITNESSES[name]
+            and summary == [(str(len(MESH_INVENTORY) + 1), str(len({c for c in cases if c != "next-lengths"})), "0")]
+            and nsummary == [(str(len(MESH_NEXT_LENGTHS)), str(ndiff), "0")])
+
+
 def transform_lane(output, focus=None, observer=True):
     summaries = re.findall(r"^G3D transform directed: (\d+) cases, (\d+) differ, (\d+) faults$", output, re.M)
     assert len(summaries) == 1, summaries
@@ -1591,10 +1749,11 @@ def entries_for_source(source_text, broad=False):
     transforms = transform_entries(source_text)
     available.update((name, transforms[name]) for name in TRANSFORM_MUTATIONS)
     available.update((name, entry) for name, entry in transforms.items() if name not in TRANSFORM_MUTATIONS)
+    available.update(mesh_entries(source_text))
     return [entry for name, entry in available.items()
             if all(observer in source_text for observer in ENTRY_OBSERVERS.get(name, ()))
             and (name != "ground-count-word" or "_g3dtfb" in source_text)
-            and (broad or name in FOCUSED_BREAKS or name in surface or name in LINE_NEW or name in TRANSFORM_MUTATIONS)]
+            and (broad or name in FOCUSED_BREAKS or name in surface or name in LINE_NEW or name in TRANSFORM_MUTATIONS or name in MESH_MUTATIONS)]
 
 
 # The first odd X-high and Y-low crossings are outbound. The saved-slot
@@ -1941,6 +2100,7 @@ def scored_verdict(entry, run, last, dispatch, line_focus, transform_focus, sour
     flat_fields = flat_witness(name, run.stdout) if "_g3dflb" in source_text or name.startswith("facet-") else True
     caught = (not lane_fault and completed_difference and transform_ok and line_ok and bool(witnessed) and bool(flat_fields) and
               st_pc_marker_witness(name, run.stdout) and surface_consistent and
+              mesh_witness(name, run.stdout, "_g3dsfb" in source_text) and
               surface_witness(name, run.stdout, observed="_g3dsfb" in source_text))
     crashed = lane_fault or (not completed_difference and run.returncode != 0)
     same = (run.returncode == 0 and surface_consistent and transform_ok

@@ -9,6 +9,7 @@ import fcntl
 import json
 import os
 import pwd
+import random
 from pathlib import Path
 import re
 import shutil
@@ -22,6 +23,7 @@ import uuid
 
 GIB = 1024 ** 3
 DISPLAY_FIRST = 200
+DISPLAY_SPREAD = 4096
 DISPLAY_WAIT = 15
 DRAIN_WAIT = 30
 X_STOP_WAIT = 10
@@ -582,7 +584,9 @@ class Worker:
 
     def display(self):
         deadline = time.monotonic() + DISPLAY_WAIT
-        for candidate in range(DISPLAY_FIRST, 65536):
+        # a random start keeps concurrent lanes from all probing :200, :201, ... and timing out on collisions
+        start = DISPLAY_FIRST + random.randrange(DISPLAY_SPREAD)
+        for candidate in [*range(start, 65536), *range(DISPLAY_FIRST, start)]:
             if self.stop.is_set():
                 raise Cancelled('display setup interrupted')
             if time.monotonic() >= deadline:

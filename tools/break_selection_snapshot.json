@@ -796,7 +796,17 @@
       "define-zext",
       "define-fresh-code",
       "colour-snapshot-xyz",
-      "shaded-wrong-stride"
+      "shaded-wrong-stride",
+      "next-signed-count",
+      "next-grid-product",
+      "mesh-compile-gate",
+      "mesh-compile-pc",
+      "mesh-skip-next",
+      "mesh-fan-last",
+      "mesh-polygon-close",
+      "mesh-first-latch",
+      "mesh-map-width",
+      "mesh-handler-align"
     ],
     "gauge_breaks.py": [
       "737flaps-install-order",

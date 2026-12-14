@@ -14,9 +14,6 @@
 - source_spec: `docs/implementation/spec-1-4-module-data-decompiled-no-raw-dumps-in-git.md`
   summary: Every other module's data image is still a raw dump or is generated from `orig/` by a `tools/gen_*.py`. Later slices convert them and shrink the allowlist to empty.
   evidence: `tools/raw_dumps_allowed.txt` is the list (`python3 tools/check_raw_dumps.py` fails when an entry stops being an offender).
-- source_spec: `docs/implementation/spec-1-4-module-data-decompiled-no-raw-dumps-in-git.md`
-  summary: tools/check_raw_dumps.py only scans src/ and include/; several harness fixtures in tools/difftest/ (panels_funcs.inc, hg2d_draw_suite.inc, multip_send.inc, g3ddiff.c) hold long literal runs that may be retail data.
-  evidence: the review's wider rule found 64–270-literal runs there; whether each is retail data or a hand-made vector needs a look per file.
 - source_spec: `docs/implementation/spec-1-4b-generators-reading-orig-and-world-tables.md`
   summary: The 14 remaining `gen:` entries after slice 13 (45 before slice 4, 34 before slice 5) in `tools/raw_dumps_allowed.txt` still need converting. Slice 4 moved the seven `*_runtime` scripts, `gen_host_resources` and `gen_main_bitmap` to `resource:`; `gen_options_tables` and `gen_sim_tables` are retired.
   evidence: `gen:` by module -- ACONTAIN, ADVDRV, ANALYSIS, ATC, BOOSTER, CONTROLS, DEMO, DYNAMIC, FACIL, FE, G3D, LANDME, PANELS, REALITY, SOUND, WEATHERM, WINDOW: `gen_<m>_data.py`; HOST: `gen_host_data` (also pins the reference `FLTSIM98.EXE` by SHA-256 for the host build), `gen_host_rt_tables`; MAIN: `gen_main_data`; MULTIP: `gen_multip_data`; SIM1: `gen_sim1_data/native`; SIMSUI: `gen_simsui_native` (embeds retail `.data` into `bin/`), `gen_simsui_tables`; MDLs and gauges: `build_mdls`, `gen_mdl_crash`, `gen_gauges`; test DLLs: `gen_warning_data`, `gen_suction_data`.
@@ -351,3 +348,23 @@
 - After the wide proof, `~/openfs98-verify/private-leases/` held one unlocked stale budget file,
   `70883b6a969e40de843aefe3516bbbd3.budget`, containing `[66308, 12]`. The run releases the lock at
   exit and leaves its own budget file on disk. The next acquirer reclaims it when it checks capacity.
+
+## Story 1.9g2k close-out (2026-12-14)
+
+- source_spec: `docs/implementation/spec-1-9g2k-g3d-mesh-reader-and-compiler-interface-explicit.md`
+  summary: RESOLVED. Story 1.9g2k passes explicit operands through the mesh reader and compiler and shares a typed successor with ABI-off G3D `+0x64` and MULTIP.
+  evidence: Full proof passed 2026-12-14 (`~/openfs98-verify/p19g2k/run.XUPYCx/queue.done`, `queue.log` and `comparison.log`). Identity compared 1,234 artifacts with zero unexpected differences. Paired N=20000 G3D, all 19 HG2D suites, MULTIP and WINDOW passed. MULTIP matched 34,958 pointer faults per tree. The 100,000-polygon compiler comparison had zero differences, the live and integrated successor lanes passed, and the successor-plus2 control produced 62 differences in each C path. Private phases matched across 307 rows and reduced width-one/width-12 parity matched across 15. Each tree caught 150/151 scored breaks with the historical `plane-facet-skip` crash as the sole miss, completed 118/118 inherited and 8/8 broad runs, caught 3/4 normalization breaks with `norm-clamp-edge` equivalent, and caught both portable breaks. Mixed PE32 and surface probes, software flights and sound controls, Direct3D with empty retry lists, and the register comparison passed. See the spec's Verification section for per-gate evidence and timing.
+
+## Story 1.9g2k (deferred by user decision, 2026-12-13)
+
+- MULTIP ABI-off `+42` catalogue walk: no dynamic run. A directed multipdiff walk (grid words (1,2) to a name at
+  +42, decoy at +18, wrong-slot control) overflowed the stack under Wine and was reverted. Coverage is the
+  compiled call site (`call *100(%eax)`, caller cleanup), the `+0x64` probe and the CD-backed texture fixture.
+- Unmarked first fan (G3D-16): only the bounded zero-seed pin `mesh-fan-unmarked` gates it. The fixed-stack CD
+  characterization (seeded centre slot and incoming last-edge ECX) is not built.
+- Mesh register checkpoints not observed directly: late-PC alias update, loop-edge/ESP residues at the CD
+  addresses, packer `ret 0x24` (seen only through rewritten bytes and PC), field-by-field HG2D bridge payloads
+  (pinned as ordered counts plus full stream equality), and the `0x18` surface compile in g3ddiff (it faults in the
+  harness; g3dmeshdiff covers it).
+- g3dmeshdiff's live lane checks dispatch order through the rebuilt successor, not real interpreter dispatch after
+  the compile.

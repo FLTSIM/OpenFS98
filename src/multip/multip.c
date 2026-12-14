@@ -17,7 +17,7 @@
 
 #include "fs98/linkage.h"
 
-#include "fs98/abi.h"
+#include "fs98/g3d.h"
 
 #define MULTIP_IMAGE_SIZE       0x1000
 #define MULTIP_LINKAGE          0x0058

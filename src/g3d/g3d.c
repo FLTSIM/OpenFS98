@@ -35,6 +35,7 @@
 #include "fs98/linkage.h"
 #include "fs98/host.h"
 #include "fs98/g3d.h"
+#include "g3d_mesh.h"
 
 #define G3D_IMAGE_SIZE 0x18450u
 #define G3D_DATA_VA    0x206f9000u    /* retail's .data */
@@ -7592,17 +7593,17 @@ static int mesh_facing(uint32_t p)
             goto map;
         goto out;
     }
-    plane_facing();
+    uint32_t behind = plane_facing_core(p);
+
     eax = 0;
-    if (sf) {
+    if (behind) {
         draw = 0;
         goto out;
     }
     edi = G;
     if (M16(edi + 0xdca) != 0)
         goto map;
-    shade();
-    shade_colour();
+    shade_colour_core(shade_core(p));
     goto out;
 map:
     if (M32(edi + 0x1298) != 0) {
@@ -7625,11 +7626,11 @@ static void mesh_triangle(uint32_t a, uint32_t b, uint32_t c)
     op_surface();
     M32(V(0x206f9126)) -= 2;
     eax = a;
-    table_first();
+    indexed_flat_first(a);
     eax = b;
-    table_next();
+    indexed_flat_next(b);
     eax = c;
-    table_next();
+    indexed_flat_next(c);
     polygon_close();
     edi = keep_edi, esi = keep_esi, ebp = keep_ebp, ebx = keep_ebx;
 }
@@ -7650,12 +7651,12 @@ static void mesh_vertex(uint32_t index)
 {
     uint32_t keep_ebx = ebx, keep_ebp = ebp, keep_esi = esi, keep_edi = edi;
 
-    eax = index;
+    eax = index;                                /* retail passes it in EAX */
     if (M32(V(0x206fd6cc)) == 1) {
-        table_first();
+        indexed_flat_first(index);
         M32(V(0x206fd6cc)) = 0;
     } else {
-        table_next();
+        indexed_flat_next(index);
     }
     edi = keep_edi, esi = keep_esi, ebp = keep_ebp, ebx = keep_ebx;
 }
@@ -7679,58 +7680,90 @@ static void mesh_close(void)
  * The counter goes past the bytes, to an even address.
  *
  * Retail keeps the fan's centre in a local the call to the plane's test
- * moves out from under it (its ret 4 shifts the frame by the argument it
+ * moves out from under it (RETAIL BUG (kept): G3D-16; its ret 4 shifts the frame by the argument it
  * pops): the centre starts as whatever was in the stack slot, the count's
  * slot is read for the count.  So a fan whose first byte lacks its top bit
  * draws from a centre nothing set -- not reproducible (it starts 0 here),
  * and g3ddiff never generates one. */
-static void op_mesh(void)
+static void mesh_fan(fs98_addr stream, uint16_t count, uint32_t base)
 {
-    uint32_t pc = M32(V(0x206f9126)), at = pc + 0xe, count, base, i;
+    uint32_t consumed = 0;
     uint32_t centre = 0, last = 0;
 
-    count = M16(pc + 2);
-    if (mesh_facing(pc + 4)) {
-        base = M8(at);
-        at++;
-        if (M8(G + 0x12a4) & 0x10) {
-            for (i = 0; (int32_t)i < (int32_t)count; ) {
-                uint32_t b = M8(at + i), v;
+    while (consumed < count) {
+        uint8_t marker = M8(stream + consumed);
 
-                if (b & 0x80) {
-                    centre = (b & 0x7f) + base;
-                    last = M8(at + i + 1) + base;
-                    i += 2;
-                }
-                v = M8(at + i) + base;
-                i++;
-                mesh_triangle(centre, last, v);
-                last = v;
-            }
-        } else {
-            M16(V(0x206fd6c8)) = 0xffff;
-            mesh_surface();
-            for (i = 0; (int32_t)i < (int32_t)count; ) {
-                if (M8(at + i) & 0x80) {
-                    if (i != 0) {
-                        mesh_close();
-                        M16(V(0x206fd6c8)) = 0xffff;
-                        mesh_surface();
-                    }
-                    mesh_vertex((M8(at + i) & 0x7f) + base);
-                    i++;
-                    mesh_vertex(M8(at + i) + base);
-                    i++;
-                }
-                mesh_vertex(M8(at + i) + base);
-                i++;
-            }
-            mesh_close();
+        /* RETAIL BUG (kept): G3D-15 -- a marker reads the next byte whatever the count; a first byte without
+         * the marker draws from a centre nothing set (G3D-16, zero here). */
+        if (marker & 0x80) {
+            centre = (marker & 0x7fu) + base;
+            last = M8(stream + consumed + 1) + base;
+            consumed += 2;
         }
+        uint32_t current = M8(stream + consumed) + base;
+
+        consumed++;
+        mesh_triangle(centre, last, current);
+        last = current;
+    }
+}
+
+static void mesh_polygons(fs98_addr stream, uint16_t count, uint32_t base)
+{
+    uint32_t consumed = 0;
+
+    M16(V(0x206fd6c8)) = 0xffff;
+    mesh_surface();
+    while (consumed < count) {
+        if (M8(stream + consumed) & 0x80) {
+            if (consumed != 0) {
+                mesh_close();
+                M16(V(0x206fd6c8)) = 0xffff;
+                mesh_surface();
+            }
+            /* Reload after close/open, and read the whole group even if
+             * the count ends inside it. RETAIL BUG (kept): G3D-15 */
+            uint32_t first = (M8(stream + consumed) & 0x7fu) + base;
+
+            consumed++;
+            mesh_vertex(first);
+            uint32_t second = M8(stream + consumed) + base;
+
+            consumed++;
+            mesh_vertex(second);
+        }
+        uint32_t current = M8(stream + consumed) + base;
+
+        consumed++;
+        mesh_vertex(current);
+    }
+    mesh_close();
+}
+
+static fs98_addr mesh_end(fs98_addr late_program, uint16_t count)
+{
+    return (late_program + count + 0x10u) & ~1u;
+}
+
+static void op_mesh(void)
+{
+    fs98_addr program = M32(V(0x206f9126));
+    uint16_t count = M16(program + 2);
+
+    if (mesh_facing(program + 4)) {
+        uint32_t base = M8(program + 0xe);
+        fs98_addr stream = program + 0xf;
+
+        if (M8(G + 0x12a4) & 0x10)
+            mesh_fan(stream, count, base);
+        else
+            mesh_polygons(stream, count, base);
     }
     M8(V(0x206f9125)) = 0;
     M16(G + 0xc90) = 0;
-    eax = (count + M32(V(0x206f9126)) + 0x10) & ~1u;
+    fs98_addr late_program = M32(V(0x206f9126));
+
+    eax = mesh_end(late_program, count);
     M32(V(0x206f9126)) = eax;
 }
 
@@ -7874,17 +7907,17 @@ done:
  * on the nop.  Otherwise the polygon flag 0x206fd6c8 set and on past it.
  * The compiler is g3d_mesh.c's C, given the point table (.data+0x12a) and
  * +0x64 as retail's instructions use them. */
-uint32_t g3d_mesh_compile(uint32_t program, uint32_t points,
-                          uint32_t (FS98_STDCALL *next)(uint32_t));
-uint32_t FS98_STDCALL g3d_next_instruction(uint32_t p) __asm__("_next_instruction");
-#define g3d_compile_mesh(p) g3d_mesh_compile((p), M32(V(0x206f912a)), g3d_next_instruction)
+static fs98_addr mesh_successor(fs98_addr program);
 
 static void op_compile_mesh(void)
 {
     eax = G;
     if (M8(eax + 0x12a4) & 0x10) {
-        ecx = M32(V(0x206f9126));
-        g3d_compile_mesh(ecx);
+        fs98_addr program = M32(V(0x206f9126));
+        fs98_addr points = M32(V(0x206f912a));
+
+        ecx = program;
+        eax = g3d_mesh_compile(program, points, mesh_successor);
         M16(V(0x206fd6c8)) = 0;
         return;
     }
@@ -15255,46 +15288,59 @@ static void frame_tick_body(const uint32_t *arg)
 /* 0x206e2850 -- +0x64: the address after the instruction at (p), by the
  * length word beside each handler in the opcode table (0x206fd224); 0 for
  * an opcode past 0x93 or a length that is not positive. */
+struct instruction_successor {
+    fs98_addr address;
+    uint32_t length;
+    uint32_t detail;
+};
+
+static struct instruction_successor instruction_next(fs98_addr program, uint32_t incoming_edx)
+{
+    uint16_t opcode = M16(program);
+    struct instruction_successor result = { 0, 0, incoming_edx };
+
+    if (opcode <= 0x93) {
+        uint32_t metadata = M32(V(0x206fd224) + 8u * opcode);
+        int32_t offset = (int8_t)(metadata >> 16);
+        int32_t multiplier = (int8_t)(metadata >> 24);
+
+        result.length = (uint32_t)(int32_t)(int16_t)metadata;
+        result.detail = (uint32_t)multiplier;
+        if (multiplier != 0) {
+            uint16_t count = M16(program + (uint32_t)offset);
+            int32_t product = count * multiplier;
+
+            result.length += ((uint32_t)product + 1u) & ~1u;
+        }
+        if (opcode == 0x15) {
+            uint32_t columns = (uint32_t)M16(program + 2) + 1u;
+            uint32_t rows = (uint32_t)M16(program + 4) + 1u;
+
+            result.detail = columns * rows;
+            result.length += 4u * result.detail;
+        }
+        if ((int32_t)result.length > 0)
+            result.address = program + result.length;
+    }
+    return result;
+}
+
+static fs98_addr mesh_successor(fs98_addr program)
+{
+    return instruction_next(program, 0).address;
+}
+
+#if defined(FS98_RETAIL_ABI)
 SERVICE(next_instruction, 4);
 static void next_instruction_body(const uint32_t *arg)
 {
-    edi = arg[0];
-    ecx = 0;
-    SET_SI(M16(edi));
-    if (SI <= 0x93) {
-        eax = esi & 0xffff;
-        eax = M32(V(0x206fd224) + eax * 8);
-        ecx = eax;
-        edx = eax;
-        ecx <<= 16;
-        eax <<= 8;
-        edx = sar32(edx, 24);
-        ecx = sar32(ecx, 16);
-        eax = sar32(eax, 24);
-        if (edx != 0) {
-            ebx = 0;
-            SET_BX(M16(eax + edi));
-            ebx = (uint32_t)((int32_t)ebx * (int32_t)edx);
-            ebx++;
-            ebx &= 0xfffffffeu;
-            ecx += ebx;
-        }
-        if (SI == 0x15) {
-            edx = 0;
-            eax = 0;
-            SET_DX(M16(edi + 2));
-            SET_AX(M16(edi + 4));
-            edx++;
-            eax++;
-            edx = (uint32_t)((int32_t)edx * (int32_t)eax);
-            ecx += edx * 4;
-        }
-    }
-    if ((int32_t)ecx > 0)
-        eax = ecx + edi;
-    else
-        eax = 0;
+    struct instruction_successor next = instruction_next(arg[0], edx);
+
+    eax = next.address;
+    ecx = next.length;
+    edx = next.detail;
 }
+#endif
 
 /* ---- routines by retail address -------------------------------------------- */
 
@@ -15635,7 +15681,11 @@ static void g3d_install(void)
         (void *)clear_unloaded,     /* +0x58 */
         (void *)frame_tick,         /* +0x5c */
         (void *)step_2a8,           /* +0x60 */
+#if defined(FS98_RETAIL_ABI)
         (void *)next_instruction,   /* +0x64 */
+#else
+        (void *)mesh_successor,     /* +0x64 */
+#endif
     };
     uint32_t i;
 

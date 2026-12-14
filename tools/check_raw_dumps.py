@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fail on raw retail data in git (Story 1.4 / AD-12), against a shrinking allowlist.
 
-Offenders: (a) a tracked file under src/ or include/ with RUN or more consecutive
-lines of at least PER_LINE integer literals and nothing else; (b) a tracked file
+Offenders: (a) a tracked file under SCANNED (src/, include/ or tools/difftest/) with RUN or more
+consecutive lines of at least PER_LINE integer literals and nothing else; (b) a tracked file
 byte-identical to a file under orig/ (skipped when orig/ is absent); (c) every
 tools/<name>.py run from cmake/steps/*.cmake or cmake/targets.cmake whose command, source or
 transitively imported tools/ module mentions orig as a path segment.  tools/raw_dumps_allowed.txt
@@ -16,9 +16,10 @@ rule in this same change, needs a "stricter rule:" reason, the file unchanged si
 this file, and HEAD's own rules (extracted from HEAD's copy of this file) not flagging it.
 Usage: tools/check_raw_dumps.py [--self-test]
 """
-import glob, hashlib, os, re, shlex, subprocess, sys
+import ast, glob, hashlib, os, re, shlex, subprocess, sys
 
 RUN, PER_LINE = 8, 8
+SCANNED = ("src/", "include/", "tools/difftest/")   # the paths rule (a) and the dump-file entries cover
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
 INT = r"(?:0[xX][0-9a-fA-F]+|-?\d+)[uUlL]*"
@@ -73,7 +74,7 @@ tracked = [f for f in tracked if f and os.path.isfile(f)]
 found = set()
 
 for f in tracked:                                    # (a)
-    if f.startswith(("src/", "include/")):
+    if f.startswith(SCANNED):
         if is_dump(open(f, encoding="latin-1").read().splitlines()):
             found.add(f)
 
@@ -86,7 +87,7 @@ if have_orig:                                        # (b)
         if os.path.getsize(f) in sizes and sha(f) in origs:
             found.add(f)
 else:
-    print("note: orig/ absent, hash check (b) and its stale src/ entries skipped")
+    print("note: orig/ absent, hash check (b) and its stale dump-file entries skipped")
 
 ORIG = re.compile(r"\borig\b")
 
@@ -293,29 +294,55 @@ def head_base(root):
         return None
     return git("show", "HEAD:tools/raw_dumps_allowed.txt").stdout
 
-def rules_flags(prefix, text):
-    """Whether the detector rules in the source `prefix` (HEAD's file up to `def sha(`) flag text, run unchanged in a
-    subprocess with __file__ in its globals; None when they cannot be run (fail closed)."""
+def rules_run(prefix, text):
+    """(HEAD's SCANNED, verdict) for the detector rules in the source `prefix` (HEAD's file up to `def sha(`), run
+    unchanged in a subprocess with __file__ in its globals; (None, None) when they cannot be run (fail closed).
+    SCANNED is None when the rules define none; a non-literal one fails closed too."""
     import tempfile
     with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as f:
         f.write(prefix)
     driver = ("import sys\nns = {'__file__': sys.argv[2]}\nexec(compile(open(sys.argv[1]).read(), 'HEAD', 'exec'), ns)\n"
+              "print('SCANNED', repr(tuple(ns['SCANNED'])) if 'SCANNED' in ns else 'None')\n"
               "print('VERDICT', bool(ns['is_dump'](sys.stdin.read().splitlines())))\n")
     try:
         r = subprocess.run([sys.executable, "-I", "-c", driver, f.name, os.path.join(ROOT, "tools/check_raw_dumps.py")],
                            input=text, capture_output=True, text=True, timeout=60, cwd=ROOT)
     except subprocess.TimeoutExpired:
-        return None
+        return None, None
     finally:
         os.unlink(f.name)
-    last = r.stdout.strip().splitlines()[-1:] if r.returncode == 0 else []
-    return {"VERDICT True": True, "VERDICT False": False}.get(last[0] if last else "")
+    scanned = verdict = None
+    for l in r.stdout.strip().splitlines() if r.returncode == 0 else []:
+        if l.startswith("SCANNED ") and scanned is None:
+            rest = l[len("SCANNED "):]
+            if rest != "None":
+                try:
+                    scanned = ast.literal_eval(rest)
+                except ValueError:
+                    return None, None
+        elif l.startswith("VERDICT ") and verdict is None:
+            verdict = {"True": True, "False": False}.get(l[len("VERDICT "):])
+    return scanned, verdict
 
-def head_flags(text):
+def rules_flags(prefix, text):
+    """Whether the detector rules in the source `prefix` (HEAD's file up to `def sha(`) flag text, run unchanged in a
+    subprocess with __file__ in its globals; None when they cannot be run (fail closed)."""
+    return rules_run(prefix, text)[1]
+
+def scope_flags(prefix, path, text):
+    """HEAD's rules flagging `path`'s content: the verdict when HEAD scanned the path, False when the path lies
+    outside HEAD's scanned set (HEAD's rules define no SCANNED: src/ and include/ only), None on failure."""
+    scanned, verdict = rules_run(prefix, text)
+    if verdict is None:
+        return None
+    return verdict if path.startswith(scanned if scanned is not None else ("src/", "include/")) else False
+
+def head_flags(path, text):
+    """HEAD's own rules flagging this path: False when HEAD did not scan the path, None when they cannot be run."""
     src = git_run("show", "HEAD:tools/check_raw_dumps.py")
     if src.returncode or "\ndef sha(" not in src.stdout:
         return None
-    return rules_flags(src.stdout.split("\ndef sha(")[0], text)
+    return scope_flags(src.stdout.split("\ndef sha(")[0], path, text)
 
 def head_renames():
     """{old: new} for tools/*.py that git sees as renamed since HEAD, untracked files included (a temporary index; the real one is untouched)."""
@@ -345,7 +372,7 @@ def real_stricter(path, reason):
     same = bool(head_blob) and head_blob == git("hash-object", path).stdout.strip()
     changed = git("diff", "--quiet", "HEAD", "--", "tools/check_raw_dumps.py", ok=(0, 1)).returncode == 1
     current = is_dump(text.splitlines())
-    flags = head_flags(text) if reason.startswith(STRICTER) and same and changed and current else None
+    flags = head_flags(path, text) if reason.startswith(STRICTER) and same and changed and current else None
     return stricter_ok(reason, same, changed, current, flags)
 
 if "--self-test" in sys.argv:
@@ -431,6 +458,13 @@ bash -x tools/bashed.sh
     pre = "from __future__ import annotations\ndef is_dump(l): return len(l) > 1 and __file__.endswith('.py')\n"
     assert rules_flags(pre, "a\nb\n") is True and rules_flags(pre, "a\n") is False
     assert rules_flags("import sys\nsys.exit(0)\n", "a\n") is None and rules_flags("def nope(:\n", "a\n") is None
+    # cleanup 6e5: rule (a)'s scope is SCANNED; head_flags' scope check
+    dump8 = ["    " + ", ".join(["0x%02x" % i] * 8) + "," for i in range(8)]
+    rule_a = lambda path, lines: path.startswith(SCANNED) and is_dump(lines)
+    assert rule_a("tools/difftest/x.inc", dump8) and not rule_a("tools/other/x.inc", dump8)
+    assert scope_flags("def is_dump(l):\n    return True\n", "tools/difftest/x.inc", "a\n") is False   # HEAD's rules lack SCANNED: only src/ and include/
+    assert scope_flags("def is_dump(l):\n    return True\n", "src/x.inc", "a\n") is True               # ... and the content check runs for a src/ path
+    assert scope_flags("def nope(:\n", "src/x.inc", "a\n") is None
     base = {"src/a.c": "(a) x", "gen:g.py": "x", "oracle:o.py": "x"}
     no = lambda p, r: False
     yes = lambda p, r: True
@@ -471,8 +505,8 @@ for e in dups:
 for e in sorted(entries):
     if e.split(":")[0] in KINDS:
         continue
-    if not e.startswith(("src/", "include/")) or ":" in e:
-        print("malformed allowlist entry (unknown kind, or not a src/ or include/ path):", e); bad = True
+    if not e.startswith(SCANNED) or ":" in e:
+        print("malformed allowlist entry (unknown kind, or not a %s path):" % ", ".join(SCANNED), e); bad = True
     elif not entries[e].startswith(("(a)", "(b)", STRICTER)):
         print("dump-file entry needs a reason starting (a), (b) or %s: %s" % (STRICTER, e)); bad = True
 base_text = head_base(ROOT)
@@ -481,7 +515,7 @@ if base_text is not None:
         print(m); bad = True
 for f in sorted(found - set(entries)):
     print("NEW raw dump:", f); bad = True
-for f in sorted(f for f in entries if f.startswith(("src/", "include/")) and f not in found):
+for f in sorted(f for f in entries if f.startswith(SCANNED) and f not in found):
     if have_orig or not entries[f].startswith("(b)"):   # without orig/, only (b)-tagged entries are unknowable
         print("allowlist entry is no longer an offender (remove it):", f); bad = True
 for n in sorted(reading):

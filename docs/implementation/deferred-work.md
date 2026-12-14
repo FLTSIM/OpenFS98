@@ -176,20 +176,12 @@
   evidence: `run_suite`, the `browser_handlers` loop, `flow = flow.replace(old, new, 1)`.
 
 - source_spec: `docs/implementation/spec-1-8g-break-runners-share-build-only.md`
-  summary: WORLD weather and wareas runners (frozen predicates, kept in slice 6b0) accept the `UI DIFFER ownership` retail-side guard as a caught break. Retail-side and fixture failures need a distinct exit status from a real difference.
-  evidence: Codex code review 2026-11-25, finding 4.
-
-- source_spec: `docs/implementation/spec-1-8g-break-runners-share-build-only.md`
-  summary: `cmake_verify`'s break verdict should check the runner's summary line and its exit status together, and handle WORLD's `N/N detected` form (and FLIGHTS' `N/N caught`).
-  evidence: Codex code review 2026-11-25.
+  summary: The WORLD weather and wareas harnesses still print the `UI DIFFER ownership` retail-side guard with exit 1, the same exit status as a real difference, so retail-side and fixture failures need a distinct exit status from the harness itself. The runner/verdict half of the original item is resolved (2026-12-13 audit): ownership is vetoed by `tools/break_verdict.py`'s `NativeLane` (`tools/break_verdict.py:145-155`) and both runners bind verdict lanes (`tools/world_weather_breaks.py:110`, `tools/world_wareas_breaks.py:165`); the ownership-only transcripts are tested to catch zero (`tools/break_verdict_manifest.py:313-316`). What stays open is the harness-diagnostics half, per-call-site ownership and retail/fixture exit statuses, tracked under Cleanup 5d below.
+  evidence: audit 2026-12-13; `tools/difftest/worldweatheruidiff.c:43`, `tools/difftest/worldwareasuidiff.c:11` (ownership guard, exit 1); `docs/implementation/spec-cleanup-5a-runner-audit.md:93-95` (ownership call sites remain 5d).
 
 - source_spec: `docs/implementation/spec-1-8g-break-runners-share-build-only.md`
   summary: Break lines that share a display must not run in parallel slots. The UI harnesses hang without a window manager under Xvfb, and `mpdialog_ui_breaks.py` hangs near flow case 203 under Xvfb even with one (its baseline never finished in 900 s; on a real display `:0` it passes in 21 s), so it needs a real display.
   evidence: ~/openfs98-verify/p18g0 (`w_ui` baseline idle 416 s on Xvfb, 11 s with metacity; `mp_ui` baseline 900 s timeout on Xvfb, 21 s on :0).
-
-- source_spec: `docs/implementation/spec-1-8g-break-runners-share-build-only.md`
-  summary: Runner argument handling: `flights_breaks.py` with a mistyped case name selects no case and reports 0/0 caught with exit 0; the `world-priority-breaks` target does not forward SUITE; `mpdialog_ui_breaks.py` evaluates every anchor even when one mutant is requested; the weather, time and copy native runners copy a prebuilt baseline DLL into every case that no compile uses.
-  evidence: Codex code review 2026-11-25; the runners at HEAD.
 
 - source_spec: `docs/implementation/spec-1-8j-flights-mpdialog-world-use-arena-h.md`
   summary: Epic 6: the plain `(T *)(uintptr_t)x` casts left in FLIGHTS, MPDIALOG and WORLD. Fourteen are arena pointers: `mpdialog_flow.c` 517, 613-615, 629, 630, 632, 633, 742 (`char **`), 844, 846 and 875 (twelve), `mpdialog_session.c` 400 (`HELPINFO *`) and `world_search.c` 74. Two are `GetProcAddress` ordinals, not arena pointers, and must not become `fs98_ptr`: `flights_runtime.c` 283 and `mpdialog_runtime.c` 103 (the spec's line numbers 279 and 98 are for a different base).

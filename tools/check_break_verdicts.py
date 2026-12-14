@@ -742,6 +742,13 @@ ADDED['tools/check_break_verdicts.py'] = ('CHANGED_ENTRIES', 'ADDED', 'CHANGED_F
 CHANGED_FUNCTIONS['tools/check_break_verdicts.py'] = ('main', 'preservation', 'tables_of')
 CHANGED_FUNCTIONS['tools/break_pool.py'] = ('go',)
 CHANGED_FUNCTIONS['tools/check_break_selectors.py'] = ('runners',)
+# Cleanup 6c, tools/check_data_image.py (a data-image checker, not a break verdict): the MAIN G3D span re-parse
+ADDED['tools/check_data_image.py'] += ('MAIN_IMAGE_INC', 'MAIN_G3D_SPAN', 'MAIN_G3D_COMMANDS', 'MAIN_G3D_DATA', 'MAIN_G3D_DATA_LINES',
+                                       'MAIN_G3D_ATS', 'MAIN_G3D_MARKERS', 'MAIN_G3D_LINE', 'MAIN_G3D_AT')
+CHANGED_FUNCTIONS['tools/check_data_image.py'] = ('bytecode_problems', 'check', 'self_test')
+# Cleanup 6e3, tools/check_modules_ofs.py (a tools/ofs fixture, not a break verdict): built-in target names after 5b's validation
+ADDED['tools/check_modules_ofs.py'] = ('SHIM',)
+CHANGED_FUNCTIONS['tools/check_modules_ofs.py'] = ('check_ofs', 'self_test', 'tree')
 
 
 def preservation(base):

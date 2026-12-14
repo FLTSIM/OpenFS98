@@ -7,6 +7,7 @@ gen:gen_window_data.py  # copies WINDOW's .text tail into bin/ for WIN-2
 resource:gen_alerts_runtime.py  # resources by type and id and the SIMSUI ui_new export by name
 resource:gen_flights_runtime.py  # resources by type and id and the SIMSUI ui_new export by name
 resource:gen_gauges.py  # the gauges' bitmaps by type and id, the layout asserts, and (--check) the committed gauge tables against retail; the images are committed C
+oracle:build_gauges.py  # imports check_data_image (an oracle module) only for read_manifest; builds gauges from committed sources and images, compiles no retail data
 resource:gen_help_runtime.py  # resources by type and id and the SIMSUI ui_new export by name
 resource:gen_host_resources.py  # FLTSIM98.EXE resources, by type and id
 resource:gen_main_bitmap.py  # MAIN.DLL bitmap 101, by type and id
@@ -32,6 +33,10 @@ oracle:mdl_crash_render_break.py  # break or frame runner, reads retail through 
 oracle:mdl_frames.py  # break or frame runner, reads retail through imported survey code
 oracle:mdl_module_breaks.py  # break or frame runner, reads retail through imported survey code
 oracle:mdl_render_break.py  # break or frame runner, reads retail through imported survey code
+oracle:g3d_breaks.py  # break runner; stages orig/ retail DLLs for the difftest run, directly and through private_workers
+oracle:host_breaks.py  # break runner; orig/ reaches it through private_workers staging (imported via break_pool)
+oracle:main_breaks.py  # break runner; natives suite stages orig/Modules/G3D.DLL for the run
+oracle:options_breaks.py  # break runner; orig/ reaches it through private_workers staging (imported via break_pool)
 oracle:modgraph.py  # module graph printed from retail, orientation output
 oracle:mpdialog_owner_acceptance.py  # acceptance run against retail
 oracle:pesurvey.py  # PE survey of retail, orientation output

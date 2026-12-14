@@ -19,6 +19,7 @@ sys.dont_write_bytecode = True
 import os
 import re
 import shlex
+import signal
 import subprocess
 
 CHECK = '--check-selection'
@@ -111,6 +112,17 @@ def digits(token):
     return token.isdecimal() and token.isascii()
 
 
+def exit_on_sigterm():
+    """Turn SIGTERM into SystemExit(143) so finally blocks, with blocks and TemporaryDirectory cleanup run."""
+    if signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL:
+        return                      # a runner's own handler wins; the shared one is not installed
+
+    def handler(*_):
+        raise SystemExit(128 + signal.SIGTERM)
+
+    signal.signal(signal.SIGTERM, handler)
+
+
 def _fail(message):
     sys.stderr.write('break_select: %s\n' % message)
     return 2
@@ -191,3 +203,7 @@ def main(argv):
 
 if __name__ == '__main__':
     sys.exit(main(sys.argv[1:]))
+
+# Cleanup 6e6: installed at import, so every runner that imports break_select turns SIGTERM into SystemExit
+# and its finally/with cleanup runs instead of Python's default kill.
+exit_on_sigterm()

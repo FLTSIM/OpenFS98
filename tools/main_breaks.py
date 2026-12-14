@@ -2437,44 +2437,46 @@ def main():
                              ("bin/G3D.DLL", "G3D_ours.dll")):
             shutil.copyfile(source, os.path.join(DIFF, name))
     results = []
-    for entry in BREAKS[SUITE]:
-        name, path, old, new = entry[:4]
-        if ONLY and name not in ONLY:
-            continue
-        source = open(os.path.join("src/main", path)).read()
-        if source.count(old) != 1:
-            print("%-20s cannot apply: %d matches" % (name, source.count(old)))
-            results.append((name, "unapplied"))
-            continue
+    try:
+        for entry in BREAKS[SUITE]:
+            name, path, old, new = entry[:4]
+            if ONLY and name not in ONLY:
+                continue
+            source = open(os.path.join("src/main", path)).read()
+            if source.count(old) != 1:
+                print("%-20s cannot apply: %d matches" % (name, source.count(old)))
+                results.append((name, "unapplied"))
+                continue
+            shutil.rmtree(COPY, ignore_errors=True)
+            shutil.copytree("src/main", COPY)
+            open(os.path.join(COPY, path), "w").write(source.replace(old, new))
+            if os.path.exists(DIFF + "/MAIN_ours.dll"):
+                os.remove(DIFF + "/MAIN_ours.dll")
+            build = subprocess.run(["tools/ofs", "main-break-build", "MAIN_BREAK_DIR=" + COPY, "DIFFDIR=" + DIFF],
+                                   capture_output=True, text=True)
+            if build.returncode != 0:
+                print("%-20s does not build:\n%s" % (name, build.stderr[-2000:]))
+                results.append((name, "unbuilt"))
+                continue
+            run = subprocess.run(["wine", "maindiff.exe", str(N), SUITE], cwd=DIFF,
+                                 capture_output=True, text=True, errors="replace",
+                                 env=dict(os.environ, WINEDEBUG="-all"))
+            last = [l for l in run.stdout.splitlines() if l.startswith("maindiff")]
+            summary = last[-1] if last else ""
+            decision = bv.lane("main", suite=SUITE)       # the record must name the invoked suite, for a catch and for equivalence
+            caught = decision.caught(run.returncode, run.stdout, run.stderr)
+            clean = decision.clean(run.returncode, run.stdout, run.stderr)
+            verdict = ("caught" if caught else "CRASHED" if not clean else
+                       "equivalent" if len(entry) > 4 else "MISSED")
+            print("%-20s %s  %s%s (exit %d)" %
+                  (name, verdict, summary or run.stdout.strip()[-200:],
+                   "  (" + entry[4] + ")" if len(entry) > 4 and not caught else "", run.returncode))
+            results.append((name, verdict.lower()))
+            sys.stdout.flush()
+    finally:
         shutil.rmtree(COPY, ignore_errors=True)
-        shutil.copytree("src/main", COPY)
-        open(os.path.join(COPY, path), "w").write(source.replace(old, new))
-        if os.path.exists(DIFF + "/MAIN_ours.dll"):
-            os.remove(DIFF + "/MAIN_ours.dll")
-        build = subprocess.run(["tools/ofs", "main-break-build", "MAIN_BREAK_DIR=" + COPY, "DIFFDIR=" + DIFF],
-                               capture_output=True, text=True)
-        if build.returncode != 0:
-            print("%-20s does not build:\n%s" % (name, build.stderr[-2000:]))
-            results.append((name, "unbuilt"))
-            continue
-        run = subprocess.run(["wine", "maindiff.exe", str(N), SUITE], cwd=DIFF,
-                             capture_output=True, text=True, errors="replace",
-                             env=dict(os.environ, WINEDEBUG="-all"))
-        last = [l for l in run.stdout.splitlines() if l.startswith("maindiff")]
-        summary = last[-1] if last else ""
-        decision = bv.lane("main", suite=SUITE)       # the record must name the invoked suite, for a catch and for equivalence
-        caught = decision.caught(run.returncode, run.stdout, run.stderr)
-        clean = decision.clean(run.returncode, run.stdout, run.stderr)
-        verdict = ("caught" if caught else "CRASHED" if not clean else
-                   "equivalent" if len(entry) > 4 else "MISSED")
-        print("%-20s %s  %s%s (exit %d)" %
-              (name, verdict, summary or run.stdout.strip()[-200:],
-               "  (" + entry[4] + ")" if len(entry) > 4 and not caught else "", run.returncode))
-        results.append((name, verdict.lower()))
-        sys.stdout.flush()
-    shutil.rmtree(COPY, ignore_errors=True)
-    if DIFF == "bin/difftest":
-        subprocess.run(["tools/ofs", "maindiff"], check=True)
+        if DIFF == "bin/difftest":
+            subprocess.run(["tools/ofs", "maindiff"], check=True)
     missed = [n for n, r in results if r not in ("caught", "equivalent")]
     same = [n for n, r in results if r == "equivalent"]
     print("%s: %d breaks, %d caught, %d proven equivalent (%s); missed: %s" %

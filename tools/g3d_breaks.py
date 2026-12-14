@@ -2399,12 +2399,14 @@ def main():
             if not all(os.path.isfile(file) for file in MAIN_PREREQ):
                 subprocess.run(["tools/ofs", "maindiff"], check=True)
             prereq = PREREQ + MAIN_PREREQ
-        results = break_pool.go("g3d", entries, one, pool_bin=POOL_BIN, prereq=prereq, prepare=prepare, jobs=1)
-        restore = os.environ.get("G3D_BREAK_RESTORE_DLL")
-        if restore:
-            shutil.copyfile(restore, "bin/difftest/G3D_ours.dll")
-        else:
-            subprocess.run(["tools/ofs", "g3ddiff"], check=True)
+        try:
+            results = break_pool.go("g3d", entries, one, pool_bin=POOL_BIN, prereq=prereq, prepare=prepare, jobs=1)
+        finally:
+            restore = os.environ.get("G3D_BREAK_RESTORE_DLL")
+            if restore:
+                shutil.copyfile(restore, "bin/difftest/G3D_ours.dll")
+            else:
+                subprocess.run(["tools/ofs", "g3ddiff"], check=True)
     else:
         try:
             results = run_private(entries)

@@ -189,39 +189,41 @@ def main():
     if BUILD_ONLY:
         return break_build_only.run(source, BREAKS, ONLY, TMP, "bin/difftest/WINDOW_ours.dll", ["tools/ofs", "window-break-build", "WINDOW_SRC=" + TMP], BUILD_ONLY)
     results = []
-    for entry in BREAKS:
-        name, old, new = entry[:3]
-        if ONLY and name not in ONLY:
-            continue
-        if source.count(old) != 1:
-            print("%-20s cannot apply: %d matches" % (name, source.count(old)))
-            results.append((name, "unapplied"))
-            continue
-        open(TMP, "w").write(source.replace(old, new))
-        if os.path.exists("bin/difftest/WINDOW_ours.dll"):
-            os.remove("bin/difftest/WINDOW_ours.dll")
-        build = subprocess.run(["tools/ofs", "window-break-build", "WINDOW_SRC=" + TMP],
-                               capture_output=True, text=True)
-        if build.returncode != 0:
-            print("%-20s does not build:\n%s" % (name, build.stderr[-2000:]))
-            results.append((name, "unbuilt"))
-            continue
-        run = subprocess.run(["wine", "windowdiff.exe", str(N), "../../cd"], cwd="bin/difftest",
-                             capture_output=True, text=True,
-                             env=dict(os.environ, WINEDEBUG="-all"))
-        last = [l for l in run.stdout.splitlines() if l.startswith("windowdiff:")]
-        # only a finished comparison that reports differences is a catch: a crash, a load failure
-        # or a harness guard (exit 2-6) is not, as main_breaks.py learnt from 27 hidden misses
-        decision = bv.lane("window")
-        caught = decision.caught(run.returncode, run.stdout, run.stderr)
-        crashed = not caught and not decision.clean(run.returncode, run.stdout, run.stderr)
-        verdict = ("caught" if caught else "CRASHED (exit %d)" % run.returncode if crashed
-                   else "equivalent" if len(entry) > 3 else "MISSED")
-        print("%-20s %s  %s%s" % (name, verdict, last[0] if last else run.stdout.strip()[-200:],
-                                  "  (" + entry[3] + ")" if len(entry) > 3 and not caught else ""))
-        results.append((name, verdict.lower()))
-        sys.stdout.flush()
-    subprocess.run(["tools/ofs", "windowdiff"], check=True)
+    try:
+        for entry in BREAKS:
+            name, old, new = entry[:3]
+            if ONLY and name not in ONLY:
+                continue
+            if source.count(old) != 1:
+                print("%-20s cannot apply: %d matches" % (name, source.count(old)))
+                results.append((name, "unapplied"))
+                continue
+            open(TMP, "w").write(source.replace(old, new))
+            if os.path.exists("bin/difftest/WINDOW_ours.dll"):
+                os.remove("bin/difftest/WINDOW_ours.dll")
+            build = subprocess.run(["tools/ofs", "window-break-build", "WINDOW_SRC=" + TMP],
+                                   capture_output=True, text=True)
+            if build.returncode != 0:
+                print("%-20s does not build:\n%s" % (name, build.stderr[-2000:]))
+                results.append((name, "unbuilt"))
+                continue
+            run = subprocess.run(["wine", "windowdiff.exe", str(N), "../../cd"], cwd="bin/difftest",
+                                 capture_output=True, text=True,
+                                 env=dict(os.environ, WINEDEBUG="-all"))
+            last = [l for l in run.stdout.splitlines() if l.startswith("windowdiff:")]
+            # only a finished comparison that reports differences is a catch: a crash, a load failure
+            # or a harness guard (exit 2-6) is not, as main_breaks.py learnt from 27 hidden misses
+            decision = bv.lane("window")
+            caught = decision.caught(run.returncode, run.stdout, run.stderr)
+            crashed = not caught and not decision.clean(run.returncode, run.stdout, run.stderr)
+            verdict = ("caught" if caught else "CRASHED (exit %d)" % run.returncode if crashed
+                       else "equivalent" if len(entry) > 3 else "MISSED")
+            print("%-20s %s  %s%s" % (name, verdict, last[0] if last else run.stdout.strip()[-200:],
+                                      "  (" + entry[3] + ")" if len(entry) > 3 and not caught else ""))
+            results.append((name, verdict.lower()))
+            sys.stdout.flush()
+    finally:
+        subprocess.run(["tools/ofs", "windowdiff"], check=True)
     missed = [n for n, r in results if r not in ("caught", "equivalent")]
     same = [n for n, r in results if r == "equivalent"]
     print("%d breaks, %d caught, %d proven equivalent (%s); missed: %s" %

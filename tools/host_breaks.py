@@ -687,10 +687,12 @@ def main():
     if BUILD_ONLY:
         return build_only(src)
     entries = [e for e in BREAKS if not ONLY or e[0] in ONLY]
-    results = break_pool.go("host", entries, one, pool_bin=POOL_BIN, prereq=PREREQ)
-    if os.path.exists(BREAK):
-        os.remove(BREAK)
-    subprocess.run(["tools/ofs", "hostdiff"], check=True)
+    try:
+        results = break_pool.go("host", entries, one, pool_bin=POOL_BIN, prereq=PREREQ)
+    finally:
+        if os.path.exists(BREAK):
+            os.remove(BREAK)
+        subprocess.run(["tools/ofs", "hostdiff"], check=True)
     missed = [n for n, r in results if r not in ("caught", "equivalent")]
     same = [n for n, r in results if r == "equivalent"]
     print("host: %d breaks, %d caught, %d equivalent (%s); missed: %s" %

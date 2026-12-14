@@ -759,6 +759,12 @@ CHANGED_FUNCTIONS['tools/check_raw_dumps.py'] = ('head_flags', 'real_stricter', 
 # Story 1.9g2k full queue: concurrent lanes start their private-display probe at a random offset (no verdict effect)
 ADDED['tools/private_workers.py'] = ('DISPLAY_SPREAD',)
 CHANGED_FUNCTIONS['tools/private_workers.py'] = ('display',)
+# Cleanup 6e6, the break runners (SIGTERM cleanup): the serial write-back moved into a finally block, nothing else
+CHANGED_FUNCTIONS['tools/window_breaks.py'] = ('main',)
+CHANGED_FUNCTIONS['tools/winmsg_breaks.py'] = ('main',)
+CHANGED_FUNCTIONS['tools/mpchat_breaks.py'] = ('main',)
+CHANGED_FUNCTIONS['tools/host_breaks.py'] = ('main',)
+CHANGED_FUNCTIONS['tools/main_breaks.py'] = ('main',)
 
 
 def preservation(base):

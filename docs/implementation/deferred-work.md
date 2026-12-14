@@ -75,7 +75,7 @@
   evidence: split from slice 18 on 2026-11-22; revisit only with the user.
 - source_spec: `docs/implementation/spec-1-4u-mdl-data.md`
   summary: Story 1.4's "only resources from orig/ at build time" rests on self-declared `resource:` lines in `tools/raw_dumps_allowed.txt`; add an automated check that builds the converted modules against a copy of `orig/` with their `.data`/`.rdata` overwritten and asserts identical outputs (done by hand for the MDLs in slice 18c).
-  evidence: 18c code review (Codex verification gap); `check_raw_dumps.py` checks only that a script is listed, not that it is right about what it reads.
+  evidence: cleanup 6e7 (2026-12-14): `tools/check_resource_scripts.py` ran all 17 `resource:` scripts against real and scrubbed copies of `orig/` (headers, the resource tree, the export and relocation directory ranges kept, every other byte 0xA5) and compared their outputs: 13 resources only, 4 reads more (gen_gauges.py, gen_simsui_native.py, gen_suction_data.py, gen_warning_data.py), 0 not runnable standalone; the per-script table and the reads-more analysis are in ~/openfs98-verify/cleanup6e7/implementer.md.
 
 - source_spec: `docs/implementation/spec-1-4-module-data-decompiled-no-raw-dumps-in-git.md`
   summary: `tools/ofs main-dialogs` is flaky: its control dump lists a dialog's child pages in z-order, so Display options' (0x1409) pages can come out in another order, and the Time of day combo (0x1301) differs when retail and ours start on either side of sunrise.

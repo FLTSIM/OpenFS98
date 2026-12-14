@@ -11,7 +11,8 @@ is generated from the tree, so editing modules.txt on purpose means --update and
 install.cmake: its own parse of modules.txt (cut out of the file and run with `cmake -P`) must give the rows
 modules.sh gives.
 ofs: run against a fake build directory with a `cmake` shim first on PATH: argv, exported VAR=value, target order,
-a shim's unknown-target diagnostic and exit status passing through, the missing build directory message.
+a shim's failing-target diagnostic and exit status passing through, a stray word rejected by break_select.py
+before cmake runs, the missing build directory message.
 Limit: the default OFS_BUILD (build/win32-retail under the source root) is not exercised, only OFS_BUILD."""
 import os, re, shutil, subprocess, sys, tempfile
 
@@ -21,9 +22,9 @@ LISTS = ["modules-of", "english-modules-of", "english-candidates-of", "shared-mo
 PER_MODULE = ["installed-path-of", "orig-module-of", "installed-name-of"]
 SHIM = """#!/bin/sh
 prev=
-for a in "$@"; do echo "arg: $a" >> "$SHIM_LOG"; [ "$prev" = --target ] && [ "$a" = nosuch ] && bad=1; prev=$a; done
+for a in "$@"; do echo "arg: $a" >> "$SHIM_LOG"; [ "$prev" = --target ] && [ "$a" = edit_cache ] && bad=1; prev=$a; done
 echo "env: X=${X-unset} Y=${Y-unset}" >> "$SHIM_LOG"
-[ -z "$bad" ] || { echo "gmake: *** No rule to make target 'nosuch'.  Stop." >&2; exit 7; }
+[ -z "$bad" ] || { echo "gmake: *** No rule to make target 'edit_cache'.  Stop." >&2; exit 7; }
 """
 
 
@@ -105,17 +106,20 @@ def check_ofs(ofs):
             return rc, o, er, (open(log).read().splitlines() if os.path.exists(log) else [])
         def call(target, y="two"):   # what the shim logs for one cmake call, one argument per line
             return ["arg: --build", "arg: " + bd, "arg: --target", "arg: " + target, "env: X=1 Y=" + y]
-        rc, o, er, lg = go("X=1", "alpha", "Y=two", "beta")
-        want = call("alpha") + call("beta")
+        rc, o, er, lg = go("X=1", "help", "Y=two", "clean")
+        want = call("help") + call("clean")
         if rc != 0 or lg != want:
             errs.append("ofs: two targets and VARs: exit %d, shim saw %r, want %r" % (rc, lg, want))
-        rc, o, er, lg = go("X=1", "alpha", "nosuch", "beta", "Y=two")
-        if rc != 7 or "No rule to make target 'nosuch'" not in er or lg != call("alpha") + call("nosuch"):
-            errs.append("ofs: unknown target: exit %d (want 7), stderr %r, shim saw %r" % (rc, er, lg))
-        rc, o, er, lg = go("alpha", OFS_BUILD=os.path.join(t, "none"))
+        rc, o, er, lg = go("X=1", "help", "edit_cache", "clean", "Y=two")
+        if rc != 7 or "No rule to make target 'edit_cache'" not in er or lg != call("help") + call("edit_cache"):
+            errs.append("ofs: failing target: exit %d (want 7), stderr %r, shim saw %r" % (rc, er, lg))
+        rc, o, er, lg = go("X=1", "help", "nosuch", "clean", "Y=two")
+        if rc != 2 or "unknown target 'nosuch' (not named in cmake/)" not in er or lg:
+            errs.append("ofs: stray word: exit %d (want 2), stderr %r, shim saw %r" % (rc, er, lg))
+        rc, o, er, lg = go("help", OFS_BUILD=os.path.join(t, "none"))
         if rc != 2 or not er.startswith("no CMake build in %s:" % os.path.join(t, "none")) or lg:
             errs.append("ofs: missing build dir: exit %d, stderr %r, shim saw %r" % (rc, er, lg))
-        for a in ((), ("X=1",), ("-j", "alpha")):
+        for a in ((), ("X=1",), ("-j", "help")):
             rc, o, er, lg = go(*a)
             if rc != 2 or not ("usage" in er or "no options" in er) or lg:
                 errs.append("ofs %r: exit %d, stderr %r, shim saw %r (want exit 2, no cmake call)" % (a, rc, er, lg))
@@ -140,10 +144,16 @@ def check_candidates(root):
 
 
 def tree(root):
-    """a copy of tools/modules.sh, modules.txt and ofs under a temporary root, for the self-test to break"""
+    """a copy of tools/modules.sh, modules.txt, ofs and break_select.py (plus the cmake files it reads) under a
+    temporary root, for the self-test to break: ofs validates targets with break_select.py, which resolves ROOT
+    against its own location and reads cmake/targets.cmake, CMakeLists.txt, cmake/OpenFS98.cmake and cmake/install.cmake"""
     os.makedirs(os.path.join(root, "tools"))
-    for f in ("modules.sh", "modules.txt", "ofs"):
+    for f in ("modules.sh", "modules.txt", "ofs", "break_select.py"):
         shutil.copy(os.path.join(ROOT, "tools", f), os.path.join(root, "tools", f))
+    os.makedirs(os.path.join(root, "cmake"))
+    for f in ("targets.cmake", "OpenFS98.cmake", "install.cmake"):
+        shutil.copy(os.path.join(ROOT, "cmake", f), os.path.join(root, "cmake", f))
+    shutil.copy(os.path.join(ROOT, "CMakeLists.txt"), os.path.join(root, "CMakeLists.txt"))
 
 
 def self_test():
@@ -163,7 +173,7 @@ def self_test():
              "MP_DIALOG english English/MP_DIALOG.DLL English/MP_DIALOG.DLL")
         expect(check_modules(t, GOLDEN), "MP_DIALOG", "case-sensitive mapping changed")
     with tempfile.TemporaryDirectory() as t:
-        tree(t); os.makedirs(os.path.join(t, "cmake"))
+        tree(t)
         shutil.copy(os.path.join(ROOT, "cmake/install.cmake"), os.path.join(t, "cmake"))
         assert not check_install_parse(t)
         edit(os.path.join(t, "cmake/install.cmake"), "list(GET f 3 retail)", "list(GET f 2 retail)")
@@ -176,7 +186,8 @@ def self_test():
                            ("cmake --build \"$build\" --target \"$t\" ||", "cmake \"--build $build\" --target \"$t\" ||", "ofs: two targets"),
                            ("cmake --build \"$build\" --target \"$t\" ||", "cmake --build \"$build\" \"--target $t\" ||", "ofs: two targets"),
                            ("targets=\"$targets $a\"", "targets=\"$a $targets\"", "ofs: two targets"),
-                           ("cmake --build \"$build\" --target \"$t\" || exit $?", "cmake --build \"$build\" --target \"$t\"", "unknown target"),
+                           ("cmake --build \"$build\" --target \"$t\" || exit $?", "cmake --build \"$build\" --target \"$t\"", "ofs: failing target"),
+                           ("break_select.py\" --target \"$t\" || exit $?", "break_select.py\" --target \"$t\"", "ofs: stray word"),
                            ("exit 2\n}", "exit 1\n}", "missing build dir")):
         with tempfile.TemporaryDirectory() as t:
             tree(t); edit(os.path.join(t, "tools/ofs"), old, new)

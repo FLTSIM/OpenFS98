@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """The native SIM1's resources from the CD's SIM1.sim: bin/sim1-native/sim1.res, for windres.
+The input is pinned per file by tools/resource_pins.txt (tools/resource_view.py).
 
 The data is committed C (src/sim1/sim1_data.inc, sim1_rdata.inc); this script still checks the
 layout and retail's relocations it relies on: the only pointers in .data are the Linkage's, and
@@ -11,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 from impscan import PE  # noqa: E402
+import resource_view  # noqa: E402
 
 
 def relocations(content, pe):
@@ -53,6 +55,7 @@ def resources(content, pe):
 
 def main():
     path = ROOT / 'orig/Sim/SIM1.sim'
+    resource_view.check_pin('orig/Sim/SIM1.sim', root=ROOT)
     content = path.read_bytes()
     pe = PE(str(path))
     if pe.base != 0x22000000:

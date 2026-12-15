@@ -3,8 +3,9 @@
 
     python3 -B tools/gen_alerts_runtime.py
 
-Looks the resources up by type and id and the SIMSUI export by name; reads no code and
-needs no particular pressing. The vtable and message-map tables are committed source
+Looks the resources up by type and id and the SIMSUI export by name; reads no code.
+Retail inputs are pinned per file by tools/resource_pins.txt
+(tools/resource_view.py). The vtable and message-map tables are committed source
 (src/alerts/alerts_runtime_tables.inc), once written by this script. Nothing retail is written to
 tracked source; the .res and the anchor go under bin/alerts-diff/.
 """
@@ -13,10 +14,14 @@ import struct
 import sys
 
 from dialogmap import Fs98Pe, SurveyError, resource_name
+import resource_view
 
 
 def main():
-    pe = Fs98Pe(sys.argv[1] if len(sys.argv) > 1 else 'orig/English/Alerts.DLL')
+    source = sys.argv[1] if len(sys.argv) > 1 else 'orig/English/Alerts.DLL'
+    resource_view.check_pin(source)
+    resource_view.check_pin('orig/SIMSUI.DLL')
+    pe = Fs98Pe(source)
     directory = Path('bin/alerts-diff')
     directory.mkdir(parents=True, exist_ok=True)
     # A PE import by ordinal is enough to make the loader resolve SIMSUI and

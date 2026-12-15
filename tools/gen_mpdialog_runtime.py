@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Build-only Windows resources and the SIMSUI ordinal anchor for MP_DIALOG.
 
-Looks the resources up by type and id and the SIMSUI export by name; reads no code and
-needs no particular pressing. The vtable and message-map tables are committed source
+Looks the resources up by type and id and the SIMSUI export by name; reads no code.
+Retail inputs are pinned per file by tools/resource_pins.txt
+(tools/resource_view.py). The vtable and message-map tables are committed source
 (src/mpdialog/mpdialog_runtime_tables.inc), once written by this script.
 """
 from pathlib import Path
 import struct
 
 from dialogmap import Fs98Pe, SurveyError
+import resource_view
 
 
 def resource_name(name):
@@ -55,6 +57,8 @@ def simsui_anchor(ui):
 
 
 def main():
+    resource_view.check_pin('orig/English/mpdialog.dll')
+    resource_view.check_pin('orig/SIMSUI.DLL')
     pe = Fs98Pe('orig/English/mpdialog.dll')
     out_dir = Path('bin/mpdialog-diff')
     out_dir.mkdir(parents=True, exist_ok=True)

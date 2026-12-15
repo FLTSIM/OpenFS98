@@ -3,7 +3,8 @@
 
 The models are src/mdl/mdl_crash.c (hand-written, one source built per model)
 over each model's committed data image (src/mdl/images/<NAME>/, src/mdl/mdl_image.c), into
-bin/mdl-crash/models/; the metadata is src/mdl/mdl_manifest.json, and retail is read only for the resources.
+bin/mdl-crash/models/; the metadata is src/mdl/mdl_manifest.json, and retail is read only for the resources,
+each MDL pinned per file by tools/resource_pins.txt (tools/resource_view.py).
 bin/mdl-crash/crashes.inc describes the models to tools/difftest/mdlcrashdiff.c.
 Generated artifacts stay in ignored bin/mdl-crash/.
 """

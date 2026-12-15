@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Build-only World resources from retail: bin/world-diff/world.res (every resource but type 16)
 and simsui-anchor.def (SIMSUI's ui_new ordinal). The native-binding tables it once wrote are
-committed in src/world/world_runtime_tables.inc."""
+committed in src/world/world_runtime_tables.inc. Retail inputs are pinned per file by
+tools/resource_pins.txt (tools/resource_view.py)."""
 from pathlib import Path
 import struct
 from dialogmap import Fs98Pe, SurveyError, resource_name
+import resource_view
 
 
 def main():
+    resource_view.check_pin('orig/English/World.DLL')
+    resource_view.check_pin('orig/SIMSUI.DLL')
     pe = Fs98Pe('orig/English/World.DLL')
     output_dir = Path('bin/world-diff')
     output_dir.mkdir(parents=True, exist_ok=True)

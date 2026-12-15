@@ -23,6 +23,7 @@
 - source_spec: `docs/implementation/spec-1-4d-runtime-and-resource-generators.md`
   summary: With the image checks removed from the resource: scripts, a pressing whose dialogs or other resources differ from the reference builds without error against the vtable and message-map tables committed for the reference image, and would fail only at run time.
   evidence: maybe-false, medium if true. Owned by Story 7.1 (its resources AC now names the committed tables); method and known facts in docs/building.md, "Resources from another pressing". The November pressing rebuilt MAIN (gen_main_bitmap) and FLTSIM98.EXE (gen_host_resources, still guarded by gen_host_data's pin). Settle it with tools/pressing_catalogue.py compare. If resources differ, add a per-module resource-hash check that names the pressing.
+  evidence: cleanup 6e10 (2026-12-15): every resource generator rejects a changed pinned view when its recipe runs; incremental CMake dependency tracking is outside that slice.
 - source_spec: `docs/implementation/spec-1-4f-window-acontain-dynamic-data.md`
   summary: WINDOW's masks and code tail (retail keeps them in `.text`; ours is a `.rdata` copy) have no retail oracle other than s14 identity and `windowdiff`. `gen_window_data.py` checks retail against its own literals, not against the typed C in `window.c`.
   evidence: `gen_window_data.py` still asserts retail's masks, zero block and pitch words against its own literals, but not against the typed C in `window.c`; the tail is copied from retail at build time.
@@ -62,9 +63,6 @@
 
     Until then, relabel those regions "layout known, not yet typed".
   evidence: slice 15 code review.
-- source_spec: `docs/implementation/spec-1-4p-host-data.md`
-  summary: Check whether `gen_host_resources.py` (which reads `orig/FLTSIM98.EXE` in the `OPENFS98.EXE` build step) gives the same resources from another pressing. Add a pin or a pressing-independent check if it doesn't.
-  evidence: slice 16 code review. `gen_host_data.py` used to stop the build on any EXE but the reference; now only `host-rt-tables-check` and the image headers name the reference sha256.
 - source_spec: none
   summary: Story 1.4 slice 18d: `tools/gen_window_data.py` (WINDOW's .text tail for WIN-2) stays a `gen:` build step, as the user chose in slice 6, until WIN-2 is fixed at porting.
   evidence: split from slice 18 on 2026-11-22; revisit only with the user.

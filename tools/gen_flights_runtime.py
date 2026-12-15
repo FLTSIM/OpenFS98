@@ -3,8 +3,9 @@
 
     python3 -B tools/gen_flights_runtime.py
 
-Looks the resources up by type and id and the SIMSUI export by name; reads no code and
-needs no particular pressing. The vtable and message-map tables are committed source
+Looks the resources up by type and id and the SIMSUI export by name; reads no code.
+Retail inputs are pinned per file by tools/resource_pins.txt
+(tools/resource_view.py). The vtable and message-map tables are committed source
 (src/flights/flights_runtime_tables.inc), once written by this script. Nothing retail is written to
 tracked source; the .res and the anchor go under bin/flights-diff/.
 """
@@ -12,9 +13,12 @@ from pathlib import Path
 import struct
 
 from dialogmap import Fs98Pe, SurveyError, resource_name
+import resource_view
 
 
 def main():
+    resource_view.check_pin('orig/English/Flights.DLL')
+    resource_view.check_pin('orig/SIMSUI.DLL')
     pe = Fs98Pe('orig/English/Flights.DLL')
     directory = Path('bin/flights-diff')
     directory.mkdir(parents=True, exist_ok=True)

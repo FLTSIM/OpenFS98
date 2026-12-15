@@ -2,7 +2,8 @@
 """Build the eight normal MDL DLLs from the committed images (src/mdl/images/<NAME>/, src/mdl/mdl_image.c).
 
 The metadata is src/mdl/mdl_manifest.json (tools/gen_mdl_images.py writes it); retail is read only for the
-resources (model.res).  Generated artifacts stay under ignored bin/mdl-diff/.
+resources (model.res), and every MDL is pinned per file by tools/resource_pins.txt
+(tools/resource_view.py).  Generated artifacts stay under ignored bin/mdl-diff/.
 """
 import module_flags
 import argparse
@@ -12,6 +13,7 @@ import struct
 import subprocess
 
 from dialogmap import Fs98Pe
+import resource_view
 
 NAMES = ('BOEING737-400_N', 'BELL_206B_JETRANGER_N', 'CESSNA182RRG_N',
          'CESSNA182S_N', 'EXTRA300S_N', 'LEAR45_N', 'SCHWEIZER2_32_N', 'SOPWITHCAMEL_N')
@@ -39,6 +41,7 @@ def project(entry, output):
 def generate(entry, directory):
     """model.res (retail's resources), model.def and model_config.h; the model's data is committed C, not read here."""
     path = Path('orig') / entry['installed']
+    resource_view.check_pin(path)
     pe = Fs98Pe(path)
     if hex(pe.uiBase) != entry['image_base']:
         raise ValueError(f'{path}: image base moved (docs/building.md, "Which CD")')

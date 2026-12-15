@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """Write retail MAIN.DLL's bitmap 101 (the kneeboard's page) as a .bmp for
 main.rc.  The resource is a DIB; a .bmp is that with a file header.
+The input is pinned per file by tools/resource_pins.txt (tools/resource_view.py).
 
 Usage: tools/gen_main_bitmap.py [orig/Modules/MAIN.DLL] [bin/main_kneeboard.bmp]
 """
 import struct
 import sys
 
+import resource_view
+
 SRC = sys.argv[1] if len(sys.argv) > 1 else "orig/Modules/MAIN.DLL"
 DST = sys.argv[2] if len(sys.argv) > 2 else "bin/main_kneeboard.bmp"
 
+resource_view.check_pin(SRC)
 blob = open(SRC, "rb").read()
 pe = struct.unpack_from("<I", blob, 0x3C)[0]
 count = struct.unpack_from("<H", blob, pe + 6)[0]

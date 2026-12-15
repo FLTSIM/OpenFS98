@@ -12,12 +12,16 @@ every other byte is 0xA5, the file size kept. A file that does not parse as a PE
 (cleanup 6e7), imported back from here.
 
 Cleanup 6e9: view_sha256() is the sha256 of that view, and check_pin() is the build-time pressing
-gate the four resource: generators call on every retail file they read, against the committed
+gate the resource: generators call on every retail file they read, against the committed
 tools/resource_pins.txt (one line per file, sorted; --write-pins regenerates it from the
 reference orig/). The pin reads only kept bytes, so a scrubbed copy of a file hashes the same as
-the file itself and check_resource_scripts.py's scrubbed run passes it too; on a mismatch or a
-missing pin line it fails with "<path>: resource view differs from tools/resource_pins.txt
-(another pressing?)".
+the file itself and check_resource_scripts.py's scrubbed run passes it too. Two distinct
+failures: a file whose view changed fails with "<path>: resource view differs from
+tools/resource_pins.txt (another pressing?)", and a file with no pin line fails with
+"<path>: no pin line in tools/resource_pins.txt (run python3 -B tools/resource_view.py
+--write-pins)". check_pin(path, root=None) resolves the input file and the pins file under
+`root` when given (cleanup 6e10, for gen_sim1_native.py's absolute-path input); with no root
+the behaviour is the default's.
 """
 import argparse
 import hashlib
@@ -28,9 +32,27 @@ from pathlib import Path
 FILL = 0xA5
 ROOT = Path(__file__).resolve().parents[1]
 PINS = ROOT / 'tools' / 'resource_pins.txt'
-# The retail files the four resource: generators read at build time (cleanup 6e9): every CD gauge
-# and SIMSUI.DLL. Pinned one line per file, sorted; --write-pins regenerates from the reference.
-PINNED = ('orig/Gauges/*.GAU', 'orig/SIMSUI.DLL')
+# The retail files the 17 resource: generators read at build time (cleanup 6e9 for the four
+# narrowed ones, cleanup 6e10 for the other thirteen): every CD gauge, SIMSUI.DLL, the eight
+# English runtime DLLs, FLTSIM98.EXE, Modules/MAIN.DLL, Sim/SIM1.sim and the eleven manifest MDLs
+# (src/mdl/mdl_manifest.json's installed fields). Pinned one line per file, sorted; --write-pins
+# regenerates from the reference and fails when a literal path matches no file.
+PINNED = ('orig/Gauges/*.GAU', 'orig/SIMSUI.DLL',
+          'orig/English/Alerts.DLL', 'orig/English/Flights.DLL', 'orig/English/Help.DLL',
+          'orig/English/Options.DLL', 'orig/English/Sim.DLL', 'orig/English/Views.DLL',
+          'orig/English/World.DLL', 'orig/English/mpdialog.dll',
+          'orig/FLTSIM98.EXE', 'orig/Modules/MAIN.DLL', 'orig/Sim/SIM1.sim',
+          'orig/Aircraft/B737_400/model/BOEING737-400_N.MDL',
+          'orig/Aircraft/Bell206B/model/BELL_206B_JETRANGER_N.MDL',
+          'orig/Aircraft/C182/MODEL.RG/CESSNA182RRG_N.MDL',
+          'orig/Aircraft/C182/model/CESSNA182S_N.MDL',
+          'orig/Aircraft/Extra300/model/EXTRA300S_N.MDL',
+          'orig/Aircraft/Lear45/model/LEAR45_N.MDL',
+          'orig/Aircraft/Schweizr/model/SCHWEIZER2_32_N.MDL',
+          'orig/Aircraft/Sopcamel/model/SOPWITHCAMEL_N.MDL',
+          'orig/Aircraft/C182/MODEL.RG/CESSNA182RRG_C.MDL',
+          'orig/Aircraft/C182/model/CESSNA182S_C.MDL',
+          'orig/Aircraft/Extra300/model/EXTRA300S_C.MDL')
 
 
 class NotPE(ValueError):
@@ -151,12 +173,15 @@ def view_sha256(path):
     return hashlib.sha256(scrubbed).hexdigest()
 
 
-def check_pin(path):
-    """The build-time pressing pin: fail closed unless `path`'s scrubbed view is the pinned one."""
+def check_pin(path, root=None):
+    """The build-time pressing pin: fail closed unless `path`'s scrubbed view is the pinned one.
+    With `root`, both the input file and tools/resource_pins.txt resolve under that root; with
+    None the paths are the defaults they are called with."""
     key = str(path)
     if key.startswith('./'):
         key = key[2:]
-    file = Path('tools/resource_pins.txt')
+    base = Path(root) if root is not None else Path('.')
+    file = base / 'tools' / 'resource_pins.txt'
     pins = {}
     if file.is_file():
         for line in file.read_text().splitlines():
@@ -165,12 +190,15 @@ def check_pin(path):
                 pins[pinned] = sha
     if key not in pins:
         raise SystemExit(f'{key}: no pin line in tools/resource_pins.txt (run python3 -B tools/resource_view.py --write-pins)')
-    if pins[key] != view_sha256(key):
+    if pins[key] != view_sha256(base / key):
         raise SystemExit(f'{key}: resource view differs from tools/resource_pins.txt (another pressing?)')
 
 
 def write_pins():
-    """Rewrite tools/resource_pins.txt: one line per retail file the four generators read, sorted."""
+    """Rewrite tools/resource_pins.txt: one line per retail file the resource: generators read, sorted."""
+    missing = [p for p in PINNED if '*' not in p and not (ROOT / p).is_file()]
+    if missing:
+        raise SystemExit('PINNED literal matches no file: ' + ', '.join(missing))
     names = sorted({p.relative_to(ROOT) for pattern in PINNED for p in ROOT.glob(pattern)})
     if not names:
         raise SystemExit('no retail files to pin (is orig/ present next to the tool?)')

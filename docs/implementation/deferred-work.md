@@ -29,6 +29,7 @@
 - source_spec: `docs/implementation/spec-1-4f-window-acontain-dynamic-data.md`
   summary: Guard part RESOLVED by slice 8 (`tools/ofs data-images` and the per-build `--hash` check; a changed table now fails the build). STILL OPEN: the symbol-per-slot pointer check, because our DLLs carry no symbols. HG2D (`--mixed`) adds 40 unlisted zero code slots (+0x3c, +0x40, +0x50..+0xf4 apart from the listed +0xc4..+0xd0) that DllMain sets in C, and 112 raw retail code addresses kept as values; both pass the check unchecked. check_data_image.py zeroes relocated slots on both sides, so a swapped handler in DYNAMIC's 68-slot dispatch table, or a wrong Linkage, reader or handler pointer in any converted module, passes it. CONTROLS (44 of its 70 slots are listed in `controls_pointers.inc`, the rest are set in C) and SOUND (its pointers are static, all ours) have no `ptrs=` list and stay under this check too. Extend the planned `tools/ofs data-images`: resolve each of ours' relocated pointers to its symbol, and compare the symbol for each slot against a committed map of retail address to handler name. Alternatively, run the module difftests in the normal verification path.
   evidence: today's tables are proven by whole-DLL identity with the pre-slice build, whose generators asserted them; nothing guards a later edit except the difftests.
+  evidence: cleanup 6e8 (2026-12-14): `tools/check_cset_install.py` proves HG2D's 40 `cset=` slots are installed at attach and point into code (40/40 non-zero, each `word - base` inside an executable section of the same DLL, and all 55 `ptrs=` entries stored); the symbol-per-slot check for the unlisted slots, CONTROLS and SOUND stays open.
 
 ## Deferred from: Story 1.4, slice 7 (ANALYSIS, REALITY, LANDME and ATC data decompiled, 2026-11-20)
 
@@ -46,9 +47,6 @@
 - source_spec: `docs/implementation/spec-1-4n-g3d-data-strict-mixed.md`
   summary: Revisit HG2D's `U8` regions (`src/hg2d/hg2d_image.inc`: glyph bitmaps, byte ramps, tables marked "meaning not yet known") the way G3D's image was typed in slice 14: by structure (names, counts, dwords, words, instruction lines) rather than by width alone. G3D's remaining untyped regions (the scenery models +0x4f22..+0x64d2 and the tails after the two programs, written as words) wait for their meaning.
   evidence: slice 13 review finding 8; slice 14 left HG2D untouched by its frozen intent.
-- source_spec: `docs/implementation/spec-1-4n-g3d-data-strict-mixed.md`
-  summary: Prove that each `cset=` slot is installed at attach (the symbol-per-slot check deferred from slice 6 now covers G3D's 22 and HG2D's 40 `cset=` slots).
-  evidence: slice 14 code review; `cset=` proves only that the slot is zero in the image, so deleting its assignment in C passes.
 - source_spec: none
   summary: Parallel verification, what is left after verifier slots and `-j N` (the break runners' worker pool, `BREAK_JOBS`, exists too): each runner should mutate its own tree copy, never the tree it was started from. Runner work waits for slice 6b0, which edits the runners.
   cleanup 7: G3D's private path now uses isolated trees and restores the caller's staged DLL after workers stop. See the migration item below.
@@ -57,9 +55,6 @@
 - source_spec: `docs/implementation/spec-1-4o-main-data.md`
   summary: MAIN's `main_image.inc` types only the ImportTable, Linkage, month and season tables and the situation records by structure; the rest (menus, dialogs, strings and state, about 30 kB) is typed words marked "meaning not yet known". Describe them as the slices that read them settle their layout. The `tail=` window's retail-relocation allowance (the spec asked for none overlapping; retail's code there has 2,309) can tighten once the tail goes.
   evidence: slice 15 implementation.
-- source_spec: `docs/implementation/spec-1-4o-main-data.md`
-  summary: Prove that MAIN's 47 `cset=` Linkage slots are installed by `main_install()`, and that each module's compiled pointer arrays (`data_pointers`, `retail_linkage`) match the checked `.inc`. This extends slice 14's install-proof entry to MAIN.
-  evidence: slice 15 code review; `cset=` checks only that the slots are zero in the image.
 - source_spec: `docs/implementation/spec-1-4o-main-data.md`
   summary: Type more of `src/main/main_image.inc` by structure:
     - the radio retuning records, using `radio_retune()`'s layout;
@@ -73,9 +68,6 @@
 - source_spec: none
   summary: Story 1.4 slice 18d: `tools/gen_window_data.py` (WINDOW's .text tail for WIN-2) stays a `gen:` build step, as the user chose in slice 6, until WIN-2 is fixed at porting.
   evidence: split from slice 18 on 2026-11-22; revisit only with the user.
-- source_spec: `docs/implementation/spec-1-4u-mdl-data.md`
-  summary: Story 1.4's "only resources from orig/ at build time" rests on self-declared `resource:` lines in `tools/raw_dumps_allowed.txt`; add an automated check that builds the converted modules against a copy of `orig/` with their `.data`/`.rdata` overwritten and asserts identical outputs (done by hand for the MDLs in slice 18c).
-  evidence: cleanup 6e7 (2026-12-14): `tools/check_resource_scripts.py` ran all 17 `resource:` scripts against real and scrubbed copies of `orig/` (headers, the resource tree, the export and relocation directory ranges kept, every other byte 0xA5) and compared their outputs: 13 resources only, 4 reads more (gen_gauges.py, gen_simsui_native.py, gen_suction_data.py, gen_warning_data.py), 0 not runnable standalone; the per-script table and the reads-more analysis are in ~/openfs98-verify/cleanup6e7/implementer.md.
 
 - source_spec: `docs/implementation/spec-1-4-module-data-decompiled-no-raw-dumps-in-git.md`
   summary: `tools/ofs main-dialogs` is flaky: its control dump lists a dialog's child pages in z-order, so Display options' (0x1409) pages can come out in another order, and the Time of day combo (0x1301) differs when retail and ours start on either side of sunrise.

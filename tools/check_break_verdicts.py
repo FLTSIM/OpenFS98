@@ -765,6 +765,13 @@ CHANGED_FUNCTIONS['tools/winmsg_breaks.py'] = ('main',)
 CHANGED_FUNCTIONS['tools/mpchat_breaks.py'] = ('main',)
 CHANGED_FUNCTIONS['tools/host_breaks.py'] = ('main',)
 CHANGED_FUNCTIONS['tools/main_breaks.py'] = ('main',)
+# Cleanup 6e9, the four resource: generators (build/check split): build mode narrowed to the
+# resource view's kept bytes, the image reads and whole-file hashes moved to --check;
+# no break verdict changed
+CHANGED_FUNCTIONS['tools/gen_gauges.py'] = ('__init__', 'layout', 'main')
+CHANGED_FUNCTIONS['tools/gen_simsui_native.py'] = ('main',)
+CHANGED_FUNCTIONS['tools/gen_suction_data.py'] = ('main',)
+CHANGED_FUNCTIONS['tools/gen_warning_data.py'] = ('extract', 'main')
 
 
 def preservation(base):

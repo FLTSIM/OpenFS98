@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 """What the native SIMSUI.DLL needs from retail's image, beyond its code.
 
-    python3 -B tools/gen_simsui_native.py [objects...]
+    python3 -B tools/gen_simsui_native.py [--check] [objects...]
+
+Build mode (no flag, the build recipes) reads only the bytes the resource view keeps (the headers,
+the export directory, the relocation directory's entries and the resources, tools/resource_view.py,
+pinned per file by tools/resource_pins.txt) and writes the three payload files. `--check` keeps
+every assert — the .rdata/.data image copy, the relocation-target classification and thunk_import's
+.text reads — and writes nothing under bin/.
 
 SIMSUI exports data as well as code (vtables, message maps, runtime classes, statics), and
 its code reaches its own data at retail's RVAs (fs98_simsui_image). The native DLL carries an
@@ -24,6 +30,7 @@ ours, data to the image) and simsui.res (retail's resources but its version). Wi
 given, the .def's routine names are the symbols nm finds in them (stdcall's @n included).
 """
 from pathlib import Path
+import argparse
 import re
 import struct
 import subprocess
@@ -31,6 +38,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dialogmap import Fs98Pe, SurveyError  # noqa: E402
+import resource_view  # noqa: E402
 
 IMAGE = 'orig/SIMSUI.DLL'
 BASE = 0x20470000
@@ -79,6 +87,12 @@ def relocations(pe):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--check', action='store_true',
+                        help='every assert against retail (the image copy, the relocation classification); writes nothing')
+    parser.add_argument('objects', nargs='*', help='the built objects whose nm symbols name the .def routines (the build recipe)')
+    args = parser.parse_args()
+    resource_view.check_pin(IMAGE)
     pe = Fs98Pe(IMAGE)
     if pe.uiBase != BASE:
         raise SurveyError(f'{IMAGE}: image base moved')
@@ -94,41 +108,44 @@ def main():
     imports = {int(slot, 16): int(index) for index, _, _, _, slot in IMPORT.findall(tables)}
     functions = {int(rva, 16): name for rva, _, _, name in FUNCTION.findall(tables)}
 
-    def thunk_import(rva):
-        offset = pe.file_offset(rva, 6)
-        if pe.read_bytes(offset, 2) != b'\xff\x25':
-            return None
-        return imports.get(pe.read_uint32(offset + 2) - BASE)
-
-    # the image: retail's bytes, its zero tail
-    image = bytearray(end - START)
-    for section in pe.aSections:
-        if section['rva'] >= START and section['rva'] < end:
-            size = min(section['raw_size'], section['virtual_size'], end - section['rva'])
-            image[section['rva'] - START:section['rva'] - START + size] = pe.read_bytes(section['raw_offset'], size)
-
+    sites = relocations(pe)   # the relocation directory's entries: the sites, not their target words
     counts = {'data': 0, 'code': 0, 'import': 0, 'none': 0}
     unbound = []
-    text_end = text['rva'] + text['virtual_size']
-    for site in sorted(relocations(pe)):
-        if not START <= site < end:
-            continue
-        value = struct.unpack_from('<I', image, site - START)[0]
-        target = value - BASE
-        if START <= target < end + 0x10:
-            counts['data'] += 1
-        elif text['rva'] <= target < text_end:
-            index = thunk_import(target)
-            if index is not None:
-                counts['import'] += 1
-            elif target in ours:
-                counts['code'] += 1
-            elif target >= 0x13560 or target in (0x131f3, 0x13270, 0x1327d, 0x1337f):
-                counts['none'] += 1
+    image = None
+    if args.check:
+        def thunk_import(rva):
+            offset = pe.file_offset(rva, 6)
+            if pe.read_bytes(offset, 2) != b'\xff\x25':
+                return None
+            return imports.get(pe.read_uint32(offset + 2) - BASE)
+
+        # the image: retail's bytes, its zero tail
+        image = bytearray(end - START)
+        for section in pe.aSections:
+            if section['rva'] >= START and section['rva'] < end:
+                size = min(section['raw_size'], section['virtual_size'], end - section['rva'])
+                image[section['rva'] - START:section['rva'] - START + size] = pe.read_bytes(section['raw_offset'], size)
+
+        text_end = text['rva'] + text['virtual_size']
+        for site in sorted(sites):
+            if not START <= site < end:
+                continue
+            value = struct.unpack_from('<I', image, site - START)[0]
+            target = value - BASE
+            if START <= target < end + 0x10:
+                counts['data'] += 1
+            elif text['rva'] <= target < text_end:
+                index = thunk_import(target)
+                if index is not None:
+                    counts['import'] += 1
+                elif target in ours:
+                    counts['code'] += 1
+                elif target >= 0x13560 or target in (0x131f3, 0x13270, 0x1327d, 0x1337f):
+                    counts['none'] += 1
+                else:
+                    unbound.append((site, target))
             else:
-                unbound.append((site, target))
-        else:
-            raise SurveyError(f'{site:#x}: a pointer to {value:#x}, outside the image')
+                raise SurveyError(f'{site:#x}: a pointer to {value:#x}, outside the image')
     if unbound:
         raise SurveyError('routines the harness does not verify, in the image: ' +
                           ', '.join(f'{site:#x}->{target:#x}' for site, target in unbound))
@@ -157,7 +174,7 @@ def main():
         raise SurveyError('export count')
 
     symbols = {}
-    for path in sys.argv[1:]:
+    for path in args.objects:
         listing = subprocess.run(['i686-w64-mingw32-nm', '-g', '--defined-only', path], check=True,
                                  capture_output=True, text=True).stdout
         for line in listing.splitlines():
@@ -166,7 +183,6 @@ def main():
                 symbol = parts[2][1:] if parts[2].startswith('_') else parts[2]
                 symbols[symbol.split('@')[0]] = symbol
 
-    DIRECTORY.mkdir(parents=True, exist_ok=True)
     # the exported data's labels, assembled in simsui_image.c's own unit (a COFF alias cannot name an undefined symbol)
     labels = ['/* Generated by tools/gen_simsui_native.py: the exported data\'s labels within fs98_simsui_block. */', '__asm__(']
     labelled = set()
@@ -187,8 +203,6 @@ def main():
             definitions.append(f'    {name} = {symbols.get(routine, routine)} @{ordinal}')
     if missing:
         raise SurveyError('exported routines the harness does not verify: ' + ', '.join(missing))
-    (DIRECTORY / 'simsui_labels.h').write_text('\n'.join(labels + [');']) + '\n')
-    (DIRECTORY / 'simsui.def').write_text('\n'.join(definitions) + '\n')
 
     resources = bytearray(struct.pack('<IIHHHHIHHII', 0, 32, 0xffff, 0, 0xffff, 0, 0, 0, 0, 0, 0))
     for resource in pe.resources():
@@ -201,9 +215,15 @@ def main():
         resources += header
         resources += pe.read_bytes(pe.file_offset(resource['rva'], resource['size']), resource['size'])
         resources += b'\0' * (-len(resources) % 4)
-    (DIRECTORY / 'simsui.res').write_bytes(resources)
-
-    print(f'{counts}; {len(export_rows)} exports; image {len(image):#x} bytes')
+    if not args.check:
+        DIRECTORY.mkdir(parents=True, exist_ok=True)
+        (DIRECTORY / 'simsui_labels.h').write_text('\n'.join(labels + [');']) + '\n')
+        (DIRECTORY / 'simsui.def').write_text('\n'.join(definitions) + '\n')
+        (DIRECTORY / 'simsui.res').write_bytes(resources)
+    if args.check:
+        print(f'{counts}; {len(export_rows)} exports; image {len(image):#x} bytes')
+    else:
+        print(f'{sum(1 for site in sites if START <= site < end)} relocations in the image; {len(export_rows)} exports')
     return 0
 
 

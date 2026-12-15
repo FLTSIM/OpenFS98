@@ -5,8 +5,12 @@ Default (the build step): for each CD gauge, bin/gauges-all/<NAME>/gauge.def and
 bitmaps, from orig/Gauges/<NAME>.GAU) and manifest.json (a copy of the gauge's line of the committed
 src/gauges/gauges_manifest.json), rewritten only when they change. The gauge's image is committed C
 (src/gauges/images/<NAME>/: layout.h, data.inc, rdata.inc, rebind.inc, built by src/gauges/gauge.h
-with the hand-written src/gauges/<name>.c). The layout asserts stay: the imports allowed, a single
-PANELS import, the element tree's validity, relocations of type 3, the installed name.
+with the hand-written src/gauges/<name>.c). Build mode reads only the bytes the resource view
+keeps (tools/resource_view.py, pinned per file by tools/resource_pins.txt): the headers, the
+export directory, the resource tree and the installed name, and the manifest's kept fields
+(installed name, bitmaps, image base, .data extent, import/linkage offsets) against the committed
+line. The imports allowed, the single PANELS import, the element tree's validity, the relocation
+targets and the whole-file sha256 go to --check.
 
 --check (tools/ofs gauges-tables-check): today's full analysis, with objdump, in memory, writing
 nothing. It exits 1, naming the gauge, if a committed layout.h or rebind.inc, the manifest's line,
@@ -26,6 +30,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 from dialogmap import Fs98Pe, SurveyError
+import resource_view
 
 OUT = Path('bin/gauges-all')
 COMMITTED = Path('src/gauges/gauges_manifest.json')
@@ -63,13 +68,14 @@ def relocations(pe):
 
 
 class Gauge:
-    def __init__(self, path, disassemble=True):
+    def __init__(self, path, disassemble=True, check=True):
         self.path = path
         self.pe = Fs98Pe(path)
         self.sections = {section['name']: section for section in self.pe.aSections}
-        self.relocs = relocations(self.pe)
-        self.imports = {entry['iat_va']: entry['name'] for entry in self.pe.imports()}
-        if set(self.imports.values()) - {'DisableThreadLibraryCalls', '_ftol', 'wsprintfA', 'lstrcpyA'}:
+        # the relocation targets and the .idata imports are --check reads: build mode keeps neither
+        self.relocs = relocations(self.pe) if check else []
+        self.imports = {entry['iat_va']: entry['name'] for entry in self.pe.imports()} if check else {}
+        if check and set(self.imports.values()) - {'DisableThreadLibraryCalls', '_ftol', 'wsprintfA', 'lstrcpyA'}:
             raise SurveyError(f'{path}: unsupported imports')
         self.signatures = {}
         self.float_slots = set()
@@ -255,15 +261,7 @@ class Gauge:
                 else: raise SurveyError('unterminated gauge element children')
             elements[element] = (pe.va_uint32(element), children, listed)
             pending.extend(listed)
-        installed = None
-        for line in Path('docs/setup_map.tsv').read_text().splitlines():
-            if line.startswith('#') or '\t' not in line:
-                continue
-            source_path, destination = line.split('\t', 1)
-            if source_path.upper() == 'GAUGES\\' + self.path.name.upper():
-                installed = destination.split('\\')[-1].upper()
-        if installed is None:
-            raise SurveyError(f'{self.path}: missing setup filename mapping')
+        installed = installed_name(self.path)
         base = pe.uiBase
         return {'name': self.path.stem, 'installed': installed, 'initial': bytes(initial), 'rdata': read_only, 'relocs': relocs,
                 'data_rva': data['rva'], 'data_size': data['virtual_size'], 'rdata_rva': rdata['rva'],
@@ -274,6 +272,17 @@ class Gauge:
                                                             [child - base - data['rva'] for child in listed])
                              for element, (kind, children, listed) in elements.items()},
                 'pointer_words': pointer_words}
+
+    def layout_build(self):
+        """Build mode's layout: the bytes the resource view keeps — headers, exports, setup map.
+        No .data/.rdata contents, no relocation targets, no imports."""
+        pe = self.pe
+        data = self.sections['.data']
+        exports = pe.exports()
+        return {'name': self.path.stem, 'installed': installed_name(self.path), 'base': pe.uiBase,
+                'data_rva': data['rva'], 'data_size': data['virtual_size'],
+                'import_offset': exports['ImportTable'] - data['rva'],
+                'linkage_offset': exports['Linkage'] - data['rva']}
 
     def resources(self):
         """gauge.res (the bitmaps) and their [id, language, size] list."""
@@ -357,6 +366,20 @@ class Gauge:
                     'pointer_words': sorted(pointer_words),
                     'sha256': hashlib.sha256(self.pe.byData).hexdigest()}
         return manifest, layout
+
+
+def installed_name(path):
+    """The name the gauge is installed as, from docs/setup_map.tsv."""
+    installed = None
+    for line in Path('docs/setup_map.tsv').read_text().splitlines():
+        if line.startswith('#') or '\t' not in line:
+            continue
+        source_path, destination = line.split('\t', 1)
+        if source_path.upper() == 'GAUGES\\' + path.name.upper():
+            installed = destination.split('\\')[-1].upper()
+    if installed is None:
+        raise SurveyError(f'{path}: missing setup filename mapping')
+    return installed
 
 
 def layout_text(layout):
@@ -471,11 +494,14 @@ def main():
         path = Path('orig/Gauges') / (gauge['name'] + '.GAU')
         if not path.is_file():
             raise SystemExit(f'{path} is missing: the gauges need all 120 retail files (docs/building.md, "Which CD")')
-        retail = Gauge(path, disassemble=False)
-        layout = retail.layout()
+        resource_view.check_pin(str(path))
+        retail = Gauge(path, disassemble=False, check=False)
+        layout = retail.layout_build()
         resources, bitmaps = retail.resources()
-        if (layout['installed'], bitmaps, hashlib.sha256(retail.pe.byData).hexdigest()) != (
-                gauge['installed'], gauge['bitmaps'], gauge['sha256']):
+        if (layout['installed'], bitmaps, layout['base'], layout['data_rva'], layout['data_size'],
+                layout['import_offset'], layout['linkage_offset']) != (
+                gauge['installed'], gauge['bitmaps'], gauge['base'], gauge['data_rva'], gauge['data_size'],
+                gauge['imports'], gauge['linkage']):
             raise SystemExit(f'{path} is not the reference gauge of {COMMITTED} (docs/building.md, "Which CD")')
         directory = OUT / gauge['name']
         directory.mkdir(parents=True, exist_ok=True)

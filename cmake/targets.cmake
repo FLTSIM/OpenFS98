@@ -1047,6 +1047,15 @@ ofs_target(gauges-tables-check
     [==[python3 -B tools/gen_gauges.py --check]==]
   )
 
+# the four resource: generators' full asserts against retail and the scrubbed-orig check of all 17 resource: scripts (writes nothing)
+ofs_target(resource-layout-check
+  COMMANDS
+    [==[python3 -B tools/gen_warning_data.py --check]==]
+    [==[python3 -B tools/gen_suction_data.py --check]==]
+    [==[python3 -B tools/gen_simsui_native.py --check]==]
+    [==[python3 -B tools/check_resource_scripts.py]==]
+  )
+
 # the committed MDL images (src/mdl/images/, mdl_manifest.json) against retail (needs cc)
 ofs_target(mdl-images-check
   COMMANDS

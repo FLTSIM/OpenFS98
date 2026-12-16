@@ -739,6 +739,13 @@ ADDED['tools/g3d_breaks.py'] += ('TRANSFORM_MUTATIONS', 'TRANSFORM_BROAD', 'TRAN
 # Story 1.9g2k adds the mesh reader/compiler mutations and the runner function wiring them in.
 ADDED['tools/g3d_breaks.py'] += ('MESH_MUTATIONS', 'MESH_WITNESSES', 'MESH_INVENTORY', 'MESH_NEXT_LENGTHS', 'MESH_NEXT_RETAIL', 'LENGTH_WITNESSES', '_rows')
 CHANGED_FUNCTIONS['tools/g3d_breaks.py'] += ('scored_verdict',)
+# Story 1.9g2l: the interpreter/variable/predicate lane (program: directed fixtures), its frozen witnesses, the 14 new
+# scored controls and the 38 re-anchored rows; classify_case and harness_spec gain the --program-matrix lane.
+ADDED['tools/g3d_breaks.py'] += ('PROGRAM_TYPED', 'PROGRAM_CANDIDATE_EDITS', 'PROGRAM_BASELINE_EDITS', 'PROGRAM_NEW',
+                                 'PROGRAM_DIRECTED', 'PROGRAM_INVENTORY', 'PROGRAM_WITNESSES', 'PROGRAM_NAMED',
+                                 'PROGRAM_PIN', 'PROGRAM_CASE', 'PROGRAM_SUMMARY', '_PROGRAM_MATRIX', 'PROGRAM_RETAIL_EDGES',
+                                 'PROGRAM_CROSS', 'PROGRAM_LAYOUT', 'PROGRAM_EDGE', 'PROGRAM_FOCUS')
+CHANGED_FUNCTIONS['tools/g3d_breaks.py'] += ('classify_case', 'harness_spec', 'mesh_entries', 'mesh_baseline_entries')
 CHANGED_ENTRIES = {'tools/g3d_breaks.py': {'SURFACE_WITNESSES': ('facet-gate-word',)}}
 # Story 1.9g2i, this gate itself: CHANGED_ENTRIES, added-table subscripts, and the preservation base moved to ca40f7e
 ADDED['tools/check_break_verdicts.py'] = ('CHANGED_ENTRIES', 'ADDED', 'CHANGED_FUNCTIONS', 'RETIRED_FUNCTIONS')  # allowlists grow per story by design

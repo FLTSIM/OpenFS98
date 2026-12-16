@@ -2324,6 +2324,7 @@ static void load_cd_stars(void)
     }
     cd_stars_size = (uint32_t)fread(cd_stars, 1, sizeof cd_stars, f);
     fclose(f);
+    printf("cd stars: %s %u bytes\n", path, cd_stars_size);   /* the positive load record a gate can require */
 }
 
 int main(int argc, char **argv)

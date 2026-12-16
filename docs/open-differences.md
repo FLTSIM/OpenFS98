@@ -155,6 +155,60 @@ its recorded stack operand. See
 `~/openfs98-verify/p19g2j/part1.kGTNkb/flags-mapped/samples.log` and
 `~/openfs98-verify/p19g2j/run.8KPTVu/window-probe.log`.
 
+**G3D program entries and native frames (Story 1.9g2l).** On 2026-12-14
+the user retained the per-build flag and frame differences. CD program
+exits expose CMP or TEST flags and the rebuilt adapters expose flags from
+`ADD ESP,4`. CD model admission writes the aligned program into the
+argument slot. Rebuilt code keeps the original argument. The CD native
+uses the interpreter save frame and inherits the model frame pointer.
+The retail-ABI rebuild uses a thunk and modeled EBP. ABI-off passes the
+destination as a C argument. CD HG2D word arguments can have stale upper
+halves and the rebuilt bridge zeroes those halves.
+
+On 2026-12-15 the user accepted **24 compiler stack-layout differences**
+between rebuilt baseline 487feb1 and candidate, eight vectors per pair.
+Caller-visible observations stay strict across the rebuilds, including
+service results and flags, return cleanup, continuation markers, callback
+return tags, nonvolatile preservation, callback ESP advance (four bytes)
+and argument words. The remaining observations are pinned per build in
+`~/openfs98-verify/p19g2l/helpers/program_probe_pins.json`, reproduced by
+`run.3T9JWP/program-probe-runs/layouts.json`.
+
+Here on means retail ABI and off means ABI-off. Native rows give depth
+below service ESP at entry/after RET in bytes, ESI, EBP and immediate
+callback return flags in hex. On uses saved thunk slots, off uses
+inherited register values at return. Handler denotes the native handler.
+The 16-byte shallower stack changes only parity on re-entry through the
+nested adapter's ADD. P is the program start, offsets are decimal and
+UTIL word 3 lies beyond its two arguments.
+
+| Pair (G3D / HG2D) | Vector | Archived rebuild | Candidate |
+|---|---|---|---|
+| on / CD | `native-restore` | 128/124, destination, EBX tag, flags 044 | 112/108, handler, EBP tag, flags 044 |
+| on / CD | `native-stop` | 128/124, destination, EBX tag, flags 044 | 112/108, handler, EBP tag, flags 044 |
+| on / CD | `native-reentry` | 128/124, destination, EBX tag, flags 000 | 112/108, handler, EBP tag, flags 004 |
+| on / CD | `model-28-native` | 128/124, GLOBAL, EBX tag, flags 044 | 112/108, handler, EBP tag, flags 044 |
+| on / CD | `weather-57` | ESI = service ESP − 108 | ESI = service ESP − 92 |
+| on / CD | `inside-70` | UTIL word 3 = 1 | P + 10 |
+| on / CD | `inside-70-repeat` | UTIL word 3 = 2, 2 | P + 10, P + 14 |
+| on / CD | `inside-70-reject` | UTIL word 3 = 2, 2 | P + 10, P + 14 |
+| on / on | `native-restore` | 128/124, destination, EBX tag, flags 044 | 112/108, handler, EBP tag, flags 044 |
+| on / on | `native-stop` | 128/124, destination, EBX tag, flags 044 | 112/108, handler, EBP tag, flags 044 |
+| on / on | `native-reentry` | 128/124, destination, EBX tag, flags 000 | 112/108, handler, EBP tag, flags 004 |
+| on / on | `model-28-native` | 128/124, GLOBAL, EBX tag, flags 044 | 112/108, handler, EBP tag, flags 044 |
+| on / on | `weather-57` | ESI = service ESP − 108 | ESI = service ESP − 92 |
+| on / on | `inside-70` | UTIL word 3 = 1 | P + 10 |
+| on / on | `inside-70-repeat` | UTIL word 3 = 2, 2 | P + 10, P + 14 |
+| on / on | `inside-70-reject` | UTIL word 3 = 2, 2 | P + 10, P + 14 |
+| off / off | `native-restore` | 140/136, destination, EBX tag, flags 044 | 124/120, handler, EBP tag, flags 044 |
+| off / off | `native-stop` | 140/136, destination, EBX tag, flags 044 | 124/120, handler, EBP tag, flags 044 |
+| off / off | `native-reentry` | 140/136, destination, EBX tag, flags 010 | 124/120, handler, EBP tag, flags 014 |
+| off / off | `model-28-native` | 140/136, GLOBAL, EBX tag, flags 044 | 124/120, handler, EBP tag, flags 044 |
+| off / off | `weather-57` | ESI = service ESP − 108 | ESI = service ESP − 92 |
+| off / off | `inside-70` | UTIL word 3 = 1 | P + 10 |
+| off / off | `inside-70-repeat` | UTIL word 3 = 2, 2 | P + 10, P + 14 |
+| off / off | `inside-70-reject` | UTIL word 3 = 2, 2 | P + 10, P + 14 |
+
 **MAIN register boundaries (Story 1.9g).** `+0xc0` restores incoming ecx
 and edx on every OpenFS98 path. Retail does so on guarded paths and can
 return HG2D's ecx and edx after drawing at `207e17ce` or `207e18b8`.

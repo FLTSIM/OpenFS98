@@ -22,6 +22,8 @@ from collections import Counter
 import break_select
 from contextlib import nullcontext
 import fcntl
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -38,6 +40,7 @@ _SEL = break_select.Sel("g3d_breaks.py", "[N] [--broad] [--line-matrix] [--jobs 
 _PORTABLE = _SEL.switch("--portable")
 _BROAD = _SEL.switch("--broad")
 _LINE_MATRIX = _SEL.switch("--line-matrix")
+_PROGRAM_MATRIX = _SEL.switch("--program-matrix")
 _JOBS_FLAG = _SEL.flag("--jobs")
 if "--jobs" in _SEL.args:
     _SEL.die("duplicate --jobs")
@@ -1087,6 +1090,7 @@ LINE_PART2_CASES = (
 )
 ENTRY_OBSERVERS.update(dict.fromkeys(LINE_NEW, ("_g3dlnb",)))
 
+
 def line_entries(source_text):
     explicit = "static void line(line_end a, line_end b)" in source_text
     observed = "_g3dlnb" in source_text
@@ -1451,8 +1455,9 @@ def mesh_baseline_entries(source_text):
         "ebx = (uint32_t)(int32_t)(int16_t)M16(eax + edi);")
     add("next-grid-product", "next_instruction_body", "ecx += edx * 4;", "ecx += (uint16_t)edx * 4;")
     add("mesh-compile-gate", "op_compile_mesh", "M8(eax + 0x12a4) & 0x10", "M8(eax + 0x12a4) & 0x08")
-    add("mesh-compile-pc", "op_compile_mesh", "        M16(V(0x206fd6c8)) = 0;\n        return;",
-        "        M16(V(0x206fd6c8)) = 0;\n        M32(V(0x206f9126)) += 2;\n        return;")
+    note = "        observe_program(0x206e26b3, eax, ecx);\n" if "observe_program(0x206e26b3" in source_text else ""
+    add("mesh-compile-pc", "op_compile_mesh", "        M16(V(0x206fd6c8)) = 0;\n" + note + "        return;",
+        "        M16(V(0x206fd6c8)) = 0;\n" + note + "        M32(V(0x206f9126)) += 2;\n        return;")
     macro = "#define g3d_compile_mesh(p) g3d_mesh_compile((p), M32(V(0x206f912a)), g3d_next_instruction)"
     assert source_text.count(macro) == 1
     entries["mesh-skip-next"] = ("mesh-skip-next", macro,
@@ -1482,8 +1487,9 @@ def mesh_entries(source_text):
     add("next-grid-product", "instruction_next", "result.length += 4u * result.detail;",
         "result.length += 4u * (uint16_t)result.detail;")
     add("mesh-compile-gate", "op_compile_mesh", "M8(eax + 0x12a4) & 0x10", "M8(eax + 0x12a4) & 0x08")
-    add("mesh-compile-pc", "op_compile_mesh", "        M16(V(0x206fd6c8)) = 0;\n        return;",
-        "        M16(V(0x206fd6c8)) = 0;\n        M32(V(0x206f9126)) += 2;\n        return;")
+    note = "        observe_program(0x206e26b3, eax, ecx);\n" if "observe_program(0x206e26b3" in source_text else ""
+    add("mesh-compile-pc", "op_compile_mesh", "        M16(V(0x206fd6c8)) = 0;\n" + note + "        return;",
+        "        M16(V(0x206fd6c8)) = 0;\n" + note + "        M32(V(0x206f9126)) += 2;\n        return;")
     add("mesh-skip-next", "mesh_successor", "return instruction_next(program, 0).address;", "return program + 2;")
     add("mesh-fan-last", "mesh_fan", "        last = current;\n", "")
     add("mesh-polygon-close", "mesh_polygons", "                mesh_close();\n                M16(V(0x206fd6c8)) = 0xffff;",
@@ -1719,6 +1725,325 @@ def transform_entries(source_text):
     return entries
 
 
+# ---- the interpreter/variable/predicate lane (g2l) ----------------------------------------------
+# Directed `program:` fixtures of g3ddiff (tools/difftest/g3d_program_suite.inc).  Re-anchored historical
+# breaks run in a separate directed lane (--program-matrix); the 14 new controls are scored at N.
+PROGRAM_TYPED = "static struct program_result interpret_program("
+
+# name -> (before, after[, why]) on the typed (candidate) source.  The baseline keeps the BREAKS texts.
+PROGRAM_CANDIDATE_EDITS = {
+    "stop-cleared": ("        if (stop != 0) {\n            M32(PROGRAM_STOP) = 0;\n            return",
+                     "        if (stop != 0) {\n            return"),
+    "top-opcode": ("        if (opcode > 0x93)",
+                   "        if (opcode > 0x93 || (opcode == 0x93 && invalid == PROGRAM_INVALID_OPCODE))"),
+    "run-c90": ("    M16(ecx + 0xc90) = 0;\n    M16(V(0x206fd6c8)) = 0;\n}",
+                "    M16(V(0x206fd6c8)) = 0;\n}"),
+    "context-scale": ("    M16(V(0x206f9159)) = 0;\n    M32(V(0x206f91b7)) = context;",
+                      "    M32(V(0x206f91b7)) = context;"),
+    "case-bound": ("    if (index >= count)\n        index = 0xffff;", "    if (index > count)\n        index = 0xffff;"),
+    "case-16bit": ("    offset_cell = opcode_pc + 8 + 2u * index;", "    offset_cell = opcode_pc + 8 + (uint16_t)(2u * index);"),
+    "range-low": ("value < (int16_t)M16(at + 2)", "value <= (int16_t)M16(at + 2)"),
+    "range-high": ("value > (int16_t)M16(at + 4)", "value >= (int16_t)M16(at + 4)"),
+    "range-three": ("in_range(opcode_pc + 0xa) && in_range(opcode_pc + 0x10))", "in_range(opcode_pc + 0xa))"),
+    "mask-length": ("    if ((mask & M16(address)) != 0)\n        delta = 8;", "    if ((mask & M16(address)) != 0)\n        delta = 6;"),
+    "set-byte": ("    M16(destination) = value;\n    M32(PROGRAM_PC) = operand + 4;",
+                 "    M8(destination) = (uint8_t)value;\n    M32(PROGRAM_PC) = operand + 4;"),
+    "move-direction": ("    M16(destination) = M16(source);\n    M32(PROGRAM_PC) += 6;\n}\n\n/* 0x206f1c04",
+                       "    M16(source) = M16(destination);\n    M32(PROGRAM_PC) += 6;\n}\n\n/* 0x206f1c04"),
+    "move-unsigned": ("uint32_t source = table_variable_address(M16(esi + 4));",
+                      "uint32_t source = table_variable_address((uint32_t)(int32_t)(int16_t)M16(esi + 4));",
+                      "differs only for variable numbers from 0x8000, which index past the image on both sides"),
+    "no-context-kept": ("    M32(V(0x206f91b7)) = saved_context;\n", ""),
+    "context-end": ("    if (operand == 0)\n        M32(V(0x206f91b7)) = 0;", "    if (operand != 0)\n        M32(V(0x206f91b7)) = 0;"),
+    "scale-count": ("shl32(1, 0x20u - (uint8_t)operand)", "shl32(1, 0x1fu - (uint8_t)operand)"),
+    "op17-test": ("    if (M16(esi + 2) != 0)\n        drawing", "    if (M16(esi + 2) == 0)\n        drawing"),
+    "mirror": ("    if (mirror == 2) {", "    if (mirror == 3) {"),
+    "level-equal": ("    if (level < M16(V(0x206fd720)))", "    if (level <= M16(V(0x206fd720)))"),
+    "op87-step": ("    if (M16(globals + 0xcbe) == 1)\n        M16(globals + 0xcbe) = M16(globals + 0xcbe) + 1;",
+                  "    if (M16(globals + 0xcbe) == 2)\n        M16(globals + 0xcbe) = M16(globals + 0xcbe) + 1;"),
+    "op81-and": ("operand & M16(globals + 0xcd0)", "operand | M16(globals + 0xcd0)"),
+    "op8f-field": ("M32(globals + 0x1298) = M32(operand);", "M32(globals + 0x129c) = M32(operand);"),
+    "absolute-return": ("    eax = opcode_pc + 6;\n    M32(PROGRAM_PC) = eax;", "    eax = opcode_pc + 4;\n    M32(PROGRAM_PC) = eax;"),
+    "via-return": ("    dispatch_program(target, edi);\n    M32(PROGRAM_PC) = continuation;\n}",
+                   "    dispatch_program(target, edi);\n    M32(PROGRAM_PC) = continuation + 2;\n}"),
+    "context-add": ("    return context != 0 ? context + offset : table_variable_address(offset);",
+                    "    return context != 0 ? context + offset + 2 : table_variable_address(offset);"),
+    "unmapped-hook": ("    return address == G ? V(0x207087e0) : address;", "    return address == G && 0 ? V(0x207087e0) : address;"),
+    "scratch-word": ("    return address == G ? V(0x207087e0) : address;", "    return address == G ? V(0x207087e2) : address;"),
+    # inherited geometry rows re-anchored on the typed predicates (same substitutions)
+    "separation-skip": ("    delta = behind ? skip : 0xe;", "    delta = behind ? skip : 0x10;"),
+    "reject-skip": ("M32(PROGRAM_PC) += classification != 0 ? 0xc : skip;", "M32(PROGRAM_PC) += classification != 0 ? 0xe : skip;"),
+    "sphere-part": ("    if ((int16_t)BX <= (int16_t)BP)\n        goto part;\n    return 2;", "    return 2;",
+                    "partly in (1) becomes wholly in (2), and both callers, 0x2c and 0x34, test only for 0"),
+    "library-clean": ("    if (eax != 0)\n        run_program(eax, edi);",
+                      "    if (eax != 0) {\n        M32(V(0x206f9126)) = eax;\n        interpret();\n    }"),
+    # new scored controls
+    "fetch-byte": ("uint16_t opcode = M16(fetch_pc);", "uint16_t opcode = (uint8_t)M16(fetch_pc);"),
+    "relative32-truncate": ("    uint32_t displacement = M32(operand);\n\n    esi = operand + 4;",
+                            "    uint32_t displacement = (uint16_t)M32(operand);\n\n    esi = operand + 4;"),
+    "nested-stop-leaks": ("    esi = operand + 2;\n    call_relative(displacement, 4, edi);",
+                          "    esi = operand + 2;\n    call_relative(displacement, 4, edi);\n    M32(PROGRAM_STOP) = 1;"),
+    "map-restore-depth": ("        saved_word = M16(global + 0x832);\n        M16(global + 0xdca) += 1;\n        dispatch_program(M32(PROGRAM_PC), global);\n        global = G;\n        edi = global;\n        M16(global + 0xdca) -= 1;",
+                          "        saved_word = M16(global + 0x832);\n        uint16_t saved_depth = M16(global + 0xdca);\n        M16(global + 0xdca) += 1;\n        dispatch_program(M32(PROGRAM_PC), global);\n        global = G;\n        edi = global;\n        M16(global + 0xdca) = saved_depth;"),
+        "range-eager-read": ("    if (in_range(opcode_pc + 0x4) && in_range(opcode_pc + 0xa) && in_range(opcode_pc + 0x10))\n        delta = 0x16;",
+                         "    int first = in_range(opcode_pc + 0x4), second = in_range(opcode_pc + 0xa);\n"
+                         "    int third = in_range(opcode_pc + 0x10);\n\n"
+                         "    if (first && second && third)\n        delta = 0x16;"),
+    "rgb-use-al": ("    M8(globals + 0xcc4) = dispatch_byte;\n    SET_AL(M8(operand + 1));\n    M8(globals + 0xcc5) = dispatch_byte;\n"
+                   "    SET_AL(M8(operand + 2));\n    M8(globals + 0xcc6) = dispatch_byte;",
+                   "    M8(globals + 0xcc4) = AL;\n    SET_AL(M8(operand + 1));\n    M8(globals + 0xcc5) = AL;\n"
+                   "    SET_AL(M8(operand + 2));\n    M8(globals + 0xcc6) = AL;"),
+    "ramp-zero-high": ("uint32_t colour = (eax & 0xffff0000u) | M16(esi + 2);", "uint32_t colour = M16(esi + 2);"),
+    "weather-opcode-pointer": ("    uint32_t record = opcode_pc + 2;", "    uint32_t record = opcode_pc;"),
+    "reject-index-wide": ("uint16_t offset = (uint16_t)((uint32_t)M16(cursor) << 4);", "uint32_t offset = (uint32_t)M16(cursor) << 4;"),
+        "area-use-encoded-x": ("    x_bound = (uint16_t)view >> 1;", "    x_bound = M16(operand + 2) >> 1;"),
+    "inside-no-exchange": ("    M32(V(0x206fd7ad)) = cursor;\n    esi = target;", "    esi = target;"),
+    "size-use-abs": ("(int16_t)scale < 0 ? (uint16_t)~scale : scale;", "(int16_t)scale < 0 ? (uint16_t)-scale : scale;"),
+    # anchored on the observer call that ends the observed body (the control exists only on observed source)
+    "native-keep-child-pc": ("    M32(PROGRAM_PC) = continuation;\n    M32(PROGRAM_PC) += 6;\n    observe_program(0x206e37af, eax, ecx);",
+                             "    M32(PROGRAM_PC) += 6;\n    observe_program(0x206e37af, eax, ecx);"),
+    "native-omit-restore": ("eax = a, ecx = fetch_ecx, edx = d, ebx = b, ebp = p, esi = s, edi = i;",
+                            "eax = a, edx = d, ebx = b, ebp = p, esi = s, edi = i;"),
+}
+
+# The 14 new controls on the baseline text, paired with the candidate edits above.
+PROGRAM_BASELINE_EDITS = {
+    "fetch-byte": ("    SET_AX(M16(eax));\n    if (AX <= 0x93) {", "    SET_AX((uint8_t)M16(eax));\n    if (AX <= 0x93) {"),
+    "relative32-truncate": ("static void op_call32(void)\n{\n    uint32_t keep;\n\n    esi += 2;\n    lods32();\n",
+                            "static void op_call32(void)\n{\n    uint32_t keep;\n\n    esi += 2;\n    lods32();\n    eax &= 0xffff;\n"),
+    "nested-stop-leaks": ("    interpret();\n    M32(V(0x206f9126)) = keep;\n    M32(V(0x206f9126)) += 4;",
+                          "    interpret();\n    M32(V(0x206fd204)) = 1;\n    M32(V(0x206f9126)) = keep;\n    M32(V(0x206f9126)) += 4;"),
+    "map-restore-depth": ("        keep_832 = M16(edi + 0x832);\n        M16(edi + 0xdca) += 1;\n        interpret();\n        edi = G;\n        M16(edi + 0xdca) -= 1;",
+                          "        keep_832 = M16(edi + 0x832);\n        uint16_t saved_depth = M16(edi + 0xdca);\n        M16(edi + 0xdca) += 1;\n        interpret();\n        edi = G;\n        M16(edi + 0xdca) = saved_depth;"),
+        "range-eager-read": ("    if (in_range(esi + 4) && in_range(esi + 0xa) && in_range(esi + 0x10))\n        ecx = 0x16;",
+                         "    {\n        int first = in_range(esi + 4);\n        int second = in_range(esi + 0xa);\n"
+                         "        int third = in_range(esi + 0x10);\n\n        if (first && second && third)\n            ecx = 0x16;\n    }"),
+    "rgb-use-al": ("M8(edi + 0xcc4) = AH;\n    SET_AL(M8(esi + 3));\n    M8(edi + 0xcc5) = AH;\n    SET_AL(M8(esi + 4));\n    M8(edi + 0xcc6) = AH;",
+                   "M8(edi + 0xcc4) = AL;\n    SET_AL(M8(esi + 3));\n    M8(edi + 0xcc5) = AL;\n    SET_AL(M8(esi + 4));\n    M8(edi + 0xcc6) = AL;"),
+    "ramp-zero-high": ("    SET_AX(M16(esi + 2));\n    ramp_from_colour();", "    eax = M16(esi + 2);\n    ramp_from_colour();"),
+    "weather-opcode-pointer": ("    ebx = esi + 2;\n    WEATHERM_EFFECT(ebx);", "    ebx = esi;\n    WEATHERM_EFFECT(ebx);"),
+    "reject-index-wide": ("        eax = M16(esi);\n        SET_CX(4);\n        SET_AX(AX << CL);",
+                          "        eax = (uint32_t)M16(esi) << 4;\n        SET_CX(4);"),
+        "area-use-encoded-x": ("    SET_BX(BX >> 1);\n    if ((int16_t)M16(edi + 0xce6) > (int16_t)AX)",
+                           "    SET_BX(M16(esi - 6) >> 1);\n    if ((int16_t)M16(edi + 0xce6) > (int16_t)AX)"),
+    "inside-no-exchange": ("        M32(V(0x206fd7ad)) = esi;\n        esi = t;", "        esi = t;"),
+    "size-use-abs": ("    SET_AX(AX ^ DX);\n    p = (uint32_t)AX * BX;", "    SET_AX((AX ^ DX) - DX);\n    p = (uint32_t)AX * BX;"),
+    "native-keep-child-pc": ("    M32(V(0x206f9126)) = keep;\n    M32(V(0x206f9126)) += 6;\n    observe_program(0x206e37af, eax, ecx);",
+                             "    M32(V(0x206f9126)) += 6;\n    observe_program(0x206e37af, eax, ecx);"),
+    "native-omit-restore": ("            eax = a, ecx = c, edx = d, ebx = b, ebp = p, esi = s, edi = i;",
+                            "            eax = a, edx = d, ebx = b, ebp = p, esi = s, edi = i;"),
+}
+
+# Scored controls added by g2l (paired N=2000) and the 38 re-anchored rows of the directed lane.
+PROGRAM_NEW = sorted(PROGRAM_BASELINE_EDITS)
+# Scored at N but run in the program lane only: with no PC restore the corpus's runway programs resume after an approach-
+# light child's return into stale light rows and never end (the watchdog cut is a guard); the native-boundary fixture
+# resumes at its tagged wrong continuation and ends there.
+PROGRAM_FOCUSED = frozenset({"native-keep-child-pc"})
+PROGRAM_DIRECTED = (
+    "stop-cleared top-opcode end-length op86-length op04-reload run-c90 context-scale model-v model-even model-eye "
+    "counted-swap jump-from absolute-return via-return context-add unmapped-hook scratch-word set-byte move-direction "
+    "move-unsigned no-context-kept context-end range-low range-high range-three mask-length case-bound case-16bit "
+    "scale-edge scale-equal scale-count op17-test mirror level-equal op87-step op81-and op8f-field op92-field").split()
+
+
+def program_entries(source_text):
+    """Select the g2l edits for typed source or the baseline with its optional pre-load observer."""
+    typed = PROGRAM_TYPED in source_text
+    entries = {}
+    for name in PROGRAM_NEW if not typed else PROGRAM_CANDIDATE_EDITS:
+        edit = (PROGRAM_CANDIDATE_EDITS if typed else PROGRAM_BASELINE_EDITS)[name]
+        entries[name] = (name, *edit)
+    if not typed and "_g3dprg" in source_text:
+        name, before, after, reason = next(entry for entry in BREAKS if entry[0] == "move-unsigned")
+        load = "    SET_CX(M16(edi));"
+        observed_load = "    observe_program(0x206f1c20, edi, ecx);\n" + load
+        entries[name] = (name, before.replace(load, observed_load), after.replace(load, observed_load), reason)
+    return entries
+
+ENTRY_OBSERVERS.update(dict.fromkeys(PROGRAM_NEW, ("_g3dprg",)))   # the directed rows keep their plain-source broad entries
+
+# tools/g3d_program_inventory.json: {"fixtures": {fixture: [pin fields]}, "clean": {"pins": sha256 of every normalized pin
+# row of the clean run (both sides, equal values included) with each case row's dispatch count, the ordered access logs and
+# the normalized import transcripts, "retail_edges": sha256 of every retail edge row with its
+# normalized payload, "ours_edges": {tree: the same for ours}}}, frozen from the clean run of each tree.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "g3d_program_inventory.json")) as _inventory:
+    _frozen_inventory = json.load(_inventory)
+PROGRAM_INVENTORY = _frozen_inventory["fixtures"]
+PROGRAM_CLEAN = _frozen_inventory["clean"]
+PROGRAM_RETAIL_EDGES = PROGRAM_CLEAN["retail_edges"]
+
+# tools/g3d_program_witnesses.json: mutation -> tree -> the exact observation of that mutation on that build:
+# {"pins": {"fixture|placement|side|field": [clean value, mutant value]} for every pin that differs (values normalized
+# to arena/image offsets), "all": sha256 of every normalized pin row (so an equal-valued pin that changes is a different
+# observation), "edges": sha256 of every ours edge row with its normalized payload, "cases": [differing cases]}.  Per tree,
+# never an intersection or union of the two builds.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "g3d_program_witnesses.json")) as _witnesses:
+    PROGRAM_WITNESSES = json.load(_witnesses)
+# The spec's named observation for each new control: (fixture, field) pins that must be among the differing ones.
+PROGRAM_NAMED = {
+    "fetch-byte": ("invalid-0193", "eax"), "relative32-truncate": ("relative-long", "child"),
+    "nested-stop-leaks": ("relative-back", "marker"), "map-restore-depth": ("map-child", "depth"),
+    "range-eager-read": ("range-reject-first", "guarded-read"), "rgb-use-al": ("rgb-dispatch", "rgb"),
+    "ramp-zero-high": ("ramp-colour", "surface-colour"), "weather-opcode-pointer": ("weather-record", "record"),
+    "reject-index-wide": ("reject-index", "point-x"), "area-use-encoded-x": ("area-address", "colour"),
+    "inside-no-exchange": ("inside-exchange", "exchange"), "size-use-abs": ("size-complement", "marker"),
+    "native-keep-child-pc": ("native-boundary", "marker"), "native-omit-restore": ("native-boundary", "restored-ecx"),
+}
+
+# tools/g3d_program_cross.json: inherited scored mutation -> tree -> observation of the program lane in its full run (same
+# form as a witness), for the rows whose substitution reaches the program fixtures (mesh-compile-gate disables
+# compile-enabled, mesh-compile-pc moves its 26b3 edge); every other row must leave the lane exactly clean.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "g3d_program_cross.json")) as _cross:
+    PROGRAM_CROSS = json.load(_cross)
+
+PROGRAM_PIN = re.compile(r"^G3D program-pin ([\w-]+) ([01]) (retail|ours) ([\w-]+): ([0-9a-f]{8}) ([0-9a-f]{8})$", re.M)
+PROGRAM_CASE = re.compile(r"^G3D program-case ([\w-]+) ([01]) (retail|ours): (\d+) differ, (\d+) dispatches$", re.M)
+PROGRAM_SUMMARY = re.compile(r"^G3D program directed: (\d+) cases, (\d+) differ, (\d+) faults$", re.M)
+PROGRAM_LAYOUT = re.compile(r"^G3D program-layout ([\w-]+) ([01]): pc ([0-9a-f]{8}) context ([0-9a-f]{8}) "
+                            r"memory ([0-9a-f]{8}) retail ([0-9a-f]{8}) ours ([0-9a-f]{8})$", re.M)
+PROGRAM_EDGE = re.compile(r"^G3D program-edge ([\w-]+) ([01]) (retail|ours) ([0-9a-f]{8}) (\d+): (.*)$", re.M)
+PROGRAM_FOCUS = re.compile(r"^g3ddiff program focus ([\w-]+): (\d+) differ$", re.M)
+PROGRAM_ACCESS = re.compile(r"^G3D program-access ([\w-]+) ([01]) (retail|ours): (.*)$", re.M)
+PROGRAM_IMPORTS = re.compile(r"^G3D program-imports ([\w-]+) ([01]) (retail|ours): (.*)$", re.M)
+_PROGRAM_WORD = re.compile(r"\b[0-9a-f]{8}\b")
+_PROGRAM_HEX = re.compile(r"(?<![0-9a-f])[0-9a-f]{8}(?![0-9a-f])")   # import words follow a role letter (R206fd6c4)
+
+
+def program_normalize(value, layout):
+    """An address near the fixture's own PC (its program, wherever the fixture placed it: the arena or the guarded edge
+    page), inside the fixture arena or inside either image becomes tag+offset; any other word stays as printed."""
+    v = int(value, 16)
+    pc, _, memory, retail, ours = (int(x, 16) for x in layout)
+    if pc - 0x100 <= v < pc + 0x30000:
+        return "P%+x" % (v - pc)
+    for tag, base, size in (("M", memory, 0x46000), ("R", retail, 0x18450), ("O", ours, 0x18450)):
+        if base <= v < base + size:
+            return "%s+%x" % (tag, v - base)
+    return value
+
+
+def _digest(rows):
+    return hashlib.sha256("\n".join(rows).encode()).hexdigest()
+
+
+def program_observation(output):
+    """Parse and validate one program-lane transcript against the frozen inventory.  Returns None for anything
+    inconsistent: missing, duplicated or reordered rows, case counts that disagree with their pins, retail rows
+    that differ, directed totals that do not add up.  Otherwise a dict of the differing pins and the digests of every
+    normalized pin row and of every edge row with its payload, per side."""
+    layouts = {(m[0], m[1]): m[2:] for m in PROGRAM_LAYOUT.findall(output)}
+    if len(layouts) != len(PROGRAM_LAYOUT.findall(output)):
+        return None
+    want_keys = {(f, p, side) for f in PROGRAM_INVENTORY for p in "01" for side in ("retail", "ours")}
+    if set(layouts) != {(f, p) for f, p, _ in want_keys}:
+        return None
+    rows = {}
+    all_rows = []
+    for fixture, placement, side, field, want, got in PROGRAM_PIN.findall(output):
+        rows.setdefault((fixture, placement, side), []).append((field, want, got))
+        layout = layouts.get((fixture, placement))
+        if layout is None:
+            return None
+        all_rows.append(f"{fixture}|{placement}|{side}|{field}|{program_normalize(want, layout)}|"
+                        f"{program_normalize(got, layout)}")
+    cases = PROGRAM_CASE.findall(output)
+    if set(rows) != want_keys or Counter((c[0], c[1], c[2]) for c in cases) != Counter(want_keys):
+        return None
+    pins, per_case = {}, Counter()
+    for (fixture, placement, side), items in rows.items():
+        if [field for field, _, _ in items] != PROGRAM_INVENTORY[fixture]:
+            return None
+        for field, want, got in items:
+            if want != got:
+                if side == "retail":
+                    return None
+                layout = layouts[fixture, placement]
+                pins[f"{fixture}|{placement}|{side}|{field}"] = [program_normalize(want, layout),
+                                                                 program_normalize(got, layout)]
+                per_case[fixture, placement] += 1
+    for fixture, placement, side, differ, dispatches in cases:
+        if int(differ) != (per_case[fixture, placement] if side == "ours" else 0):
+            return None
+        all_rows.append(f"case|{fixture}|{placement}|{side}|{differ}|{dispatches}")
+    # The raw ordered access logs (one per side and placement of every fixture with an `access` pin) and the import
+    # transcripts are part of the observation too: an edited row is a different observation.
+    access = PROGRAM_ACCESS.findall(output)
+    if Counter((f, p, s) for f, p, s, _ in access) != Counter(
+            (f, p, s) for f, fields in PROGRAM_INVENTORY.items() if "access" in fields for p in "01" for s in ("retail", "ours")):
+        return None
+    imported = PROGRAM_IMPORTS.findall(output)
+    if any(n != 1 for n in Counter((f, p, s) for f, p, s, _ in imported).values()) or \
+            any((f, p) not in layouts for f, p, _, _ in imported):
+        return None
+    all_rows += [f"access|{f}|{p}|{s}|{log}" for f, p, s, log in access]
+    all_rows += [f"imports|{f}|{p}|{s}|" + _PROGRAM_HEX.sub(lambda w: program_normalize(w[0], layouts[f, p]), text)
+                 for f, p, s, text in imported]
+    summary = PROGRAM_SUMMARY.findall(output)
+    if summary != [(str(len(PROGRAM_INVENTORY)), str(len(per_case)), "0")]:
+        return None
+    edges = Counter()
+    keys = {"retail": [], "ours": []}
+    for fixture, placement, side, at, occurrence, payload in PROGRAM_EDGE.findall(output):
+        layout = layouts.get((fixture, placement))
+        if layout is None:
+            return None
+        payload = _PROGRAM_WORD.sub(lambda word: program_normalize(word[0], layout), payload)
+        keys[side].append(f"{fixture}|{placement}|{at}|{occurrence}|{payload}")
+        edges[side, fixture, placement, at, occurrence] += 1
+    if any(count != 1 for count in edges.values()) or not keys["retail"] or not keys["ours"]:
+        return None
+    return {"pins": pins, "all": _digest(all_rows), "edges": _digest(keys["ours"]),
+            "retail_edges": _digest(keys["retail"]), "cases": [len(per_case)]}
+
+
+def program_matches(seen, frozen):
+    """The exact frozen observation: differing pins with their values, every pin row, every ours edge with payload."""
+    return (seen is not None and seen["retail_edges"] == PROGRAM_RETAIL_EDGES and seen["pins"] == frozen["pins"]
+            and seen["all"] == frozen["all"] and seen["edges"] == frozen["edges"] and seen["cases"] == frozen["cases"])
+
+
+def program_tree(source_text):
+    return "candidate" if PROGRAM_TYPED in source_text else "baseline"
+
+
+def program_witness(name, output, observed=True, tree="candidate"):
+    """True unless the transcript is inconsistent or differs from the frozen observation of this mutation on this build."""
+    if not observed or name not in PROGRAM_WITNESSES:
+        return True
+    return program_matches(program_observation(output), PROGRAM_WITNESSES[name][tree])
+
+
+def program_cross_ok(name, output, tree, required):
+    """The program lane of an inherited scored row's run: exactly its frozen cross-lane observation, else exactly clean.
+    `required` comes from the invocation (a full run of an observed build must carry the lane); only a run where the
+    lane is not required (focused runs, the archived g2k logs) may lack it."""
+    if "G3D program" not in output:
+        return not required
+    seen = program_observation(output)
+    frozen = PROGRAM_CROSS.get(name, {}).get(tree) or {
+        "pins": {}, "all": PROGRAM_CLEAN["pins"], "edges": PROGRAM_CLEAN["ours_edges"][tree], "cases": [0]}
+    return program_matches(seen, frozen)
+
+
+def program_verdict(entry, run, last, tree="candidate"):
+    """The directed lane: exit 1 with exactly the frozen observation, except an equivalent row (exit 0, clean lane).
+    The focus footer must report the directed lane's own differing count, and a nonzero one on exit 1."""
+    if run.returncode not in (0, 1) or fatal(run):
+        return "CRASHED (exit %d)" % run.returncode
+    seen = program_observation(run.stdout)
+    focus = PROGRAM_FOCUS.findall(run.stdout)
+    if seen is None or len(last) != 1 or len(focus) != 1 or seen["retail_edges"] != PROGRAM_RETAIL_EDGES:
+        return "MISSED"
+    differing = int(focus[0][1])
+    if differing != seen["cases"][0]:
+        return "MISSED"
+    if len(entry) > 3 and run.returncode == 0 and not seen["pins"] and differing == 0:
+        return "equivalent"
+    return ("caught" if run.returncode == 1 and differing > 0 and seen["pins"] and
+            program_witness(entry[0], run.stdout, True, tree) else "MISSED")
+
+
 def entries_for_source(source_text, broad=False):
     observed_flat = "_g3dflb" in source_text
     flat = {entry[0]: entry for entry in FLAT_BREAKS}
@@ -1750,10 +2075,11 @@ def entries_for_source(source_text, broad=False):
     available.update((name, transforms[name]) for name in TRANSFORM_MUTATIONS)
     available.update((name, entry) for name, entry in transforms.items() if name not in TRANSFORM_MUTATIONS)
     available.update(mesh_entries(source_text))
+    available.update(program_entries(source_text))
     return [entry for name, entry in available.items()
             if all(observer in source_text for observer in ENTRY_OBSERVERS.get(name, ()))
             and (name != "ground-count-word" or "_g3dtfb" in source_text)
-            and (broad or name in FOCUSED_BREAKS or name in surface or name in LINE_NEW or name in TRANSFORM_MUTATIONS or name in MESH_MUTATIONS)]
+            and (broad or name in FOCUSED_BREAKS or name in surface or name in LINE_NEW or name in TRANSFORM_MUTATIONS or name in MESH_MUTATIONS or name in PROGRAM_NEW)]
 
 
 # The first odd X-high and Y-low crossings are outbound. The saved-slot
@@ -2034,8 +2360,9 @@ def prepare_main(w):
     prepare(w)
 
 
+# A watchdog cut (g3ddiff's dispatch bound on a looping ours scenario) is a harness guard, never a catch.
 G3D_FATAL = re.compile(
-    r"^G3D (?:(?:facet fault|(?:row|shaded|textured|st|flat) fault or guard|st trap guard):"
+    r"^G3D (?:(?:facet fault|(?:row|shaded|textured|st|flat) fault or guard|st trap guard|watchdog):"
     r"|(?:surface|line|transform) [\w-]+ variant [0-9]+ \w+ fault or guard\b)", re.M)
 DIRECTED = re.compile(r"G3D .* directed: .*")
 COVERAGE = re.compile(r"  (?:ops \(.*|\+3c by magnitude bits: .*|\+44 with .*|\+64 opcodes covered: .*|"
@@ -2054,7 +2381,7 @@ def fixture_verdict(run, summaries, legacy=False):
     return "complete" if complete else "incomplete"
 
 
-def scored_verdict(entry, run, last, dispatch, line_focus, transform_focus, source_text, legacy=False):
+def scored_verdict(entry, run, last, dispatch, line_focus, transform_focus, source_text, legacy=False, archive=False):
     name = entry[0]
     # only a finished comparison that reports differences is a catch: a crash, a load failure
     # or a harness guard (exit 2-6) is not, as main_breaks.py learnt from 27 hidden misses
@@ -2098,7 +2425,13 @@ def scored_verdict(entry, run, last, dispatch, line_focus, transform_focus, sour
     completed_difference = (run.returncode == 1 and len(last) == 1 and
                             re.search(r" [1-9][0-9]* differ$", last[-1]) is not None)
     flat_fields = flat_witness(name, run.stdout) if "_g3dflb" in source_text or name.startswith("facet-") else True
-    caught = (not lane_fault and completed_difference and transform_ok and line_ok and bool(witnessed) and bool(flat_fields) and
+    # the lane is required on a full run of an observed build (eligibility from the invocation, not the transcript)
+    full_run = not (dispatch or line_focus or transform_focus or name in SURFACE_FOCUS or name in PROGRAM_FOCUSED)
+    program_ok = (program_witness(name, run.stdout, "_g3dprg" in source_text, program_tree(source_text))
+                  if name in PROGRAM_WITNESSES else
+                  program_cross_ok(name, run.stdout, program_tree(source_text),
+                                   required=full_run and "_g3dprg" in source_text and not archive))
+    caught = (not lane_fault and program_ok and completed_difference and transform_ok and line_ok and bool(witnessed) and bool(flat_fields) and
               st_pc_marker_witness(name, run.stdout) and surface_consistent and
               mesh_witness(name, run.stdout, "_g3dsfb" in source_text) and
               surface_witness(name, run.stdout, observed="_g3dsfb" in source_text))
@@ -2109,7 +2442,8 @@ def scored_verdict(entry, run, last, dispatch, line_focus, transform_focus, sour
             else "equivalent" if len(entry) > 3 and same else "MISSED")
 
 
-def harness_spec(name, n, line_matrix, source_text, *, private_lane=False):
+def harness_spec(name, n, line_matrix, source_text, *, private_lane=False, program=None):
+    program = _PROGRAM_MATRIX if program is None else program
     dispatch = name == "native-drop-destination"
     line_focus = (LINE_NEW | LINE_BROAD).get(name) if "_g3dlnb" in source_text else None
     transform_focus = (TRANSFORM_MUTATIONS | TRANSFORM_BROAD).get(name)
@@ -2117,6 +2451,9 @@ def harness_spec(name, n, line_matrix, source_text, *, private_lane=False):
     if line_matrix:
         args += ["0", "line:all"]
         prefix = "g3ddiff line focus all:"
+    elif program or name in PROGRAM_FOCUSED:
+        args += ["0", "program:all"]
+        prefix = "g3ddiff program focus all:"
     elif dispatch:
         args = ["wine", "maindiff.exe", str(n), "natives"]
         prefix = f"maindiff natives: {n} scenarios,"
@@ -2136,13 +2473,18 @@ def harness_spec(name, n, line_matrix, source_text, *, private_lane=False):
     return args, prefix, dispatch, line_focus, transform_focus
 
 
-def classify_case(entry, run, spec, line_matrix, source_text, legacy=False):
+def classify_case(entry, run, spec, line_matrix, source_text, legacy=False, program=None, archive=False):
+    """archive: replaying a log recorded before the program lane existed (the g2k archive): the lane is not required."""
+    program = _PROGRAM_MATRIX if program is None else program
     _, prefix, dispatch, line_focus, transform_focus = spec
     rows = run.stdout.splitlines() if legacy else run.stdout.split("\n")
     number = r"\d+" if legacy else "[0-9]+"
     summaries = [line for line in rows if re.fullmatch(rf"{prefix} ({number}) differ", line)]
+    if program or entry[0] in PROGRAM_FOCUSED:
+        return summaries, program_verdict(entry, run, summaries, program_tree(source_text))
     verdict = (fixture_verdict(run, summaries, legacy) if line_matrix
-               else scored_verdict(entry, run, summaries, dispatch, line_focus, transform_focus, source_text, legacy))
+               else scored_verdict(entry, run, summaries, dispatch, line_focus, transform_focus, source_text, legacy,
+                                   archive))
     return summaries, verdict
 
 
@@ -2385,7 +2727,9 @@ def main():
         return portable_main()
     with open(os.environ.get("G3D_PROBE_SOURCE") or SRC) as source_file:
         source = source_file.read()
-    available = entries_for_source(source, broad=_BROAD)
+    available = entries_for_source(source, broad=_BROAD or _PROGRAM_MATRIX)
+    if _PROGRAM_MATRIX:
+        available = [entry for entry in available if entry[0] in PROGRAM_DIRECTED]
     ONLY = _SEL.resolve([entry[0] for entry in available], ONLY)
     entries = [entry for entry in available if entry[0] in ONLY]
     explicit_private = os.environ.get("G3D_BREAK_PRIVATE") == "1"

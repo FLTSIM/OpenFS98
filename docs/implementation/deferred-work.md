@@ -212,7 +212,7 @@
 - source_spec: `docs/implementation/spec-1-9g2a-g3d-scale-and-native-dispatch.md`
   summary: Story 1.9g2a implemented the scalar `+0x40`/`+0x44` entries and the typed ABI-off `0x8c` destination. Full proof passed 2026-12-04 (`~/openfs98-verify/p19g2a/run.kHVs3y`): g3ddiff and MAIN natives at N=20000 0 differ on both trees, the ABI-off probe 0 differ, G3D breaks 55/64 caught on the candidate (the same 6 misses and 3 equivalents as the baseline, all 6 new cases caught), flights, Direct3D and G3D register contracts equal; retail MAIN and HG2D identical.
   Remaining slices after 1.9g2c: the remaining drawing, transform and mesh families, then queue, scene, CHAIN and removal of the register globals.
-  ABI-off colour callback: The typed `+0x18`/`+0x1c` program entries and their explicit destination inputs remain deferred. Their current PE32 register adapters still take the starting EDI from the caller.
+  ABI-off colour callback: Story 1.9g2l passes the destination internally. The typed `+0x18`/`+0x1c` program entries and their explicit destination inputs remain deferred to 1.9g2m. Their current PE32 register adapters still take the starting EDI from the caller.
   Call-site trace: MAIN's stock draw at `207e83d0` uses G3D `+0x24`. G3D loads EDI from GLOBAL at `206e166b` before its internal program call at `206e167d`. The separate `+0x18` aircraft preview site is `207e1432`. The `+0x1c` sites at `207e7c7a`, `207e80f2`, `207e82b9`, `207e9cdd` and `207eaa06` carry GLOBAL. The sites at `207e9d40` and `207ea766` can carry an EDI with a replaced low word.
   Bytecode trace: Stock models `208023f8` and `20802712` reach colour operands `2080243c` and `2080278e` through texture opcodes at `20802422` and `20802774`. The other two operands at `20802674` and `208026e4` are covered by fixtures. There is no verified stock entry for them from the direct program call sites.
   evidence: `~/openfs98-verify/p19g2/plan.out`, `~/openfs98-verify/p19g2a/spec-review.out` and the smoke logs alongside the 1.9g2a queue.
@@ -351,5 +351,18 @@
   addresses, packer `ret 0x24` (seen only through rewritten bytes and PC), field-by-field HG2D bridge payloads
   (pinned as ordered counts plus full stream equality), and the `0x18` surface compile in g3ddiff (it faults in the
   harness; g3dmeshdiff covers it).
-- g3dmeshdiff's live lane checks dispatch order through the rebuilt successor, not real interpreter dispatch after
-  the compile.
+- RESOLVED by 1.9g2l. The successor walk in g3dmeshdiff now has a companion interpreter test in g3ddiff.
+  Both nested compile cases execute the child and parent markers. Enabled also redispatches the rewritten opcode.
+
+## Story 1.9g2l close-out (2026-12-15)
+
+- source_spec: `docs/implementation/spec-1-9g2l-g3d-interpreter-variables-and-predicates-explicit.md`
+  summary: RESOLVED. Story 1.9g2l passes program counters, destinations, continuations, variable addresses, scalar values and predicate results explicitly inside G3D.
+  evidence: The full queue passed 2026-12-15 (`~/openfs98-verify/p19g2l/run.3T9JWP/queue.done`, `queue.log` and `comparison.log`). Masked identity compared 1,234 artifacts with zero unexpected differences. Paired observed and plain x87 and mesh-C N=20000, 107 directed program cases, 19 HG2D suites plus colours and WINDOW passed. Mesh and MULTIP used independent equality records. Private comparisons matched 361 rows including two per-tree pins and 19 rows across widths. Each tree caught 164/165 scored breaks (only the historical `plane-facet-skip` crash missed), 37/38 directed program breaks and 3/4 normalization breaks with one equivalent in each separate lane. Inherited runs completed 118/118 and broad line runs caught 8/8. The 11 × 33 program probe, 624 successor vectors, mixed probes, software flights with sound controls, Direct3D and register checks passed. See the spec's Verification section for timing and limits of the directed evidence.
+
+## Story 1.9g2l (deferred by user decision, 2026-12-14 and 2026-12-15)
+
+- Exact CD service flags, callback frames, model argument write-back and MAIN callback ECX/EDX returns require separate approval. Keep the measured per-build contracts and the independent `+0x3c` and `+0x64` decisions.
+- The 24 rebuilt stack-layout differences are accepted and pinned by build. See [open differences](../open-differences.md) for all three pairings. Caller-visible results, service flags, cleanup, markers, callback tags, nonvolatile preservation, ESP delta and argument words remain strict.
+- The g2k deferrals above still apply to MULTIP's dynamic +42 walk, the fixed-stack CD fan and the direct mesh checkpoints.
+- Evidence gaps from the close-out, deferred to Story 1.9g2m (user, 2026-12-16; the spec's "Evidence limits"): the program suite (`tools/difftest/g3d_program_suite.inc`) lacks several instruction-level observations the spec lists (nested return stores, the second map gate's forbidden read, interleaved `2e` reads and stores, scalar and RGB intermediate accesses, separation and sphere branches, a repeat-init and a zero-count `70`/`62` fixture, the guarded size threshold), its modeled edges carry no rebuilt hardware flags or ESP, and its pins do not prove complete post-fixture memory equality; the two map and three range rejection fixtures use the same guarded PC under both placement labels; `program_probe.c` has no distinct device-mode run of the program imports; and no private-verdict resume has been rehearsed after a real divergent replay (the replay now writes to the run root, `helpers/compare_sides.py`).

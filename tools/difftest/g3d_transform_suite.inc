@@ -516,6 +516,11 @@ static unsigned check_transforms(unsigned *faults, const char *focus)
         if (focus && strcmp(focus, test->name))
             continue;
         cases++;
+        /* Pad the one fixture whose 0x62 reads point index 0x1001: a full-width read lands in readable 0xc7 bytes. */
+        if (test->fixture == TRANSFORM_FOUR_CODE)
+            VirtualAlloc(guard + 0x11000, 0x1000, MEM_COMMIT, PAGE_READWRITE);
+        else
+            VirtualFree(guard + 0x11000, 0x1000, MEM_DECOMMIT);
         for (unsigned variant = 0; variant < test->variants; ++variant) {
             struct transform_observation expected = {0};
             uint32_t marker = 0x8b000000u | (i << 8) | variant;
@@ -539,6 +544,8 @@ static unsigned check_transforms(unsigned *faults, const char *focus)
                 memset(program, 0, 128);
                 memset(guard + 0x1000, 0xb3, 0x4000);
                 memset(guard + 0x101000, 0xc7, 0x1000);
+                if (test->fixture == TRANSFORM_FOUR_CODE)
+                    memset(guard + 0x11000, 0xc7, 0x1000);
                 seed_textured_fixture(side, &seed, table, NULL);
                 w32(global + 0xce0, 0);
                 w32(global + 0x2ec, 0x6900);

@@ -60,6 +60,14 @@
 
 #define STDCALL __attribute__((stdcall))
 
+/* The harness image's end decides where Wine places every later allocation (arena, programs, context, the rebuilt
+ * DLL), and so the corpus's pointer-valued data and its coverage (979 divides repaired at N=200).  Built with
+ * -Wl,--strip-debug, the image is padded back into the granule the coverage was pinned in: SizeOfImage in
+ * (0x2e0000, 0x2f0000].  Growing the harness takes the room out of this pad; with G3D_LAYOUT_PINNED set (the
+ * acceptance queue) main() refuses any other granule. */
+#define HARNESS_GRANULE_END 0x2f0000u
+static volatile uint8_t harness_layout_pad[0x24000] __attribute__((used));
+
 static void w16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 static void w32(uint8_t *p, uint32_t v) { w16(p, v); w16(p + 2, v >> 16); }
 static uint16_t r16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
@@ -141,6 +149,14 @@ static void library_id(uint32_t k, uint32_t *id)
 
 static uint32_t scenario, op_number, scenario_seed, rng;
 static int counting, faulted;
+static int corpus_digest_active, corpus_replay;
+static uint64_t corpus_draw_hash, corpus_seed_hash;
+static uint32_t corpus_draws, corpus_rejections, corpus_inputs;
+
+static uint64_t corpus_hash_word(uint64_t hash, uint32_t word)
+{
+    return (hash ^ word) * UINT64_C(1099511628211);
+}
 static unsigned long cover_ops[32], cover_divfix, cover_faults, cover_shift_masked,
                      cover_opcodes[0x100], cover_norm[34], cover_emitted[0x100],
                      cover_programs, cover_released,
@@ -168,6 +184,10 @@ static uint32_t rnd(void)
     rng ^= rng << 13;
     rng ^= rng >> 17;
     rng ^= rng << 5;
+    if (corpus_digest_active) {
+        corpus_draw_hash = corpus_hash_word(corpus_draw_hash, rng);
+        ++corpus_draws;
+    }
     return rng;
 }
 
@@ -1401,6 +1421,34 @@ static void put_regs(void)
         regs_out[6], (int)(esp_after - (saved_esp - 4 * call_nargs)));
 }
 
+/* Reserve the same two 64 KiB granules for every rebuilt data image.
+ * ImportTable moves by pages between plain, observed and mesh-C builds.
+ * Using its exact address here shifted even retail's random stream. */
+#define SEED_IMAGE_RVA 0x20000u
+#define SEED_IMAGE_SPAN 0x20000u
+
+static uint32_t random_register_seed(void)
+{
+    uint32_t start = (uint32_t)(uintptr_t)ours.lo + SEED_IMAGE_RVA;
+    uint32_t value;
+
+    for (;;) {
+        value = rnd();
+        if (as_offset(&retail, value) == value && value - start >= SEED_IMAGE_SPAN &&
+            as_offset(&ours, value) == value)  /* also protect nonstandard debug layouts */
+            break;
+        if (corpus_digest_active) {
+            ++corpus_rejections;
+            if (corpus_replay)
+                printf("G3D corpus rejection: %u %s draw %u value %08x\n",
+                       scenario, cur == &retail ? "retail" : "ours", corpus_draws, value);
+        }
+    }
+    if (corpus_digest_active)
+        corpus_seed_hash = corpus_hash_word(corpus_seed_hash, value);
+    return value;
+}
+
 static void call_service(uint32_t slot, uint32_t nargs, ...)
 {
     va_list ap;
@@ -1415,10 +1463,7 @@ static void call_service(uint32_t slot, uint32_t nargs, ...)
     /* Never inside either image: a register that points into one after the
      * call was put there by G3D, and compares as an offset. */
     for (i = 0; i < 7; i++)
-        do
-            regs_in[i] = rnd();
-        while (as_offset(&retail, regs_in[i]) != regs_in[i] ||
-               as_offset(&ours, regs_in[i]) != regs_in[i]);
+        regs_in[i] = random_register_seed();
     in_g3d = 1;
     if (__builtin_setjmp(fault_jb) == 0) {
         call_regs();
@@ -1435,10 +1480,7 @@ static void call_service_esi(uint32_t slot, uint32_t esi_value)
     call_nargs = 0;
     call_target = *(uint32_t *)(cur->link + slot);
     for (i = 0; i < 7; i++)
-        do
-            regs_in[i] = rnd();
-        while (as_offset(&retail, regs_in[i]) != regs_in[i] ||
-               as_offset(&ours, regs_in[i]) != regs_in[i]);
+        regs_in[i] = random_register_seed();
     regs_in[4] = esi_value;
     in_g3d = 1;
     if (__builtin_setjmp(fault_jb) == 0) {
@@ -4568,10 +4610,7 @@ static void call_callback(uint32_t i, uint32_t a, uint32_t b)
     call_args[1] = b;
     call_target = cur->callbacks[i];
     for (k = 0; k < 7; k++)
-        do
-            regs_in[k] = rnd();
-        while (as_offset(&retail, regs_in[k]) != regs_in[k] ||
-               as_offset(&ours, regs_in[k]) != regs_in[k]);
+        regs_in[k] = random_register_seed();
     in_g3d = 1;
     if (__builtin_setjmp(fault_jb) == 0) {
         call_regs();
@@ -4717,6 +4756,34 @@ static void op(void)
     snapshot();
 }
 
+/* A mutant (or a bug) that resumes a program at a wrong PC can loop for ever; the observed module reports every
+ * dispatch, and the ours side takes a recorded fault after a scenario's worth of them. */
+static unsigned scenario_dispatches;
+static void scenario_watchdog(uint32_t at, uint32_t a, uint32_t c, uint32_t d, uint32_t b, uint32_t si, uint32_t di,
+                              uint32_t bp)
+{
+    (void)a; (void)c; (void)d; (void)b; (void)si; (void)di; (void)bp;
+    if (at == 0x206e25ee && ++scenario_dispatches > 200000u) {
+        if (scenario_dispatches == 200001u)
+            printf("G3D watchdog: scenario %u ours cut after %u dispatches\n", scenario, scenario_dispatches - 1);
+        faulted = 1;
+        fault_land();
+    }
+}
+
+/* The observed build's program observer cell, resolved from the COFF table once per process (ours loads once). */
+static void *program_observer_cell(void)
+{
+    static int resolved;
+    static void *cell;
+
+    if (!resolved) {
+        cell = ours_coff_symbol("_g3dprg");
+        resolved = 1;
+    }
+    return cell;
+}
+
 static void run_side(struct side *s)
 {
     uint32_t i, nops, k;
@@ -4733,6 +4800,9 @@ static void run_side(struct side *s)
     memset(arena, 0, ARENA_SIZE);
     memset(context, 0, CONTEXT_SIZE);
     memset(programs, 0, PROGRAM_SIZE);
+    corpus_draw_hash = corpus_seed_hash = UINT64_C(14695981039346656037);
+    corpus_draws = corpus_rejections = 0;
+    corpus_digest_active = 1;
     rng = scenario_seed;
     for (k = 0; k < GLOBAL_SIZE; k++)
         global[k] = (uint8_t)rnd();
@@ -4744,7 +4814,19 @@ static void run_side(struct side *s)
      * and has it write before itself */
     w32(global + 0xb60, rnd() % 5);
     make_models();
+    /* The scenario's fixture inputs as the harness wrote them, before G3D runs: GLOBAL, context, programs and arena
+     * (addresses only into the harness's own buffers, which both sides share). */
+    corpus_inputs = fnv(global, GLOBAL_SIZE) ^ fnv(context, CONTEXT_SIZE) * 3u ^ fnv(programs, PROGRAM_SIZE) * 5u ^
+                    fnv(arena, arena_used) * 7u ^ arena_used;
     faulted = 0;
+    {
+        void (**watch)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) =
+            s == &ours ? program_observer_cell() : NULL;
+
+        scenario_dispatches = 0;
+        if (watch)
+            *watch = scenario_watchdog;
+    }
     put("scenario %u\ninit", scenario);
     call_service(0x04, 0);
     put("\n");
@@ -4900,6 +4982,19 @@ static void run_side(struct side *s)
         snapshot();
     }
     cur = NULL;
+    if (s == &ours) {
+        void (**watch)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) =
+            program_observer_cell();
+
+        if (watch)
+            *watch = NULL;
+    }
+
+    corpus_digest_active = 0;
+    printf("G3D corpus: %u %s seed %08x draws %u hash %016llx seeds %016llx rejected %u inputs %08x\n",
+           scenario, s == &retail ? "retail" : "ours", scenario_seed, corpus_draws,
+           (unsigned long long)corpus_draw_hash, (unsigned long long)corpus_seed_hash,
+           corpus_rejections, corpus_inputs);
 }
 
 /* A tagged value, R and eight hex digits, compares equal across the sides
@@ -10168,6 +10263,12 @@ static unsigned check_lines(unsigned *faults, const char *focus)
 }
 
 #include "g3d_transform_suite.inc"
+/* The program suite is compiled for size: the harness image must not grow past the 64 KB allocation boundary the
+ * archived N=200 coverage (979 repairs) was taken at (g3ddiff.exe's SizeOfImage decides every later address). */
+#pragma GCC push_options
+#pragma GCC optimize("Os")
+#include "g3d_program_suite.inc"
+#pragma GCC pop_options
 
 int main(int argc, char **argv)
 {
@@ -10176,6 +10277,18 @@ int main(int argc, char **argv)
     uint32_t i, differ = 0, c;
     unsigned facet_faults = 0, row_faults = 0, shaded_faults = 0, textured_faults = 0;
 
+    /* Opt-in (the acceptance queue sets G3D_LAYOUT_PINNED and pins the reported "G3D layout:" mappings): ordinary,
+     * focused and debug runs are not refused. */
+    if (getenv("G3D_LAYOUT_PINNED")) {
+        const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)GetModuleHandleA(NULL);
+        uint32_t size = ((const IMAGE_NT_HEADERS *)((const uint8_t *)dos + dos->e_lfanew))->OptionalHeader.SizeOfImage;
+
+        if (size <= HARNESS_GRANULE_END - 0x10000u || size > HARNESS_GRANULE_END) {
+            printf("g3ddiff harness layout: SizeOfImage %08x outside the pinned granule (resize harness_layout_pad)\n",
+                   size);
+            return 2;
+        }
+    }
     AddVectoredExceptionHandler(1, on_vectored);
     arena = VirtualAlloc(NULL, ARENA_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     programs = VirtualAlloc(NULL, PROGRAM_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -10189,6 +10302,11 @@ int main(int argc, char **argv)
         return 2;
     }
     load_side(&ours, "G3D_ours.dll", "ours");
+    if (getenv("G3D_LAYOUT_PINNED") &&
+        (uint32_t)(ours.image - ours.lo) - SEED_IMAGE_RVA > SEED_IMAGE_SPAN - IMAGE_SIZE) {
+        printf("G3D data image outside the pinned register seed exclusion range\n");
+        return 2;
+    }
     find_variables();
     arm_breaks();
     /* These edits can divert unrelated programs into vertex loops.
@@ -10197,6 +10315,11 @@ int main(int argc, char **argv)
     if (focus) {
         unsigned faults = 0;
 
+        if (!strncmp(focus, "program:", 8)) {
+            differ = check_programs(&faults, strcmp(focus + 8, "all") ? focus + 8 : NULL);
+            printf("g3ddiff program focus %s: %u differ\n", focus + 8, differ);
+            return faults ? 2 : differ != 0;
+        }
         if (!strncmp(focus, "transform:", 10)) {
             differ = check_transforms(&faults, strcmp(focus + 10, "all") ? focus + 10 : NULL);
             printf("g3ddiff transform focus %s: %u differ\n", focus + 10, differ);
@@ -10254,6 +10377,7 @@ int main(int argc, char **argv)
     if (st_faults)
         return 2;
 
+    corpus_replay = getenv("G3D_CORPUS_REPLAY") != NULL;
     for (i = first; i < first + n; i++) {
         int bad;
 
@@ -10338,6 +10462,13 @@ int main(int argc, char **argv)
 
         differ += check_mesh(&mesh_faults, NULL);
         if (mesh_faults)
+            return 2;
+    }
+    if (ours_coff_symbol("_g3dprg")) {
+        unsigned program_faults = 0;
+
+        differ += check_programs(&program_faults, NULL);
+        if (program_faults)
             return 2;
     }
     memcpy(cover_drawn, line_draw_coverage, sizeof cover_drawn);

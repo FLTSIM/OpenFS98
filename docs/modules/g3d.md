@@ -115,7 +115,7 @@ register entries and their typed destination inputs are deferred.
 
 ## Variables
 
-A variable operand is a signed word. With a context set (`.data+0x1b7`:
+A contextual variable operand is a signed word. With a context set (`.data+0x1b7`:
 opcode `0x89`, or `+0x18`'s second argument) its address is context +
 number. Otherwise the table at `.data+0x6950` gives it: 9,124 entries, to
 `.data+0xf7e0`. Init (`0x206f1a90`) adds GLOBAL's address to every entry,
@@ -123,12 +123,41 @@ so an entry that was an offset into GLOBAL is that field's address and an
 entry that was 0 is GLOBAL itself, which the lookup sends to a scratch word
 at `.data+0xf7e0` (`0x206f1c5c`). So BGL variables are GLOBAL offsets, by a
 whitelist; several numbers can name one field (nine name `+0x558`). Init
-run twice adds GLOBAL twice. `0x4d`..`0x4f` take their target through the
-table without the context, and `0x4f` reads both numbers unsigned.
+run twice adds GLOBAL twice. `0x4d` resolves its table destination before
+its contextual source. `0x4e` resolves its table source before its contextual
+destination. `0x4f` reads the source word before decoding the destination,
+using unsigned table indices for both.
 
 A context is not cleared by `+0x1c`: it stays from one program to the next
 until `+0x18` sets it again, a model (`+0x20`..`+0x28`) clears it, or `0x48`
 with a zero operand ends it.
+
+### Interpreter and predicates (Story 1.9g2l)
+
+`interpret_program` takes the entry PC and callback destination and returns
+the final PC, exit reason and values for EAX and ECX. First invalid keeps
+the entry PC's high word and incoming ECX. Later invalid returns the word
+and its fetch address. Stop consumes the full stop cell and restores
+pre-handler ECX. Nested calls carry their targets and continuations
+explicitly. Stores that can alias PC still precede the live PC advance.
+The scalar and predicate handlers now name operand widths, resolved
+addresses, range and mask tests, shade, sphere class and size quotient.
+
+The observed DLL's `_g3dprg` hook and CD breakpoints record dispatch,
+restoration, variable accesses, imports and branch outcomes in 107 cases.
+Nested `0x38` executes the rewritten `0x02` before the child and parent
+markers. The disabled path advances two bytes and skips that dispatch.
+The mixed probe separately checks actual service and callback frames.
+See [open differences](../open-differences.md) for the accepted layouts.
+
+For random register seeds, `g3ddiff` excludes rebuilt module RVAs
+`[0x20000, 0x40000)` on both walks. The mesh-C ImportTable moved from
+`0x24020` to `0x23020`. Rejecting just the actual image changed which
+draw seeded EBP in scenario 1169, even on the CD walk. The fixed two
+64 KiB granules keep retries independent of that move. Pinned runs
+require the image to fit, and ordinary runs still reject real image
+pointers. See `~/openfs98-verify/p19g2l/round6/first.log` and
+`run.3T9JWP/private-{baseline,candidate}/compare.tsv`.
 
 ## Retail behaviour worth knowing
 
@@ -1127,8 +1156,8 @@ from themselves) and `0x206e3db5`.
 
 ## The breaks
 
-`tools/ofs g3d-breaks N=1000` applies the 317 deliberate breaks in
-`tools/g3d_breaks.py` one at a time and runs `g3ddiff` on each: **279
+The historical `tools/ofs g3d-breaks N=1000` run applied 317 deliberate
+breaks from `tools/g3d_breaks.py` one at a time and ran `g3ddiff` on each, with **279
 caught, 7 proven equivalent, 31 missed** at 1,000 scenarios (about 4
 hours). Re-run on 2026-11-18, with a crash counted as a miss (since
 0cc637b): 278 caught, 32 missed, `plane-facet-skip` crashing before the
@@ -1151,7 +1180,9 @@ exact value:
 - `dr-c90`, the frame's draw of the second queue: reachable, but the
   models the probes put in it were rejected by their view test.
 
-The 7 equivalences are marked in the script with their reasons:
+The historical broad run classified seven as equivalent. Story 1.9g2l
+catches `move-unsigned` separately with guarded source decoys. The original
+seven were
 `norm-clamp-edge`, `move-unsigned`, `scale-equal`, `sphere-part`,
 `bld-wall-len`, `bld-colour-none`, `bld-1174`. Each missed break is a gap
 in the fixture, not a known difference. The code it covers matches retail

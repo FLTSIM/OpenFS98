@@ -8118,6 +8118,9 @@ static void show_difference(void)
 #define DISPATCH_IMAGE_SIZE 0x18450u
 struct dispatch_g3d {
     uint8_t *image, *link;
+#ifdef MAIN_NATIVE_RETURN_PROBE
+    uint8_t *module;
+#endif
     uint8_t pristine[DISPATCH_IMAGE_SIZE];
 };
 
@@ -8160,6 +8163,49 @@ __asm__(".text\n_dispatch_polygon:\n\tret $4\n\t"
         "pushl %ecx\n\tpushl %edx\n\tpushl 12(%esp)\n\t"
         "call _dispatch_g3d_24@4\n\tpopl %edx\n\tpopl %ecx\n\tret $4\n");
 
+#ifdef MAIN_NATIVE_RETURN_PROBE
+/* The separate G3D probe build observes native returns without moving the ordinary MAIN harness's data. */
+static uint8_t *native_return_edge, native_return_byte;
+static uint32_t native_return_ecx, native_return_edx;
+static unsigned native_return_seen, native_return_rva;
+static int observe_native_return;
+
+static void native_return_patch(uint8_t byte)
+{
+    *native_return_edge = byte;
+    FlushInstructionCache(GetCurrentProcess(), native_return_edge, 1);
+}
+
+static LONG WINAPI native_return_breakpoint(EXCEPTION_POINTERS *e)
+{
+    if (e->ExceptionRecord->ExceptionCode != EXCEPTION_BREAKPOINT ||
+        e->ExceptionRecord->ExceptionAddress != native_return_edge)
+        return EXCEPTION_CONTINUE_SEARCH;
+    native_return_ecx = e->ContextRecord->Ecx;
+    native_return_edx = e->ContextRecord->Edx;
+    native_return_seen++;
+    native_return_patch(native_return_byte);
+    e->ContextRecord->Eip = (uint32_t)(uintptr_t)native_return_edge;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static void native_return_word(uint32_t word)
+{
+    uint32_t program_offset = word - (uint32_t)(uintptr_t)dispatch_program;
+    uint32_t global_offset = word - (uint32_t)(uintptr_t)global;
+    uint32_t main_offset = word - (uint32_t)(uintptr_t)cur->lo;
+
+    if (program_offset < sizeof dispatch_program)
+        printf(" P+%x", program_offset);
+    else if (global_offset < sizeof global)
+        printf(" G+%x", global_offset);
+    else if (main_offset < (uintptr_t)(cur->hi - cur->lo))
+        printf(" M+%x", main_offset);
+    else
+        printf(" %08x", word);
+}
+#endif
+
 static void load_dispatch_g3d(struct dispatch_g3d *g3d_side, const char *name, int is_retail)
 {
     HMODULE module = LoadLibraryA(name);
@@ -8171,6 +8217,9 @@ static void load_dispatch_g3d(struct dispatch_g3d *g3d_side, const char *name, i
         printf("dispatch G3D could not load %s (%p)\n", name, (void *)module);
         exit(2);
     }
+#ifdef MAIN_NATIVE_RETURN_PROBE
+    g3d_side->module = (uint8_t *)module;
+#endif
     g3d_side->image = (uint8_t *)GetProcAddress(module, "ImportTable");
     g3d_side->link = (uint8_t *)GetProcAddress(module, "Linkage");
     if (g3d_side->image == NULL || g3d_side->link != g3d_side->image + 0x58 ||
@@ -8365,6 +8414,11 @@ static int probe_g3d_pair(struct dispatch_g3d *g3d_side, unsigned which, unsigne
     uint8_t *code = dispatch_program;
     uint8_t expected[sizeof global + 32], global_before[sizeof global];
     uint32_t regs[7], arg, slot;
+#ifdef MAIN_NATIVE_RETURN_PROBE
+    const int retail_g3d = g3d_side == &dispatch[0];
+    DWORD protection, ignored;
+    int ok;
+#endif
 
     reset_probe();
     memcpy(g3d_side->image, g3d_side->pristine, sizeof g3d_side->pristine);
@@ -8411,6 +8465,11 @@ static int probe_g3d_pair(struct dispatch_g3d *g3d_side, unsigned which, unsigne
         dispatch_controls = 0;
         *(uint32_t *)(code + 2) = which == 14
             ? (uint32_t)(uintptr_t)dispatch_control : target;
+#ifdef MAIN_NATIVE_RETURN_PROBE
+        /* Call the actual native directly so the snapshot contains its registers. */
+        if (observe_native_return)
+            *(uint32_t *)(code + 2) = target;
+#endif
         *(uint16_t *)(code + 6) = 0x8d;
         *(uint32_t *)(code + 8) = marker;
         *(uint16_t *)(code + 12) = 0xffff;
@@ -8421,7 +8480,32 @@ static int probe_g3d_pair(struct dispatch_g3d *g3d_side, unsigned which, unsigne
     }
     memcpy(global_before, global, sizeof global);
     probe_regs(regs, dest);
+#ifdef MAIN_NATIVE_RETURN_PROBE
+    if (observe_native_return) {
+        native_return_edge = g3d_side->module + (retail_g3d ? 0x37a2 : native_return_rva);
+        native_return_byte = retail_g3d ? 0x8f : 0xa3;
+        native_return_seen = 0;
+        if (*native_return_edge != native_return_byte ||
+            !VirtualProtect(native_return_edge, 1, PAGE_EXECUTE_READWRITE, &protection))
+            exit(2);
+        native_return_patch(0xcc);
+    }
+    ok = probe_call(*(uint32_t *)(g3d_side->link + slot), regs, &arg);
+    if (observe_native_return) {
+        native_return_patch(native_return_byte);
+        VirtualProtect(native_return_edge, 1, protection, &ignored);
+        native_return_edge = NULL;
+        if (native_return_seen != 1)
+            return 0;
+        printf("G3D native-return %s MAIN %s G3D %02u:", cur->name, retail_g3d ? "retail" : "ours", which);
+        native_return_word(native_return_ecx);
+        native_return_word(native_return_edx);
+        putchar('\n');
+    }
+    if (!ok) {
+#else
     if (!probe_call(*(uint32_t *)(g3d_side->link + slot), regs, &arg)) {
+#endif
         if (faulted || hung)
             exit(3);
         return 0;
@@ -8434,7 +8518,12 @@ static int probe_g3d_pair(struct dispatch_g3d *g3d_side, unsigned which, unsigne
     } else if (*(uint32_t *)(g3d_side->image + 0x19c) != marker ||
                *(uint32_t *)(g3d_side->image + 0x126) != (uint32_t)(uintptr_t)(code + 12) ||
                (which == 5 ? memcmp(global, global_before, sizeof global) != 0 :
-                which == 14 ? dispatch_controls != 1 : !native_effect(which, cur->image, global))) {
+#ifdef MAIN_NATIVE_RETURN_PROBE
+                which == 14 ? dispatch_controls != !observe_native_return :
+#else
+                which == 14 ? dispatch_controls != 1 :
+#endif
+                !native_effect(which, cur->image, global))) {
         return 0;
     }
     put_state();
@@ -8456,6 +8545,9 @@ static unsigned compare_g3d_pair(struct side *side)
         uint32_t length;
         int ok;
 
+#ifdef MAIN_NATIVE_RETURN_PROBE
+        observe_native_return = i < 15;
+#endif
         side->length = 0;
         ok = probe_g3d_pair(&dispatch[0], which, index, model);
         length = side->length;
@@ -8637,7 +8729,13 @@ static void report_probe_counts(const char *side, const char *label, const unsig
 static unsigned probe_main(void)
 {
     unsigned differ;
+#ifdef MAIN_NATIVE_RETURN_PROBE
+    const char *return_rva_env = getenv("MAIN_NATIVE_RETURN_RVA");
 
+    native_return_rva = return_rva_env ? strtoul(return_rva_env, NULL, 16) : 0;
+    if (!native_return_rva || !AddVectoredExceptionHandler(1, native_return_breakpoint))
+        exit(2);
+#endif
     load_dispatch_g3d(&dispatch[0], "G3D_retail.dll", 1);
     dispatch_image = dispatch[0].image;
     dispatch_link = dispatch[0].link;

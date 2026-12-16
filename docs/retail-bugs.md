@@ -490,6 +490,12 @@ All in `src/panels/panels.c`, each noted where it happens.
 | G3D-14 (fixed, not kept) | Opcode `0x49`'s second kind of building, `0x206f5a30` | With the eye inside the building and off the map, marks GLOBAL `+0x832` after a `push edi` that is never popped, so its `ret` returns to edi's value. | The eye inside such a building. | (Fixed on purpose: marks it and returns.) |
 | G3D-15 | Opcode `0x90`'s index reader, `0x206e26d0` | Tests the marker bit of a group's first byte, then reads the following one or two index bytes whatever the encoded count, so a group can run one or two bytes past it; the bytes are drawn. | A count that ends at or inside a marked group. | (Kept: reads the whole group.) |
 | G3D-16 | Opcode `0x90`'s triangle fan, `0x206e26d0` | The fan centre and last edge live in locals the plane test's `ret 4` shifts out from under it, so a first index byte without the marker draws from whatever the stack slot held. | A fan stream whose first byte lacks bit 7. | OpenFS98 seeds centre and last to zero. The directed `g3ddiff` case `mesh-fan-unmarked` pins this behavior. The random corpus excludes the input. |
+| G3D-17 | Variable table init at `0x206f1a90` | Adds the current GLOBAL address to all 9,124 entries every time init runs. A second init adds to already rebased addresses. | Repeat init. | Keep offsets or track first initialization. |
+| G3D-18 | Opcode `0x2e` | Reads three operand bytes in order, but stores the second byte of the dispatch target in all three colour cells. | Every RGB operand to this opcode. | Store the bytes it reads. |
+| G3D-19 | Opcode `0x50` | The input word replaces only AX. The surface-colour dword retains the dispatch target's high word before HG2D gets the low word. | Every direct colour ramp. | Store the zero-extended colour word. |
+| G3D-20 | Opcode `0x55` | Reads the encoded X bound and overwrites it with the view pointer. Compares X against half the low word of that address. | Admitted area-colour tests. | Use the encoded X bound. |
+| G3D-21 | Opcode `0x70` | Starts the angle loop for a zero count, then decrements the count to `0xffffffff`. | A zero-count area. | Check the count before the first read. |
+| G3D-22 | Opcode `0x62` | Starts the point loop for a zero count. Its index times 16 is truncated to a word before adding the point table base. | A zero count or index at least `0x1000`. | Check the count and use the full stride. |
 
 ## HG2D.DLL
 

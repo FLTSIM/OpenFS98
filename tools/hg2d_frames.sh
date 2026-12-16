@@ -114,7 +114,7 @@ command -v Xvfb >/dev/null || { echo "needs Xvfb" >&2; exit 2; }
 
 rm -rf "$out"
 mkdir -p "$out"
-cp "$framelock" "$out/FRAMELOCK.DLL"
+cp "$framelock" "$out/FRAMELOCK.DLL" || exit 2
 framelock=$out/FRAMELOCK.DLL
 if [ -n "${HG2D_FRAMES_SIM1:-}" ]; then
     cp "$HG2D_FRAMES_SIM1" "$out/SIM1_candidate.sim" || exit 2
@@ -150,7 +150,7 @@ export WINEDEBUG=-all
 
 run() {     # tag hg2d
     local tag=$1 copy=$out/game-$1
-    cp -a "$game" "$copy"
+    cp -a "$game" "$copy" || exit 2
     local hg2d=$2
     if [ -n "${HG2D_FRAMES_ALL:-}${HG2D_FRAMES_ONLY:-}${HG2D_FRAMES_MDLS:-}" ]; then
         local m
@@ -162,11 +162,11 @@ run() {     # tag hg2d
                     [ -z "${HG2D_FRAMES_ONLY:-}" ] || [[ " $HG2D_FRAMES_ONLY " == *" $m "* ]]
                 }; then from=$ours_bin/$m.DLL; fi
             fi
-            cp "$from" "$copy/$to"
+            cp "$from" "$copy/$to" || exit 2
             [ "$m" = HG2D ] && hg2d=$from
         done
     fi
-    [ -n "$retail_only" ] || cp "$hg2d" "$copy/Modules/HG2D.DLL"
+    [ -n "$retail_only" ] || cp "$hg2d" "$copy/Modules/HG2D.DLL" || exit 2
     if [ -n "${HG2D_FRAMES_SIM1:-}" ]; then
         local sim1=orig/Sim/SIM1.sim
         [ "$tag" != ours ] || sim1=$HG2D_FRAMES_SIM1
@@ -196,7 +196,7 @@ run() {     # tag hg2d
     if [ -n "$gauge_name" ]; then
         local gauge=$HG2D_FRAMES_GAUGE_RETAIL
         [ "$tag" != ours ] || gauge=$HG2D_FRAMES_GAUGE
-        cp "$gauge" "$copy/Gauges/$gauge_name"
+        cp "$gauge" "$copy/Gauges/$gauge_name" || exit 2
         cmp -s "$gauge" "$copy/Gauges/$gauge_name" || exit 2
     fi
     if [ -n "${HG2D_FRAMES_HOST:-}" ]; then
@@ -206,10 +206,10 @@ run() {     # tag hg2d
         cmp -s "$host" "$copy/FLTSIM98.EXE" || exit 2
         sha256sum "$copy/FLTSIM98.EXE" > "$out/host-$tag.sha256"
     fi
-    cp "$framelock" "$copy/Modules/FRAMELOCK.DLL"
+    cp "$framelock" "$copy/Modules/FRAMELOCK.DLL" || exit 2
     rm -f "$copy/Modules/SEHFIX.DLL"
     # only all ours is free of the faults: retail's G3D and WINDOW divide into the repair too
-    [ "$tag" = ours ] && [ -n "${HG2D_FRAMES_ALL:-}${HG2D_FRAMES_HOST:-}" ] || cp bin/SEHFIX.DLL "$copy/Modules/SEHFIX.DLL"
+    [ "$tag" = ours ] && [ -n "${HG2D_FRAMES_ALL:-}${HG2D_FRAMES_HOST:-}" ] || cp bin/SEHFIX.DLL "$copy/Modules/SEHFIX.DLL" || exit 2
     mkdir -p "$out/$tag"
     [ -z "${HG2D_FRAMES_DEVICE+x}" ] || sed -i "s/^Device=.*/Device=$HG2D_FRAMES_DEVICE\r/" "$copy/FLTSIM98.CFG"
     [ -z "${HG2D_FRAMES_MODE+x}" ] || sed -i "s/^Mode=.*/Mode=$HG2D_FRAMES_MODE\r/" "$copy/FLTSIM98.CFG"

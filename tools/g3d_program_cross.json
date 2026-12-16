@@ -1,0 +1,138 @@
+{
+"mesh-compile-gate": {
+"baseline": {
+"all": "14a600d0d4e8685ff4937261d96004b2f348b46e96c18dd5446cac8318cf05c7",
+"cases": [
+4
+],
+"edges": "9536c5efbf2e9617405eb7d3bc5e4aa2485c9889786c84ceb712e8a3ebd05b2d",
+"pins": {
+"compile-enabled|0|ours|modifier": [
+"00000000",
+"0000ffff"
+],
+"compile-enabled|0|ours|program-word": [
+"00000002",
+"00000038"
+],
+"compile-enabled|1|ours|modifier": [
+"00000000",
+"0000ffff"
+],
+"compile-enabled|1|ours|program-word": [
+"00000002",
+"00000038"
+],
+"compile-nested-enabled|0|ours|modifier": [
+"00000000",
+"0000ffff"
+],
+"compile-nested-enabled|0|ours|program-word": [
+"00000002",
+"00000038"
+],
+"compile-nested-enabled|0|ours|trail": [
+"00000001",
+"00000000"
+],
+"compile-nested-enabled|1|ours|modifier": [
+"00000000",
+"0000ffff"
+],
+"compile-nested-enabled|1|ours|program-word": [
+"00000002",
+"00000038"
+],
+"compile-nested-enabled|1|ours|trail": [
+"00000001",
+"00000000"
+]
+}
+},
+"candidate": {
+"all": "14a600d0d4e8685ff4937261d96004b2f348b46e96c18dd5446cac8318cf05c7",
+"cases": [
+4
+],
+"edges": "de63c62d1f73718d78476265fc468d289fa6fb5c6fe8e5bce1d3560ee36562a5",
+"pins": {
+"compile-enabled|0|ours|modifier": [
+"00000000",
+"0000ffff"
+],
+"compile-enabled|0|ours|program-word": [
+"00000002",
+"00000038"
+],
+"compile-enabled|1|ours|modifier": [
+"00000000",
+"0000ffff"
+],
+"compile-enabled|1|ours|program-word": [
+"00000002",
+"00000038"
+],
+"compile-nested-enabled|0|ours|modifier": [
+"00000000",
+"0000ffff"
+],
+"compile-nested-enabled|0|ours|program-word": [
+"00000002",
+"00000038"
+],
+"compile-nested-enabled|0|ours|trail": [
+"00000001",
+"00000000"
+],
+"compile-nested-enabled|1|ours|modifier": [
+"00000000",
+"0000ffff"
+],
+"compile-nested-enabled|1|ours|program-word": [
+"00000002",
+"00000038"
+],
+"compile-nested-enabled|1|ours|trail": [
+"00000001",
+"00000000"
+]
+}
+}
+},
+"mesh-compile-pc": {
+"baseline": {
+"all": "da052f91f7a1e2b20e9ff9f622e5b7211604cf960c42ffb67ad220150921e40c",
+"cases": [
+2
+],
+"edges": "f69a03db91c62c78b4ab9e8a94ca4251d14e078500cb4f2db338395821a90c24",
+"pins": {
+"compile-nested-enabled|0|ours|trail": [
+"00000001",
+"00000000"
+],
+"compile-nested-enabled|1|ours|trail": [
+"00000001",
+"00000000"
+]
+}
+},
+"candidate": {
+"all": "da052f91f7a1e2b20e9ff9f622e5b7211604cf960c42ffb67ad220150921e40c",
+"cases": [
+2
+],
+"edges": "1ecbd696c7100a5ae11ac48dc97eef0e8a34fcc17092541db5cdcf758412a926",
+"pins": {
+"compile-nested-enabled|0|ours|trail": [
+"00000001",
+"00000000"
+],
+"compile-nested-enabled|1|ours|trail": [
+"00000001",
+"00000000"
+]
+}
+}
+}
+}

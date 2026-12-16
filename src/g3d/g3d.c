@@ -715,80 +715,118 @@ __asm__(".text\n\t.p2align 4\n_import_depth_point:\n\t"
 
 /* ---- the interpreter: .text+0x1550..+0x1844 ---------------------------------------- */
 
-/* 0x206e25c0 -- run the program at the counter (0x206f9126) until an
- * opcode past 0x93 or a handler sets the stop flag (0x206fd204, cleared on
- * the way out).  Each handler runs between pusha and popa with esi the
- * counter and eax its own address -- retail's, as the table keeps it -- so
- * it talks to the next only through memory. */
-static void interpret(void)
+#define PROGRAM_PC V(0x206f9126)
+#define PROGRAM_STOP V(0x206fd204)
+
+enum program_exit {
+    PROGRAM_INVALID_ENTRY,
+    PROGRAM_INVALID_OPCODE,
+    PROGRAM_STOPPED
+};
+
+struct program_result {
+    uint32_t pc;
+    enum program_exit reason;
+    uint32_t value;
+    uint32_t return_ecx;
+};
+
+/* 0x206e25c0. The word fetch and the handler's PC are separate image
+ * accesses. Legacy handlers run with the retail register inputs and may
+ * re-enter or change the published PC. */
+static struct program_result interpret_program(uint32_t entry_pc, uint32_t destination)
 {
-    uint32_t keep_ebx = ebx, keep_esi = esi, keep_edi = edi;
+    uint32_t fetch_pc = entry_pc;
+    uint32_t fetch_ecx = ecx;
+    enum program_exit invalid = PROGRAM_INVALID_ENTRY;
 
-    eax = M32(V(0x206f9126));
-    M32(V(0x206fd204)) = 0;
-    SET_AX(M16(eax));
-    if (AX <= 0x93) {
-        for (;;) {
-            uint32_t a, c, d, b, p, s, i;
+    M32(PROGRAM_STOP) = 0;
+    for (;;) {
+        uint16_t opcode = M16(fetch_pc);
+        uint32_t a, d, b, p, s, i;
+        uint32_t stop;
 
-            eax &= 0xffff;
-            eax = M32(V(0x206fd220) + eax * 8);
-            a = eax, c = ecx, d = edx, b = ebx, p = ebp, s = esi, i = edi;
-            esi = M32(V(0x206f9126));
-            TRACE(0x206e25ee);
-            routine(eax)();
-            eax = a, ecx = c, edx = d, ebx = b, ebp = p, esi = s, edi = i;
-            eax = M32(V(0x206fd204));
-            if (eax != 0) {
-                M32(V(0x206fd204)) = 0;
-                break;
-            }
-            ecx = M32(V(0x206f9126));
-            SET_AX(M16(ecx));
-            if (AX > 0x93)
-                break;
+        if (opcode > 0x93)
+            return (struct program_result){fetch_pc, invalid, opcode, fetch_ecx};
+
+        a = M32(V(0x206fd220) + opcode * 8u);
+        d = edx, b = ebx, p = ebp, s = esi, i = edi;
+        eax = a;
+        ecx = fetch_ecx;
+        edi = destination;
+        esi = M32(PROGRAM_PC);
+        TRACE(0x206e25ee);
+        routine(eax)();
+        TRACE(0x206e25f0);
+        eax = a, ecx = fetch_ecx, edx = d, ebx = b, ebp = p, esi = s, edi = i;
+        TRACE(0x206e25f1);
+        stop = M32(PROGRAM_STOP);
+        if (stop != 0) {
+            M32(PROGRAM_STOP) = 0;
+            return (struct program_result){M32(PROGRAM_PC), PROGRAM_STOPPED, stop, fetch_ecx};
         }
+
+        fetch_pc = M32(PROGRAM_PC);
+        fetch_ecx = fetch_pc;
+        invalid = PROGRAM_INVALID_OPCODE;
     }
-    ebx = keep_ebx;
-    esi = keep_esi;
-    edi = keep_edi;
 }
 
-/* 0x206e2550 -- +0x1c's body: run (program) from a clean drawing state. */
-static void run_program(uint32_t program)
+static void dispatch_program(uint32_t program, uint32_t destination)
+{
+    struct program_result result = interpret_program(program, destination);
+
+    eax = result.value;
+    if (result.reason == PROGRAM_INVALID_ENTRY)
+        eax |= result.pc & 0xffff0000u;
+    ecx = result.return_ecx;
+}
+
+/* Legacy callers publish their PC and destination before entering. */
+static void interpret(void)
+{
+    dispatch_program(M32(PROGRAM_PC), edi);
+}
+
+static void reset_program_drawing(void)
+{
+    M8(V(0x206f9125)) = 0;
+    M16(ecx + 0xc90) = 0;
+    M16(V(0x206fd6c8)) = 0;
+}
+
+/* 0x206e2550 -- +0x1c. Keep the installed scale and context. */
+static void run_program(uint32_t program, uint32_t destination)
 {
     ecx = G;
     edx = program;
-    eax = 0;
-    M8(V(0x206f9125)) = AL;
-    M16(ecx + 0xc90) = AX;
-    M16(V(0x206fd6c8)) = AX;
-    M32(V(0x206f9126)) = edx;
-    interpret();
+    reset_program_drawing();
+    M32(PROGRAM_PC) = program;
+    dispatch_program(program, destination);
 }
 
 SERVICE(run, 4);
 static void run_body(const uint32_t *arg)
 {
-    run_program(arg[0]);
+    run_program(arg[0], edi);
 }
 
-/* 0x206e2580 -- +0x18: the same with the scale (0x206f9159) cleared and a
- * variable context (0x206f91b7) given. */
+/* 0x206e2580 -- +0x18. Install context after the drawing and scale reset. */
+static void run_program_in_context(uint32_t program, uint32_t context, uint32_t destination)
+{
+    ecx = G;
+    edx = context;
+    reset_program_drawing();
+    M16(V(0x206f9159)) = 0;
+    M32(V(0x206f91b7)) = context;
+    M32(PROGRAM_PC) = program;
+    dispatch_program(program, destination);
+}
+
 SERVICE(run_in_context, 8);
 static void run_in_context_body(const uint32_t *arg)
 {
-    ecx = G;
-    edx = arg[1];
-    eax = 0;
-    M8(V(0x206f9125)) = AL;
-    M16(ecx + 0xc90) = AX;
-    M16(V(0x206fd6c8)) = AX;
-    M16(V(0x206f9159)) = AX;
-    eax = arg[0];
-    M32(V(0x206f91b7)) = edx;
-    M32(V(0x206f9126)) = eax;
-    interpret();
+    run_program_in_context(arg[0], arg[1], edi);
 }
 
 /* 0x206e2620 -- opcodes 0x22 and 0x7c, return: stop this program. */
@@ -815,28 +853,23 @@ static void op_end(void)
 /* 0x206e2660 -- 0x8f: the dword operand to GLOBAL +0x1298. */
 static void op_8f(void)
 {
-    eax = M32(V(0x206f9126));
-    ecx = G;
-    eax += 2;
-    M32(V(0x206f9126)) = eax;
-    eax = M32(eax);
-    M32(ecx + 0x1298) = eax;
-    eax = M32(V(0x206f9126));
-    eax += 4;
-    M32(V(0x206f9126)) = eax;
+    uint32_t operand = M32(PROGRAM_PC) + 2;
+    uint32_t globals = G;
+
+    M32(PROGRAM_PC) = operand;
+    M32(globals + 0x1298) = M32(operand);
+    M32(PROGRAM_PC) += 4;
 }
 
 /* 0x206e27f0 / 0x206e2820 -- 0x92, 0x93: the word operand to GLOBAL +0x324
  * or +0x326. */
 static void op_word_to_global(uint32_t field)
 {
-    eax = M32(V(0x206f9126));
-    edx = G;
-    SET_CX(M16(eax + 2));
-    M16(edx + field) = CX;
-    eax = M32(V(0x206f9126));
-    eax += 4;
-    M32(V(0x206f9126)) = eax;
+    uint32_t opcode_pc = M32(PROGRAM_PC);
+    uint32_t globals = G;
+
+    M16(globals + field) = M16(opcode_pc + 2);
+    M32(PROGRAM_PC) += 4;
 }
 
 static void op_92(void) { op_word_to_global(0x324); }
@@ -871,7 +904,7 @@ static void draw_model(uint32_t model)
     model &= 0xfffffffeu;
     edi = G;
     M16(edi + 0x3a8) = 0;
-    run_program(model);
+    run_program(model, edi);
 }
 
 SERVICE(draw, 4);
@@ -1012,13 +1045,14 @@ static void op_jump(void)
  * else 0; drawing off (0x206f9125). */
 static void op_17(void)
 {
-    SET_AX(0);
-    edi = G;
-    M8(V(0x206f9125)) = AL;
-    if (M16(esi + 2) != AX)
-        SET_AX(M16(edi + 0xcb6));
-    M16(edi + 0xc90) = AX;
-    M32(V(0x206f9126)) += 4;
+    uint32_t globals = G;
+    uint16_t drawing = 0;
+
+    M8(V(0x206f9125)) = 0;
+    if (M16(esi + 2) != 0)
+        drawing = M16(globals + 0xcb6);
+    M16(globals + 0xc90) = drawing;
+    M32(PROGRAM_PC) += 4;
 }
 
 /* 0x206e378f -- 0x54: six bytes. */
@@ -1035,12 +1069,13 @@ static void op_54(void)
  * main_image.inc, main_natives.inc). */
 static void op_native(void)
 {
-    uint32_t keep = M32(V(0x206f9126));
+    uint32_t continuation = M32(PROGRAM_PC);
+    uint32_t target = M32(esi + 2);
 
-    eax = M32(esi + 2);
-    routine(eax)();
-    M32(V(0x206f9126)) = keep;
-    M32(V(0x206f9126)) += 6;
+    eax = target;
+    routine(target)();
+    M32(PROGRAM_PC) = continuation;
+    M32(PROGRAM_PC) += 6;
 }
 
 /* 0x206e3a00 -- 0x0d, jump: as 0x16 but onto the counter. */
@@ -1068,57 +1103,55 @@ static void lods32(void)
 /* 0x206e4184 -- 0x1f: the word operand to GLOBAL +0x394. */
 static void op_1f(void)
 {
-    esi += 2;
-    lods16();
-    eax = AX;
-    edi = G;
-    M32(edi + 0x394) = eax;
-    M32(V(0x206f9126)) = esi;
+    uint32_t operand = esi + 2;
+    uint16_t value = M16(operand);
+    uint32_t globals = G;
+
+    M32(globals + 0x394) = value;
+    M32(PROGRAM_PC) = operand + 2;
 }
 
-/* 0x206e419f -- 0x23, call: the program at the signed word operand from the
- * opcode, the counter kept around it; on past four bytes. */
+/* 0x206e419f / 0x206e41c9 -- 0x23 and 0x8a. The target and saved
+ * continuation each read the live PC, and resume advances it in memory. */
+static void call_relative(uint32_t displacement, uint32_t length, uint32_t destination)
+{
+    uint32_t target = M32(PROGRAM_PC) + displacement;
+    uint32_t continuation = M32(PROGRAM_PC);
+
+    M32(PROGRAM_PC) = target;
+    dispatch_program(target, destination);
+    M32(PROGRAM_PC) = continuation;
+    M32(PROGRAM_PC) += length;
+}
+
 static void op_call(void)
 {
-    uint32_t keep;
+    uint32_t operand = esi + 2;
+    uint32_t displacement = (uint32_t)(int32_t)(int16_t)M16(operand);
 
-    esi += 2;
-    lods16();
-    eax = (uint32_t)(int32_t)(int16_t)AX;
-    eax += M32(V(0x206f9126));
-    keep = M32(V(0x206f9126));
-    M32(V(0x206f9126)) = eax;
-    interpret();
-    M32(V(0x206f9126)) = keep;
-    M32(V(0x206f9126)) += 4;
+    esi = operand + 2;
+    call_relative(displacement, 4, edi);
 }
 
-/* 0x206e41c9 -- 0x8a: 0x23 with a dword offset; six bytes. */
 static void op_call32(void)
 {
-    uint32_t keep;
+    uint32_t operand = esi + 2;
+    uint32_t displacement = M32(operand);
 
-    esi += 2;
-    lods32();
-    eax += M32(V(0x206f9126));
-    keep = M32(V(0x206f9126));
-    M32(V(0x206f9126)) = eax;
-    interpret();
-    M32(V(0x206f9126)) = keep;
-    M32(V(0x206f9126)) += 6;
+    esi = operand + 4;
+    call_relative(displacement, 6, edi);
 }
 
 /* 0x206e41f1 -- 0x5c: call the program at the absolute dword operand. */
 static void op_call_absolute(void)
 {
-    uint32_t keep = esi;
+    uint32_t opcode_pc = esi;
+    uint32_t target = M32(opcode_pc + 2);
 
-    eax = M32(esi + 2);
-    M32(V(0x206f9126)) = eax;
-    interpret();
-    eax = keep;
-    eax += 6;
-    M32(V(0x206f9126)) = eax;
+    M32(PROGRAM_PC) = target;
+    dispatch_program(target, edi);
+    eax = opcode_pc + 6;
+    M32(PROGRAM_PC) = eax;
 }
 
 /* ---- variables ---------------------------------------------------------------------- */
@@ -1160,20 +1193,36 @@ static void variable_at(uint32_t p)
     variable();
 }
 
+/* Table indices are extended by each opcode before indexing. A table
+ * entry equal to the current GLOBAL resolves to the shared scratch word. */
+static uint32_t table_variable_address(uint32_t index)
+{
+    uint32_t address = M32(V(0x206ff950) + index * 4u);
+
+    return address == G ? V(0x207087e0) : address;
+}
+
+static uint32_t contextual_address(uint32_t operand)
+{
+    uint32_t offset = (uint32_t)(int32_t)(int16_t)M16(operand);
+    uint32_t context = M32(V(0x206f91b7));
+
+    return context != 0 ? context + offset : table_variable_address(offset);
+}
+
 /* 0x206e43e5 -- 0x5b: call the program whose address is in the variable. */
 static void op_5b(void)
 {
-    uint32_t keep;
+    uint32_t operand = esi + 2;
+    uint32_t address = contextual_address(operand);
+    uint32_t target = M32(address);
+    uint32_t continuation = operand + 2;
 
-    esi += 2;
-    lods16();
-    ebx = (uint32_t)(int32_t)(int16_t)AX;
-    variable();
-    eax = M32(ebx);
-    keep = esi;
-    M32(V(0x206f9126)) = eax;
-    interpret();
-    M32(V(0x206f9126)) = keep;
+    ebx = address;
+    esi = continuation;
+    M32(PROGRAM_PC) = target;
+    dispatch_program(target, edi);
+    M32(PROGRAM_PC) = continuation;
 }
 
 /* 0x206e4422 -- 0x61: six bytes. */
@@ -1186,27 +1235,28 @@ static void op_61(void)
 /* 0x206e4470 -- 0x81: the operand under the mask GLOBAL +0xcd0 to +0xcce. */
 static void op_81(void)
 {
-    SET_AX(M16(esi + 2));
-    esi += 4;
-    M32(V(0x206f9126)) = esi;
-    edi = G;
-    SET_AX(AX & M16(edi + 0xcd0));
-    M16(edi + 0xcce) = AX;
+    uint16_t operand = M16(esi + 2);
+    uint32_t globals;
+
+    M32(PROGRAM_PC) = esi + 4;
+    globals = G;
+    M16(globals + 0xcce) = operand & M16(globals + 0xcd0);
 }
 
 /* 0x206e54cb -- 0x71: a level, the highest seen at or below GLOBAL +0x574
- * kept at 0x206fd720, with 0x206fd724 set when it rises. */
+ * kept at 0x206fd720, with 0x206fd724 set when the level ties or rises. */
 static void op_71(void)
 {
-    SET_AX(M16(esi + 2));
-    esi += 4;
-    M32(V(0x206f9126)) = esi;
-    edi = G;
-    if (AX > M16(edi + 0x574))
+    uint16_t level = M16(esi + 2);
+    uint32_t globals;
+
+    M32(PROGRAM_PC) = esi + 4;
+    globals = G;
+    if (level > M16(globals + 0x574))
         return;
-    if (AX < M16(V(0x206fd720)))
+    if (level < M16(V(0x206fd720)))
         return;
-    M16(V(0x206fd720)) = AX;
+    M16(V(0x206fd720)) = level;
     M16(V(0x206fd724)) = 1;
 }
 
@@ -1219,62 +1269,53 @@ static void op_88(void)
 /* 0x206e5ce2 -- 0x8d: the dword operand to 0x206f919c. */
 static void op_8d(void)
 {
-    esi += 2;
-    lods32();
-    M32(V(0x206f919c)) = eax;
-    M32(V(0x206f9126)) = esi;
+    uint32_t operand = esi + 2;
+
+    M32(V(0x206f919c)) = M32(operand);
+    M32(PROGRAM_PC) = operand + 4;
 }
 
 /* 0x206e5cf2 -- 0x8e: the variable's dword to 0x206f919c. */
 static void op_8e(void)
 {
-    esi += 2;
-    lods16();
-    ebx = (uint32_t)(int32_t)(int16_t)AX;
-    variable();
-    eax = M32(ebx);
-    M32(V(0x206f919c)) = eax;
-    M32(V(0x206f9126)) += 4;
+    uint32_t address = contextual_address(esi + 2);
+
+    M32(V(0x206f919c)) = M32(address);
+    M32(PROGRAM_PC) += 4;
 }
 
 /* 0x206e6796 -- 0x47: the eye's scale.  GLOBAL +0xd42 from +0xd44; the
  * operand's low byte to +0x31c and 1 << (32 - it) to +0x320 (the count
  * masked); the eye's position (+0x300, +0x30c, +0x318) into +0xcdc..+0xce4,
  * shifted up by 32 - the operand when the operand is below 32 (signed, as
- * a word), unshifted otherwise; the scale word 0x206f9159 cleared.  The
- * operand reaches cx through the stack (pushed as bx, popped as cx). */
+ * a word), unshifted otherwise; the scale word 0x206f9159 cleared. */
 static void op_47(void)
 {
+    uint32_t globals = G;
+    uint32_t x, y, z;
     uint16_t operand;
 
-    edi = G;
-    SET_AX(M16(edi + 0xd44));
-    M16(edi + 0xd42) = AX;
-    SET_BX(M16(esi + 2));
-    M8(edi + 0x31c) = BL;
-    eax = 1;
-    SET_CL(0x20 - BL);
-    eax = shl32(eax, CL);
-    M32(edi + 0x320) = eax;
-    M32(V(0x206f9126)) += 4;
-    SET_CX(BX);
-    operand = CX;
-    /* RETAIL BUG (kept): G3D-5 -- the operand is compared as an int16_t: 0x8000..0xffff take the shift branch,
-     * and 32 (and above) stores the eye unshifted (the jump back into the store). */
-    ebp = M32(edi + 0x300);
-    esi = M32(edi + 0x318);
-    edi = M32(edi + 0x30c);
-    SET_CX(CX - 0x20);
-    if ((int16_t)operand < 0x20) {              /* not jg, not je */
-        SET_CX(-CX);
-        ebp = shl32(ebp, CL);
-        edi = shl32(edi, CL);
-        esi = shl32(esi, CL);
+    M16(globals + 0xd42) = M16(globals + 0xd44);
+    operand = M16(esi + 2);
+    M8(globals + 0x31c) = (uint8_t)operand;
+    M32(globals + 0x320) = shl32(1, 0x20u - (uint8_t)operand);
+    M32(PROGRAM_PC) += 4;
+
+    x = M32(globals + 0x300);
+    z = M32(globals + 0x318);
+    y = M32(globals + 0x30c);
+    /* RETAIL BUG (kept): G3D-5 -- negative operands take the shift branch. */
+    if ((int16_t)operand < 0x20) {
+        uint32_t shift = 0x20u - operand;
+
+        x = shl32(x, shift);
+        y = shl32(y, shift);
+        z = shl32(z, shift);
     }
-    eax = G;                                    /* 0x206e67f3 */
-    M32(eax + 0xcdc) = ebp;
-    M32(eax + 0xce0) = edi;
-    M32(eax + 0xce4) = esi;
+    globals = G;                                /* 0x206e67f3 */
+    M32(globals + 0xcdc) = x;
+    M32(globals + 0xce0) = y;
+    M32(globals + 0xce4) = z;
     M16(V(0x206f9159)) = 0;
 }
 
@@ -1282,102 +1323,104 @@ static void op_47(void)
  * colour). */
 static void op_14(void)
 {
-    edi = G;
-    esi += 2;
-    lods16();
-    eax = AX;
-    M32(edi + 0x3c0) = eax;
-    M32(V(0x206f9126)) += 4;
+    uint32_t globals = G;
+    uint16_t colour = M16(esi + 2);
+
+    M32(globals + 0x3c0) = colour;
+    M32(PROGRAM_PC) += 4;
 }
 
 /* 0x206e8ab5 / 0x206e8ad6 -- 0x51, 0x52: the signed operand to GLOBAL
  * +0x2ec (the line colour) with +0xcc2 all ones, or to +0x3c0 with +0xcc8. */
 static void op_51(void)
 {
-    edi = G;
-    eax = (uint32_t)(int32_t)(int16_t)M16(esi + 2);
-    M32(edi + 0x2ec) = eax;
-    M16(edi + 0xcc2) = 0xffff;
-    M32(V(0x206f9126)) += 4;
+    uint32_t globals = G;
+    int16_t colour = (int16_t)M16(esi + 2);
+
+    M32(globals + 0x2ec) = (uint32_t)(int32_t)colour;
+    M16(globals + 0xcc2) = 0xffff;
+    M32(PROGRAM_PC) += 4;
 }
 
 static void op_52(void)
 {
-    edi = G;
-    eax = (uint32_t)(int32_t)(int16_t)M16(esi + 2);
-    M32(edi + 0x3c0) = eax;
-    M16(edi + 0xcc8) = 0xffff;
-    M32(V(0x206f9126)) += 4;
+    uint32_t globals = G;
+    int16_t colour = (int16_t)M16(esi + 2);
+
+    M32(globals + 0x3c0) = (uint32_t)(int32_t)colour;
+    M16(globals + 0xcc8) = 0xffff;
+    M32(PROGRAM_PC) += 4;
 }
 
 /* 0x206e8b58 / 0x206e8b99 -- 0x65, 0x67: a variable's word to GLOBAL +0x3c0
  * or +0x2ec. */
 static void op_65(void)
 {
-    variable_at(esi + 2);
-    eax = M16(ebx);
-    esi += 4;
-    M32(V(0x206f9126)) = esi;
-    edi = G;
-    M32(edi + 0x3c0) = eax;
+    uint32_t address = contextual_address(esi + 2);
+    uint16_t colour = M16(address);
+    uint32_t globals;
+
+    M32(PROGRAM_PC) = esi + 4;
+    globals = G;
+    M32(globals + 0x3c0) = colour;
 }
 
 static void op_67(void)
 {
-    variable_at(esi + 2);
-    eax = M16(ebx);
-    esi += 4;
-    M32(V(0x206f9126)) = esi;
-    edi = G;
-    M32(edi + 0x2ec) = eax;
+    uint32_t address = contextual_address(esi + 2);
+    uint16_t colour = M16(address);
+    uint32_t globals;
+
+    M32(PROGRAM_PC) = esi + 4;
+    globals = G;
+    M32(globals + 0x2ec) = colour;
 }
 
 /* 0x206e8c4b -- 0x87: the operand to GLOBAL +0xcbc, and +0xcbe from 1 to 2. */
 static void op_87(void)
 {
-    esi += 2;
-    lods16();
-    M32(V(0x206f9126)) = esi;
-    edi = G;
-    M16(edi + 0xcbc) = AX;
-    if (M16(edi + 0xcbe) == 1)
-        M16(edi + 0xcbe) = M16(edi + 0xcbe) + 1;
+    uint16_t operand = M16(esi + 2);
+    uint32_t globals;
+
+    M32(PROGRAM_PC) = esi + 4;
+    globals = G;
+    M16(globals + 0xcbc) = operand;
+    if (M16(globals + 0xcbe) == 1)
+        M16(globals + 0xcbe) = M16(globals + 0xcbe) + 1;
 }
 
 /* 0x206f075e -- 0x58: four dwords to GLOBAL +0xca4..+0xcb0. */
 static void op_58(void)
 {
-    esi += 2;
-    lods32();
-    edi = G;
-    M32(edi + 0xca4) = eax;
-    lods32();
-    M32(edi + 0xca8) = eax;
-    lods32();
-    M32(edi + 0xcac) = eax;
-    lods32();
-    M32(edi + 0xcb0) = eax;
-    M32(V(0x206f9126)) = esi;
+    uint32_t operand = esi + 2;
+    uint32_t first = M32(operand);
+    uint32_t globals = G;
+
+    M32(globals + 0xca4) = first;
+    M32(globals + 0xca8) = M32(operand + 4);
+    M32(globals + 0xcac) = M32(operand + 8);
+    M32(globals + 0xcb0) = M32(operand + 12);
+    M32(PROGRAM_PC) = operand + 16;
 }
 
 /* 0x206f06b4 -- 0x5e: with the operand's low bits 2, the eye's x and z and
  * the cofactors' signs flipped (a mirror). */
 static void op_5e(void)
 {
-    SET_AX(M16(esi + 2));
-    SET_AX(AX & 3);
-    if (AX == 2) {
-        edi = G;
-        M32(edi + 0xcdc) = (uint32_t)-(int32_t)M32(edi + 0xcdc);
-        M32(edi + 0xce4) = (uint32_t)-(int32_t)M32(edi + 0xce4);
-        M16(edi + 0xcfa) = (uint16_t)-(int16_t)M16(edi + 0xcfa);
-        M16(edi + 0xcfe) = (uint16_t)-(int16_t)M16(edi + 0xcfe);
-        M16(edi + 0xd00) = (uint16_t)-(int16_t)M16(edi + 0xd00);
-        M16(edi + 0xd04) = (uint16_t)-(int16_t)M16(edi + 0xd04);
-        M16(edi + 0xd06) = (uint16_t)-(int16_t)M16(edi + 0xd06);
-        M32(edi + 0xd0c) = (uint32_t)-(int32_t)M32(edi + 0xd0c);
-        M16(edi + 0xd0a) = (uint16_t)-(int16_t)M16(edi + 0xd0a);
-        M32(edi + 0xd14) = (uint32_t)-(int32_t)M32(edi + 0xd14);
+    uint16_t mirror = M16(esi + 2) & 3;
+
+    if (mirror == 2) {
+        uint32_t globals = G;
+        M32(globals + 0xcdc) = 0u - M32(globals + 0xcdc);
+        M32(globals + 0xce4) = 0u - M32(globals + 0xce4);
+        M16(globals + 0xcfa) = (uint16_t)-(int16_t)M16(globals + 0xcfa);
+        M16(globals + 0xcfe) = (uint16_t)-(int16_t)M16(globals + 0xcfe);
+        M16(globals + 0xd00) = (uint16_t)-(int16_t)M16(globals + 0xd00);
+        M16(globals + 0xd04) = (uint16_t)-(int16_t)M16(globals + 0xd04);
+        M16(globals + 0xd06) = (uint16_t)-(int16_t)M16(globals + 0xd06);
+        M32(globals + 0xd0c) = 0u - M32(globals + 0xd0c);
+        M16(globals + 0xd0a) = (uint16_t)-(int16_t)M16(globals + 0xd0a);
+        M32(globals + 0xd14) = 0u - M32(globals + 0xd14);
     }
     M32(V(0x206f9126)) += 4;
 }
@@ -1387,9 +1430,10 @@ static void op_5e(void)
 /* 0x206f1a70 -- 0x7d: 0x206f90f4 set. */
 static void op_7d(void)
 {
+    uint32_t successor = esi + 2;
+
     M16(V(0x206f90f4)) = 1;
-    esi += 2;
-    M32(V(0x206f9126)) = esi;
+    M32(PROGRAM_PC) = successor;
 }
 
 /* 0x206f1a90 -- the variable table: GLOBAL's address added to every entry,
@@ -1398,158 +1442,148 @@ static void op_7d(void)
  * word.  Run again (a second init), it adds again. */
 static void init_variables(void)
 {
-    esi = V(0x206ff950);
-    edi = G;
-    do {
-        M32(esi) += edi;
-        esi += 4;
-    } while (esi != V(0x207087e0));
+    uint32_t globals = G;
+    uint32_t entry;
+
+    /* RETAIL BUG (kept): G3D-17 -- rebase even on repeated init. */
+    for (entry = V(0x206ff950); entry != V(0x207087e0); entry += 4)
+        M32(entry) += globals;
+    esi = entry;
+    edi = globals;
 }
 
 /* 0x206f1aaa -- 0x26: a word to a variable. */
 static void op_26(void)
 {
-    esi += 2;
-    lods16();
-    ebx = (uint32_t)(int32_t)(int16_t)AX;
-    variable();
-    lods16();
-    M16(ebx) = AX;
-    M32(V(0x206f9126)) = esi;
+    uint32_t operand = esi + 2;
+    uint32_t destination = contextual_address(operand);
+    uint16_t value = M16(operand + 2);
+
+    M16(destination) = value;
+    M32(PROGRAM_PC) = operand + 4;
 }
 
 /* 0x206f1adf -- 0x7e: the same, always through the table (no context). */
 static void op_7e(void)
 {
-    uint32_t keep = M32(V(0x206f91b7));
+    uint32_t saved_context = M32(V(0x206f91b7));
+    uint32_t destination;
+    uint16_t value;
 
     M32(V(0x206f91b7)) = 0;
-    variable_at(esi + 2);
-    SET_AX(M16(esi + 4));
-    M16(ebx) = AX;
-    M32(V(0x206f91b7)) = keep;
-    M32(V(0x206f9126)) += 6;
+    destination = contextual_address(esi + 2);
+    value = M16(esi + 4);
+    M16(destination) = value;
+    M32(V(0x206f91b7)) = saved_context;
+    M32(PROGRAM_PC) += 6;
 }
 
 /* 0x206f1b2c -- 0x48: a zero operand ends the context. */
 static void op_48(void)
 {
-    SET_AX(M16(esi + 2));
-    esi += 4;
-    M32(V(0x206f9126)) = esi;
-    if (AX == 0)
-        M32(V(0x206f91b7)) = 0;
-}
+    uint16_t operand = M16(esi + 2);
 
-/* The table's address for the variable in ebx, for the moves below, which
- * do not look at the context: the entry, or GLOBAL + the number through the
- * scratch hook (0x206f1c5c leaves ebx the scratch word and eax 0, and the
- * moves then use ebx). */
-static void table_address(void)
-{
-    edi = M32(V(0x206ff950) + ebx * 4);
-    if (edi == G) {
-        eax = ebx;
-        variable_unmapped();
-        edi = ebx;
-    }
+    M32(PROGRAM_PC) = esi + 4;
+    if (operand == 0)
+        M32(V(0x206f91b7)) = 0;
 }
 
 /* 0x206f1b60 -- 0x4d: variable to variable, the first operand the target
  * (through the table), the second the source. */
 static void op_4d(void)
 {
-    ebx = (uint32_t)(int32_t)(int16_t)M16(esi + 2);
-    table_address();
-    variable_at(esi + 4);
-    SET_AX(M16(ebx));
-    M16(edi) = AX;
-    M32(V(0x206f9126)) += 6;
+    uint32_t destination = table_variable_address((uint32_t)(int32_t)(int16_t)M16(esi + 2));
+    uint32_t source = contextual_address(esi + 4);
+
+    M16(destination) = M16(source);
+    M32(PROGRAM_PC) += 6;
 }
 
 /* 0x206f1bb2 -- 0x4e: the other way round. */
 static void op_4e(void)
 {
-    ebx = (uint32_t)(int32_t)(int16_t)M16(esi + 4);
-    table_address();
-    variable_at(esi + 2);
-    SET_AX(M16(edi));
-    M16(ebx) = AX;
-    M32(V(0x206f9126)) += 6;
+    uint32_t source = table_variable_address((uint32_t)(int32_t)(int16_t)M16(esi + 4));
+    uint32_t destination = contextual_address(esi + 2);
+
+    M16(destination) = M16(source);
+    M32(PROGRAM_PC) += 6;
 }
 
 /* 0x206f1c04 -- 0x4f: both through the table, the variable numbers
  * unsigned. */
 static void op_4f(void)
 {
-    ebx = M16(esi + 4);
-    table_address();
-    SET_CX(M16(edi));
-    ebx = M16(esi + 2);
-    table_address();
-    M16(edi) = CX;
-    M32(V(0x206f9126)) += 6;
+    uint32_t source = table_variable_address(M16(esi + 4));
+    uint16_t value = M16(source);
+    uint32_t destination = table_variable_address(M16(esi + 2));
+
+    M16(destination) = value;
+    M32(PROGRAM_PC) += 6;
 }
 
 /* 0x206f1c4a -- 0x89: the dword operand as the variable context. */
 static void op_89(void)
 {
-    eax = M32(esi + 2);
-    esi += 6;
-    M32(V(0x206f9126)) = esi;
-    M32(V(0x206f91b7)) = eax;
+    uint32_t context = M32(esi + 2);
+
+    M32(PROGRAM_PC) = esi + 6;
+    M32(V(0x206f91b7)) = context;
 }
 
 /* 0x206f1c70 -- 0x24, if in range: on by the first operand unless the
  * variable lies within [lo, hi], else past the instruction (ten bytes). */
 static int in_range(uint32_t at)
 {
-    variable_at(at);
-    SET_BX(M16(ebx));
-    return !((int16_t)BX < (int16_t)M16(at + 2) || (int16_t)BX > (int16_t)M16(at + 4));
+    uint32_t address = contextual_address(at);
+    int16_t value = (int16_t)M16(address);
+
+    return !(value < (int16_t)M16(at + 2) || value > (int16_t)M16(at + 4));
 }
 
 static void op_24(void)
 {
-    ecx = (uint32_t)(int32_t)(int16_t)M16(esi + 2);
-    if (in_range(esi + 4))
-        ecx = 0xa;
-    M32(V(0x206f9126)) += ecx;
+    uint32_t opcode_pc = esi;
+    uint32_t delta = (uint32_t)(int32_t)(int16_t)M16(opcode_pc + 2);
+
+    if (in_range(opcode_pc + 0x4))
+        delta = 0xa;
+    M32(PROGRAM_PC) += delta;
 }
 
 /* 0x206f1cb7 -- 0x1c: two variables in range (sixteen bytes). */
 static void op_1c(void)
 {
-    ecx = (uint32_t)(int32_t)(int16_t)M16(esi + 2);
-    if (in_range(esi + 4) && in_range(esi + 0xa))
-        ecx = 0x10;
-    M32(V(0x206f9126)) += ecx;
+    uint32_t opcode_pc = esi;
+    uint32_t delta = (uint32_t)(int32_t)(int16_t)M16(opcode_pc + 2);
+
+    if (in_range(opcode_pc + 0x4) && in_range(opcode_pc + 0xa))
+        delta = 0x10;
+    M32(PROGRAM_PC) += delta;
 }
 
 /* 0x206f1d35 -- 0x21: three (twenty-two bytes). */
 static void op_21(void)
 {
-    ecx = (uint32_t)(int32_t)(int16_t)M16(esi + 2);
-    if (in_range(esi + 4) && in_range(esi + 0xa) && in_range(esi + 0x10))
-        ecx = 0x16;
-    M32(V(0x206f9126)) += ecx;
+    uint32_t opcode_pc = esi;
+    uint32_t delta = (uint32_t)(int32_t)(int16_t)M16(opcode_pc + 2);
+
+    if (in_range(opcode_pc + 0x4) && in_range(opcode_pc + 0xa) && in_range(opcode_pc + 0x10))
+        delta = 0x16;
+    M32(PROGRAM_PC) += delta;
 }
 
 /* 0x206f1dea -- 0x39, if masked: on by the first operand unless the
  * variable has a bit of the mask. */
 static void op_39(void)
 {
-    esi += 2;
-    lods16();
-    edx = (uint32_t)(int32_t)(int16_t)AX;
-    lods16();
-    ebx = (uint32_t)(int32_t)(int16_t)AX;
-    variable();
-    lods16();
-    SET_AX(AX & M16(ebx));
-    if (AX != 0)
-        edx = 8;
-    M32(V(0x206f9126)) += edx;
+    uint32_t opcode_pc = esi;
+    uint32_t delta = (uint32_t)(int32_t)(int16_t)M16(opcode_pc + 2);
+    uint32_t address = contextual_address(opcode_pc + 4);
+    uint16_t mask = M16(opcode_pc + 6);
+
+    if ((mask & M16(address)) != 0)
+        delta = 8;
+    M32(PROGRAM_PC) += delta;
 }
 
 /* 0x206f1e2b -- 0x03, case: the variable's value (unsigned) indexes the
@@ -1560,15 +1594,16 @@ static void op_39(void)
  * RETAIL BUG (kept): G3D-2 -- bx 0xffff doubled in a zero-extended ebx, the default read 128 KB on. */
 static void op_03(void)
 {
-    SET_CX(M16(esi + 2));
-    variable_at(esi + 4);
-    ebx = M16(ebx);
-    if (BX >= CX)
-        SET_BX(0xffff);
-    ebx += ebx;
-    ebx = ebx + esi + 8;
-    eax = (uint32_t)(int32_t)(int16_t)M16(ebx);
-    M32(V(0x206f9126)) += eax;
+    uint32_t opcode_pc = esi;
+    uint16_t count = M16(opcode_pc + 2);
+    uint32_t address = contextual_address(opcode_pc + 4);
+    uint16_t index = M16(address);
+    uint32_t offset_cell;
+
+    if (index >= count)
+        index = 0xffff;
+    offset_cell = opcode_pc + 8 + 2u * index;
+    M32(PROGRAM_PC) += (uint32_t)(int32_t)(int16_t)M16(offset_cell);
 }
 
 /* ---- drawing: .text+0x68a..+0x1545 -------------------------------------------------- */
@@ -2658,14 +2693,13 @@ static void op_colour_point(void)
  * pushed as dx) against the view: point 0 of the table, the radius times
  * 0xb504 (sqrt 2, 1.15) doubled, and the result in ax: 0 out of view, 1
  * partly in, 2 wholly in. */
-static void sphere_in_view(uint16_t radius)
+static uint16_t classify_sphere(point_words centre, uint16_t radius)
 {
     uint32_t p;
 
     M8(V(0x206f9122)) = 0;
     edi = M32(V(0x206f912a));
-    SET_DX(CX);
-    point_from_words();
+    (void)transform_words(centre, edi);
     SET_AX(radius);                             /* pop ax */
     SET_SI(AX);
     SET_DX(0xb504);
@@ -2704,43 +2738,36 @@ static void sphere_in_view(uint16_t radius)
         goto out;
     if ((int16_t)BX <= (int16_t)BP)
         goto part;
-    SET_AX(2);
-    return;
+    return 2;
 part:
-    SET_AX(1);
-    return;
+    return 1;
 out:
-    SET_AX(0);
+    return 0;
+}
+
+static void sphere_in_view(uint16_t radius)
+{
+    uint16_t classification = classify_sphere((point_words){AX, BX, CX}, radius);
+
+    SET_AX(classification);
 }
 
 /* 0x206e4224 -- 0x2c, reject: on past the instruction (twelve bytes) when
  * the sphere is at least partly in view, else by the first operand. */
 static void op_reject(void)
 {
-    uint16_t skip, x;
+    uint32_t operand = esi + 2;
+    uint32_t skip = (uint32_t)(int32_t)(int16_t)M16(operand);
+    point_words centre;
 
-    esi += 2;
-    lods16();
-    skip = AX;
-    lods16();
-    x = AX;
-    lods16();
-    SET_BX(AX);
-    lods16();
-    SET_CX(AX);
-    lods16();
-    SET_DX(AX);
-    SET_AX(x);
-    sphere_in_view(DX);
-    {
-        int in = AX != 0;
+    centre.x = M16(operand + 2);
+    centre.y = M16(operand + 4);
+    centre.z = M16(operand + 6);
+    uint16_t radius = M16(operand + 8);
+    esi = operand + 10;
+    uint16_t classification = classify_sphere(centre, radius);
 
-        SET_AX(skip);
-        eax = (uint32_t)(int32_t)(int16_t)AX;
-        if (in)
-            eax = 0xc;
-    }
-    M32(V(0x206f9126)) += eax;
+    M32(PROGRAM_PC) += classification != 0 ? 0xc : skip;
 }
 
 /* 0x206e3e95 -- 0x37, point: unless in the map (GLOBAL +0xdca), the point
@@ -2818,7 +2845,7 @@ static void shade(void)
 
 /* 0x206e6cab -- the light in ax to the face's shade, GLOBAL +0xcc8: the
  * ambient level (0x206f91bb) plus the light over the rest of the range. */
-static void shade_colour_core(uint16_t light)
+static uint16_t shade_colour_core(uint16_t light)
 {
     uint32_t p;
 
@@ -2831,6 +2858,7 @@ static void shade_colour_core(uint16_t light)
     SET_DX(DX + M16(V(0x206f91bb)));
     edi = G;
     M16(edi + 0xcc8) = DX;
+    return DX;
 }
 
 static void shade_colour(void)
@@ -3097,18 +3125,16 @@ off:                                            /* 0x206e431a */
  * eye is behind the plane, else past the instruction (fourteen bytes). */
 static void op_separation(void)
 {
-    esi += 2;
-    lods16();
-    eax = (uint32_t)(int32_t)(int16_t)AX;
-    {
-        uint32_t skip = eax;
+    uint32_t opcode_pc = esi;
+    uint32_t skip = (uint32_t)(int32_t)(int16_t)M16(opcode_pc + 2);
+    uint32_t behind, delta;
 
-        plane_facing();
-        eax = skip;
-    }
-    if (!sf)
-        eax = 0xe;
-    M32(V(0x206f9126)) += eax;
+    esi = opcode_pc + 4;
+    eax = skip;
+    behind = plane_facing_core(esi);
+    delta = behind ? skip : 0xe;
+    eax = delta;
+    M32(PROGRAM_PC) += delta;
 }
 
 
@@ -3530,49 +3556,47 @@ static void op_shaded_next_index(void)
 
 /* 0x206e8a0e -- the colour ramp from bx: the low end bl in the high byte
  * (0x206fd8eb), the high end bh - 1 with 0xff below (0x206fd8ed). */
-static void ramp_from_bx(void)
+static void store_ramp(uint16_t ramp)
 {
-    SET_AH(BL);
-    SET_AL(0);
-    SET_BH(BH - 1);
-    SET_BL(0xff);
-    M16(V(0x206fd8eb)) = AX;
-    M16(V(0x206fd8ed)) = BX;
-    M32(V(0x206f9126)) += 4;
+    uint16_t low = (uint16_t)((uint32_t)(uint8_t)ramp << 8);
+    uint16_t high = (uint16_t)(((uint32_t)(uint8_t)((ramp >> 8) - 1u) << 8) | 0xffu);
+
+    M16(V(0x206fd8eb)) = low;
+    M16(V(0x206fd8ed)) = high;
+    M32(PROGRAM_PC) += 4;
 }
 
 /* 0x206e89be -- eax the surface colour (GLOBAL +0x3c0); HG2D +0x70 gives
  * its ramp, whose high word becomes bx. */
-static void ramp_from_colour(void)
+static void ramp_from_colour(uint32_t colour)
 {
-    edi = G;
-    M32(edi + 0x3c0) = eax;
-    SET_BX(0xffff);
-    HG2D_RAMP(AX, BX, V(0x206fd8fb));
-    eax = M32(V(0x206fd8fb));
-    ebx = (ebx << 16) | (eax >> 16);            /* shld ebx,eax,16 */
-    ramp_from_bx();
+    uint32_t globals = G;
+
+    M32(globals + 0x3c0) = colour;
+    HG2D_RAMP((uint16_t)colour, 0xffff, V(0x206fd8fb));
+    store_ramp((uint16_t)(M32(V(0x206fd8fb)) >> 16));
 }
 
 /* 0x206e89b4 / 0x206e8b1d / 0x206e8b27 -- 0x50, 0x53, 0x66: the ramp from a
  * colour operand, from a ramp operand, from a variable's colour. */
 static void op_colour_ramp(void)
 {
-    SET_AX(M16(esi + 2));
-    ramp_from_colour();
+    /* RETAIL BUG (kept): G3D-19 -- the dispatch target supplies the high word. */
+    uint32_t colour = (eax & 0xffff0000u) | M16(esi + 2);
+
+    ramp_from_colour(colour);
 }
 
 static void op_ramp(void)
 {
-    SET_BX(M16(esi + 2));
-    ramp_from_bx();
+    store_ramp(M16(esi + 2));
 }
 
 static void op_variable_ramp(void)
 {
-    variable_at(esi + 2);
-    eax = M16(ebx);
-    ramp_from_colour();
+    uint32_t address = contextual_address(esi + 2);
+
+    ramp_from_colour(M16(address));
 }
 
 /* A shaded facet's vertex: the table point at an unsigned index, its x, y
@@ -5207,17 +5231,15 @@ static void op_st_face(void)
  * the bytes to +0xcca..+0xccc, and the shade for no light. */
 static void op_line_rgb(void)
 {
-    edi = G;
-    M32(edi + 0x3c0) = 0xe000;
-    SET_AL(M8(esi + 2));
-    M8(edi + 0xcca) = AL;
-    SET_AL(M8(esi + 3));
-    M8(edi + 0xccb) = AL;
-    SET_AL(M8(esi + 4));
-    M8(edi + 0xccc) = AL;
-    SET_AX(0);
-    shade_colour();
-    M32(V(0x206f9126)) += 6;
+    uint32_t globals = G;
+    uint32_t operand = esi + 2;
+
+    M32(globals + 0x3c0) = 0xe000;
+    M8(globals + 0xcca) = M8(operand);
+    M8(globals + 0xccb) = M8(operand + 1);
+    M8(globals + 0xccc) = M8(operand + 2);
+    shade_colour_core(0);
+    M32(PROGRAM_PC) += 6;
 }
 
 /* 0x206e8a82 -- 0x2e, the same for GLOBAL +0x2ec, but each byte read into
@@ -5225,43 +5247,49 @@ static void op_line_rgb(void)
  * times. */
 static void op_surface_rgb(void)
 {
-    edi = G;
-    M32(edi + 0x2ec) = 0xe000;
-    SET_AL(M8(esi + 2));
-    M8(edi + 0xcc4) = AH;
-    SET_AL(M8(esi + 3));
-    M8(edi + 0xcc5) = AH;
-    SET_AL(M8(esi + 4));
-    M8(edi + 0xcc6) = AH;
-    M32(V(0x206f9126)) += 6;
+    uint32_t globals = G;
+    uint32_t operand = esi + 2;
+    /* RETAIL BUG (kept): G3D-18 -- read each byte, but store dispatch AH. */
+    uint8_t dispatch_byte = AH;
+
+    M32(globals + 0x2ec) = 0xe000;
+    SET_AL(M8(operand));
+    M8(globals + 0xcc4) = dispatch_byte;
+    SET_AL(M8(operand + 1));
+    M8(globals + 0xcc5) = dispatch_byte;
+    SET_AL(M8(operand + 2));
+    M8(globals + 0xcc6) = dispatch_byte;
+    M32(PROGRAM_PC) += 6;
 }
 
 /* 0x206e8c22 -- 0x84, a normal's shade to GLOBAL +0xcc8 and +0xcc2. */
 static void op_shade_normal(void)
 {
-    esi += 2;
-    shade();
-    shade_colour();
-    edi = G;
-    M16(edi + 0xcc8) = DX;
-    M16(edi + 0xcc2) = DX;
-    M32(V(0x206f9126)) += 8;
+    uint32_t normal = esi + 2;
+
+    esi = normal;
+    uint16_t light = shade_core(normal);
+    uint16_t shade = shade_colour_core(light);
+    uint32_t globals = G;
+
+    M16(globals + 0xcc8) = shade;
+    M16(globals + 0xcc2) = shade;
+    M32(PROGRAM_PC) += 8;
 }
 
 /* 0x206f0d41 -- 0x68, a normal's shade, inverted, as a texture row: its
  * high byte's top three bits to GLOBAL +0xc96. */
 static void op_shade_texture(void)
 {
-    esi += 2;
-    shade();
-    shade_colour();
-    SET_DX(~DX);
-    SET_AL(DH);
-    SET_AH(0);
-    SET_AX(AX & 0xe0);
-    edi = G;
-    M16(edi + 0xc96) = AX;
-    M32(V(0x206f9126)) += 8;
+    uint32_t normal = esi + 2;
+
+    esi = normal;
+    uint16_t light = shade_core(normal);
+    uint16_t shade = shade_colour_core(light);
+    uint32_t globals = G;
+
+    M16(globals + 0xc96) = ((uint16_t)~shade >> 8) & 0xe0u;
+    M32(PROGRAM_PC) += 8;
 }
 
 
@@ -5269,17 +5297,18 @@ static void op_shade_texture(void)
  * high one through HG2D +0x88 and back (0 as it is). */
 static void op_colour_word(void)
 {
-    edi = G;
-    esi += 2;
-    lods16();
-    if (AX != 0) {
-        SET_AX(AX << 8);
-        HG2D_COLOUR(AX, V(0x206fd6c4));
-        eax = M32(V(0x206fd6c4));
-        SET_AX(AX >> 8);
+    uint32_t globals = G;
+    uint32_t operand = esi + 2;
+    uint16_t colour = M16(operand);
+
+    if (colour != 0) {
+        HG2D_COLOUR((uint16_t)(colour << 8), V(0x206fd6c4));
+        uint32_t mapped = M32(V(0x206fd6c4));
+
+        colour = (uint16_t)mapped >> 8;
     }
-    M16(edi + 0xca0) = AX;
-    M32(V(0x206f9126)) = esi;
+    M16(globals + 0xca0) = colour;
+    M32(PROGRAM_PC) = operand + 2;
 }
 
 /* 0x206e4373 -- 0x56, a level of detail: unless the view block's +0x10 is
@@ -5288,90 +5317,78 @@ static void op_colour_word(void)
  * one there (signed bytes).  On by the operand either way. */
 static void op_detail(void)
 {
-    esi += 2;
-    lods16();
-    eax = (uint32_t)(int32_t)(int16_t)AX;
-    edx = eax;
-    edi = G;
-    eax = M32(edi + 0x1198);
-    if (M32(eax + 0x10) != 1) {
-        eax = M32(eax + 0x14);
-        eax--;
-        if ((int32_t)eax >= 0)
-            eax--;
-        eax &= 3;
-        eax++;
-        if ((int8_t)AL >= (int8_t)M8(edi + 0x1169)) {
-            M32(edi + 0x1164) = esi;
-            M8(edi + 0x1169) = AL;
+    uint32_t operand = esi + 2;
+    uint32_t delta = (uint32_t)(int32_t)(int16_t)M16(operand);
+    uint32_t globals = G;
+    uint32_t view = M32(globals + 0x1198);
+
+    if (M32(view + 0x10) != 1) {
+        uint32_t level = M32(view + 0x14) - 1;
+
+        if ((int32_t)level >= 0)
+            --level;
+        level = (level & 3) + 1;
+        if ((int8_t)level >= (int8_t)M8(globals + 0x1169)) {
+            M32(globals + 0x1164) = operand + 2;
+            M8(globals + 0x1169) = (uint8_t)level;
         }
     }
-    M32(V(0x206f9126)) += edx;
+    M32(PROGRAM_PC) += delta;
 }
 
 /* 0x206f1ee8 -- the view's scale word bx (its one's complement magnitude)
  * times the operand ax, times GLOBAL +0x2b0, times 4, over GLOBAL +0xd4c
  * (a dword idiv, which the host repairs); dx the quotient's high half. */
+struct apparent_size_result {
+    uint32_t quotient;
+    uint32_t remainder;
+    uint32_t low_product;
+    uint32_t globals;
+};
+
+static struct apparent_size_result size_quotient(uint16_t scale, uint16_t operand)
+{
+    uint16_t magnitude = (int16_t)scale < 0 ? (uint16_t)~scale : scale;
+    uint32_t product = (uint32_t)magnitude * operand;
+    uint32_t globals = G;
+    uint32_t low_product = (uint32_t)(uint16_t)product * M16(globals + 0x2b0);
+    uint32_t high_product = (product >> 16) * M16(globals + 0x2b0);
+    uint32_t numerator = (low_product + (high_product << 16)) << 2;
+    uint32_t divisor = M32(globals + 0xd4c);
+    uint32_t remainder;
+    uint32_t quotient = fs98_idiv32(0u - (numerator >> 31), numerator, divisor, &remainder);
+
+    return (struct apparent_size_result){quotient, remainder, low_product, globals};
+}
+
 static void apparent_size(void)
 {
-    uint32_t p;
+    struct apparent_size_result result = size_quotient(BX, AX);
 
-    {
-        uint16_t t = BX;
-
-        SET_BX(AX);
-        SET_AX(t);
-    }
-    SET_DX((int16_t)AX < 0 ? 0xffff : 0);       /* xchg bx,ax / cwd */
-    SET_AX(AX ^ DX);
-    p = (uint32_t)AX * BX;
-    SET_AX(p);
-    SET_DX(p >> 16);
-    {
-        uint16_t high = DX;
-
-        edi = G;
-        p = (uint32_t)AX * M16(edi + 0x2b0);
-        SET_AX(p);
-        SET_DX(p >> 16);
-        SET_BX(AX);
-        SET_CX(DX);
-        SET_AX(high);
-    }
-    p = (uint32_t)AX * M16(edi + 0x2b0);
-    SET_AX(p);
-    SET_DX(p >> 16);
-    SET_DX(AX + CX);
-    SET_AX(BX);
-    p = ((uint32_t)DX << 16 | AX) << 2;
-    SET_AX(p);
-    SET_DX(p >> 16);
-    edx <<= 16;
-    SET_DX(AX);
-    eax = edx;
-    edx = (int32_t)eax < 0 ? 0xffffffffu : 0;
-    idiv32(M32(edi + 0xd4c));
-    edx = (edx << 16) | (eax >> 16);            /* shld edx,eax,0x10 */
+    edi = result.globals;
+    SET_BX(result.low_product);
+    SET_CX(result.low_product >> 16);
+    eax = result.quotient;
+    edx = (result.remainder << 16) | (result.quotient >> 16);
 }
 
 /* 0x206f1e73 / 0x206f1eae -- 0x5f and 0x6d, on to the target when the
  * operand at the view's scale (+8, y's, for 0x5f; +0, x's, for 0x6d) is
  * below the threshold word; past the instruction otherwise. */
-static void size_jump(uint32_t scale)
+static void size_jump(uint32_t axis)
 {
-    ebp = (uint32_t)(int32_t)(int16_t)M16(esi + 2);
-    ebp += esi;
-    SET_AX(M16(esi + 4));
-    edi = G;
-    ebx = M32(edi + 0x1198);
-    SET_BX(M16(ebx + scale));
-    apparent_size();
-    if (DX == 0 && AX < M16(esi + 6)) {
-        M32(V(0x206f9126)) = ebp;
-        return;
-    }
-    esi += 8;
-    M32(V(0x206f9126)) = esi;
+    uint32_t opcode_pc = esi;
+    uint32_t target = opcode_pc + (uint32_t)(int32_t)(int16_t)M16(opcode_pc + 2);
+    uint16_t operand = M16(opcode_pc + 4);
+    uint32_t globals = G;
+    uint32_t view = M32(globals + 0x1198);
+    uint16_t scale = M16(view + axis);
+    uint32_t quotient = size_quotient(scale, operand).quotient;
+
+    if ((quotient >> 16) == 0 && (uint16_t)quotient < M16(opcode_pc + 6))
+        M32(PROGRAM_PC) = target;
+    else
+        M32(PROGRAM_PC) = opcode_pc + 8;
 }
 
 static void op_size_jump_y(void) { size_jump(8); }
@@ -5386,42 +5403,39 @@ static void op_size_jump_x(void) { size_jump(0); }
  * against half that address's low word. */
 static void op_area_colour(void)
 {
-    esi += 2;
-    lods16();
-    SET_CX(AX);
-    lods16();
-    SET_BX(AX);
-    lods16();
-    esi += 2;
-    M32(V(0x206f9126)) = esi;
-    edi = G;
-    ebx = M32(edi + 0x1198);
-    if (M32(ebx + 0x14) != 0) {
-        if (M32(ebx + 0x14) != 1 || M16(ebx + 0x56) != 1)
+    uint32_t operand = esi + 2;
+    uint16_t colour = M16(operand);
+    uint16_t x_bound, z_bound;
+    uint32_t globals, view;
+
+    /* RETAIL BUG (kept): G3D-20 -- the view address replaces the encoded X bound. */
+    (void)M16(operand + 2);
+    z_bound = M16(operand + 4);
+    M32(PROGRAM_PC) = operand + 8;
+    globals = G;
+    view = M32(globals + 0x1198);
+    if (M32(view + 0x14) != 0) {
+        if (M32(view + 0x14) != 1 || M16(view + 0x56) != 1)
             return;
-    } else if (M16(ebx + 0x56) != 0) {
+    } else if (M16(view + 0x56) != 0) {
         return;
     }
     if (M16(V(0x206fd724)) != 0)
         return;
-    if (M8(edi + 0x366) == 0)
+    if (M8(globals + 0x366) == 0)
         return;
-    if (M32(ebx + 0x14) != 0 && M32(ebx + 0x14) != 1)
+    if (M32(view + 0x14) != 0 && M32(view + 0x14) != 1)
         return;
-    SET_AX(AX >> 1);
-    SET_BX(BX >> 1);
-    if ((int16_t)M16(edi + 0xce6) > (int16_t)AX)
+    z_bound >>= 1;
+    x_bound = (uint16_t)view >> 1;
+    if ((int16_t)M16(globals + 0xce6) > (int16_t)z_bound ||
+        (int16_t)M16(globals + 0xce6) < -(int16_t)z_bound)
         return;
-    SET_AX(-AX);
-    if ((int16_t)M16(edi + 0xce6) < (int16_t)AX)
+    if ((int16_t)M16(globals + 0xcde) > (int16_t)x_bound ||
+        (int16_t)M16(globals + 0xcde) < -(int16_t)x_bound)
         return;
-    if ((int16_t)M16(edi + 0xcde) > (int16_t)BX)
-        return;
-    SET_BX(-BX);
-    if ((int16_t)M16(edi + 0xcde) < (int16_t)BX)
-        return;
-    M8(edi + 0x11ec) = CL;
-    M8(edi + 0x11ed) = CH;
+    M8(globals + 0x11ec) = (uint8_t)colour;
+    M8(globals + 0x11ed) = (uint8_t)(colour >> 8);
 }
 
 #define UTIL_ATAN2(x, y) (eax = IMP2(UTIL, 0x3c, x, y))
@@ -5434,54 +5448,45 @@ static void op_area_colour(void)
  * four billion. */
 static void op_inside(void)
 {
-    uint32_t count;
+    uint32_t opcode_pc = esi;
+    uint32_t target = opcode_pc + (uint32_t)(int32_t)(int16_t)M16(opcode_pc + 2);
+    uint32_t count, remaining, cursor, offset = 0;
 
-    eax = (uint32_t)(int32_t)(int16_t)M16(esi + 2);
-    eax += esi;
-    M32(V(0x206fd7ad)) = eax;
-    esi += 4;
-    lods16();
-    ecx = AX;
-    count = ecx;                                /* push ecx */
-    ebx = 0;
+    M32(V(0x206fd7ad)) = target;
+    count = M16(opcode_pc + 4);
+    cursor = opcode_pc + 6;
+    remaining = count;
+    /* RETAIL BUG (kept): G3D-21 -- a zero count still enters the loop. */
     do {
-        uint32_t b = ebx, c = ecx, s = esi;
+        uint16_t x = M16(cursor);
+        uint16_t y = M16(cursor + 2);
+        uint32_t globals = G;
+        uint32_t dx = (uint32_t)(uint16_t)(x - M16(globals + 0xcde)) << 16;
+        uint32_t dy = (uint32_t)(uint16_t)(y - M16(globals + 0xce6)) << 16;
 
-        SET_AX(M16(esi));
-        SET_CX(M16(esi + 2));
-        edi = G;
-        SET_AX(AX - M16(edi + 0xcde));
-        SET_CX(CX - M16(edi + 0xce6));
-        eax <<= 16;
-        ecx <<= 16;
-        UTIL_ATAN2(eax, ecx);
-        esi = s, ecx = c, ebx = b;
-        M16(V(0x206fd7b1) + ebx) = AX;
-        esi += 4;
-        ebx += 2;
-    } while (--ecx != 0);
-    SET_AX(M16(V(0x206fd7b1)));
-    M16(V(0x206fd7b1) + ebx) = AX;
-    ecx = count;
-    ebx = 0;
+        ecx = dy;
+        uint16_t angle = (uint16_t)UTIL_ATAN2(dx, dy);
+
+        M16(V(0x206fd7b1) + offset) = angle;
+        cursor += 4;
+        offset += 2;
+    } while (--remaining != 0);
+    M16(V(0x206fd7b1) + offset) = M16(V(0x206fd7b1));
+    remaining = count;
+    offset = 0;
     do {
-        SET_AX(M16(V(0x206fd7b3) + ebx) - M16(V(0x206fd7b1) + ebx));
-        if (AX & 0x8000) {                      /* add ax,ax / jb */
-            SET_AX(AX + AX);
-            goto out;
-        }
-        SET_AX(AX + AX);
-        ebx += 2;
-    } while (--ecx != 0);
-    {
-        uint32_t t = M32(V(0x206fd7ad));
+        uint16_t next = M16(V(0x206fd7b3) + offset);
+        uint16_t delta = (uint16_t)(next - M16(V(0x206fd7b1) + offset));
 
-        M32(V(0x206fd7ad)) = esi;
-        esi = t;
-    }
-out:
-    eax = M32(V(0x206fd7ad));
-    M32(V(0x206f9126)) = eax;
+        if (delta & 0x8000)
+            goto publish;
+        offset += 2;
+    } while (--remaining != 0);
+    target = M32(V(0x206fd7ad));
+    M32(V(0x206fd7ad)) = cursor;
+    esi = target;
+publish:
+    M32(PROGRAM_PC) = M32(V(0x206fd7ad));
 }
 
 
@@ -5491,13 +5496,13 @@ out:
 
 static void op_weather(void)
 {
-    uint32_t keep = esi;
+    uint32_t opcode_pc = esi;
+    uint32_t record = opcode_pc + 2;
 
-    ebx = esi + 2;
-    WEATHERM_EFFECT(ebx);
-    esi = keep;
-    esi += 0xa;
-    M32(V(0x206f9126)) = esi;
+    ebx = record;
+    WEATHERM_EFFECT(record);
+    esi = opcode_pc + 0xa;
+    M32(PROGRAM_PC) = esi;
 }
 
 /* 0x206e6cdb -- 0x30, a shade from the sun's height: the operand times
@@ -5505,24 +5510,22 @@ static void op_weather(void)
  * through shade_colour() to GLOBAL +0xcc8 and +0xcc2. */
 static void op_sun_shade(void)
 {
-    uint32_t p;
+    uint32_t globals = G;
+    int16_t normal = (int16_t)M16(esi + 2);
+    /* The first sun-word read in retail feeds BX before the multiply reads it again. */
+    SET_BX(M16(globals + 0xb2e));
+    uint32_t product = (uint32_t)((int32_t)normal * (int16_t)M16(globals + 0xb2e));
+    uint16_t light = (uint16_t)((product << 1) >> 16);
 
-    edi = G;
-    esi += 2;
-    lods16();
-    SET_BX(M16(edi + 0xb2e));
-    imul16(M16(edi + 0xb2e));
-    p = ((uint32_t)DX << 16 | AX) << 1;
-    SET_AX(p);
-    SET_DX(p >> 16);
-    if (DX & 0x8000)
-        SET_DX(~DX);
-    SET_AX(DX);
-    shade_colour();
-    edi = G;
-    M16(edi + 0xcc8) = DX;
-    M16(edi + 0xcc2) = DX;
-    M32(V(0x206f9126)) += 4;
+    esi += 4;
+    if (light & 0x8000)
+        light = (uint16_t)~light;
+    uint16_t shade = shade_colour_core(light);
+
+    globals = G;
+    M16(globals + 0xcc8) = shade;
+    M16(globals + 0xcc2) = shade;
+    M32(PROGRAM_PC) += 4;
 }
 
 /* 0x206e71d5 -- 0x3f: with GLOBAL +0x11b2 and +0xb34 set, the program at
@@ -5531,26 +5534,27 @@ static void op_sun_shade(void)
  * either way. */
 static void op_map_call(void)
 {
-    edi = G;
-    if (M16(edi + 0x11b2) != 0 && M16(edi + 0xb34) != 0) {
-        uint32_t keep;
-        uint16_t keep_832;
+    uint32_t global = G;
+    edi = global;
+    if (M16(global + 0x11b2) != 0 && M16(global + 0xb34) != 0) {
+        uint32_t operand = esi + 2;
+        uint32_t displacement = (uint32_t)(int32_t)(int16_t)M16(operand);
+        uint32_t target = M32(PROGRAM_PC) + displacement;
+        uint32_t continuation = M32(PROGRAM_PC);
+        uint16_t saved_word;
 
-        esi += 2;
-        lods16();
-        eax = (uint32_t)(int32_t)(int16_t)AX;
-        eax += M32(V(0x206f9126));
-        keep = M32(V(0x206f9126));
-        M32(V(0x206f9126)) = eax;
-        keep_832 = M16(edi + 0x832);
-        M16(edi + 0xdca) += 1;
-        interpret();
-        edi = G;
-        M16(edi + 0xdca) -= 1;
-        M16(edi + 0x832) = keep_832;
-        M32(V(0x206f9126)) = keep;
+        esi = operand + 2;
+        M32(PROGRAM_PC) = target;
+        saved_word = M16(global + 0x832);
+        M16(global + 0xdca) += 1;
+        dispatch_program(M32(PROGRAM_PC), global);
+        global = G;
+        edi = global;
+        M16(global + 0xdca) -= 1;
+        M16(global + 0x832) = saved_word;
+        M32(PROGRAM_PC) = continuation;
     }
-    M32(V(0x206f9126)) += 4;
+    M32(PROGRAM_PC) += 4;
 }
 
 /* 0x206f1f3f -- 0x62, a reject by table points: to the target when the
@@ -5559,37 +5563,28 @@ static void op_map_call(void)
  * word; loop on the count, so 0 walks four billion. */
 static void op_reject_points(void)
 {
-    uint32_t target;
+    uint32_t opcode_pc = esi;
+    uint32_t target = opcode_pc + (uint32_t)(int32_t)(int16_t)M16(opcode_pc + 2);
+    uint32_t count = M16(opcode_pc + 4);
+    uint32_t cursor = opcode_pc + 6;
 
-    eax = (uint32_t)(int32_t)(int16_t)M16(esi + 2);
-    eax += esi;
-    target = eax;
-    ecx = M16(esi + 4);
-    esi += 6;
     M8(V(0x207087f0)) = 0xff;
     M8(V(0x207087f1)) = 0;
+    /* RETAIL BUG (kept): G3D-22 -- zero enters the loop and index stride wraps at a word. */
     do {
-        uint32_t c = ecx, s = esi;
+        uint16_t offset = (uint16_t)((uint32_t)M16(cursor) << 4);
+        uint32_t point = M32(V(0x206f912a)) + offset;
 
-        eax = M16(esi);
-        SET_CX(4);
-        SET_AX(AX << CL);
-        esi = M32(V(0x206f912a));
-        esi += eax;
-        M32(V(0x206f90c0)) = M32(esi);
-        M32(V(0x206f90c4)) = M32(esi + 4);
-        M32(V(0x206f90c8)) = M32(esi + 8);
+        M32(V(0x206f90c0)) = M32(point);
+        M32(V(0x206f90c4)) = M32(point + 4);
+        M32(V(0x206f90c8)) = M32(point + 8);
         uint8_t code = outcode_a(load_flat(0x206f90c0));
 
         M8(V(0x207087f0)) &= code;
         M8(V(0x207087f1)) |= code;
-        esi = s, ecx = c;
-        esi += 2;
-    } while (--ecx != 0);
-    eax = target;
-    if (M8(V(0x207087f0)) == 0)
-        eax = esi;
-    M32(V(0x206f9126)) = eax;
+        cursor += 2;
+    } while (--count != 0);
+    M32(PROGRAM_PC) = M8(V(0x207087f0)) == 0 ? cursor : target;
 }
 
 /* 0x206f4820 -- 0x69 and 0x6b, a light: its first word's magnitude to
@@ -5913,8 +5908,7 @@ static void value_point(flat_vertex vertex)
 
 static fs98_addr value_operand(uint32_t operand)
 {
-    variable_at(operand);
-    return ebx;
+    return contextual_address(operand);
 }
 
 /* 0x206e459d -- 0x91: publish the resolved address and flags before
@@ -7179,7 +7173,7 @@ static void queue_drain(void)
             M32(V(0x206fd884)) += 1;
             M16(V(0x206f9159)) = 0;
             M32(V(0x206f91b7)) = ebx;
-            run_program(eax);
+            run_program(eax, edi);
             ebp = bp, edi = di, esi = si, ebx = b;
         }
     } while (--edi != 0);
@@ -9845,7 +9839,7 @@ static void approach_lights(void)
         uint16_t keep = M16(G + 0x127e);
 
         M16(G + 0x127e) = 0xffff;
-        run_program(M32(V(0x206f9126)));
+        run_program(M32(PROGRAM_PC), edi);
         eax = G;
         M16(eax + 0x127e) = keep;
     }
@@ -10145,7 +10139,7 @@ static void building_run(uint32_t t)
     if (M16(G + 0xdca) == 0)
         M16(G + 0x1174) = 1;
     keep_pc = M32(V(0x206f9126));
-    run_program(t + 4);
+    run_program(t + 4, edi);
     M32(V(0x206f9126)) = keep_pc;
     M16(G + 0x1174) = 0;
 }
@@ -12240,7 +12234,7 @@ static void runway_build(void)
     M16(V(0x2070f044)) = BX;
     M16(V(0x2070f064)) = BX;
     M32(V(0x206f9126)) = V(0x2070f01c);
-    run_program(M32(V(0x206f9126)));
+    run_program(M32(PROGRAM_PC), edi);
 }
 
 /* 0x206e434b / 0x206e4351 -- 0x42, 0x44, a runway (0x206f2220): the record
@@ -15146,7 +15140,7 @@ found:
     M16(edi + 0x14) = 3;
     eax = M32(edi + 0x10);
     if (eax != 0)
-        run_program(eax);
+        run_program(eax, edi);
     esi = keep_esi;
     M32(V(0x206f9126)) = esi + 0x12;
 }

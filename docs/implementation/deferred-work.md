@@ -56,13 +56,7 @@
 - source_spec: `docs/implementation/spec-1-4o-main-data.md`
   summary: MAIN's `main_image.inc` types only the ImportTable, Linkage, month and season tables and the situation records by structure; the rest (menus, dialogs, strings and state, about 30 kB) is typed words marked "meaning not yet known". Describe them as the slices that read them settle their layout. The `tail=` window's retail-relocation allowance (the spec asked for none overlapping; retail's code there has 2,309) can tighten once the tail goes.
   evidence: slice 15 implementation.
-- source_spec: `docs/implementation/spec-1-4o-main-data.md`
-  summary: Type more of `src/main/main_image.inc` by structure:
-    - the radio retuning records, using `radio_retune()`'s layout;
-    - the clock and other dialog descriptors, using `main_clockdlg.inc` and `main_dialogs.inc`.
-
-    Until then, relabel those regions "layout known, not yet typed".
-  evidence: slice 15 code review.
+  evidence: cleanup 6e11 (2026-12-15): typed the radio retune records at +0x748a..+0x751a (six RETUNE), the dialog exchange tables +0x1e0 x1, +0x1f8 x5, +0x430 x15, +0x560 x11, +0x6b8 x5 and +0x1260 x4 (XDESC), and the four dialog descriptors' 8-byte prefixes at +0x1a0, +0x308, +0x688 and +0x1238; the clock's five field callbacks at +0x418 are named but left raw.  The "Type more of `src/main/main_image.inc` by structure" entry moved to deferred-work-resolved.md.
 - source_spec: none
   summary: Story 1.4 slice 18d: `tools/gen_window_data.py` (WINDOW's .text tail for WIN-2) stays a `gen:` build step, as the user chose in slice 6, until WIN-2 is fixed at porting.
   evidence: split from slice 18 on 2026-11-22; revisit only with the user.

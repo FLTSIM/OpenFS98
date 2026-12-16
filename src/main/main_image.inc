@@ -12,8 +12,10 @@
  * its own routine (table_call(), retail_callbacks[], the routines MAIN's G3D programs call).
  *
  * The tables whose structure is known are named and typed (the ImportTable, the Linkage, the month lengths and season boundaries,
- * the situation records); the G3D byte-code at +0x2384..+0x3500 is typed as instructions (OP/W); everything else is typed values (U32 where aligned, else U16 or U8) marked "meaning not yet known", with
- * the strings as literals.  Zero runs of 16 bytes or more are not written.
+ * the situation records, the radio retune records, the dialog exchange tables and the dialog descriptors); the G3D byte-code at
+ * +0x2384..+0x3500 is typed as instructions (OP/W); everything else is typed values (U32 where aligned, else U16 or U8) marked
+ * "meaning not yet known", with the strings as literals.  Zero runs of 16 bytes or more are not written; a typed record is
+ * written whole, zeros included.
  *
  * Checks the generator made: the ImportTable is the 23 module ids above and a 0 end mark with all its links zero, the Linkage's
  * module id (+0xc0) is 3, the situation table holds 77 records and its terminator, and the relocations are 455 data pointers,
@@ -21,13 +23,17 @@
  *
  * Macros: AT(off) is the offset a disassembly shows; U8/U16/U32 emit one little-endian value; OP(x) is an instruction's
  * opcode word and W(x) an operand word (both U16); STRn(s) is a string padded with NULs to n bytes and S4/SB its 4-byte and
- * 1-byte pieces (a flat byte list cannot hold a string literal, so the padded literal is indexed). */
+ * 1-byte pieces (a flat byte list cannot hold a string literal, so the padded literal is indexed); RETUNE(lat, lon, alt,
+ * box, box_alt, routine) is one radio retune record, six U32s (read by radio_retune, main_radios.inc:396); XDESC(kind,
+ * offset, subtype, var, relocate) is one 20-byte UTIL exchange descriptor, in the field order of src/util/util_exchange.c. */
 #define AT(off) [(off)] =
 #define U8(x)  (uint8_t)(x)
 #define U16(x) U8(x), U8((x) >> 8)
 #define U32(x) U16(x), U16((x) >> 16)
 #define OP(x)  U16(x)
 #define W(x)   U16(x)
+#define RETUNE(lat, lon, alt, box, box_alt, routine) U32(lat), U32(lon), U32(alt), U32(box), U32(box_alt), U32(routine)
+#define XDESC(kind, offset, subtype, var, relocate) U32(kind), U32(offset), U32(subtype), U32(var), U32(relocate)
 #define NUL_PAD "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
 #define SB(s, i) U8((s NUL_PAD)[i])
 #define S4(s, o) SB(s, o), SB(s, (o) + 1), SB(s, (o) + 2), SB(s, (o) + 3)
@@ -66,20 +72,24 @@ AT(0x0000) U32(0x00000001), U32(0x00000000), U32(0x00000002), U32(0x00000000), U
            U32(0x00000000),
            STR8("118.000"),
            STR8("136.975"),
-           U32(0x00000000), U32(0x207e1910),  /* retail code address, kept raw */
+/* +0x01a0  dialog 0x1203's parameter block, passed to HOST +0x10c (main_dialogs.inc:105,110): the answer at +0, the
+ * validate callback at +4 (a raw retail code address, kept raw; main_install overwrites it with dialog_1203_check,
+ * main.c:244).  The record array after it (record offsets 0xc..0x38, from the +0x1f8 table) is filled at run time. */
+AT(0x01a0) U32(0x00000000), U32(0x207e1910),  /* retail code address, kept raw */
+/* +0x01a8  meaning not yet known */
            U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x7fa8, installed from main_pointers.inc */
            U32(0x00000008), U32(0x00000000),  /* -> +0x0190, installed from main_pointers.inc */
            U32(0x00000000),  /* -> +0x0198, installed from main_pointers.inc */
-/* +0x01e0  meaning not yet known */
-AT(0x01e0) U32(0x00000004), U32(0x0000000c), U32(0x00001012), U32(0x00000000),  /* -> +0x7fb8, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000000), U32(0x00000004), U32(0x0000000c),
-           U32(0x00001012), U32(0x0000034e), U32(0x00000001), U32(0x00000000),
-           U32(0x00000020), U32(0x00002002), U32(0x0000027c), U32(0x00000001),
-           U32(0x00000000), U32(0x00000028), U32(0x00002002), U32(0x0000038a),
-           U32(0x00000001), U32(0x00000001), U32(0x00000030), U32(0x00002005),
-           U32(0x00000000),  /* -> +0x7fb4, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000002), U32(0x00000038), U32(0x00002009),
-           U32(0x00000362), U32(0x00000001),
+/* +0x01e0  exchange table, dialog 0x1203's text field: 1 descriptor (UTIL +0x8c only; main_dialogs.inc:92,107) */
+AT(0x01e0) XDESC(4, 0x0c, 0x1012, 0x00000000, 0),  /* var -> +0x7fb8, installed from main_pointers.inc */
+           U32(0x00000000),  /* gap to +0x01f8 */
+/* +0x01f8  exchange table, dialog 0x1203's settings: 5 descriptors (main_dialogs.inc:85,106,112); four vars are
+ * GLOBAL offsets (relocate 1), the fourth descriptor's is a MAIN pointer installed at attach */
+AT(0x01f8) XDESC(4, 0x0c, 0x1012, 0x0000034e, 1),
+           XDESC(0, 0x20, 0x2002, 0x0000027c, 1),
+           XDESC(0, 0x28, 0x2002, 0x0000038a, 1),
+           XDESC(1, 0x30, 0x2005, 0x00000000, 0),  /* var -> +0x7fb4, installed from main_pointers.inc */
+           XDESC(2, 0x38, 0x2009, 0x00000362, 1),
            STR8("PREFS"),
            STR8("lists"),
            STR12("%d,%d,%d"),
@@ -96,7 +106,12 @@ AT(0x01e0) U32(0x00000004), U32(0x0000000c), U32(0x00001012), U32(0x00000000),  
            U16(0x001f), U16(0x001d), U16(0x001f), U16(0x001e), U16(0x001f), U16(0x001e), U16(0x001f), U16(0x001f), U16(0x001e), U16(0x001f), U16(0x001e), U16(0x001f),
 /* +0x02f8  the day of the year each season starts on (80, 172, 264, 355), then 0xffff (main_clockdlg.inc) */
            U16(0x0050), U16(0x00ac), U16(0x0108), U16(0x0163), U16(0xffff),
-           U16(0x0000), U32(0x00000000), U32(0x00000000), U32(0x207e2df0),  /* retail code address, kept raw */
+           U16(0x0000), U32(0x00000000),  /* +0x0302, +0x0304: zero */
+/* +0x0308  dialog 0x1301's parameter block CD_DLG, passed to HOST +0x10c (main_clockdlg.inc:549): the answer at +0,
+ * the validate callback at +4 (a raw retail code address, kept raw; main_install overwrites it with clock_check,
+ * main.c:246).  The record array after it (record offsets 0x14..0x108, from the +0x430 and +0x560 tables) is filled
+ * at run time. */
+AT(0x0308) U32(0x00000000), U32(0x207e2df0),  /* retail code address, kept raw */
 /* +0x0328  meaning not yet known */
 AT(0x0328) U32(0x00000000),  /* -> +0x8014, installed from main_pointers.inc */
            U32(0x00000006), U32(0x00000000),  /* -> +0x029c, installed from main_pointers.inc */
@@ -125,69 +140,66 @@ AT(0x039c) U32(0x00000001), U32(0x00000000), U32(0x00000000), U32(0x00000000),
            U32(0x00000000), U32(0x00000000),  /* -> +0x8060, installed from main_pointers.inc */
            U32(0x00000006), U32(0x00000000),  /* -> +0x02c0, installed from main_pointers.inc */
            U32(0x00000000),  /* -> +0x02c4, installed from main_pointers.inc */
-/* +0x0418  meaning not yet known */
+/* +0x0418  the clock's five field callbacks, read by the host dialog and overwritten by main_install with
+ * clock_field_season, clock_field_date, clock_field_button, clock_field_local and clock_field_zulu
+ * (main_clockdlg.inc:324,349,377,398,412; main.c:247-251) */
 AT(0x0418) U32(0x207e2f70),  /* retail code address, kept raw */
            U32(0x207e31a0),  /* retail code address, kept raw */
            U32(0x207e33c0),  /* retail code address, kept raw */
            U32(0x207e3460),  /* retail code address, kept raw */
            U32(0x207e3600),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000001), U32(0x00000014), U32(0x00002007),
-           U32(0x00000000),  /* -> +0x7ffc, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x00000044), U32(0x00011000),
-           U32(0x00000000),  /* -> +0x7fe0, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x00000058), U32(0x00001000),
-           U32(0x00000000),  /* -> +0x8010, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000001), U32(0x00000098), U32(0x00002007),
-           U32(0x00000000),  /* -> +0x8000, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000001), U32(0x000000a8), U32(0x00002009),
-           U32(0x00000000),  /* -> +0x7ff0, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x000000b0), U32(0x00011007),
-           U32(0x00000000),  /* -> +0x8004, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x000000c4), U32(0x00011007),
-           U32(0x00000000),  /* -> +0x7fd8, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x000000d8), U32(0x00011007),
-           U32(0x00000000),  /* -> +0x7fe8, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x000000ec), U32(0x00011007),
-           U32(0x00000000),  /* -> +0x7fe4, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000001), U32(0x0000006c), U32(0x00002009),
-           U32(0x00000000),  /* -> +0x800c, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000000), U32(0x00000100), U32(0x00002002),
-           U32(0x00000000),  /* -> +0x8008, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000002), U32(0x00000108), U32(0x0000200a),
-           U32(0x00000000),  /* -> +0x7fec, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x0000001c), U32(0x00011007),
-           U32(0x00000000),  /* -> +0x7ff4, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x00000030), U32(0x00011000),
-           U32(0x00000000),  /* -> +0x7fdc, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000001), U32(0x000000a0), U32(0x00002009),
-           U32(0x00000000),  /* -> +0x7ff8, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000000), U32(0x00000004), U32(0x00000044),
-           U32(0x00011000), U32(0x00000240), U32(0x00000001), U32(0x00000004),
-           U32(0x00000058), U32(0x00001000), U32(0x0000023e), U32(0x00000001),
-           U32(0x00000001), U32(0x0000006c), U32(0x00002006), U32(0x00000248),
-           U32(0x00000001), U32(0x00000008), U32(0x00000078), U32(0x00002000),
-           U32(0x00000c20), U32(0x00000001), U32(0x00000001), U32(0x000000a8),
-           U32(0x00002009), U32(0x0000116e), U32(0x00000001), U32(0x00000004),
-           U32(0x000000b0), U32(0x00011007), U32(0x00000238), U32(0x00000001),
-           U32(0x00000004), U32(0x000000c4), U32(0x00011007), U32(0x00000239),
-           U32(0x00000001), U32(0x00000004), U32(0x000000d8), U32(0x00011007),
-           U32(0x0000023b), U32(0x00000001), U32(0x00000004), U32(0x000000ec),
-           U32(0x00011007), U32(0x0000023c), U32(0x00000001), U32(0x00000002),
-           U32(0x00000108), U32(0x0000200a), U32(0x0000023a), U32(0x00000001),
-           U32(0x00000002), U32(0x00000090), U32(0x00002009), U32(0x00000244),
-           U32(0x00000001), U32(0x00000000), U32(0x2428221a), U32(0x1d241b15),
+           U32(0x00000000),  /* +0x042c: zero */
+/* +0x0430  exchange table, dialog 0x1301 (the clock)'s fields, part 1: 15 descriptors (main_clockdlg.inc:479 uses all 15,
+ * :521 the first 12); the vars are zero placeholders installed from main_pointers.inc; the views +0x444, +0x458,
+ * +0x480, +0x494, +0x4bc, +0x4e4, +0x520 and +0x548 start inside the table */
+AT(0x0430) XDESC(1, 0x14, 0x2007, 0x00000000, 0),  /* var -> +0x7ffc, installed from main_pointers.inc */
+           XDESC(4, 0x44, 0x11000, 0x00000000, 0),  /* var -> +0x7fe0, installed from main_pointers.inc; +0x0444 is a view, n=1 at main_clockdlg.inc:358 */
+           XDESC(4, 0x58, 0x1000, 0x00000000, 0),  /* var -> +0x8010, installed from main_pointers.inc; +0x0458 is a view, n=1 at main_clockdlg.inc:342 and :367 */
+           XDESC(1, 0x98, 0x2007, 0x00000000, 0),  /* var -> +0x8000, installed from main_pointers.inc */
+           XDESC(1, 0xa8, 0x2009, 0x00000000, 0),  /* var -> +0x7ff0, installed from main_pointers.inc; +0x0480 is a view, n=1 at main_clockdlg.inc:159,318,389 */
+           XDESC(4, 0xb0, 0x11007, 0x00000000, 0),  /* var -> +0x8004, installed from main_pointers.inc; +0x0494 is a view, n=4 at main_clockdlg.inc:310,393, n=2 at :400, n=1 at :406, n=2 at :419 */
+           XDESC(4, 0xc4, 0x11007, 0x00000000, 0),  /* var -> +0x7fd8, installed from main_pointers.inc */
+           XDESC(4, 0xd8, 0x11007, 0x00000000, 0),  /* var -> +0x7fe8, installed from main_pointers.inc; +0x04bc is a view, n=2 at main_clockdlg.inc:405,414 */
+           XDESC(4, 0xec, 0x11007, 0x00000000, 0),  /* var -> +0x7fe4, installed from main_pointers.inc */
+           XDESC(1, 0x6c, 0x2009, 0x00000000, 0),  /* var -> +0x800c, installed from main_pointers.inc; +0x04e4 is a view, n=1 at main_clockdlg.inc:333,371 */
+           XDESC(0, 0x100, 0x2002, 0x00000000, 0),  /* var -> +0x8008, installed from main_pointers.inc */
+           XDESC(2, 0x108, 0x200a, 0x00000000, 0),  /* var -> +0x7fec, installed from main_pointers.inc */
+           XDESC(4, 0x1c, 0x11007, 0x00000000, 0),  /* var -> +0x7ff4, installed from main_pointers.inc; +0x0520 is a view, n=2 at main_clockdlg.inc:343,361, n=3 at :534 */
+           XDESC(4, 0x30, 0x11000, 0x00000000, 0),  /* var -> +0x7fdc, installed from main_pointers.inc */
+           XDESC(1, 0xa0, 0x2009, 0x00000000, 0),  /* var -> +0x7ff8, installed from main_pointers.inc; +0x0548 is a view, n=1 at main_clockdlg.inc:160,319,379 */
+/* +0x0560  exchange table, dialog 0x1301 (the clock)'s fields, part 2: 11 descriptors (main_clockdlg.inc:519,543 use all
+ * 11, :154,221 the first 2); the vars are GLOBAL offsets (relocate 1); the view +0x628 starts at descriptor 10 */
+AT(0x0560) XDESC(4, 0x44, 0x11000, 0x00000240, 1),
+           XDESC(4, 0x58, 0x1000, 0x0000023e, 1),
+           XDESC(1, 0x6c, 0x2006, 0x00000248, 1),
+           XDESC(8, 0x78, 0x2000, 0x00000c20, 1),
+           XDESC(1, 0xa8, 0x2009, 0x0000116e, 1),
+           XDESC(4, 0xb0, 0x11007, 0x00000238, 1),
+           XDESC(4, 0xc4, 0x11007, 0x00000239, 1),
+           XDESC(4, 0xd8, 0x11007, 0x0000023b, 1),
+           XDESC(4, 0xec, 0x11007, 0x0000023c, 1),
+           XDESC(2, 0x108, 0x200a, 0x0000023a, 1),
+           XDESC(2, 0x90, 0x2009, 0x00000244, 1),  /* +0x0628 is a view, n=1 at main_clockdlg.inc:304 */
+           U32(0x00000000),  /* +0x063c: zero */
+           U32(0x2428221a), U32(0x1d241b15),
            U32(0x171e150f), U32(0x121b1008), U32(0x0d170b00), U32(0x091207f8),
            U32(0x040c02f1), U32(0xfc06fbe7), U32(0xf600f5dd),
            STR32("%2.2d/%2.2d/%2.2d  %2.2d:%2.2d"),
-           U32(0x00000000), U32(0x00000000), U32(0x207e3ec0),  /* retail code address, kept raw */
-/* +0x06bc  meaning not yet known */
-AT(0x06bc) U32(0x00000008), U32(0x00002002), U32(0x00001180), U32(0x00000001),
-           U32(0x00000000), U32(0x00000010), U32(0x00002002), U32(0x00001184),
-           U32(0x00000001), U32(0x00000000), U32(0x00000018), U32(0x00002002),
-           U32(0x00001188), U32(0x00000001), U32(0x00000000), U32(0x00000020),
-           U32(0x00002002), U32(0x0000118c), U32(0x00000001), U32(0x00000001),
-           U32(0x00000028), U32(0x00002005), U32(0x00001190), U32(0x00000001),
-           U32(0x00000000),
+           U32(0x00000000),  /* +0x0684: zero */
+/* +0x0688  dialog 0x1305's parameter block, passed to HOST +0x10c (main_dialogs.inc:27,29): the answer at +0, the
+ * validate callback at +4 (a raw retail code address, kept raw; main_install overwrites it with dialog_1305_check,
+ * main.c:242).  The record array after it (5 records, offsets 0x08..0x28, from the +0x6b8 table) is filled at run
+ * time. */
+AT(0x0688) U32(0x00000000), U32(0x207e3ec0),  /* retail code address, kept raw */
+/* +0x06b8  exchange table, dialog 0x1305 (command 0x1309)'s settings: 5 descriptors (main_dialogs.inc:21,28,30);
+ * the vars are GLOBAL offsets (relocate 1) */
+AT(0x06b8) XDESC(0, 0x08, 0x2002, 0x00001180, 1),
+           XDESC(0, 0x10, 0x2002, 0x00001184, 1),
+           XDESC(0, 0x18, 0x2002, 0x00001188, 1),
+           XDESC(0, 0x20, 0x2002, 0x0000118c, 1),
+           XDESC(1, 0x28, 0x2005, 0x00001190, 1),
+/* +0x071c  meaning not yet known */
+AT(0x071c) U32(0x00000000),
            STR4("001"),
            STR4("360"),
            U32(0x00000030), U32(0x00000000),
@@ -425,13 +437,20 @@ AT(0x0d48) U32(0x00000001), U32(0x0000002c), U32(0x00002009), U32(0x00000c44),
            U32(0x00002007), U32(0x00000b72), U32(0x00000001), U32(0x00000001),
            U32(0x0000033c), U32(0x00002007), U32(0x00000b6e), U32(0x00000001),
            U32(0x00000001), U32(0x00000344), U32(0x00002007), U32(0x00000b69),
-           U32(0x00000001), U32(0x00000030), U32(0x00000000), U32(0x207e5ff0),  /* retail code address, kept raw */
-/* +0x1264  meaning not yet known */
-AT(0x1264) U32(0x00000008), U32(0x00002003), U32(0x00000b54), U32(0x00000001),
-           U32(0x00000000), U32(0x00000010), U32(0x00002002), U32(0x00000b58),
-           U32(0x00000001), U32(0x00000000), U32(0x00000018), U32(0x00002002),
-           U32(0x00000b5c), U32(0x00000001), U32(0x00000001), U32(0x00000020),
-           U32(0x00002005), U32(0x00000b60), U32(0x00000001), U32(0x00000000),
+           U32(0x00000001), U32(0x00000030),
+/* +0x1238  dialog 0x1304's parameter block, passed to HOST +0x10c (main_dialogs.inc:42,44): the answer at +0, the
+ * validate callback at +4 (a raw retail code address, kept raw; main_install overwrites it with dialog_1304_check,
+ * main.c:243).  The record array after it (4 records, offsets 0x08..0x20, from the +0x1260 table) is filled at run
+ * time. */
+AT(0x1238) U32(0x00000000), U32(0x207e5ff0),  /* retail code address, kept raw */
+/* +0x1260  exchange table, dialog 0x1304 (command 0x1308)'s settings: 4 descriptors (main_dialogs.inc:36,43,45);
+ * the vars are GLOBAL offsets (relocate 1) */
+AT(0x1260) XDESC(0, 0x08, 0x2003, 0x00000b54, 1),
+           XDESC(0, 0x10, 0x2002, 0x00000b58, 1),
+           XDESC(0, 0x18, 0x2002, 0x00000b5c, 1),
+           XDESC(1, 0x20, 0x2005, 0x00000b60, 1),
+/* +0x12b0  meaning not yet known */
+AT(0x12b0) U32(0x00000000),
            U32(0x00000000), U32(0x00000000),  /* -> +0xd960, installed from main_pointers.inc */
            U32(0x0000001d), U32(0x00000000), U32(0x00000000), U32(0x00000000),
            U32(0x00000000),  /* -> +0xdb80, installed from main_pointers.inc */
@@ -2601,18 +2620,17 @@ AT(0x7435) U32(0x00000000),  /* -> +0x7363, installed from main_pointers.inc */
            U8(0x04), U16(0x0000), U32(0x00000000), U8(0x00), U32(0x00000000),  /* -> +0x740b, installed from main_pointers.inc */
            U8(0x00), U16(0x0a00), U32(0x12000168), U32(0xf8a44800), U32(0x0101000a),
            U32(0x00000001),
-/* +0x7496  meaning not yet known */
-AT(0x7496) U16(0x2328), U32(0x012c0000), U16(0x0000), U32(0x207f93c4),  /* retail code address, kept raw */
-           U16(0x0000), U32(0x00000000), U32(0x00000000), U32(0x17700000),
-           U32(0x03e80000), U16(0x0000), U32(0x207f959f),  /* retail code address, kept raw */
-           U16(0x0000), U32(0x00000000), U32(0x00000000), U32(0x27100000),
-           U32(0x05dc0000), U16(0x0000), U32(0x207f9a17),  /* retail code address, kept raw */
-           U16(0x0000), U32(0x00000000), U32(0x00000000), U32(0x1f400000),
-           U32(0x4e200000), U16(0x0000), U32(0x207f99c6),  /* retail code address, kept raw */
-           U16(0x0000), U32(0x00000000), U32(0x00000000), U32(0x4e200000),
-           U32(0x75300000), U16(0x0000), U32(0x207f9989),  /* retail code address, kept raw */
-           U16(0x0000), U32(0x00000000), U32(0x00000000), U32(0x13880000),
-           U32(0x4e200000), U16(0x0000), U32(0x207f9679),  /* retail code address, kept raw */
+/* +0x748a  radio retune records, six of them, read by radio_retune (main_radios.inc:396) through radio_list3
+ * (main_radios.inc:459-464): +0 latitude, +4 longitude, +8 altitude (each compared against GLOBAL +0x564/+0x56c/
+ * +0x574), +0xc the horizontal box, +0x10 the altitude box, +0x14 the retune routine (a retail .text address, kept
+ * raw and mapped by the switch).  The position words start at zero and are refreshed at run time (a snapshot); the box words are the
+ * thresholds, and the longitude delta goes through UTIL +0x48 before the horizontal test. */
+AT(0x748a) RETUNE(0x00000000, 0x00000000, 0x00000000, 0x00002328, 0x0000012c, 0x207f93c4),  /* radio_tune_nav, retail code address, kept raw */
+           RETUNE(0x00000000, 0x00000000, 0x00000000, 0x00001770, 0x000003e8, 0x207f959f),  /* radio_tune_adf, retail code address, kept raw */
+           RETUNE(0x00000000, 0x00000000, 0x00000000, 0x00002710, 0x000005dc, 0x207f9a17),  /* radio_tune_com, retail code address, kept raw */
+           RETUNE(0x00000000, 0x00000000, 0x00000000, 0x00001f40, 0x00004e20, 0x207f99c6),  /* radio_tune_atis, retail code address, kept raw */
+           RETUNE(0x00000000, 0x00000000, 0x00000000, 0x00004e20, 0x00007530, 0x207f9989),  /* radio_tune_season, retail code address, kept raw */
+           RETUNE(0x00000000, 0x00000000, 0x00000000, 0x00001388, 0x00004e20, 0x207f9679),  /* radio_tune_markers, retail code address, kept raw */
 /* +0x7878  meaning not yet known */
 AT(0x7878) U32(0x36ac0064), U32(0x27100003), U32(0x00080000), U32(0x000000c8),
            U32(0x00000007), U32(0x12c00000), U32(0x000336ac), U32(0x00000064),

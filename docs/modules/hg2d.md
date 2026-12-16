@@ -1321,7 +1321,7 @@ release texture handles and accounting, create a 256-entry palette and replace
 the old palette even when creation fails. Other formats mark existing device
 textures dirty. The fog colour keeps the signed angle, depth and intensity
 boundaries, stores the render-state cache before the COM call, and retains its
-HRESULT. Twenty-eight ARGB colours scale RGB by brightness while preserving alpha.
+HRESULT. Twenty-eight ARGB colour sources at +0x5e10 (read WORD(0x5e10 + index * 4), unpacked as ARGB) scale RGB by brightness while preserving alpha.
 
 The COM fixture records palette bytes, release order, cache values during calls
 and render-state arguments, alongside full image/GLOBAL comparisons. The baseline

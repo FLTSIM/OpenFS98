@@ -12,8 +12,10 @@
  * its own routine (table_call(), retail_callbacks[], the routines MAIN's G3D programs call).
  *
  * The tables whose structure is known are named and typed (the ImportTable, the Linkage, the month lengths and season boundaries,
- * the situation records, the radio retune records, the dialog exchange tables and the dialog descriptors); the G3D byte-code at
- * +0x2384..+0x3500 is typed as instructions (OP/W); everything else is typed values (U32 where aligned, else U16 or U8) marked
+ * the situation records, the radio retune records, the dialog exchange tables and the dialog descriptors -- every one whose
+ * length a reader proves, except ACFT_DLG (+0x2ede0), an unwritten block the code fills at run time (main_aircraft.inc:141-145); the
+ * live PF_DLG (+0x9508) is a copy of the descriptor template at +0x5cc0; the G3D byte-code at +0x2384..+0x3500 is typed as instructions (OP/W); everything
+ * else is typed values (U32 where aligned, else U16 or U8) marked
  * "meaning not yet known", with the strings as literals.  Zero runs of 16 bytes or more are not written; a typed record is
  * written whole, zeros included.
  *
@@ -199,16 +201,17 @@ AT(0x06b8) XDESC(0, 0x08, 0x2002, 0x00001180, 1),
            XDESC(0, 0x20, 0x2002, 0x0000118c, 1),
            XDESC(1, 0x28, 0x2005, 0x00001190, 1),
 /* +0x071c  meaning not yet known */
-AT(0x071c) U32(0x00000000),
-           STR4("001"),
-           STR4("360"),
-           U32(0x00000030), U32(0x00000000),
-           STR4("999"),
-           U32(0x00000000), U32(0x00000030), U32(0x00000000),
-           STR8("1.50"),
-           U32(0x00000000), U32(0x76f20000), U32(0x1b58e890), U32(0x0856f9a4),
-           U32(0x00000000), U32(0x03de0000), U32(0x00000000), U32(0x00018000),
-           U32(0x00000000), U32(0x207e4450),  /* retail code address, kept raw */
+AT(0x071c) U32(0x00000000), STR4("001"), STR4("360"), U32(0x00000030), U32(0x00000000), STR4("999"),
+           U32(0x00000000), U32(0x00000030), U32(0x00000000), STR8("1.50"), U32(0x00000000),
+           U32(0x76f20000), U32(0x1b58e890), U32(0x0856f9a4), U32(0x00000000), U32(0x03de0000),
+           U32(0x00000000), U32(0x00018000),
+/* +0x0768  dialog 0x1204's parameter block LM_DLG (main_limits.inc:5,
+ * V(0x20800768)), passed to HOST +0x10c (main_limits.inc:226, H_DIALOG(0x1204,
+ * LM_DLG)): the answer at +0 (read at :205, :226), the validate callback at +4
+ * (lm_check, a raw retail code address kept raw; main_install overwrites it,
+ * main.c:283).  LM_DLG is the limits exchange tables' record base; the record
+ * fields after it are not typed here. */
+AT(0x0768) U32(0x00000000), U32(0x207e4450),  /* retail code address, kept raw */
 /* +0x0788  meaning not yet known */
 AT(0x0788) U32(0x00000000),  /* -> +0xdbc0, installed from main_pointers.inc */
            U32(0x00000007), U32(0x00000000),  /* -> +0x0720, installed from main_pointers.inc */
@@ -228,43 +231,44 @@ AT(0x07e4) U32(0x00000000),  /* -> +0xdbe0, installed from main_pointers.inc */
 AT(0x082c) U32(0x00000000),  /* -> +0xdbd0, installed from main_pointers.inc */
            U32(0x00000007), U32(0x00000000),  /* -> +0x8178, installed from main_pointers.inc */
            U32(0x00000000),  /* -> +0x8180, installed from main_pointers.inc */
-/* +0x0854  meaning not yet known */
-AT(0x0854) U32(0x0000000c), U32(0x00002002), U32(0x000007bc), U32(0x00000001),
-           U32(0x00000001), U32(0x00000014), U32(0x00002001), U32(0x207e4900),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000004), U32(0x0000001c), U32(0x00002001),
-           U32(0x207e4880),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000000), U32(0x00000040), U32(0x00002002),
-           U32(0x000007d0), U32(0x00000001), U32(0x00000004), U32(0x00000048),
-           U32(0x00002001), U32(0x207e47f0),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000000), U32(0x000000d4), U32(0x00002002),
-           U32(0x00000808), U32(0x00000001), U32(0x00000001), U32(0x000000dc),
-           U32(0x00002001), U32(0x207e4a50),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000000), U32(0x00000004), U32(0x00000048),
-           U32(0x0000103f), U32(0x000007d4), U32(0x00000001), U32(0x00000000),
-           U32(0x00000004), U32(0x0000001c), U32(0x0000104b), U32(0x000007cc),
-           U32(0x00000001), U32(0x00000000), U32(0x00000004), U32(0x00000048),
-           U32(0x0001103f), U32(0x000007d4), U32(0x00000001),
-           STR8("%4.2lf"),
-           U32(0x00000000), U32(0x4a1034f0), U32(0x00000000), U32(0x00000030),
-           U32(0x00000000), U32(0x00003000), U32(0x00000000), U32(0x00300000),
-           U32(0x00000000), U32(0x30000000), U32(0x00000000), U32(0x00000000),
-           U32(0x00000030), U32(0x00000000), U32(0x00000000),
-           STR4("100"),
-           U32(0x00000000), U8(0x00),
-           STR4("100"),
-           U8(0x00), U16(0x0000), U16(0x0000),
-           STR4("100"),
-           U16(0x0000), U16(0x0000), U8(0x00),
-           STR4("100"),
-           U8(0x00), U32(0x00000000),
-           STR4("100"),
-           U32(0x00000000), U32(0x00000000), U32(0x00000030), U32(0x00000000),
-           U32(0x00003000), U32(0x00000000), U32(0x00300000), U32(0x00000000),
-           U32(0x30000000), U32(0x00000000), U32(0x00000000), U32(0x00000030),
-           U32(0x00000000), U32(0x00000000), U32(0x00000030), U32(0x00000000),
-           U32(0x00003000), U32(0x00000000), U32(0x00300000), U32(0x00000000),
-           U32(0x30000000), U32(0x00000000), U32(0x00000000), U32(0x00000030),
-           U32(0x00000000), U32(0x00000000), U32(0x00000000), U32(0x207e5010),  /* retail code address, kept raw */
+/* +0x0850  exchange table, the limits dialog's controls: 7 descriptors (UTIL
+ * +0x8c/+0x90, main_limits.inc:120,190,206, n=7); the record base is LM_DLG
+ * (+0x0768).  The vars are GLOBAL offsets (relocate 1), except the callback
+ * descriptors (subtype 0x2001), whose vars are retail code addresses kept raw. */
+AT(0x0850) XDESC(0, 0x0c, 0x2002, 0x000007bc, 1),
+           XDESC(1, 0x14, 0x2001, 0x207e4900, 0),  /* retail code address, kept raw */
+           XDESC(4, 0x1c, 0x2001, 0x207e4880, 0),  /* retail code address, kept raw */
+           XDESC(0, 0x40, 0x2002, 0x000007d0, 1),
+           XDESC(4, 0x48, 0x2001, 0x207e47f0, 0),  /* retail code address, kept raw */
+           XDESC(0, 0xd4, 0x2002, 0x00000808, 1),
+           XDESC(1, 0xdc, 0x2001, 0x207e4a50, 0),  /* retail code address, kept raw */
+/* +0x08e0  exchange table, 1 descriptor, written by lm_field_speed
+ * (main_limits.inc:240); record base LM_DLG */
+AT(0x08e0) XDESC(4, 0x48, 0x103f, 0x000007d4, 1),
+/* +0x08f8  exchange table, 1 descriptor, read and written by lm_field_flaps
+ * (main_limits.inc:257,260,262); record base LM_DLG or the caller's block */
+AT(0x08f8) XDESC(4, 0x1c, 0x104b, 0x000007cc, 1),
+/* +0x0910  exchange table, 1 descriptor, read by lm_field_speed
+ * (main_limits.inc:237); record base LM_DLG */
+AT(0x0910) XDESC(4, 0x48, 0x1103f, 0x000007d4, 1),
+/* +0x0924  meaning not yet known */
+AT(0x0924) STR8("%4.2lf"), U32(0x00000000), U32(0x4a1034f0), U32(0x00000000), U32(0x00000030),
+           U32(0x00000000), U32(0x00003000), U32(0x00000000), U32(0x00300000), U32(0x00000000),
+           U32(0x30000000), U32(0x00000000), U32(0x00000000), U32(0x00000030), U32(0x00000000),
+           U32(0x00000000), STR4("100"), U32(0x00000000), U8(0x00), STR4("100"), U8(0x00),
+           U16(0x0000), U16(0x0000), STR4("100"), U16(0x0000), U16(0x0000), U8(0x00), STR4("100"),
+           U8(0x00), U32(0x00000000), STR4("100"), U32(0x00000000), U32(0x00000000),
+           U32(0x00000030), U32(0x00000000), U32(0x00003000), U32(0x00000000), U32(0x00300000),
+           U32(0x00000000), U32(0x30000000), U32(0x00000000), U32(0x00000000), U32(0x00000030),
+           U32(0x00000000), U32(0x00000000), U32(0x00000030), U32(0x00000000), U32(0x00003000),
+           U32(0x00000000), U32(0x00300000), U32(0x00000000), U32(0x30000000), U32(0x00000000),
+           U32(0x00000000), U32(0x00000030), U32(0x00000000), U32(0x00000000),
+/* +0x09f8  the engines dialog's parameter block EN_DLG, passed to HOST +0x10c
+ * (main_engines.inc:479, H_DIALOG(id, EN_DLG) for dialogs 0x1206..0x1209): the
+ * answer at +0, the validate callback at +4 (a raw retail code address, kept raw;
+ * main_install overwrites it with en_check, main.c:288).  It is also the record base
+ * of the +0x0d48 exchange table; the record array is not typed here. */
+AT(0x09f8) U32(0x00000000), U32(0x207e5010),  /* retail code address, kept raw */
 /* +0x0a14  meaning not yet known */
 AT(0x0a14) U32(0x0000ffff),
 /* +0x0a30  meaning not yet known */
@@ -343,101 +347,55 @@ AT(0x0b6c) U32(0x00000001), U32(0x00000000),  /* -> +0x8340, installed from main
            U32(0x00000000),  /* -> +0x8264, installed from main_pointers.inc */
            U32(0x00000000),  /* -> +0x8252, installed from main_pointers.inc */
            U32(0x00000000),  /* -> +0x825b, installed from main_pointers.inc */
-           U32(0x207e5c40),  /* retail code address, kept raw */
-           U32(0x207e5ca0),  /* retail code address, kept raw */
-           U32(0x207e5df0),  /* retail code address, kept raw */
-/* +0x0d48  meaning not yet known */
-AT(0x0d48) U32(0x00000001), U32(0x0000002c), U32(0x00002009), U32(0x00000c44),
-           U32(0x00000001), U32(0x00000000), U32(0x0000003c), U32(0x00002002),
-           U32(0x00000278), U32(0x00000001), U32(0x00000000), U32(0x00000044),
-           U32(0x00002003), U32(0x0000033c), U32(0x00000001), U32(0x00000000),
-           U32(0x0000004c), U32(0x42200002), U32(0x00000c46), U32(0x00000001),
-           U32(0x00000000), U32(0x0000005c), U32(0x42200020), U32(0x00000c46),
-           U32(0x00000001), U32(0x00000008), U32(0x00000064), U32(0x00001025),
-           U32(0x00000ec6), U32(0x00000001), U32(0x00000008), U32(0x00000068),
-           U32(0x00001024), U32(0x00000ec6), U32(0x00000001), U32(0x00000004),
-           U32(0x0000006c), U32(0x00001025), U32(0x00000330), U32(0x00000001),
-           U32(0x00000004), U32(0x00000080), U32(0x00001024), U32(0x00000330),
-           U32(0x00000001), U32(0x00000001), U32(0x000000a0), U32(0x00002009),
-           U32(0x00000372), U32(0x00000001), U32(0x00000000), U32(0x000000b0),
-           U32(0x42200008), U32(0x00000c46), U32(0x00000001), U32(0x00000000),
-           U32(0x000000b8), U32(0x42200004), U32(0x00000c46), U32(0x00000001),
-           U32(0x00000001), U32(0x000000c4), U32(0x00002006), U32(0x00000830),
-           U32(0x00000001), U32(0x00000000), U32(0x000000cc), U32(0x00002003),
-           U32(0x00000338), U32(0x00000001), U32(0x00000000), U32(0x000000d4),
-           U32(0x00002003), U32(0x00000846), U32(0x00000001), U32(0x00000000),
-           U32(0x000000dc), U32(0x00002003), U32(0x00000848), U32(0x00000001),
-           U32(0x00000000), U32(0x000000e4), U32(0x00002003), U32(0x0000084a),
-           U32(0x00000001), U32(0x00000001), U32(0x000000f0), U32(0x00002006),
-           U32(0x00000892), U32(0x00000001), U32(0x00000001), U32(0x000000f8),
-           U32(0x00002006), U32(0x0000092a), U32(0x00000001), U32(0x00000001),
-           U32(0x00000100), U32(0x00002006), U32(0x000009c2), U32(0x00000001),
-           U32(0x00000001), U32(0x00000108), U32(0x00002006), U32(0x00000a5a),
-           U32(0x00000001), U32(0x00000000), U32(0x00000134), U32(0x00002001),
-           U32(0x207e5160),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000000), U32(0x00000114), U32(0x44400001),
-           U32(0x00000888), U32(0x00000001), U32(0x00000000), U32(0x0000011c),
-           U32(0x44400002), U32(0x00000888), U32(0x00000001), U32(0x00000000),
-           U32(0x00000124), U32(0x44400004), U32(0x00000888), U32(0x00000001),
-           U32(0x00000000), U32(0x0000012c), U32(0x44400008), U32(0x00000888),
-           U32(0x00000001), U32(0x00000000), U32(0x0000013c), U32(0x00002003),
-           U32(0x00000340), U32(0x00000001), U32(0x00000000), U32(0x00000148),
-           U32(0x00002003), U32(0x00000342), U32(0x00000001), U32(0x00000000),
-           U32(0x00000150), U32(0x00002003), U32(0x0000033e), U32(0x00000001),
-           U32(0x00000001), U32(0x0000015c), U32(0x00002005), U32(0x00000af0),
-           U32(0x00000001), U32(0x00000000), U32(0x00000168), U32(0x00002003),
-           U32(0x0000033a), U32(0x00000001), U32(0x00000001), U32(0x00000170),
-           U32(0x00002005), U32(0x00000af8), U32(0x00000001), U32(0x00000004),
-           U32(0x0000017c), U32(0x00002001), U32(0x207e5240),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000004), U32(0x00000190), U32(0x00002001),
-           U32(0x207e5530),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000004), U32(0x000001cc), U32(0x00002001),
-           U32(0x207e5550),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000004), U32(0x000001a4), U32(0x00002001),
-           U32(0x207e5570),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000004), U32(0x000001b8), U32(0x00002001),
-           U32(0x207e5590),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000004), U32(0x000001e0), U32(0x00002001),
-           U32(0x207e5640),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000004), U32(0x000001f4), U32(0x00002001),
-           U32(0x207e5750),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000004), U32(0x00000230), U32(0x00002001),
-           U32(0x207e5770),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000004), U32(0x00000208), U32(0x00002001),
-           U32(0x207e5790),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000004), U32(0x0000021c), U32(0x00002001),
-           U32(0x207e57b0),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000004), U32(0x00000244), U32(0x00002001),
-           U32(0x207e5890),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000004), U32(0x00000258), U32(0x00002001),
-           U32(0x207e5a00),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000004), U32(0x00000294), U32(0x00002001),
-           U32(0x207e5a20),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000004), U32(0x0000026c), U32(0x00002001),
-           U32(0x207e5a40),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000004), U32(0x00000280), U32(0x00002001),
-           U32(0x207e5a60),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000000), U32(0x000002cc), U32(0x00002004),
-           U32(0x00000b68), U32(0x00000001), U32(0x00000000), U32(0x000002d4),
-           U32(0x00002004), U32(0x00000b70), U32(0x00000001), U32(0x00000000),
-           U32(0x000002dc), U32(0x00002004), U32(0x00000b64), U32(0x00000001),
-           U32(0x00000000), U32(0x000002e4), U32(0x00002004), U32(0x00000b6f),
-           U32(0x00000001), U32(0x00000000), U32(0x000002ec), U32(0x00002004),
-           U32(0x00000b6c), U32(0x00000001), U32(0x00000000), U32(0x000002f4),
-           U32(0x00002004), U32(0x00000b6b), U32(0x00000001), U32(0x00000000),
-           U32(0x000002fc), U32(0x00002004), U32(0x00000b73), U32(0x00000001),
-           U32(0x00000000), U32(0x00000304), U32(0x00002004), U32(0x00000b6a),
-           U32(0x00000001), U32(0x00000000), U32(0x0000030c), U32(0x00002004),
-           U32(0x00000b71), U32(0x00000001), U32(0x00000001), U32(0x00000314),
-           U32(0x00002007), U32(0x00000b65), U32(0x00000001), U32(0x00000001),
-           U32(0x0000031c), U32(0x00002007), U32(0x00000b67), U32(0x00000001),
-           U32(0x00000001), U32(0x00000324), U32(0x00002007), U32(0x00000b66),
-           U32(0x00000001), U32(0x00000001), U32(0x0000032c), U32(0x00002007),
-           U32(0x00000b6d), U32(0x00000001), U32(0x00000001), U32(0x00000334),
-           U32(0x00002007), U32(0x00000b72), U32(0x00000001), U32(0x00000001),
-           U32(0x0000033c), U32(0x00002007), U32(0x00000b6e), U32(0x00000001),
-           U32(0x00000001), U32(0x00000344), U32(0x00002007), U32(0x00000b69),
-           U32(0x00000001), U32(0x00000030),
+           U32(0x207e5c40),  /* +0x0cb4: retail code address, kept raw; main_install writes en_edit_throttle here (main.c:292) */
+           U32(0x207e5ca0),  /* +0x0cb8: retail code address, kept raw; main_install writes en_edit_fuel here (main.c:293) */
+           U32(0x207e5df0),  /* +0x0cbc: retail code address, kept raw; main_install writes en_edit_power here (main.c:294) */
+/* +0x0d48  exchange table, the engines dialog's controls: 63 descriptors
+ * (UTIL +0x8c/+0x90, main_engines.inc:378,429,463, n=0x3f); the records are the
+ * EN_DLG block (+0x09f8) or the caller's stack block.  The vars are GLOBAL offsets
+ * (relocate 1), except the callback descriptors (subtype 0x2001), whose vars are
+ * retail code addresses kept raw. */
+AT(0x0d48) XDESC(1, 0x2c, 0x2009, 0x00000c44, 1), XDESC(0, 0x3c, 0x2002, 0x00000278, 1),
+           XDESC(0, 0x44, 0x2003, 0x0000033c, 1), XDESC(0, 0x4c, 0x42200002, 0x00000c46, 1),
+           XDESC(0, 0x5c, 0x42200020, 0x00000c46, 1), XDESC(8, 0x64, 0x1025, 0x00000ec6, 1),
+           XDESC(8, 0x68, 0x1024, 0x00000ec6, 1), XDESC(4, 0x6c, 0x1025, 0x00000330, 1),
+           XDESC(4, 0x80, 0x1024, 0x00000330, 1), XDESC(1, 0xa0, 0x2009, 0x00000372, 1),
+           XDESC(0, 0xb0, 0x42200008, 0x00000c46, 1), XDESC(0, 0xb8, 0x42200004, 0x00000c46, 1),
+           XDESC(1, 0xc4, 0x2006, 0x00000830, 1), XDESC(0, 0xcc, 0x2003, 0x00000338, 1),
+           XDESC(0, 0xd4, 0x2003, 0x00000846, 1), XDESC(0, 0xdc, 0x2003, 0x00000848, 1),
+           XDESC(0, 0xe4, 0x2003, 0x0000084a, 1), XDESC(1, 0xf0, 0x2006, 0x00000892, 1),
+           XDESC(1, 0xf8, 0x2006, 0x0000092a, 1), XDESC(1, 0x100, 0x2006, 0x000009c2, 1),
+           XDESC(1, 0x108, 0x2006, 0x00000a5a, 1),
+           XDESC(0, 0x134, 0x2001, 0x207e5160, 0),  /* retail code address, kept raw */
+           XDESC(0, 0x114, 0x44400001, 0x00000888, 1), XDESC(0, 0x11c, 0x44400002, 0x00000888, 1),
+           XDESC(0, 0x124, 0x44400004, 0x00000888, 1), XDESC(0, 0x12c, 0x44400008, 0x00000888, 1),
+           XDESC(0, 0x13c, 0x2003, 0x00000340, 1), XDESC(0, 0x148, 0x2003, 0x00000342, 1),
+           XDESC(0, 0x150, 0x2003, 0x0000033e, 1), XDESC(1, 0x15c, 0x2005, 0x00000af0, 1),
+           XDESC(0, 0x168, 0x2003, 0x0000033a, 1), XDESC(1, 0x170, 0x2005, 0x00000af8, 1),
+           XDESC(4, 0x17c, 0x2001, 0x207e5240, 0),  /* retail code address, kept raw */
+           XDESC(4, 0x190, 0x2001, 0x207e5530, 0),  /* retail code address, kept raw */
+           XDESC(4, 0x1cc, 0x2001, 0x207e5550, 0),  /* retail code address, kept raw */
+           XDESC(4, 0x1a4, 0x2001, 0x207e5570, 0),  /* retail code address, kept raw */
+           XDESC(4, 0x1b8, 0x2001, 0x207e5590, 0),  /* retail code address, kept raw */
+           XDESC(4, 0x1e0, 0x2001, 0x207e5640, 0),  /* retail code address, kept raw */
+           XDESC(4, 0x1f4, 0x2001, 0x207e5750, 0),  /* retail code address, kept raw */
+           XDESC(4, 0x230, 0x2001, 0x207e5770, 0),  /* retail code address, kept raw */
+           XDESC(4, 0x208, 0x2001, 0x207e5790, 0),  /* retail code address, kept raw */
+           XDESC(4, 0x21c, 0x2001, 0x207e57b0, 0),  /* retail code address, kept raw */
+           XDESC(4, 0x244, 0x2001, 0x207e5890, 0),  /* retail code address, kept raw */
+           XDESC(4, 0x258, 0x2001, 0x207e5a00, 0),  /* retail code address, kept raw */
+           XDESC(4, 0x294, 0x2001, 0x207e5a20, 0),  /* retail code address, kept raw */
+           XDESC(4, 0x26c, 0x2001, 0x207e5a40, 0),  /* retail code address, kept raw */
+           XDESC(4, 0x280, 0x2001, 0x207e5a60, 0),  /* retail code address, kept raw */
+           XDESC(0, 0x2cc, 0x2004, 0x00000b68, 1), XDESC(0, 0x2d4, 0x2004, 0x00000b70, 1),
+           XDESC(0, 0x2dc, 0x2004, 0x00000b64, 1), XDESC(0, 0x2e4, 0x2004, 0x00000b6f, 1),
+           XDESC(0, 0x2ec, 0x2004, 0x00000b6c, 1), XDESC(0, 0x2f4, 0x2004, 0x00000b6b, 1),
+           XDESC(0, 0x2fc, 0x2004, 0x00000b73, 1), XDESC(0, 0x304, 0x2004, 0x00000b6a, 1),
+           XDESC(0, 0x30c, 0x2004, 0x00000b71, 1), XDESC(1, 0x314, 0x2007, 0x00000b65, 1),
+           XDESC(1, 0x31c, 0x2007, 0x00000b67, 1), XDESC(1, 0x324, 0x2007, 0x00000b66, 1),
+           XDESC(1, 0x32c, 0x2007, 0x00000b6d, 1), XDESC(1, 0x334, 0x2007, 0x00000b72, 1),
+           XDESC(1, 0x33c, 0x2007, 0x00000b6e, 1), XDESC(1, 0x344, 0x2007, 0x00000b69, 1),
+           U32(0x00000030),  /* +0x1234, after the 63 descriptors: 0x30 */
 /* +0x1238  dialog 0x1304's parameter block, passed to HOST +0x10c (main_dialogs.inc:42,44): the answer at +0, the
  * validate callback at +4 (a raw retail code address, kept raw; main_install overwrites it with dialog_1304_check,
  * main.c:243).  The record array after it (4 records, offsets 0x08..0x20, from the +0x1260 table) is filled at run
@@ -516,78 +474,64 @@ AT(0x1440) U32(0x00000001), U32(0x00000000), U32(0x00000000),  /* -> +0xd99c, in
            U32(0x00000000),  /* -> +0xdb2a, installed from main_pointers.inc */
            U32(0x00000014), U32(0x00000000),  /* -> +0x1234, installed from main_pointers.inc */
            U32(0x00000000),  /* -> +0x1850, installed from main_pointers.inc */
-/* +0x150c  meaning not yet known */
-AT(0x150c) U32(0x207e6e20),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x12b0, installed from main_pointers.inc */
-           U32(0x00000001), U32(0x00000001), U32(0x207e7050),  /* retail code address, kept raw */
-           U32(0x207e70a0),  /* retail code address, kept raw */
-           U32(0x207e7190),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000000), U32(0x207e1680),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000001), U32(0x00000000),  /* -> +0x12b0, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000000), U32(0x00000000), U32(0x00000001),
-/* +0x1590  meaning not yet known */
-AT(0x1590) U32(0x00000007), U32(0x0000000c), U32(0x00002005), U32(0x00000f18),
-           U32(0x00000001), U32(0x00000000), U32(0x00000004), U32(0x00000004),
-           U32(0x0000200e), U32(0x00000000),  /* -> +0x8550, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x00000090), U32(0x0000100e),
-           U32(0x00000000),  /* -> +0x85ac, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000000), U32(0x000000b8), U32(0x00002004),
-           U32(0x00000f12), U32(0x00000001), U32(0x00000000), U32(0x000000c0),
-           U32(0x00002004), U32(0x00000f13), U32(0x00000001), U32(0x00000004),
-           U32(0x00000018), U32(0x00001015), U32(0x00000000),  /* -> +0x8360, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x0000002c), U32(0x00001014),
-           U32(0x00000000),  /* -> +0x8368, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x00000040), U32(0x00001015),
-           U32(0x00000000),  /* -> +0x8370, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x00000054), U32(0x00001014),
-           U32(0x00000000),  /* -> +0x8378, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x00000068), U32(0x00001022),
-           U32(0x00000000),  /* -> +0x8380, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x0000007c), U32(0x00001021),
-           U32(0x00000000),  /* -> +0x8384, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x000000a4), U32(0x00001021),
-           U32(0x00000000),  /* -> +0x8388, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000000), U32(0x00000004), U32(0x00000004),
-           U32(0x0000200e), U32(0x00000fe2), U32(0x00000001), U32(0x00000004),
-           U32(0x00000090), U32(0x0000100e), U32(0x00000fbc), U32(0x00000001),
-           U32(0x00000000), U32(0x000000b8), U32(0x00002003), U32(0x00000fc0),
-           U32(0x00000001), U32(0x00000000), U32(0x000000c0), U32(0x00002003),
-           U32(0x00000fc2), U32(0x00000001), U32(0x00000004), U32(0x00000018),
-           U32(0x00001015), U32(0x00000000),  /* -> +0x838c, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x0000002c), U32(0x00001014),
-           U32(0x00000000),  /* -> +0x8394, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x00000040), U32(0x00001015),
-           U32(0x00000000),  /* -> +0x839c, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x00000054), U32(0x00001014),
-           U32(0x00000000),  /* -> +0x83a4, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x00000068), U32(0x00001022),
-           U32(0x00000000),  /* -> +0x83ac, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x0000007c), U32(0x00001021),
-           U32(0x00000000),  /* -> +0x83b0, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x000000a4), U32(0x00001021),
-           U32(0x00000000),  /* -> +0x83b4, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000000), U32(0x00000004), U32(0x00000004),
-           U32(0x0000200e), U32(0x000010ca), U32(0x00000001), U32(0x00000004),
-           U32(0x00000090), U32(0x0000100e), U32(0x000010a4), U32(0x00000001),
-           U32(0x00000000), U32(0x000000b8), U32(0x00002003), U32(0x000010a8),
-           U32(0x00000001), U32(0x00000000), U32(0x000000c0), U32(0x00002003),
-           U32(0x000010aa), U32(0x00000001), U32(0x00000004), U32(0x00000018),
-           U32(0x00001015), U32(0x00000000),  /* -> +0x83b8, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x0000002c), U32(0x00001014),
-           U32(0x00000000),  /* -> +0x83c0, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x00000040), U32(0x00001015),
-           U32(0x00000000),  /* -> +0x83c8, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x00000054), U32(0x00001014),
-           U32(0x00000000),  /* -> +0x83d0, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x00000068), U32(0x00001022),
-           U32(0x00000000),  /* -> +0x83d8, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x0000007c), U32(0x00001021),
-           U32(0x00000000),  /* -> +0x83dc, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x000000a4), U32(0x00001021),
-           U32(0x00000000),  /* -> +0x83e0, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x07d00000), U32(0x00630000), U32(0x00630000),
-           U32(0x00003939),
-           STR8("2000"),
+/* +0x1508  dialog 0x1303's parameter block AR_DLG, passed to HOST +0x10c
+ * (main_areas.inc:365, command_1307, H_DIALOG(0x1303, AR_DLG)): the answer at +0,
+ * the validate callback at +4 (a raw retail code address, kept raw; main_install
+ * overwrites it with ar_check, main.c:278).  The record array after it is not typed here. */
+AT(0x1508) U32(0x00000000), U32(0x207e6e20),  /* retail code address, kept raw */
+/* +0x1510  meaning not yet known */
+AT(0x1510) U32(0x00000000), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x12b0, installed from main_pointers.inc */ U32(0x00000001),
+           U32(0x00000001), U32(0x207e7050),  /* +0x1528: retail code address, kept raw; main_install writes ar_add here (main.c:279) */
+           U32(0x207e70a0),  /* +0x152c: retail code address, kept raw; main_install writes ar_delete here (main.c:280) */
+           U32(0x207e7190),  /* +0x1530: retail code address, kept raw; main_install writes ar_copy here (main.c:281) */ U32(0x00000000),
+/* +0x1538  a dialog parameter block, passed to HOST +0x10c as 0x13050001
+ * (main_areas.inc:256, H_DIALOG(0x13050001, V(0x20801538)); the answer at +0 is
+ * zeroed at :254 and read at :257): the callback at +4 (a raw retail code address,
+ * kept raw; main_install overwrites it with main_nothing, main.c:282). */
+AT(0x1538) U32(0x00000000), U32(0x207e1680),  /* retail code address, kept raw */
+/* +0x1540  meaning not yet known */
+AT(0x1540) U32(0x00000000), U32(0x00000001),
+           U32(0x00000000),  /* -> +0x12b0, installed from main_pointers.inc */ U32(0x00000000),
+           U32(0x00000000), U32(0x00000000), U32(0x00000001),
+/* +0x1590  areas exchange table, 1 descriptor (ar_check, main_areas.inc:151) */
+AT(0x1590) XDESC(7, 0x0c, 0x2005, 0x00000f18, 1),
+/* +0x15a8  areas exchange table, 4 descriptors (ar_load, main_areas.inc:316, record base +0x12b0) */
+AT(0x15a8) XDESC(4, 0x04, 0x200e, 0x00000000, 0),  /* var -> +0x8550, installed from main_pointers.inc */
+           XDESC(4, 0x90, 0x100e, 0x00000000, 0),  /* var -> +0x85ac, installed from main_pointers.inc */
+           XDESC(0, 0xb8, 0x2004, 0x00000f12, 1), XDESC(0, 0xc0, 0x2004, 0x00000f13, 1),
+/* +0x15f8  areas exchange table, 7 descriptors (ar_load, main_areas.inc:317, record base +0x12b0) */
+AT(0x15f8) XDESC(4, 0x18, 0x1015, 0x00000000, 0),  /* var -> +0x8360, installed from main_pointers.inc */
+           XDESC(4, 0x2c, 0x1014, 0x00000000, 0),  /* var -> +0x8368, installed from main_pointers.inc */
+           XDESC(4, 0x40, 0x1015, 0x00000000, 0),  /* var -> +0x8370, installed from main_pointers.inc */
+           XDESC(4, 0x54, 0x1014, 0x00000000, 0),  /* var -> +0x8378, installed from main_pointers.inc */
+           XDESC(4, 0x68, 0x1022, 0x00000000, 0),  /* var -> +0x8380, installed from main_pointers.inc */
+           XDESC(4, 0x7c, 0x1021, 0x00000000, 0),  /* var -> +0x8384, installed from main_pointers.inc */
+           XDESC(4, 0xa4, 0x1021, 0x00000000, 0),  /* var -> +0x8388, installed from main_pointers.inc */
+/* +0x1688  areas exchange table, 4 descriptors (ar_check/ar_load/ar_apply, main_areas.inc:152,318,341, record base +0x1378) */
+AT(0x1688) XDESC(4, 0x04, 0x200e, 0x00000fe2, 1), XDESC(4, 0x90, 0x100e, 0x00000fbc, 1),
+           XDESC(0, 0xb8, 0x2003, 0x00000fc0, 1), XDESC(0, 0xc0, 0x2003, 0x00000fc2, 1),
+/* +0x16d8  areas exchange table, 7 descriptors (main_areas.inc:153,319,342, record base +0x1378) */
+AT(0x16d8) XDESC(4, 0x18, 0x1015, 0x00000000, 0),  /* var -> +0x838c, installed from main_pointers.inc */
+           XDESC(4, 0x2c, 0x1014, 0x00000000, 0),  /* var -> +0x8394, installed from main_pointers.inc */
+           XDESC(4, 0x40, 0x1015, 0x00000000, 0),  /* var -> +0x839c, installed from main_pointers.inc */
+           XDESC(4, 0x54, 0x1014, 0x00000000, 0),  /* var -> +0x83a4, installed from main_pointers.inc */
+           XDESC(4, 0x68, 0x1022, 0x00000000, 0),  /* var -> +0x83ac, installed from main_pointers.inc */
+           XDESC(4, 0x7c, 0x1021, 0x00000000, 0),  /* var -> +0x83b0, installed from main_pointers.inc */
+           XDESC(4, 0xa4, 0x1021, 0x00000000, 0),  /* var -> +0x83b4, installed from main_pointers.inc */
+/* +0x1768  areas exchange table, 4 descriptors (main_areas.inc:154,320,345, record base +0x1440) */
+AT(0x1768) XDESC(4, 0x04, 0x200e, 0x000010ca, 1), XDESC(4, 0x90, 0x100e, 0x000010a4, 1),
+           XDESC(0, 0xb8, 0x2003, 0x000010a8, 1), XDESC(0, 0xc0, 0x2003, 0x000010aa, 1),
+/* +0x17b8  areas exchange table, 7 descriptors (main_areas.inc:155,321,346, record base +0x1440) */
+AT(0x17b8) XDESC(4, 0x18, 0x1015, 0x00000000, 0),  /* var -> +0x83b8, installed from main_pointers.inc */
+           XDESC(4, 0x2c, 0x1014, 0x00000000, 0),  /* var -> +0x83c0, installed from main_pointers.inc */
+           XDESC(4, 0x40, 0x1015, 0x00000000, 0),  /* var -> +0x83c8, installed from main_pointers.inc */
+           XDESC(4, 0x54, 0x1014, 0x00000000, 0),  /* var -> +0x83d0, installed from main_pointers.inc */
+           XDESC(4, 0x68, 0x1022, 0x00000000, 0),  /* var -> +0x83d8, installed from main_pointers.inc */
+           XDESC(4, 0x7c, 0x1021, 0x00000000, 0),  /* var -> +0x83dc, installed from main_pointers.inc */
+           XDESC(4, 0xa4, 0x1021, 0x00000000, 0),  /* var -> +0x83e0, installed from main_pointers.inc */
+/* +0x1844  meaning not yet known */
+AT(0x1844) U32(0x07d00000), U32(0x00630000), U32(0x00630000), U32(0x00003939), STR8("2000"),
            U32(0x00000000), U32(0x000000b6), U32(0x00000406),
 /* +0x192e  meaning not yet known */
 AT(0x192e) U16(0x0089), U32(0x00000000),  /* -> +0x1860, installed from main_pointers.inc */
@@ -1420,108 +1364,51 @@ AT(0x3500) U32(0x69000052), U32(0x00240039), U32(0x00010094),
            U32(0x0008000f), U32(0x00390022), U32(0x00a4001c), U32(0x00050001),
            U32(0x0008000f), U32(0x00090010), U32(0x000a0010), U32(0x000b0010),
            U32(0x00220008),
-/* +0x35ec  meaning not yet known */
-AT(0x35ec) U32(0x207ee6b0),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000000),  /* -> +0x85c0, installed from main_pointers.inc */
+/* +0x35e8  a dialog parameter block, passed to HOST +0x10c as dialog 0x1104
+ * (main_flights.inc:516, H_DIALOG(0x1104, V(0x208035e8))): the answer at +0 (zeroed
+ * at :509, read at :517, :530), the validate callback at +4 (save_dialog_check, a raw
+ * retail code address kept raw; main_install overwrites it, main.c:245). */
+AT(0x35e8) U32(0x00000000), U32(0x207ee6b0),  /* retail code address, kept raw */
+/* +0x35f0  meaning not yet known */
+AT(0x35f0) U32(0x00000000), U32(0x00000000),  /* -> +0x85c0, installed from main_pointers.inc */
            U32(0x000000ff), U32(0x00000000), U32(0x00000000), U32(0x00000000),
-           U32(0x00000000),  /* -> +0x86c8, installed from main_pointers.inc */
-           U32(0x000000ff), U32(0x00000000), U32(0x00000000), U32(0x00000000),
-           U32(0x0000005c),
-           STR20("Dialog Temporary"),
-           STR20("Temporary Flight"),
-           U32(0x00000020),
-           STR8("PREFS"),
-           STR4("ADV"),
-           STR20("FOREIGN_TRANSLATOR"),
-           STR20("SOUTH_SEASONAL_LAT"),
-           STR20("NORTH_SEASONAL_LAT"),
-           STR8("WEATHER"),
-           STR12("TEXT_SCROLL"),
-           STR16("TEXTURE_WATER"),
-           STR12("TEXTURE_GND"),
-           STR16("TEXTURE_BLDG"),
-           STR12("SYSCLOCK"),
-           STR16("STARTUP_DEMO"),
-           STR16("PROMPT_ON_EXIT"),
-           STR20("SPLASH_SCREEN_OFF"),
-           STR8("SOUND"),
-           STR12("SMOOTH_VIEW"),
-           STR12("SKY_TYPE"),
-           STR12("SITUATION"),
-           STR12("SEE_SELF"),
-           STR16("RADIOS_25_KHZ"),
-           STR16("QUICKTIPS_OFF"),
-           STR20("PROPELLER_VISIBLE"),
-           STR20("PERFORMANCE_MODE"),
-           STR24("PANEL_STRETCHING_OFF"),
-           STR20("PANEL_MASKING_OFF"),
-           STR20("PAUSE_ON_LOST_FOCUS"),
-           STR8("MOU_NUL"),
-           STR12("MOU_ELEV"),
-           STR8("MOU_AIL"),
-           STR8("MEASURE"),
-           STR24("LINEAR_CONTROLS_SCALE"),
-           STR16("LINEAR_CONTROLS"),
-           STR16("MAP_ORIENTATION"),
-           STR20("MAP_GROUND_TEXTURE"),
-           STR20("LOW_RES_RENDERING"),
-           STR12("LOG_TIME"),
-           STR12("LOG_FILE"),
-           STR12("LOADWINDOW"),
-           STR12("LOADWEATHER"),
-           STR8("LOADSIM"),
-           STR12("LOADDYNSCN"),
-           STR8("KBDRUD"),
-           STR8("KBDELEV"),
-           STR8("KBDAIL"),
-           STR8("INDASPD"),
-           STR16("IMAGE_SMOOTHING"),
-           STR16("IMAGE_QUALITY"),
-           STR12("HAZE_FLAG"),
-           STR8("GUGSPD"),
-           STR16("GROUND_SHADOWS"),
-           STR20("GRADIENT_HORIZON"),
-           STR12("FULL_640"),
-           STR12("FULL_SCREEN"),
-           STR8("DEMO"),
-           STR12("COM_RATE"),
-           STR16("CLOUD_WHISPING"),
-           STR16("CLOUD_THICKNESS"),
-           STR8("ASLON"),
-           STR8("ASLAT"),
-           STR20("AIRCRAFT_SHADOWS"),
-           STR20("AIRCRAFT_TEXTURE"),
-           STR20("ADVANCED_WEATHER"),
-           STR12("ADF_500_HZ"),
-           STR4("APL"),
-           STR16("CACHE_WAV_FILES"),
-           STR8("SIM6"),
-           STR16("Boeing 737-400"),
-           STR8("SIM5"),
-           STR12("Extra 300S"),
-           STR8("SIM4"),
-           STR16("Sopwith Camel"),
-           STR8("SIM3"),
-           STR28("Schweizer 2-32 Sailplane"),
-           STR8("SIM2"),
-           STR12("Learjet 45"),
-           STR16("AIRtoCONTAINER"),
-           STR8("SIM1"),
-           STR24("Cessna Skylane 182R RG"),
-           STR16("DEF_PERF_MODE"),
-           STR16("HEAR_NAVIGATION"),
-           STR12("HEAR_ENGINE"),
-           STR16("HEAR_COCKPIT"),
-           U32(0x00000000),
-           STR4("0.0"),
-           STR8("99.9"),
-           U32(0x00000000), U32(0x00000000), U32(0x00000000), U32(0x00000020),
-           U32(0x00000124),
+           U32(0x00000000),  /* -> +0x86c8, installed from main_pointers.inc */ U32(0x000000ff),
+           U32(0x00000000), U32(0x00000000), U32(0x00000000), U32(0x0000005c),
+           STR20("Dialog Temporary"), STR20("Temporary Flight"), U32(0x00000020), STR8("PREFS"),
+           STR4("ADV"), STR20("FOREIGN_TRANSLATOR"), STR20("SOUTH_SEASONAL_LAT"),
+           STR20("NORTH_SEASONAL_LAT"), STR8("WEATHER"), STR12("TEXT_SCROLL"),
+           STR16("TEXTURE_WATER"), STR12("TEXTURE_GND"), STR16("TEXTURE_BLDG"), STR12("SYSCLOCK"),
+           STR16("STARTUP_DEMO"), STR16("PROMPT_ON_EXIT"), STR20("SPLASH_SCREEN_OFF"),
+           STR8("SOUND"), STR12("SMOOTH_VIEW"), STR12("SKY_TYPE"), STR12("SITUATION"),
+           STR12("SEE_SELF"), STR16("RADIOS_25_KHZ"), STR16("QUICKTIPS_OFF"),
+           STR20("PROPELLER_VISIBLE"), STR20("PERFORMANCE_MODE"), STR24("PANEL_STRETCHING_OFF"),
+           STR20("PANEL_MASKING_OFF"), STR20("PAUSE_ON_LOST_FOCUS"), STR8("MOU_NUL"),
+           STR12("MOU_ELEV"), STR8("MOU_AIL"), STR8("MEASURE"), STR24("LINEAR_CONTROLS_SCALE"),
+           STR16("LINEAR_CONTROLS"), STR16("MAP_ORIENTATION"), STR20("MAP_GROUND_TEXTURE"),
+           STR20("LOW_RES_RENDERING"), STR12("LOG_TIME"), STR12("LOG_FILE"), STR12("LOADWINDOW"),
+           STR12("LOADWEATHER"), STR8("LOADSIM"), STR12("LOADDYNSCN"), STR8("KBDRUD"),
+           STR8("KBDELEV"), STR8("KBDAIL"), STR8("INDASPD"), STR16("IMAGE_SMOOTHING"),
+           STR16("IMAGE_QUALITY"), STR12("HAZE_FLAG"), STR8("GUGSPD"), STR16("GROUND_SHADOWS"),
+           STR20("GRADIENT_HORIZON"), STR12("FULL_640"), STR12("FULL_SCREEN"), STR8("DEMO"),
+           STR12("COM_RATE"), STR16("CLOUD_WHISPING"), STR16("CLOUD_THICKNESS"), STR8("ASLON"),
+           STR8("ASLAT"), STR20("AIRCRAFT_SHADOWS"), STR20("AIRCRAFT_TEXTURE"),
+           STR20("ADVANCED_WEATHER"), STR12("ADF_500_HZ"), STR4("APL"), STR16("CACHE_WAV_FILES"),
+           STR8("SIM6"), STR16("Boeing 737-400"), STR8("SIM5"), STR12("Extra 300S"), STR8("SIM4"),
+           STR16("Sopwith Camel"), STR8("SIM3"), STR28("Schweizer 2-32 Sailplane"), STR8("SIM2"),
+           STR12("Learjet 45"), STR16("AIRtoCONTAINER"), STR8("SIM1"),
+           STR24("Cessna Skylane 182R RG"), STR16("DEF_PERF_MODE"), STR16("HEAR_NAVIGATION"),
+           STR12("HEAR_ENGINE"), STR16("HEAR_COCKPIT"), U32(0x00000000), STR4("0.0"), STR8("99.9"),
+           U32(0x00000000), U32(0x00000000), U32(0x00000000), U32(0x00000020), U32(0x00000124),
 /* +0x3af0  meaning not yet known */
 AT(0x3af0) U32(0x00000020), U32(0x0000004f),
-/* +0x3b0c  meaning not yet known */
-AT(0x3b0c) U32(0x207e1680),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000000),  /* -> +0x8f90, installed from main_pointers.inc */
+/* +0x3b08  dialog 0x1407's parameter block LB_DLG (main_logbook.inc:12,
+ * V(0x20803b08)), passed to HOST +0x10c (main_logbook.inc:523, H_DIALOG(0x1407,
+ * LB_DLG)): the answer at +0 (zeroed at :470), the callback at +4 (main_nothing, a raw
+ * retail code address kept raw; main_install overwrites it, main.c:262).  LB_DLG is
+ * also passed as a block to lb_aircraft (:1053) and lb_button (:1054, :1080). */
+AT(0x3b08) U32(0x00000000), U32(0x207e1680),  /* retail code address, kept raw */
+/* +0x3b10  meaning not yet known */
+AT(0x3b10) U32(0x00000000), U32(0x00000000),  /* -> +0x8f90, installed from main_pointers.inc */
            U32(0x0000001f),
 /* +0x3b34  meaning not yet known */
 AT(0x3b34) U32(0x207f1a80),  /* retail code address, kept raw */
@@ -1570,578 +1457,307 @@ AT(0x41e0) U32(0x00000002),
 /* +0x41fd  meaning not yet known */
 AT(0x41fd) U8(0x06), U16(0x0a00), U32(0x0001a200),
 /* +0x4456  the situation records MAIN takes itself: 0x12-byte entries { u16 tag (0xffff ends the table), u8 mode, u8 where, u16 length (0xffff: a list of five-byte {u32 offset, u8 size code} fields follows), u32 offset or address, u32 next entry, u32 routine }; docs/modules/main.md */
-AT(0x4456) U16(0x0000), U8(0x00), U8(0x01), U16(0x001f), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x441f, installed from main_pointers.inc */
-           U16(0x0001), U8(0x01), U8(0x01), U16(0x0001), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x41e0, installed from main_pointers.inc */
-           U16(0x0002), U8(0x01), U8(0x02), U16(0x0000), U32(0x00000000), U32(0x00000000), U32(0x00000000),
-           U16(0x001d), U8(0x01), U8(0x01), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x44ad, installed from main_pointers.inc */
-           U32(0x00000000), U8(0x81),  /* -> +0x41fd, installed from main_pointers.inc */
-           U32(0x00000000), U8(0x81),  /* -> +0x41ff, installed from main_pointers.inc */
-           U32(0x00000000), U8(0x82),  /* -> +0x4201, installed from main_pointers.inc */
-           U16(0x0003), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x44ec, installed from main_pointers.inc */
-           U32(0x00000562), U8(0x81),
-           U32(0x00000564), U8(0x82),
-           U32(0x0000056a), U8(0x81),
-           U32(0x0000056c), U8(0x82),
-           U32(0x00000572), U8(0x81),
-           U32(0x00000574), U8(0x82),
-           U32(0x00000578), U8(0x82),
-           U32(0x0000057c), U8(0x82),
-           U32(0x00000580), U8(0x82),
-           U16(0x0014), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x4512, installed from main_pointers.inc */
-           U32(0x00000550), U8(0x81),
-           U32(0x00000552), U8(0x81),
-           U32(0x00000558), U8(0x81),
-           U32(0x00000554), U8(0x81),
-           U16(0x0016), U8(0x00), U8(0x00), U16(0x0001), U32(0x00000830), U32(0x00000000), U32(0x00000000),
-           U16(0x0017), U8(0x00), U8(0x01), U16(0x0001), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x4205, installed from main_pointers.inc */
-           U16(0x0018), U8(0x00), U8(0x00), U16(0x0001), U32(0x00000264), U32(0x00000000), U32(0x00000000),
-           U16(0x0019), U8(0x00), U8(0x00), U16(0x0001), U32(0x00000c46), U32(0x00000000), U32(0x00000000),
-           U16(0x001a), U8(0x00), U8(0x00), U16(0x0001), U32(0x00000600), U32(0x00000000), U32(0x00000000),
-           U16(0x001b), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x458d, installed from main_pointers.inc */
-           U32(0x00000278), U8(0x81),
-           U32(0x000005d8), U8(0x81),
-           U32(0x0000027c), U8(0x81),
-           U16(0x0082), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000f0a), U32(0x00000000), U32(0x00000000),
-           U16(0x001c), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x45d4, installed from main_pointers.inc */
-           U32(0x000005dc), U8(0x81),
-           U32(0x000005e4), U8(0x81),
-           U32(0x000005e6), U8(0x81),
-           U32(0x000005e8), U8(0x81),
-           U32(0x000005ea), U8(0x81),
-           U32(0x000005ec), U8(0x81),
-           U32(0x000005ee), U8(0x81),
-           U16(0x001f), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x45f0, installed from main_pointers.inc */
-           U32(0x00000238), U8(0x80),
-           U32(0x00000239), U8(0x80),
-           U16(0x0020), U8(0x00), U8(0x00), U16(0x0001), U32(0x0000023a), U32(0x00000000), U32(0x00000000),
-           U16(0x007b), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x4664, installed from main_pointers.inc */
-           U32(0x00000b65), U8(0x80),
-           U32(0x00000b72), U8(0x80),
-           U32(0x00000b6d), U8(0x80),
-           U32(0x00000b66), U8(0x80),
-           U32(0x00000b67), U8(0x80),
-           U32(0x00000b6e), U8(0x80),
-           U32(0x00000b68), U8(0x80),
-           U32(0x00000b70), U8(0x80),
-           U32(0x00000b6f), U8(0x80),
-           U32(0x00000b64), U8(0x80),
-           U32(0x00000b69), U8(0x80),
-           U32(0x00000b71), U8(0x80),
-           U32(0x00000b73), U8(0x80),
-           U32(0x00000b6c), U8(0x80),
-           U32(0x00000b6b), U8(0x80),
-           U32(0x00000b6a), U8(0x80),
-           U16(0x0035), U8(0x0a), U8(0x00), U16(0x0002), U32(0x00000bd0), U32(0x00000000), U32(0x207f2d7c),  /* retail code address, kept raw */
-           U16(0x0036), U8(0x00), U8(0x00), U16(0x0002), U32(0x0000084c), U32(0x00000000), U32(0x00000000),
-           U16(0x0037), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x46b8, installed from main_pointers.inc */
-           U32(0x00000338), U8(0x81),
-           U32(0x0000033a), U8(0x81),
-           U32(0x0000033c), U8(0x81),
-           U32(0x0000033e), U8(0x81),
-           U32(0x00000340), U8(0x81),
-           U32(0x00000342), U8(0x81),
-           U16(0x0038), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000372), U32(0x00000000), U32(0x00000000),
-           U16(0x0039), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000c44), U32(0x00000000), U32(0x00000000),
-           U16(0x004a), U8(0x0a), U8(0x00), U16(0x0001), U32(0x00000b7e), U32(0x00000000), U32(0x00000000),
-           U16(0x004b), U8(0x0a), U8(0x00), U16(0x0001), U32(0x00000b96), U32(0x00000000), U32(0x00000000),
-           U16(0x004e), U8(0x00), U8(0x00), U16(0x0001), U32(0x00000248), U32(0x00000000), U32(0x00000000),
-           U16(0x0052), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000e64), U32(0x00000000), U32(0x00000000),
-           U16(0x0053), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000e5a), U32(0x00000000), U32(0x00000000),
-           U16(0x0054), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000e68), U32(0x00000000), U32(0x00000000),
-           U16(0x0055), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000e5e), U32(0x00000000), U32(0x00000000),
-           U16(0x0056), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000e60), U32(0x00000000), U32(0x00000000),
-           U16(0x0057), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000e66), U32(0x00000000), U32(0x00000000),
-           U16(0x0058), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000e5c), U32(0x00000000), U32(0x00000000),
-           U16(0x0059), U8(0x0a), U8(0x01), U16(0x0002), U32(0x00000000), U32(0x00000000), U32(0x207f2cd2),  /* -> +0x4211, installed from main_pointers.inc; retail code address, kept raw */
-           U16(0x005b), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x47e6, installed from main_pointers.inc */
-           U32(0x00000bb2), U8(0x81),
-           U32(0x00000bb6), U8(0x81),
-           U32(0x00000bba), U8(0x81),
-           U32(0x00000558), U8(0x81),
-           U32(0x00000bc0), U8(0x81),
-           U32(0x00000bc4), U8(0x81),
-           U32(0x00000bc6), U8(0x81),
-           U32(0x00000bc8), U8(0x81),
-           U32(0x00000558), U8(0x81),
-           U32(0x00000558), U8(0x81),
-           U16(0x005e), U8(0x0a), U8(0x00), U16(0x0002), U32(0x00000bdc), U32(0x00000000), U32(0x207f2dbc),  /* retail code address, kept raw */
-           U16(0x005f), U8(0x0a), U8(0x00), U16(0x0001), U32(0x00000be8), U32(0x00000000), U32(0x207f2df7),  /* retail code address, kept raw */
-           U16(0x0060), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x4830, installed from main_pointers.inc */
-           U32(0x00000280), U8(0x80),
-           U32(0x00000558), U8(0x81),
-           U32(0x00000558), U8(0x80),
-           U32(0x00000281), U8(0x80),
-           U16(0x0061), U8(0x0b), U8(0x03), U16(0x0000), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x4217, installed from main_pointers.inc */
-           U16(0x0062), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x4872, installed from main_pointers.inc */
-           U32(0x00000d52), U8(0x81),
-           U32(0x00000d54), U8(0x82),
-           U32(0x00000d5a), U8(0x81),
-           U32(0x00000d5c), U8(0x82),
-           U32(0x00000d62), U8(0x81),
-           U32(0x00000d64), U8(0x82),
-           U16(0x0063), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x48a2, installed from main_pointers.inc */
-           U32(0x00000d76), U8(0x81),
-           U32(0x00000d78), U8(0x82),
-           U32(0x00000d7e), U8(0x81),
-           U32(0x00000d80), U8(0x82),
-           U32(0x00000d86), U8(0x81),
-           U32(0x00000d88), U8(0x82),
-           U16(0x0068), U8(0x00), U8(0x04), U16(0x0000), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x431b, installed from main_pointers.inc */
-           U16(0x006c), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x48df, installed from main_pointers.inc */
-           U32(0x0000034c), U8(0x81),
-           U32(0x0000034e), U8(0x81),
-           U32(0x00000350), U8(0x81),
-           U32(0x00000352), U8(0x81),
-           U32(0x00000354), U8(0x81),
-           U16(0x0025), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000356), U32(0x00000000), U32(0x00000000),
-           U16(0x006d), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x490d, installed from main_pointers.inc */
-           U32(0x00000c4e), U8(0x81),
-           U32(0x00000c5e), U8(0x81),
-           U16(0x0076), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x4992, installed from main_pointers.inc */
-           U32(0x0000088c), U8(0x81),
-           U32(0x0000088e), U8(0x81),
-           U32(0x00000890), U8(0x81),
-           U32(0x00000892), U8(0x81),
-           U32(0x00000894), U8(0x81),
-           U32(0x00000896), U8(0x81),
-           U32(0x00000898), U8(0x81),
-           U32(0x0000089a), U8(0x81),
-           U32(0x000008a0), U8(0x81),
-           U32(0x000008a2), U8(0x81),
-           U32(0x000008a4), U8(0x81),
-           U32(0x000008a8), U8(0x81),
-           U32(0x000008ac), U8(0x81),
-           U32(0x000008ae), U8(0x81),
-           U32(0x000008b0), U8(0x81),
-           U32(0x000008b2), U8(0x81),
-           U32(0x000008b4), U8(0x81),
-           U32(0x000008b6), U8(0x81),
-           U32(0x000008b8), U8(0x81),
-           U32(0x000008ba), U8(0x81),
-           U32(0x000008bc), U8(0x81),
-           U32(0x000008be), U8(0x81),
-           U32(0x000008c0), U8(0x81),
-           U16(0x0077), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x4a17, installed from main_pointers.inc */
-           U32(0x00000924), U8(0x81),
-           U32(0x00000926), U8(0x81),
-           U32(0x00000928), U8(0x81),
-           U32(0x0000092a), U8(0x81),
-           U32(0x0000092c), U8(0x81),
-           U32(0x0000092e), U8(0x81),
-           U32(0x00000930), U8(0x81),
-           U32(0x00000932), U8(0x81),
-           U32(0x00000938), U8(0x81),
-           U32(0x0000093a), U8(0x81),
-           U32(0x0000093c), U8(0x81),
-           U32(0x00000940), U8(0x81),
-           U32(0x00000944), U8(0x81),
-           U32(0x00000946), U8(0x81),
-           U32(0x00000948), U8(0x81),
-           U32(0x0000094a), U8(0x81),
-           U32(0x0000094c), U8(0x81),
-           U32(0x0000094e), U8(0x81),
-           U32(0x00000950), U8(0x81),
-           U32(0x00000952), U8(0x81),
-           U32(0x00000954), U8(0x81),
-           U32(0x00000956), U8(0x81),
-           U32(0x00000958), U8(0x81),
-           U16(0x0078), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x4a9c, installed from main_pointers.inc */
-           U32(0x000009bc), U8(0x81),
-           U32(0x000009be), U8(0x81),
-           U32(0x000009c0), U8(0x81),
-           U32(0x000009c2), U8(0x81),
-           U32(0x000009c4), U8(0x81),
-           U32(0x000009c6), U8(0x81),
-           U32(0x000009c8), U8(0x81),
-           U32(0x000009ca), U8(0x81),
-           U32(0x000009d0), U8(0x81),
-           U32(0x000009d2), U8(0x81),
-           U32(0x000009d4), U8(0x81),
-           U32(0x000009d8), U8(0x81),
-           U32(0x000009dc), U8(0x81),
-           U32(0x000009de), U8(0x81),
-           U32(0x000009e0), U8(0x81),
-           U32(0x000009e2), U8(0x81),
-           U32(0x000009e4), U8(0x81),
-           U32(0x000009e6), U8(0x81),
-           U32(0x000009e8), U8(0x81),
-           U32(0x000009ea), U8(0x81),
-           U32(0x000009ec), U8(0x81),
-           U32(0x000009ee), U8(0x81),
-           U32(0x000009f0), U8(0x81),
-           U16(0x0079), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x4b21, installed from main_pointers.inc */
-           U32(0x00000a54), U8(0x81),
-           U32(0x00000a56), U8(0x81),
-           U32(0x00000a58), U8(0x81),
-           U32(0x00000a5a), U8(0x81),
-           U32(0x00000a5c), U8(0x81),
-           U32(0x00000a5e), U8(0x81),
-           U32(0x00000a60), U8(0x81),
-           U32(0x00000a62), U8(0x81),
-           U32(0x00000a68), U8(0x81),
-           U32(0x00000a6a), U8(0x81),
-           U32(0x00000a6c), U8(0x81),
-           U32(0x00000a70), U8(0x81),
-           U32(0x00000a74), U8(0x81),
-           U32(0x00000a76), U8(0x81),
-           U32(0x00000a78), U8(0x81),
-           U32(0x00000a7a), U8(0x81),
-           U32(0x00000a7c), U8(0x81),
-           U32(0x00000a7e), U8(0x81),
-           U32(0x00000a80), U8(0x81),
-           U32(0x00000a82), U8(0x81),
-           U32(0x00000a84), U8(0x81),
-           U32(0x00000a86), U8(0x81),
-           U32(0x00000a88), U8(0x81),
-           U16(0x0072), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000af0), U32(0x00000000), U32(0x00000000),
-           U16(0x0034), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000b54), U32(0x00000000), U32(0x00000000),
-           U16(0x0075), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x4b66, installed from main_pointers.inc */
-           U32(0x00000846), U8(0x81),
-           U32(0x00000848), U8(0x81),
-           U32(0x0000084a), U8(0x81),
-           U16(0x007e), U8(0x0d), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x4f29, installed from main_pointers.inc */
-           U32(0x00000f12), U8(0x80),
-           U32(0x00000f13), U8(0x80),
-           U32(0x00000f14), U8(0x80),
-           U32(0x00000f15), U8(0x80),
-           U32(0x00000f90), U8(0x81),
-           U32(0x00000f98), U8(0x82),
-           U32(0x00000fa0), U8(0x82),
-           U32(0x00000fa8), U8(0x82),
-           U32(0x00000fb0), U8(0x82),
-           U32(0x00000fb4), U8(0x82),
-           U32(0x00000fb8), U8(0x82),
-           U32(0x00000fbc), U8(0x81),
-           U32(0x00000fbe), U8(0x81),
-           U32(0x00000fc0), U8(0x80),
-           U32(0x00000fc2), U8(0x80),
-           U32(0x00000fc4), U8(0x80),
-           U32(0x00000fc6), U8(0x80),
-           U32(0x00000fca), U8(0x81),
-           U32(0x00000fcc), U8(0x82),
-           U32(0x00000fd2), U8(0x81),
-           U32(0x00000fd4), U8(0x82),
-           U32(0x00000fd8), U8(0x81),
-           U32(0x00000fdc), U8(0x82),
-           U32(0x00000fe0), U8(0x81),
-           U32(0x00000fe2), U8(0x20),
-           U32(0x00001078), U8(0x81),
-           U32(0x00001080), U8(0x82),
-           U32(0x00001088), U8(0x82),
-           U32(0x00001090), U8(0x82),
-           U32(0x00001098), U8(0x82),
-           U32(0x0000109c), U8(0x82),
-           U32(0x000010a0), U8(0x82),
-           U32(0x000010a4), U8(0x81),
-           U32(0x000010a6), U8(0x81),
-           U32(0x000010a8), U8(0x80),
-           U32(0x000010aa), U8(0x80),
-           U32(0x000010ac), U8(0x80),
-           U32(0x000010ae), U8(0x80),
-           U32(0x000010b2), U8(0x81),
-           U32(0x000010b4), U8(0x82),
-           U32(0x000010ba), U8(0x81),
-           U32(0x000010bc), U8(0x82),
-           U32(0x000010c0), U8(0x81),
-           U32(0x000010c4), U8(0x82),
-           U32(0x000010c8), U8(0x81),
-           U32(0x000010ca), U8(0x20),
-           U32(0x00000f1c), U8(0x81),
-           U32(0x00000f1e), U8(0x81),
-           U32(0x00000f20), U8(0x81),
-           U32(0x00000f22), U8(0x81),
-           U32(0x00000f24), U8(0x81),
-           U32(0x00000f26), U8(0x81),
-           U32(0x00000f28), U8(0x81),
-           U32(0x00000f2a), U8(0x81),
-           U32(0x00000f2c), U8(0x81),
-           U32(0x00000f2e), U8(0x81),
-           U32(0x00000f30), U8(0x81),
-           U32(0x00000f32), U8(0x81),
-           U32(0x00000f34), U8(0x81),
-           U32(0x00000f36), U8(0x81),
-           U32(0x00000f38), U8(0x81),
-           U32(0x00000f3a), U8(0x81),
-           U32(0x00000f3c), U8(0x81),
-           U32(0x00000f3e), U8(0x81),
-           U32(0x00000f40), U8(0x81),
-           U32(0x00000f42), U8(0x81),
-           U32(0x00000f44), U8(0x81),
-           U32(0x00000f46), U8(0x81),
-           U32(0x00000f48), U8(0x81),
-           U32(0x00000f4a), U8(0x81),
-           U32(0x00000f4c), U8(0x81),
-           U32(0x00000f4e), U8(0x81),
-           U32(0x00000f50), U8(0x81),
-           U32(0x00000f52), U8(0x81),
-           U32(0x00000f54), U8(0x81),
-           U32(0x00000f56), U8(0x81),
-           U32(0x00000f58), U8(0x81),
-           U32(0x00000f5a), U8(0x81),
-           U32(0x00000f5c), U8(0x81),
-           U32(0x00000f5e), U8(0x81),
-           U32(0x00000f60), U8(0x81),
-           U32(0x00000f62), U8(0x81),
-           U32(0x00000f64), U8(0x81),
-           U32(0x00000f66), U8(0x81),
-           U32(0x00000f68), U8(0x81),
-           U32(0x00000f6a), U8(0x81),
-           U32(0x00000f6c), U8(0x81),
-           U32(0x00000f6e), U8(0x81),
-           U32(0x00000f70), U8(0x81),
-           U32(0x00000f72), U8(0x81),
-           U32(0x00000f74), U8(0x81),
-           U32(0x00000f76), U8(0x81),
-           U32(0x00000f78), U8(0x81),
-           U32(0x00001004), U8(0x81),
-           U32(0x00001006), U8(0x81),
-           U32(0x00001008), U8(0x81),
-           U32(0x0000100a), U8(0x81),
-           U32(0x0000100c), U8(0x81),
-           U32(0x0000100e), U8(0x81),
-           U32(0x00001010), U8(0x81),
-           U32(0x00001012), U8(0x81),
-           U32(0x00001014), U8(0x81),
-           U32(0x00001016), U8(0x81),
-           U32(0x00001018), U8(0x81),
-           U32(0x0000101a), U8(0x81),
-           U32(0x0000101c), U8(0x81),
-           U32(0x0000101e), U8(0x81),
-           U32(0x00001020), U8(0x81),
-           U32(0x00001022), U8(0x81),
-           U32(0x00001024), U8(0x81),
-           U32(0x00001026), U8(0x81),
-           U32(0x00001028), U8(0x81),
-           U32(0x0000102a), U8(0x81),
-           U32(0x0000102c), U8(0x81),
-           U32(0x0000102e), U8(0x81),
-           U32(0x00001030), U8(0x81),
-           U32(0x00001032), U8(0x81),
-           U32(0x00001034), U8(0x81),
-           U32(0x00001036), U8(0x81),
-           U32(0x00001038), U8(0x81),
-           U32(0x0000103a), U8(0x81),
-           U32(0x0000103c), U8(0x81),
-           U32(0x0000103e), U8(0x81),
-           U32(0x00001040), U8(0x81),
-           U32(0x00001042), U8(0x81),
-           U32(0x00001044), U8(0x81),
-           U32(0x00001046), U8(0x81),
-           U32(0x00001048), U8(0x81),
-           U32(0x0000104a), U8(0x81),
-           U32(0x0000104c), U8(0x81),
-           U32(0x0000104e), U8(0x81),
-           U32(0x00001050), U8(0x81),
-           U32(0x00001052), U8(0x81),
-           U32(0x00001054), U8(0x81),
-           U32(0x00001056), U8(0x81),
-           U32(0x00001058), U8(0x81),
-           U32(0x0000105a), U8(0x81),
-           U32(0x0000105c), U8(0x81),
-           U32(0x0000105e), U8(0x81),
-           U32(0x00001060), U8(0x81),
-           U32(0x000010ec), U8(0x81),
-           U32(0x000010ee), U8(0x81),
-           U32(0x000010f0), U8(0x81),
-           U32(0x000010f2), U8(0x81),
-           U32(0x000010f4), U8(0x81),
-           U32(0x000010f6), U8(0x81),
-           U32(0x000010f8), U8(0x81),
-           U32(0x000010fa), U8(0x81),
-           U32(0x000010fc), U8(0x81),
-           U32(0x000010fe), U8(0x81),
-           U32(0x00001100), U8(0x81),
-           U32(0x00001102), U8(0x81),
-           U32(0x00001104), U8(0x81),
-           U32(0x00001106), U8(0x81),
-           U32(0x00001108), U8(0x81),
-           U32(0x0000110a), U8(0x81),
-           U32(0x0000110c), U8(0x81),
-           U32(0x0000110e), U8(0x81),
-           U32(0x00001110), U8(0x81),
-           U32(0x00001112), U8(0x81),
-           U32(0x00001114), U8(0x81),
-           U32(0x00001116), U8(0x81),
-           U32(0x00001118), U8(0x81),
-           U32(0x0000111a), U8(0x81),
-           U32(0x0000111c), U8(0x81),
-           U32(0x0000111e), U8(0x81),
-           U32(0x00001120), U8(0x81),
-           U32(0x00001122), U8(0x81),
-           U32(0x00001124), U8(0x81),
-           U32(0x00001126), U8(0x81),
-           U32(0x00001128), U8(0x81),
-           U32(0x0000112a), U8(0x81),
-           U32(0x0000112c), U8(0x81),
-           U32(0x0000112e), U8(0x81),
-           U32(0x00001130), U8(0x81),
-           U32(0x00001132), U8(0x81),
-           U32(0x00001134), U8(0x81),
-           U32(0x00001136), U8(0x81),
-           U32(0x00001138), U8(0x81),
-           U32(0x0000113a), U8(0x81),
-           U32(0x0000113c), U8(0x81),
-           U32(0x0000113e), U8(0x81),
-           U32(0x00001140), U8(0x81),
-           U32(0x00001142), U8(0x81),
-           U32(0x00001144), U8(0x81),
-           U32(0x00001146), U8(0x81),
-           U32(0x00001148), U8(0x81),
-           U32(0x0000115e), U8(0x81),
-           U32(0x00001160), U8(0x81),
-           U16(0x0084), U8(0x0a), U8(0x00), U16(0x0002), U32(0x00000550), U32(0x00000000), U32(0x00000000),
-           U16(0x007a), U8(0x0d), U8(0x00), U16(0x0002), U32(0x00000330), U32(0x00000000), U32(0x00000000),
-           U16(0x007d), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000c1a), U32(0x00000000), U32(0x00000000),
-           U16(0x007f), U8(0x0c), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x4fa3, installed from main_pointers.inc */
-           U32(0x00001180), U8(0x81),
-           U32(0x00001184), U8(0x81),
-           U32(0x00001188), U8(0x81),
-           U32(0x0000118c), U8(0x81),
-           U32(0x00001190), U8(0x81),
-           U32(0x00000558), U8(0x81),
-           U32(0x00000558), U8(0x81),
-           U32(0x00000558), U8(0x81),
-           U32(0x00000558), U8(0x81),
-           U32(0x00000558), U8(0x81),
-           U16(0x0026), U8(0x0a), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x4fec, installed from main_pointers.inc */
-           U32(0x000007bc), U8(0x81),
-           U32(0x000007c0), U8(0x81),
-           U32(0x000007c4), U8(0x81),
-           U32(0x000007c8), U8(0x81),
-           U32(0x000007cc), U8(0x81),
-           U32(0x000007d0), U8(0x81),
-           U32(0x000007d6), U8(0x81),
-           U32(0x000007d8), U8(0x81),
-           U32(0x000007fc), U8(0x81),
-           U32(0x00000800), U8(0x81),
-           U32(0x00000804), U8(0x81),
-           U16(0x0083), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x5008, installed from main_pointers.inc */
-           U32(0x0000023e), U8(0x81),
-           U32(0x00000240), U8(0x81),
-           U16(0x0085), U8(0x0d), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x50b0, installed from main_pointers.inc */
-           U32(0x00000f7a), U8(0x81),
-           U32(0x00000f7c), U8(0x81),
-           U32(0x00000f7e), U8(0x81),
-           U32(0x00000f80), U8(0x81),
-           U32(0x00000f82), U8(0x81),
-           U32(0x00000f84), U8(0x81),
-           U32(0x00000f86), U8(0x81),
-           U32(0x00000f88), U8(0x81),
-           U32(0x00000f8a), U8(0x81),
-           U32(0x00000f8c), U8(0x81),
-           U32(0x00001062), U8(0x81),
-           U32(0x00001064), U8(0x81),
-           U32(0x00001066), U8(0x81),
-           U32(0x00001068), U8(0x81),
-           U32(0x0000106a), U8(0x81),
-           U32(0x0000106c), U8(0x81),
-           U32(0x0000106e), U8(0x81),
-           U32(0x00001070), U8(0x81),
-           U32(0x00001072), U8(0x81),
-           U32(0x00001074), U8(0x81),
-           U32(0x0000114a), U8(0x81),
-           U32(0x0000114c), U8(0x81),
-           U32(0x0000114e), U8(0x81),
-           U32(0x00001150), U8(0x81),
-           U32(0x00001152), U8(0x81),
-           U32(0x00001154), U8(0x81),
-           U32(0x00001156), U8(0x81),
-           U32(0x00001158), U8(0x81),
-           U32(0x0000115a), U8(0x81),
-           U32(0x0000115c), U8(0x81),
-           U16(0x0086), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x50c7, installed from main_pointers.inc */
-           U32(0x000005fc), U8(0x80),
-           U16(0x0087), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x50de, installed from main_pointers.inc */
-           U32(0x000005f4), U8(0x80),
-           U16(0x0088), U8(0x0a), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x50fa, installed from main_pointers.inc */
-           U32(0x00000b84), U8(0x83),
-           U32(0x00000b9c), U8(0x83),
-           U16(0x0089), U8(0x00), U8(0x00), U16(0x0002), U32(0x0000028c), U32(0x00000000), U32(0x00000000),
-           U16(0x008a), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000380), U32(0x00000000), U32(0x00000000),
-           U16(0x008b), U8(0x0a), U8(0x00), U16(0x0004), U32(0x000007d4), U32(0x00000000), U32(0x00000000),
-           U16(0x008c), U8(0x0a), U8(0x00), U16(0x0004), U32(0x00000808), U32(0x00000000), U32(0x00000000),
-           U16(0x008d), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000e62), U32(0x00000000), U32(0x00000000),
-           U16(0x0091), U8(0x0a), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x5184, installed from main_pointers.inc */
-           U32(0x00000b7c), U8(0x82),
-           U32(0x00000b94), U8(0x82),
-           U32(0x00000b84), U8(0x82),
-           U32(0x00000b9c), U8(0x82),
-           U32(0x00000b8c), U8(0x82),
-           U32(0x00000ba4), U8(0x82),
-           U16(0x0092), U8(0x00), U8(0x01), U16(0x0004), U32(0x00000000), U32(0x00000000), U32(0x207f2d0e),  /* -> +0x4209, installed from main_pointers.inc; retail code address, kept raw */
-           U16(0x0093), U8(0x00), U8(0x01), U16(0x0004), U32(0x00000000), U32(0x00000000), U32(0x207f2d45),  /* -> +0x420d, installed from main_pointers.inc; retail code address, kept raw */
-           U16(0x0094), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x51ce, installed from main_pointers.inc */
-           U32(0x000008a8), U8(0x82),
-           U32(0x00000940), U8(0x82),
-           U32(0x000009d8), U8(0x82),
-           U32(0x00000a70), U8(0x82),
-           U16(0x0095), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x5212, installed from main_pointers.inc */
-           U32(0x00000bd0), U8(0x82),
-           U32(0x00000bd4), U8(0x82),
-           U32(0x00000bd8), U8(0x82),
-           U32(0x00000bdc), U8(0x82),
-           U32(0x00000be0), U8(0x82),
-           U32(0x00000be4), U8(0x82),
-           U32(0x00000be8), U8(0x82),
-           U32(0x00000bec), U8(0x82),
-           U32(0x00000bf0), U8(0x82),
-           U32(0x00000bf4), U8(0x82),
-           U16(0x0096), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x5247, installed from main_pointers.inc */
-           U32(0x00000b74), U8(0x82),
-           U32(0x00000b7c), U8(0x82),
-           U32(0x00000b94), U8(0x82),
-           U32(0x00000b84), U8(0x82),
-           U32(0x00000b9c), U8(0x82),
-           U32(0x00000b8c), U8(0x82),
-           U32(0x00000ba4), U8(0x82),
-           U16(0x0097), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x5268, installed from main_pointers.inc */
-           U32(0x00000b58), U8(0x82),
-           U32(0x00000b5c), U8(0x82),
-           U32(0x00000b60), U8(0x82),
-           U16(0x0098), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x52e8, installed from main_pointers.inc */
-           U32(0x000007bc), U8(0x82),
-           U32(0x000007c0), U8(0x82),
-           U32(0x000007c4), U8(0x82),
-           U32(0x000007c8), U8(0x82),
-           U32(0x000007cc), U8(0x81),
-           U32(0x000007d0), U8(0x82),
-           U32(0x000007d4), U8(0x82),
-           U32(0x000007d8), U8(0x82),
-           U32(0x000007dc), U8(0x82),
-           U32(0x000007e0), U8(0x82),
-           U32(0x000007e4), U8(0x82),
-           U32(0x000007e8), U8(0x82),
-           U32(0x000007ec), U8(0x82),
-           U32(0x000007f0), U8(0x82),
-           U32(0x000007f4), U8(0x82),
-           U32(0x000007f8), U8(0x82),
-           U32(0x000007fc), U8(0x82),
-           U32(0x00000800), U8(0x82),
-           U32(0x00000804), U8(0x82),
-           U32(0x00000808), U8(0x82),
-           U32(0x0000080c), U8(0x82),
-           U32(0x00000810), U8(0x82),
-           U16(0x0099), U8(0x00), U8(0x00), U16(0x0004), U32(0x0000029c), U32(0x00000000), U32(0x00000000),
-           U16(0x009a), U8(0x00), U8(0x00), U16(0x0004), U32(0x00000af8), U32(0x00000000), U32(0x00000000),
-           U16(0xffff), U8(0x00), U8(0x00), U16(0x0000), U32(0x00000000), U32(0x00000000), U32(0x00000000),
-           U16(0x0000),
-           STR8("00000"),
-           STR8("108.00"),
-           STR8("117.95"),
-           U32(0x00000031),
-           STR4("360"),
-           STR4("200"),
-           STR4("999"),
-           STR8("1699.9"),
-           STR8("0000"),
-           STR8("7777"),
-           U32(0x00008645), U32(0x00000c86), U32(0x00000000), U32(0x207f5050),  /* retail code address, kept raw */
-           U32(0x00000000), U32(0x00000001), U32(0x00000000), U32(0x00000001),
-           U32(0x00000001), U32(0x00000001), U32(0x00000001), U32(0x00000001),
-           U32(0x00000000), U32(0x00000000),  /* -> +0x91f0, installed from main_pointers.inc */
-           U32(0x00000008), U32(0x00000000),  /* -> +0x5328, installed from main_pointers.inc */
-           U32(0x00000000),  /* -> +0x5330, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000000), U32(0x00000000),  /* -> +0x9200, installed from main_pointers.inc */
+AT(0x4456) U16(0x0000), U8(0x00), U8(0x01), U16(0x001f), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x441f, installed from main_pointers.inc */ U16(0x0001),
+           U8(0x01), U8(0x01), U16(0x0001), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x41e0, installed from main_pointers.inc */ U16(0x0002),
+           U8(0x01), U8(0x02), U16(0x0000), U32(0x00000000), U32(0x00000000), U32(0x00000000),
+           U16(0x001d), U8(0x01), U8(0x01), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x44ad, installed from main_pointers.inc */ U32(0x00000000),
+           U8(0x81),  /* -> +0x41fd, installed from main_pointers.inc */ U32(0x00000000),
+           U8(0x81),  /* -> +0x41ff, installed from main_pointers.inc */ U32(0x00000000),
+           U8(0x82),  /* -> +0x4201, installed from main_pointers.inc */ U16(0x0003), U8(0x00),
+           U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x44ec, installed from main_pointers.inc */ U32(0x00000562),
+           U8(0x81), U32(0x00000564), U8(0x82), U32(0x0000056a), U8(0x81), U32(0x0000056c),
+           U8(0x82), U32(0x00000572), U8(0x81), U32(0x00000574), U8(0x82), U32(0x00000578),
+           U8(0x82), U32(0x0000057c), U8(0x82), U32(0x00000580), U8(0x82), U16(0x0014), U8(0x00),
+           U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x4512, installed from main_pointers.inc */ U32(0x00000550),
+           U8(0x81), U32(0x00000552), U8(0x81), U32(0x00000558), U8(0x81), U32(0x00000554),
+           U8(0x81), U16(0x0016), U8(0x00), U8(0x00), U16(0x0001), U32(0x00000830), U32(0x00000000),
+           U32(0x00000000), U16(0x0017), U8(0x00), U8(0x01), U16(0x0001), U32(0x00000000),
+           U32(0x00000000), U32(0x00000000),  /* -> +0x4205, installed from main_pointers.inc */
+           U16(0x0018), U8(0x00), U8(0x00), U16(0x0001), U32(0x00000264), U32(0x00000000),
+           U32(0x00000000), U16(0x0019), U8(0x00), U8(0x00), U16(0x0001), U32(0x00000c46),
+           U32(0x00000000), U32(0x00000000), U16(0x001a), U8(0x00), U8(0x00), U16(0x0001),
+           U32(0x00000600), U32(0x00000000), U32(0x00000000), U16(0x001b), U8(0x00), U8(0x00),
+           U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x458d, installed from main_pointers.inc */ U32(0x00000278),
+           U8(0x81), U32(0x000005d8), U8(0x81), U32(0x0000027c), U8(0x81), U16(0x0082), U8(0x00),
+           U8(0x00), U16(0x0002), U32(0x00000f0a), U32(0x00000000), U32(0x00000000), U16(0x001c),
+           U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x45d4, installed from main_pointers.inc */ U32(0x000005dc),
+           U8(0x81), U32(0x000005e4), U8(0x81), U32(0x000005e6), U8(0x81), U32(0x000005e8),
+           U8(0x81), U32(0x000005ea), U8(0x81), U32(0x000005ec), U8(0x81), U32(0x000005ee),
+           U8(0x81), U16(0x001f), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x45f0, installed from main_pointers.inc */ U32(0x00000238),
+           U8(0x80), U32(0x00000239), U8(0x80), U16(0x0020), U8(0x00), U8(0x00), U16(0x0001),
+           U32(0x0000023a), U32(0x00000000), U32(0x00000000), U16(0x007b), U8(0x00), U8(0x00),
+           U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x4664, installed from main_pointers.inc */ U32(0x00000b65),
+           U8(0x80), U32(0x00000b72), U8(0x80), U32(0x00000b6d), U8(0x80), U32(0x00000b66),
+           U8(0x80), U32(0x00000b67), U8(0x80), U32(0x00000b6e), U8(0x80), U32(0x00000b68),
+           U8(0x80), U32(0x00000b70), U8(0x80), U32(0x00000b6f), U8(0x80), U32(0x00000b64),
+           U8(0x80), U32(0x00000b69), U8(0x80), U32(0x00000b71), U8(0x80), U32(0x00000b73),
+           U8(0x80), U32(0x00000b6c), U8(0x80), U32(0x00000b6b), U8(0x80), U32(0x00000b6a),
+           U8(0x80), U16(0x0035), U8(0x0a), U8(0x00), U16(0x0002), U32(0x00000bd0), U32(0x00000000),
+           U32(0x207f2d7c),  /* retail code address, kept raw */ U16(0x0036), U8(0x00), U8(0x00),
+           U16(0x0002), U32(0x0000084c), U32(0x00000000), U32(0x00000000), U16(0x0037), U8(0x00),
+           U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x46b8, installed from main_pointers.inc */ U32(0x00000338),
+           U8(0x81), U32(0x0000033a), U8(0x81), U32(0x0000033c), U8(0x81), U32(0x0000033e),
+           U8(0x81), U32(0x00000340), U8(0x81), U32(0x00000342), U8(0x81), U16(0x0038), U8(0x00),
+           U8(0x00), U16(0x0002), U32(0x00000372), U32(0x00000000), U32(0x00000000), U16(0x0039),
+           U8(0x00), U8(0x00), U16(0x0002), U32(0x00000c44), U32(0x00000000), U32(0x00000000),
+           U16(0x004a), U8(0x0a), U8(0x00), U16(0x0001), U32(0x00000b7e), U32(0x00000000),
+           U32(0x00000000), U16(0x004b), U8(0x0a), U8(0x00), U16(0x0001), U32(0x00000b96),
+           U32(0x00000000), U32(0x00000000), U16(0x004e), U8(0x00), U8(0x00), U16(0x0001),
+           U32(0x00000248), U32(0x00000000), U32(0x00000000), U16(0x0052), U8(0x00), U8(0x00),
+           U16(0x0002), U32(0x00000e64), U32(0x00000000), U32(0x00000000), U16(0x0053), U8(0x00),
+           U8(0x00), U16(0x0002), U32(0x00000e5a), U32(0x00000000), U32(0x00000000), U16(0x0054),
+           U8(0x00), U8(0x00), U16(0x0002), U32(0x00000e68), U32(0x00000000), U32(0x00000000),
+           U16(0x0055), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000e5e), U32(0x00000000),
+           U32(0x00000000), U16(0x0056), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000e60),
+           U32(0x00000000), U32(0x00000000), U16(0x0057), U8(0x00), U8(0x00), U16(0x0002),
+           U32(0x00000e66), U32(0x00000000), U32(0x00000000), U16(0x0058), U8(0x00), U8(0x00),
+           U16(0x0002), U32(0x00000e5c), U32(0x00000000), U32(0x00000000), U16(0x0059), U8(0x0a),
+           U8(0x01), U16(0x0002), U32(0x00000000), U32(0x00000000),
+           U32(0x207f2cd2),  /* -> +0x4211, installed from main_pointers.inc; retail code address, kept raw */
+           U16(0x005b), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x47e6, installed from main_pointers.inc */ U32(0x00000bb2),
+           U8(0x81), U32(0x00000bb6), U8(0x81), U32(0x00000bba), U8(0x81), U32(0x00000558),
+           U8(0x81), U32(0x00000bc0), U8(0x81), U32(0x00000bc4), U8(0x81), U32(0x00000bc6),
+           U8(0x81), U32(0x00000bc8), U8(0x81), U32(0x00000558), U8(0x81), U32(0x00000558),
+           U8(0x81), U16(0x005e), U8(0x0a), U8(0x00), U16(0x0002), U32(0x00000bdc), U32(0x00000000),
+           U32(0x207f2dbc),  /* retail code address, kept raw */ U16(0x005f), U8(0x0a), U8(0x00),
+           U16(0x0001), U32(0x00000be8), U32(0x00000000),
+           U32(0x207f2df7),  /* retail code address, kept raw */ U16(0x0060), U8(0x00), U8(0x00),
+           U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x4830, installed from main_pointers.inc */ U32(0x00000280),
+           U8(0x80), U32(0x00000558), U8(0x81), U32(0x00000558), U8(0x80), U32(0x00000281),
+           U8(0x80), U16(0x0061), U8(0x0b), U8(0x03), U16(0x0000), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x4217, installed from main_pointers.inc */ U16(0x0062),
+           U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x4872, installed from main_pointers.inc */ U32(0x00000d52),
+           U8(0x81), U32(0x00000d54), U8(0x82), U32(0x00000d5a), U8(0x81), U32(0x00000d5c),
+           U8(0x82), U32(0x00000d62), U8(0x81), U32(0x00000d64), U8(0x82), U16(0x0063), U8(0x00),
+           U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x48a2, installed from main_pointers.inc */ U32(0x00000d76),
+           U8(0x81), U32(0x00000d78), U8(0x82), U32(0x00000d7e), U8(0x81), U32(0x00000d80),
+           U8(0x82), U32(0x00000d86), U8(0x81), U32(0x00000d88), U8(0x82), U16(0x0068), U8(0x00),
+           U8(0x04), U16(0x0000), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x431b, installed from main_pointers.inc */ U16(0x006c),
+           U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x48df, installed from main_pointers.inc */ U32(0x0000034c),
+           U8(0x81), U32(0x0000034e), U8(0x81), U32(0x00000350), U8(0x81), U32(0x00000352),
+           U8(0x81), U32(0x00000354), U8(0x81), U16(0x0025), U8(0x00), U8(0x00), U16(0x0002),
+           U32(0x00000356), U32(0x00000000), U32(0x00000000), U16(0x006d), U8(0x00), U8(0x00),
+           U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x490d, installed from main_pointers.inc */ U32(0x00000c4e),
+           U8(0x81), U32(0x00000c5e), U8(0x81), U16(0x0076), U8(0x00), U8(0x00), U16(0xffff),
+           U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x4992, installed from main_pointers.inc */ U32(0x0000088c),
+           U8(0x81), U32(0x0000088e), U8(0x81), U32(0x00000890), U8(0x81), U32(0x00000892),
+           U8(0x81), U32(0x00000894), U8(0x81), U32(0x00000896), U8(0x81), U32(0x00000898),
+           U8(0x81), U32(0x0000089a), U8(0x81), U32(0x000008a0), U8(0x81), U32(0x000008a2),
+           U8(0x81), U32(0x000008a4), U8(0x81), U32(0x000008a8), U8(0x81), U32(0x000008ac),
+           U8(0x81), U32(0x000008ae), U8(0x81), U32(0x000008b0), U8(0x81), U32(0x000008b2),
+           U8(0x81), U32(0x000008b4), U8(0x81), U32(0x000008b6), U8(0x81), U32(0x000008b8),
+           U8(0x81), U32(0x000008ba), U8(0x81), U32(0x000008bc), U8(0x81), U32(0x000008be),
+           U8(0x81), U32(0x000008c0), U8(0x81), U16(0x0077), U8(0x00), U8(0x00), U16(0xffff),
+           U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x4a17, installed from main_pointers.inc */ U32(0x00000924),
+           U8(0x81), U32(0x00000926), U8(0x81), U32(0x00000928), U8(0x81), U32(0x0000092a),
+           U8(0x81), U32(0x0000092c), U8(0x81), U32(0x0000092e), U8(0x81), U32(0x00000930),
+           U8(0x81), U32(0x00000932), U8(0x81), U32(0x00000938), U8(0x81), U32(0x0000093a),
+           U8(0x81), U32(0x0000093c), U8(0x81), U32(0x00000940), U8(0x81), U32(0x00000944),
+           U8(0x81), U32(0x00000946), U8(0x81), U32(0x00000948), U8(0x81), U32(0x0000094a),
+           U8(0x81), U32(0x0000094c), U8(0x81), U32(0x0000094e), U8(0x81), U32(0x00000950),
+           U8(0x81), U32(0x00000952), U8(0x81), U32(0x00000954), U8(0x81), U32(0x00000956),
+           U8(0x81), U32(0x00000958), U8(0x81), U16(0x0078), U8(0x00), U8(0x00), U16(0xffff),
+           U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x4a9c, installed from main_pointers.inc */ U32(0x000009bc),
+           U8(0x81), U32(0x000009be), U8(0x81), U32(0x000009c0), U8(0x81), U32(0x000009c2),
+           U8(0x81), U32(0x000009c4), U8(0x81), U32(0x000009c6), U8(0x81), U32(0x000009c8),
+           U8(0x81), U32(0x000009ca), U8(0x81), U32(0x000009d0), U8(0x81), U32(0x000009d2),
+           U8(0x81), U32(0x000009d4), U8(0x81), U32(0x000009d8), U8(0x81), U32(0x000009dc),
+           U8(0x81), U32(0x000009de), U8(0x81), U32(0x000009e0), U8(0x81), U32(0x000009e2),
+           U8(0x81), U32(0x000009e4), U8(0x81), U32(0x000009e6), U8(0x81), U32(0x000009e8),
+           U8(0x81), U32(0x000009ea), U8(0x81), U32(0x000009ec), U8(0x81), U32(0x000009ee),
+           U8(0x81), U32(0x000009f0), U8(0x81), U16(0x0079), U8(0x00), U8(0x00), U16(0xffff),
+           U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x4b21, installed from main_pointers.inc */ U32(0x00000a54),
+           U8(0x81), U32(0x00000a56), U8(0x81), U32(0x00000a58), U8(0x81), U32(0x00000a5a),
+           U8(0x81), U32(0x00000a5c), U8(0x81), U32(0x00000a5e), U8(0x81), U32(0x00000a60),
+           U8(0x81), U32(0x00000a62), U8(0x81), U32(0x00000a68), U8(0x81), U32(0x00000a6a),
+           U8(0x81), U32(0x00000a6c), U8(0x81), U32(0x00000a70), U8(0x81), U32(0x00000a74),
+           U8(0x81), U32(0x00000a76), U8(0x81), U32(0x00000a78), U8(0x81), U32(0x00000a7a),
+           U8(0x81), U32(0x00000a7c), U8(0x81), U32(0x00000a7e), U8(0x81), U32(0x00000a80),
+           U8(0x81), U32(0x00000a82), U8(0x81), U32(0x00000a84), U8(0x81), U32(0x00000a86),
+           U8(0x81), U32(0x00000a88), U8(0x81), U16(0x0072), U8(0x00), U8(0x00), U16(0x0002),
+           U32(0x00000af0), U32(0x00000000), U32(0x00000000), U16(0x0034), U8(0x00), U8(0x00),
+           U16(0x0002), U32(0x00000b54), U32(0x00000000), U32(0x00000000), U16(0x0075), U8(0x00),
+           U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x4b66, installed from main_pointers.inc */ U32(0x00000846),
+           U8(0x81), U32(0x00000848), U8(0x81), U32(0x0000084a), U8(0x81), U16(0x007e), U8(0x0d),
+           U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x4f29, installed from main_pointers.inc */ U32(0x00000f12),
+           U8(0x80), U32(0x00000f13), U8(0x80), U32(0x00000f14), U8(0x80), U32(0x00000f15),
+           U8(0x80), U32(0x00000f90), U8(0x81), U32(0x00000f98), U8(0x82), U32(0x00000fa0),
+           U8(0x82), U32(0x00000fa8), U8(0x82), U32(0x00000fb0), U8(0x82), U32(0x00000fb4),
+           U8(0x82), U32(0x00000fb8), U8(0x82), U32(0x00000fbc), U8(0x81), U32(0x00000fbe),
+           U8(0x81), U32(0x00000fc0), U8(0x80), U32(0x00000fc2), U8(0x80), U32(0x00000fc4),
+           U8(0x80), U32(0x00000fc6), U8(0x80), U32(0x00000fca), U8(0x81), U32(0x00000fcc),
+           U8(0x82), U32(0x00000fd2), U8(0x81), U32(0x00000fd4), U8(0x82), U32(0x00000fd8),
+           U8(0x81), U32(0x00000fdc), U8(0x82), U32(0x00000fe0), U8(0x81), U32(0x00000fe2),
+           U8(0x20), U32(0x00001078), U8(0x81), U32(0x00001080), U8(0x82), U32(0x00001088),
+           U8(0x82), U32(0x00001090), U8(0x82), U32(0x00001098), U8(0x82), U32(0x0000109c),
+           U8(0x82), U32(0x000010a0), U8(0x82), U32(0x000010a4), U8(0x81), U32(0x000010a6),
+           U8(0x81), U32(0x000010a8), U8(0x80), U32(0x000010aa), U8(0x80), U32(0x000010ac),
+           U8(0x80), U32(0x000010ae), U8(0x80), U32(0x000010b2), U8(0x81), U32(0x000010b4),
+           U8(0x82), U32(0x000010ba), U8(0x81), U32(0x000010bc), U8(0x82), U32(0x000010c0),
+           U8(0x81), U32(0x000010c4), U8(0x82), U32(0x000010c8), U8(0x81), U32(0x000010ca),
+           U8(0x20), U32(0x00000f1c), U8(0x81), U32(0x00000f1e), U8(0x81), U32(0x00000f20),
+           U8(0x81), U32(0x00000f22), U8(0x81), U32(0x00000f24), U8(0x81), U32(0x00000f26),
+           U8(0x81), U32(0x00000f28), U8(0x81), U32(0x00000f2a), U8(0x81), U32(0x00000f2c),
+           U8(0x81), U32(0x00000f2e), U8(0x81), U32(0x00000f30), U8(0x81), U32(0x00000f32),
+           U8(0x81), U32(0x00000f34), U8(0x81), U32(0x00000f36), U8(0x81), U32(0x00000f38),
+           U8(0x81), U32(0x00000f3a), U8(0x81), U32(0x00000f3c), U8(0x81), U32(0x00000f3e),
+           U8(0x81), U32(0x00000f40), U8(0x81), U32(0x00000f42), U8(0x81), U32(0x00000f44),
+           U8(0x81), U32(0x00000f46), U8(0x81), U32(0x00000f48), U8(0x81), U32(0x00000f4a),
+           U8(0x81), U32(0x00000f4c), U8(0x81), U32(0x00000f4e), U8(0x81), U32(0x00000f50),
+           U8(0x81), U32(0x00000f52), U8(0x81), U32(0x00000f54), U8(0x81), U32(0x00000f56),
+           U8(0x81), U32(0x00000f58), U8(0x81), U32(0x00000f5a), U8(0x81), U32(0x00000f5c),
+           U8(0x81), U32(0x00000f5e), U8(0x81), U32(0x00000f60), U8(0x81), U32(0x00000f62),
+           U8(0x81), U32(0x00000f64), U8(0x81), U32(0x00000f66), U8(0x81), U32(0x00000f68),
+           U8(0x81), U32(0x00000f6a), U8(0x81), U32(0x00000f6c), U8(0x81), U32(0x00000f6e),
+           U8(0x81), U32(0x00000f70), U8(0x81), U32(0x00000f72), U8(0x81), U32(0x00000f74),
+           U8(0x81), U32(0x00000f76), U8(0x81), U32(0x00000f78), U8(0x81), U32(0x00001004),
+           U8(0x81), U32(0x00001006), U8(0x81), U32(0x00001008), U8(0x81), U32(0x0000100a),
+           U8(0x81), U32(0x0000100c), U8(0x81), U32(0x0000100e), U8(0x81), U32(0x00001010),
+           U8(0x81), U32(0x00001012), U8(0x81), U32(0x00001014), U8(0x81), U32(0x00001016),
+           U8(0x81), U32(0x00001018), U8(0x81), U32(0x0000101a), U8(0x81), U32(0x0000101c),
+           U8(0x81), U32(0x0000101e), U8(0x81), U32(0x00001020), U8(0x81), U32(0x00001022),
+           U8(0x81), U32(0x00001024), U8(0x81), U32(0x00001026), U8(0x81), U32(0x00001028),
+           U8(0x81), U32(0x0000102a), U8(0x81), U32(0x0000102c), U8(0x81), U32(0x0000102e),
+           U8(0x81), U32(0x00001030), U8(0x81), U32(0x00001032), U8(0x81), U32(0x00001034),
+           U8(0x81), U32(0x00001036), U8(0x81), U32(0x00001038), U8(0x81), U32(0x0000103a),
+           U8(0x81), U32(0x0000103c), U8(0x81), U32(0x0000103e), U8(0x81), U32(0x00001040),
+           U8(0x81), U32(0x00001042), U8(0x81), U32(0x00001044), U8(0x81), U32(0x00001046),
+           U8(0x81), U32(0x00001048), U8(0x81), U32(0x0000104a), U8(0x81), U32(0x0000104c),
+           U8(0x81), U32(0x0000104e), U8(0x81), U32(0x00001050), U8(0x81), U32(0x00001052),
+           U8(0x81), U32(0x00001054), U8(0x81), U32(0x00001056), U8(0x81), U32(0x00001058),
+           U8(0x81), U32(0x0000105a), U8(0x81), U32(0x0000105c), U8(0x81), U32(0x0000105e),
+           U8(0x81), U32(0x00001060), U8(0x81), U32(0x000010ec), U8(0x81), U32(0x000010ee),
+           U8(0x81), U32(0x000010f0), U8(0x81), U32(0x000010f2), U8(0x81), U32(0x000010f4),
+           U8(0x81), U32(0x000010f6), U8(0x81), U32(0x000010f8), U8(0x81), U32(0x000010fa),
+           U8(0x81), U32(0x000010fc), U8(0x81), U32(0x000010fe), U8(0x81), U32(0x00001100),
+           U8(0x81), U32(0x00001102), U8(0x81), U32(0x00001104), U8(0x81), U32(0x00001106),
+           U8(0x81), U32(0x00001108), U8(0x81), U32(0x0000110a), U8(0x81), U32(0x0000110c),
+           U8(0x81), U32(0x0000110e), U8(0x81), U32(0x00001110), U8(0x81), U32(0x00001112),
+           U8(0x81), U32(0x00001114), U8(0x81), U32(0x00001116), U8(0x81), U32(0x00001118),
+           U8(0x81), U32(0x0000111a), U8(0x81), U32(0x0000111c), U8(0x81), U32(0x0000111e),
+           U8(0x81), U32(0x00001120), U8(0x81), U32(0x00001122), U8(0x81), U32(0x00001124),
+           U8(0x81), U32(0x00001126), U8(0x81), U32(0x00001128), U8(0x81), U32(0x0000112a),
+           U8(0x81), U32(0x0000112c), U8(0x81), U32(0x0000112e), U8(0x81), U32(0x00001130),
+           U8(0x81), U32(0x00001132), U8(0x81), U32(0x00001134), U8(0x81), U32(0x00001136),
+           U8(0x81), U32(0x00001138), U8(0x81), U32(0x0000113a), U8(0x81), U32(0x0000113c),
+           U8(0x81), U32(0x0000113e), U8(0x81), U32(0x00001140), U8(0x81), U32(0x00001142),
+           U8(0x81), U32(0x00001144), U8(0x81), U32(0x00001146), U8(0x81), U32(0x00001148),
+           U8(0x81), U32(0x0000115e), U8(0x81), U32(0x00001160), U8(0x81), U16(0x0084), U8(0x0a),
+           U8(0x00), U16(0x0002), U32(0x00000550), U32(0x00000000), U32(0x00000000), U16(0x007a),
+           U8(0x0d), U8(0x00), U16(0x0002), U32(0x00000330), U32(0x00000000), U32(0x00000000),
+           U16(0x007d), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000c1a), U32(0x00000000),
+           U32(0x00000000), U16(0x007f), U8(0x0c), U8(0x00), U16(0xffff), U32(0x00000000),
+           U32(0x00000000), U32(0x00000000),  /* -> +0x4fa3, installed from main_pointers.inc */
+           U32(0x00001180), U8(0x81), U32(0x00001184), U8(0x81), U32(0x00001188), U8(0x81),
+           U32(0x0000118c), U8(0x81), U32(0x00001190), U8(0x81), U32(0x00000558), U8(0x81),
+           U32(0x00000558), U8(0x81), U32(0x00000558), U8(0x81), U32(0x00000558), U8(0x81),
+           U32(0x00000558), U8(0x81), U16(0x0026), U8(0x0a), U8(0x00), U16(0xffff), U32(0x00000000),
+           U32(0x00000000), U32(0x00000000),  /* -> +0x4fec, installed from main_pointers.inc */
+           U32(0x000007bc), U8(0x81), U32(0x000007c0), U8(0x81), U32(0x000007c4), U8(0x81),
+           U32(0x000007c8), U8(0x81), U32(0x000007cc), U8(0x81), U32(0x000007d0), U8(0x81),
+           U32(0x000007d6), U8(0x81), U32(0x000007d8), U8(0x81), U32(0x000007fc), U8(0x81),
+           U32(0x00000800), U8(0x81), U32(0x00000804), U8(0x81), U16(0x0083), U8(0x00), U8(0x00),
+           U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x5008, installed from main_pointers.inc */ U32(0x0000023e),
+           U8(0x81), U32(0x00000240), U8(0x81), U16(0x0085), U8(0x0d), U8(0x00), U16(0xffff),
+           U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x50b0, installed from main_pointers.inc */ U32(0x00000f7a),
+           U8(0x81), U32(0x00000f7c), U8(0x81), U32(0x00000f7e), U8(0x81), U32(0x00000f80),
+           U8(0x81), U32(0x00000f82), U8(0x81), U32(0x00000f84), U8(0x81), U32(0x00000f86),
+           U8(0x81), U32(0x00000f88), U8(0x81), U32(0x00000f8a), U8(0x81), U32(0x00000f8c),
+           U8(0x81), U32(0x00001062), U8(0x81), U32(0x00001064), U8(0x81), U32(0x00001066),
+           U8(0x81), U32(0x00001068), U8(0x81), U32(0x0000106a), U8(0x81), U32(0x0000106c),
+           U8(0x81), U32(0x0000106e), U8(0x81), U32(0x00001070), U8(0x81), U32(0x00001072),
+           U8(0x81), U32(0x00001074), U8(0x81), U32(0x0000114a), U8(0x81), U32(0x0000114c),
+           U8(0x81), U32(0x0000114e), U8(0x81), U32(0x00001150), U8(0x81), U32(0x00001152),
+           U8(0x81), U32(0x00001154), U8(0x81), U32(0x00001156), U8(0x81), U32(0x00001158),
+           U8(0x81), U32(0x0000115a), U8(0x81), U32(0x0000115c), U8(0x81), U16(0x0086), U8(0x00),
+           U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x50c7, installed from main_pointers.inc */ U32(0x000005fc),
+           U8(0x80), U16(0x0087), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x50de, installed from main_pointers.inc */ U32(0x000005f4),
+           U8(0x80), U16(0x0088), U8(0x0a), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x50fa, installed from main_pointers.inc */ U32(0x00000b84),
+           U8(0x83), U32(0x00000b9c), U8(0x83), U16(0x0089), U8(0x00), U8(0x00), U16(0x0002),
+           U32(0x0000028c), U32(0x00000000), U32(0x00000000), U16(0x008a), U8(0x00), U8(0x00),
+           U16(0x0002), U32(0x00000380), U32(0x00000000), U32(0x00000000), U16(0x008b), U8(0x0a),
+           U8(0x00), U16(0x0004), U32(0x000007d4), U32(0x00000000), U32(0x00000000), U16(0x008c),
+           U8(0x0a), U8(0x00), U16(0x0004), U32(0x00000808), U32(0x00000000), U32(0x00000000),
+           U16(0x008d), U8(0x00), U8(0x00), U16(0x0002), U32(0x00000e62), U32(0x00000000),
+           U32(0x00000000), U16(0x0091), U8(0x0a), U8(0x00), U16(0xffff), U32(0x00000000),
+           U32(0x00000000), U32(0x00000000),  /* -> +0x5184, installed from main_pointers.inc */
+           U32(0x00000b7c), U8(0x82), U32(0x00000b94), U8(0x82), U32(0x00000b84), U8(0x82),
+           U32(0x00000b9c), U8(0x82), U32(0x00000b8c), U8(0x82), U32(0x00000ba4), U8(0x82),
+           U16(0x0092), U8(0x00), U8(0x01), U16(0x0004), U32(0x00000000), U32(0x00000000),
+           U32(0x207f2d0e),  /* -> +0x4209, installed from main_pointers.inc; retail code address, kept raw */
+           U16(0x0093), U8(0x00), U8(0x01), U16(0x0004), U32(0x00000000), U32(0x00000000),
+           U32(0x207f2d45),  /* -> +0x420d, installed from main_pointers.inc; retail code address, kept raw */
+           U16(0x0094), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x51ce, installed from main_pointers.inc */ U32(0x000008a8),
+           U8(0x82), U32(0x00000940), U8(0x82), U32(0x000009d8), U8(0x82), U32(0x00000a70),
+           U8(0x82), U16(0x0095), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x5212, installed from main_pointers.inc */ U32(0x00000bd0),
+           U8(0x82), U32(0x00000bd4), U8(0x82), U32(0x00000bd8), U8(0x82), U32(0x00000bdc),
+           U8(0x82), U32(0x00000be0), U8(0x82), U32(0x00000be4), U8(0x82), U32(0x00000be8),
+           U8(0x82), U32(0x00000bec), U8(0x82), U32(0x00000bf0), U8(0x82), U32(0x00000bf4),
+           U8(0x82), U16(0x0096), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x5247, installed from main_pointers.inc */ U32(0x00000b74),
+           U8(0x82), U32(0x00000b7c), U8(0x82), U32(0x00000b94), U8(0x82), U32(0x00000b84),
+           U8(0x82), U32(0x00000b9c), U8(0x82), U32(0x00000b8c), U8(0x82), U32(0x00000ba4),
+           U8(0x82), U16(0x0097), U8(0x00), U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x5268, installed from main_pointers.inc */ U32(0x00000b58),
+           U8(0x82), U32(0x00000b5c), U8(0x82), U32(0x00000b60), U8(0x82), U16(0x0098), U8(0x00),
+           U8(0x00), U16(0xffff), U32(0x00000000), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x52e8, installed from main_pointers.inc */ U32(0x000007bc),
+           U8(0x82), U32(0x000007c0), U8(0x82), U32(0x000007c4), U8(0x82), U32(0x000007c8),
+           U8(0x82), U32(0x000007cc), U8(0x81), U32(0x000007d0), U8(0x82), U32(0x000007d4),
+           U8(0x82), U32(0x000007d8), U8(0x82), U32(0x000007dc), U8(0x82), U32(0x000007e0),
+           U8(0x82), U32(0x000007e4), U8(0x82), U32(0x000007e8), U8(0x82), U32(0x000007ec),
+           U8(0x82), U32(0x000007f0), U8(0x82), U32(0x000007f4), U8(0x82), U32(0x000007f8),
+           U8(0x82), U32(0x000007fc), U8(0x82), U32(0x00000800), U8(0x82), U32(0x00000804),
+           U8(0x82), U32(0x00000808), U8(0x82), U32(0x0000080c), U8(0x82), U32(0x00000810),
+           U8(0x82), U16(0x0099), U8(0x00), U8(0x00), U16(0x0004), U32(0x0000029c), U32(0x00000000),
+           U32(0x00000000), U16(0x009a), U8(0x00), U8(0x00), U16(0x0004), U32(0x00000af8),
+           U32(0x00000000), U32(0x00000000), U16(0xffff), U8(0x00), U8(0x00), U16(0x0000),
+           U32(0x00000000), U32(0x00000000), U32(0x00000000), U16(0x0000), STR8("00000"),
+           STR8("108.00"), STR8("117.95"), U32(0x00000031), STR4("360"), STR4("200"), STR4("999"),
+           STR8("1699.9"), STR8("0000"), STR8("7777"), U32(0x00008645), U32(0x00000c86),
+/* +0x5368  dialog 0x1202's parameter block RD_DLG (main_radiodlg.inc:5,
+ * V(0x20805368)), passed to HOST +0x10c (main_radiodlg.inc:498, H_DIALOG(0x1202,
+ * RD_DLG)): the answer at +0 (zeroed at :264, read at :501), the validate callback
+ * at +4 (rd_check, a raw retail code address kept raw; main_install overwrites it,
+ * main.c:252).  RD_DLG is the radiodlg exchange tables' record base; the record
+ * fields after it are not typed here. */
+AT(0x5368) U32(0x00000000), U32(0x207f5050),  /* retail code address, kept raw */
+AT(0x5370) U32(0x00000000), U32(0x00000001), U32(0x00000000), U32(0x00000001), U32(0x00000001),
+           U32(0x00000001), U32(0x00000001), U32(0x00000001), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x91f0, installed from main_pointers.inc */ U32(0x00000008),
+           U32(0x00000000),  /* -> +0x5328, installed from main_pointers.inc */
+           U32(0x00000000),  /* -> +0x5330, installed from main_pointers.inc */ U32(0x00000000),
+           U32(0x00000000), U32(0x00000000),  /* -> +0x9200, installed from main_pointers.inc */
            U32(0x00000004), U32(0x00000000),  /* -> +0x5338, installed from main_pointers.inc */
            U32(0x00000000),  /* -> +0x533c, installed from main_pointers.inc */
 /* +0x53e4  meaning not yet known */
@@ -2174,43 +1790,30 @@ AT(0x54cc) U32(0x00000000),  /* -> +0x9280, installed from main_pointers.inc */
            U32(0x00000000),  /* -> +0x92a8, installed from main_pointers.inc */
            U32(0x00000015),
 /* +0x5554  meaning not yet known */
-AT(0x5554) U32(0x00000004), U32(0x00000001), U32(0x00000001), U32(0x00000000),
-           U32(0x00000000), U32(0x00000001), U32(0x00000001), U32(0x00000000),
-           U32(0x00000000),  /* -> +0x5320, installed from main_pointers.inc */
-           U32(0x00000006), U32(0x00000000), U32(0x00000000), U32(0x00000000),
-           U32(0x00000004), U32(0x00000028), U32(0x00001032), U32(0x00000350),
-           U32(0x00000001), U32(0x00000001), U32(0x000000a8), U32(0x00002006),
-           U32(0x00000380), U32(0x00000001), U32(0x00000004), U32(0x000000b0),
-           U32(0x00001032), U32(0x00000352), U32(0x00000001), U32(0x00000000),
-           U32(0x00000128), U32(0x00002004), U32(0x00000c58), U32(0x00000001),
-           U32(0x00000004), U32(0x00000160), U32(0x00001019), U32(0x00000354),
-           U32(0x00000001), U32(0x00000000), U32(0x000001b4), U32(0x00002004),
-           U32(0x00000c68), U32(0x00000001), U32(0x00000000), U32(0x000001c0),
-           U32(0x00002003), U32(0x00000e5a), U32(0x00000001), U32(0x00000001),
-           U32(0x000001c8), U32(0x00002006), U32(0x00000e62), U32(0x00000001),
-           U32(0x00000001), U32(0x000001d0), U32(0x00002006), U32(0x00000e68),
-           U32(0x00000001), U32(0x00000001), U32(0x000001d8), U32(0x00002006),
-           U32(0x00000e5e), U32(0x00000001), U32(0x00000001), U32(0x000001e0),
-           U32(0x00002006), U32(0x00000e60), U32(0x00000001), U32(0x00000001),
-           U32(0x000001e8), U32(0x00002006), U32(0x00000e64), U32(0x00000001),
-           U32(0x00000001), U32(0x000001f8), U32(0x00002006), U32(0x00000e66),
-           U32(0x00000001), U32(0x00000004), U32(0x00000208), U32(0x00011038),
-           U32(0x00000e5c), U32(0x00000001), U32(0x00000004), U32(0x00000040),
-           U32(0x0000104b), U32(0x00000000),  /* -> +0x91d8, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x000000c8), U32(0x0000104b),
-           U32(0x00000000),  /* -> +0x91e4, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x00000078), U32(0x00001015),
-           U32(0x00000000),  /* -> +0x92c0, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x0000008c), U32(0x00001014),
-           U32(0x00000000),  /* -> +0x92c8, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x00000100), U32(0x00001015),
-           U32(0x00000000),  /* -> +0x92d8, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x00000114), U32(0x00001014),
-           U32(0x00000000),  /* -> +0x92e0, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x0000018c), U32(0x00001015),
-           U32(0x00000000),  /* -> +0x92f0, installed from main_pointers.inc */
-           U32(0x00000000), U32(0x00000004), U32(0x000001a0), U32(0x00001014),
-           U32(0x00000000),  /* -> +0x92f8, installed from main_pointers.inc */
+AT(0x5554) U32(0x00000004), U32(0x00000001), U32(0x00000001), U32(0x00000000), U32(0x00000000),
+           U32(0x00000001), U32(0x00000001), U32(0x00000000),
+           U32(0x00000000),  /* -> +0x5320, installed from main_pointers.inc */ U32(0x00000006),
+           U32(0x00000000), U32(0x00000000), U32(0x00000000),
+/* +0x5588  radiodlg exchange table, 14 descriptors (main_radiodlg.inc:295,377,442, n=0xe; record base RD_DLG +0x5368); the n=6 call at :503 is a view into descriptors 0-5.  The vars are GLOBAL offsets (relocate 1). */
+AT(0x5588) XDESC(4, 0x28, 0x1032, 0x00000350, 1), XDESC(1, 0xa8, 0x2006, 0x00000380, 1),
+           XDESC(4, 0xb0, 0x1032, 0x00000352, 1), XDESC(0, 0x128, 0x2004, 0x00000c58, 1),
+           XDESC(4, 0x160, 0x1019, 0x00000354, 1), XDESC(0, 0x1b4, 0x2004, 0x00000c68, 1),
+           XDESC(0, 0x1c0, 0x2003, 0x00000e5a, 1), XDESC(1, 0x1c8, 0x2006, 0x00000e62, 1),
+           XDESC(1, 0x1d0, 0x2006, 0x00000e68, 1), XDESC(1, 0x1d8, 0x2006, 0x00000e5e, 1),
+           XDESC(1, 0x1e0, 0x2006, 0x00000e60, 1), XDESC(1, 0x1e8, 0x2006, 0x00000e64, 1),
+           XDESC(1, 0x1f8, 0x2006, 0x00000e66, 1), XDESC(4, 0x208, 0x11038, 0x00000e5c, 1),
+/* +0x56a0  radiodlg exchange table, 2 descriptors (main_radiodlg.inc:294,373,458, n=2; record base RD_DLG); vars are main_pointers placeholders. */
+AT(0x56a0) XDESC(4, 0x40, 0x104b, 0x00000000, 0),  /* var -> +0x91d8, installed from main_pointers.inc */
+           XDESC(4, 0xc8, 0x104b, 0x00000000, 0),  /* var -> +0x91e4, installed from main_pointers.inc */
+/* +0x56c8  radiodlg exchange table, 2 descriptors (main_radiodlg.inc:335, n=2; record base RD_DLG); vars are main_pointers placeholders. */
+AT(0x56c8) XDESC(4, 0x78, 0x1015, 0x00000000, 0),  /* var -> +0x92c0, installed from main_pointers.inc */
+           XDESC(4, 0x8c, 0x1014, 0x00000000, 0),  /* var -> +0x92c8, installed from main_pointers.inc */
+/* +0x56f0  radiodlg exchange table, 2 descriptors (main_radiodlg.inc:340, n=2; record base RD_DLG); vars are main_pointers placeholders. */
+AT(0x56f0) XDESC(4, 0x100, 0x1015, 0x00000000, 0),  /* var -> +0x92d8, installed from main_pointers.inc */
+           XDESC(4, 0x114, 0x1014, 0x00000000, 0),  /* var -> +0x92e0, installed from main_pointers.inc */
+/* +0x5718  radiodlg exchange table, 2 descriptors (main_radiodlg.inc:345, n=2; record base RD_DLG); vars are main_pointers placeholders. */
+AT(0x5718) XDESC(4, 0x18c, 0x1015, 0x00000000, 0),  /* var -> +0x92f0, installed from main_pointers.inc */
+           XDESC(4, 0x1a0, 0x1014, 0x00000000, 0),  /* var -> +0x92f8, installed from main_pointers.inc */
 /* +0x581c  meaning not yet known */
 AT(0x581c) U32(0x00000001), U32(0x00000001),
 /* +0x583c  meaning not yet known */
@@ -2257,7 +1860,11 @@ AT(0x5c80) U32(0x00000002), U32(0x00000001), U32(0x00000001), U32(0x00000001),
            U32(0x00000001), U32(0x00000001), U32(0x00000001), U32(0x00000001),
            U32(0x00000001), U32(0x00000001), U32(0x00000001), U32(0x00000001),
            U32(0x00000001), U32(0x00000001), U32(0x00000001), U32(0x00000000),
-           U32(0x00000000), U32(0x207f6300),  /* retail code address, kept raw */
+/* +0x5cc0  dialog 0x1409's descriptor template, 0x148 bytes: pf_defaults and the preferences command copy it into their
+ * block with H_MEMMOVE (main_prefdlg.inc:206,270; the live PF_DLG at +0x9508 is that copy).  The answer at +0, the
+ * validate callback at +4 (a raw retail code address, kept raw; main_install overwrites it with pf_check, main.c:268);
+ * the fields after it are not typed here. */
+AT(0x5cc0) U32(0x00000000), U32(0x207f6300),  /* retail code address, kept raw */
            U32(0x00000000), U32(0x207f6320),  /* retail code address, kept raw */
            U32(0x00000000), U32(0x207f6380),  /* retail code address, kept raw */
            U32(0x207f64d0),  /* retail code address, kept raw */
@@ -2271,12 +1878,17 @@ AT(0x5d68) U32(0x00000002), U32(0x00000000), U32(0x00000001),
 AT(0x5d84) U32(0x207f6590),  /* retail code address, kept raw */
            U32(0x00000000), U32(0x00000000), U32(0x00000000), U32(0x207f6560),  /* retail code address, kept raw */
 /* +0x5dbc  meaning not yet known */
-AT(0x5dbc) U32(0x9999999a), U32(0x3fe99999), U32(0x9999999a), U32(0x3fe99999),
-           U32(0x9999999a), U32(0x3fe99999), U32(0x9999999a), U32(0x3fe99999),
-           U32(0x9999999a), U32(0x3fe99999), U32(0x00000000), U32(0x00000000),
-           U32(0x00000001), U32(0x00000000), U32(0x00000001), U32(0x00000000),
-           U32(0x00000001), U32(0x00000000), U32(0x00000001), U32(0x00000000),
-           U32(0x207f6810),  /* retail code address, kept raw */
+AT(0x5dbc) U32(0x9999999a), U32(0x3fe99999), U32(0x9999999a), U32(0x3fe99999), U32(0x9999999a),
+           U32(0x3fe99999), U32(0x9999999a), U32(0x3fe99999), U32(0x9999999a), U32(0x3fe99999),
+           U32(0x00000000), U32(0x00000000), U32(0x00000001), U32(0x00000000), U32(0x00000001),
+           U32(0x00000000), U32(0x00000001), U32(0x00000000), U32(0x00000001),
+/* +0x5e08  the Display dialog's (0x14090001) parameter block PF_DISP
+ * (main_prefdlg.inc:7, V(0x20805e08)), passed to HOST +0x10c (main_prefdlg.inc:175,
+ * H_DIALOG(0x14090001, PF_DISP)): the answer at +0 (read at :176), the validate
+ * callback at +4 (pf_display_check, a raw retail code address kept raw; main_install
+ * overwrites it, main.c:274).  PF_DISP is the Display exchange table +0x60e0's record
+ * base; the record fields after it are not typed here. */
+AT(0x5e08) U32(0x00000000), U32(0x207f6810),  /* retail code address, kept raw */
 /* +0x5e24  meaning not yet known */
 AT(0x5e24) U32(0x00000001), U32(0x00000000), U32(0x00000001), U32(0x00000000),
            U32(0x00000000), U32(0x00000000), U32(0x00000001),
@@ -2287,96 +1899,61 @@ AT(0x5e64) U32(0x00000001), U32(0x00000000), U32(0x00000001), U32(0x00000000),
            U32(0x00000001), U32(0x00000000), U32(0x00000000), U32(0x00000000),
            U32(0x00000001), U32(0x00000000), U32(0x00000001), U32(0x00000000),
            U32(0x00000001), U32(0x00000000), U32(0x00000001), U32(0x00000000),
-           U32(0x00000001), U32(0x207f6830),  /* retail code address, kept raw */
-           U32(0x207f69a0),  /* retail code address, kept raw */
-           U32(0x207f6b20),  /* retail code address, kept raw */
-/* +0x5ee8  meaning not yet known */
-AT(0x5ee8) U32(0x00000001), U32(0x0000001c), U32(0x00002005), U32(0x00001210),
-           U32(0x00000001), U32(0x00000001), U32(0x00000024), U32(0x00002003),
-           U32(0x00000242), U32(0x00000001), U32(0x00000001), U32(0x0000002c),
-           U32(0x00002005), U32(0x00001214), U32(0x00000001), U32(0x00000000),
-           U32(0x00000034), U32(0x00002002), U32(0x00001218), U32(0x00000001),
-           U32(0x00000000), U32(0x0000003c), U32(0x00002002), U32(0x00000128),
-           U32(0x00000001), U32(0x00000000), U32(0x00000044), U32(0x00002002),
-           U32(0x0000121c), U32(0x00000001), U32(0x00000000), U32(0x0000004c),
-           U32(0x00002002), U32(0x00001220), U32(0x00000001), U32(0x00000000),
-           U32(0x00000054), U32(0x00002002), U32(0x0000122c), U32(0x00000001),
-           U32(0x00000000), U32(0x0000005c), U32(0x00002002), U32(0x00001230),
-           U32(0x00000001), U32(0x00000000), U32(0x00000064), U32(0x00002002),
-           U32(0x00001234), U32(0x00000001), U32(0x00000000), U32(0x00000070),
-           U32(0x00002006), U32(0x00000612), U32(0x00000001), U32(0x00000000),
-           U32(0x00000078), U32(0x00002002), U32(0x00000358), U32(0x00000001),
-           U32(0x00000000), U32(0x00000080), U32(0x00002002), U32(0x0000035c),
-           U32(0x00000001), U32(0x00000000), U32(0x00000088), U32(0x00002002),
-           U32(0x00001224), U32(0x00000001), U32(0x00000000), U32(0x00000090),
-           U32(0x00002002), U32(0x00001228), U32(0x00000001), U32(0x00000001),
-           U32(0x0000009c), U32(0x00002009), U32(0x00000c18), U32(0x00000001),
-           U32(0x00000001), U32(0x000000a4), U32(0x00002005), U32(0x00000da8),
-           U32(0x00000001), U32(0x00000001), U32(0x000000ac), U32(0x00002005),
-           U32(0x00000dac), U32(0x00000001), U32(0x00000000), U32(0x000000b8),
-           U32(0x00002002), U32(0x0000128c), U32(0x00000001), U32(0x00000001),
-           U32(0x000000d8), U32(0x00002006), U32(0x00000cb4), U32(0x00000001),
-           U32(0x00000000), U32(0x000000f0), U32(0x00002002), U32(0x00001238),
-           U32(0x00000001), U32(0x00000000), U32(0x00000128), U32(0x00002002),
-           U32(0x00001244), U32(0x00000001), U32(0x00000000), U32(0x00000130),
-           U32(0x00002002), U32(0x00001248), U32(0x00000001), U32(0x00000000),
-           U32(0x00000138), U32(0x00002002), U32(0x0000124c), U32(0x00000001),
-           U32(0x00000000), U32(0x00000140), U32(0x00002002), U32(0x00001250),
-           U32(0x00000001), U32(0x00000000), U32(0x00000000), U32(0x00000018),
-           U32(0x00002003), U32(0x000011b6), U32(0x00000001), U32(0x00000000),
-           U32(0x00000020), U32(0x00002003), U32(0x000011b4), U32(0x00000001),
-           U32(0x00000000), U32(0x00000028), U32(0x00002003), U32(0x00000556),
-           U32(0x00000001), U32(0x00000000), U32(0x00000030), U32(0x00002003),
-           U32(0x000011b8), U32(0x00000001), U32(0x00000001), U32(0x0000003c),
-           U32(0x00002006), U32(0x00000dc6), U32(0x00000001), U32(0x00000000),
-           U32(0x00000044), U32(0x00002003), U32(0x000003ae), U32(0x00000001),
-           U32(0x00000000), U32(0x00000050), U32(0x00002003), U32(0x000011b2),
-           U32(0x00000001), U32(0x00000000), U32(0x00000058), U32(0x00002003),
-           U32(0x0000039c), U32(0x00000001), U32(0x00000000), U32(0x00000060),
-           U32(0x00002003), U32(0x0000039e), U32(0x00000001), U32(0x00000000),
-           U32(0x00000068), U32(0x00002002), U32(0x00000398), U32(0x00000001),
-           U32(0x00000000), U32(0x00000070), U32(0x00002003), U32(0x00000e84),
-           U32(0x00000001), U32(0x00000000), U32(0x00000078), U32(0x00002003),
-           U32(0x00000e82), U32(0x00000001), U32(0x00000000), U32(0x00000080),
-           U32(0x00002002), U32(0x000003a4), U32(0x00000001), U32(0x00000000),
-           U32(0x00000088), U32(0x00002003), U32(0x00000dc0), U32(0x00000001),
-           U32(0x00000000), U32(0x00000090), U32(0x00002003), U32(0x00000cd0),
-           U32(0x00000001), U32(0x00000000), U32(0x00000098), U32(0x00002003),
-           U32(0x000011bc), U32(0x00000001),
-           STR8("PREFS"),
-           STR12("640x480x16"),
-           STR12("640x480x8"),
-           U32(0x003a0076), U32(0x0000001c), U32(0x0000000b), U32(0x00340004),
-           U32(0x00000010), U32(0x00060000), U32(0x000c003b), U32(0x0048001c),
-           U32(0x00220000), U32(0x00180046), U32(0x00000000), U32(0x00003000),
-           U32(0x00000000), U32(0x00000000), U32(0x00220000), U32(0x00a5001a),
-           U32(0xf6b00004), U32(0x00003000), U32(0xd000f6b0), U32(0x09500000),
-           U32(0x0000d000), U32(0x30000950), U32(0x00180000), U32(0x00000000),
-           U32(0x00000000),
-           S4("smoke2  .r8 ", 0), S4("smoke2  .r8 ", 4), S4("smoke2  .r8 ", 8), SB("smoke2  .r8 ", 12),
-           U8(0x00), U16(0x0048), U32(0x00390000), U32(0x03480032), U32(0x001e0001),
-           U32(0x00200003), U32(0x00000004), U32(0x7ff40000), U32(0x00000000),
-           U32(0x000000a5), U32(0x00a60000), U32(0x01000000), U32(0x010000a7),
-           U32(0x00a80100), U32(0x00000100), U32(0x00000022), U32(0x00000000),
-           U32(0x00000000),  /* -> +0x6310, installed from main_pointers.inc */
+           U32(0x00000001), U32(0x207f6830),  /* +0x5ea8: retail code address, kept raw; main_install writes pf_list_drivers here (main.c:275) */
+           U32(0x207f69a0),  /* +0x5eac: retail code address, kept raw; main_install writes pf_list_modes here (main.c:276) */
+           U32(0x207f6b20),  /* +0x5eb0: retail code address, kept raw; main_install writes pf_refresh here (main.c:277) */
+/* +0x5ee8  prefdlg exchange table, 25 descriptors (main_prefdlg.inc:200,274,308,
+ * n=0x19; record base PF_DLG +0x9508 or the caller's stack block b). */
+AT(0x5ee8) XDESC(1, 0x1c, 0x2005, 0x00001210, 1), XDESC(1, 0x24, 0x2003, 0x00000242, 1),
+           XDESC(1, 0x2c, 0x2005, 0x00001214, 1), XDESC(0, 0x34, 0x2002, 0x00001218, 1),
+           XDESC(0, 0x3c, 0x2002, 0x00000128, 1), XDESC(0, 0x44, 0x2002, 0x0000121c, 1),
+           XDESC(0, 0x4c, 0x2002, 0x00001220, 1), XDESC(0, 0x54, 0x2002, 0x0000122c, 1),
+           XDESC(0, 0x5c, 0x2002, 0x00001230, 1), XDESC(0, 0x64, 0x2002, 0x00001234, 1),
+           XDESC(0, 0x70, 0x2006, 0x00000612, 1), XDESC(0, 0x78, 0x2002, 0x00000358, 1),
+           XDESC(0, 0x80, 0x2002, 0x0000035c, 1), XDESC(0, 0x88, 0x2002, 0x00001224, 1),
+           XDESC(0, 0x90, 0x2002, 0x00001228, 1), XDESC(1, 0x9c, 0x2009, 0x00000c18, 1),
+           XDESC(1, 0xa4, 0x2005, 0x00000da8, 1), XDESC(1, 0xac, 0x2005, 0x00000dac, 1),
+           XDESC(0, 0xb8, 0x2002, 0x0000128c, 1), XDESC(1, 0xd8, 0x2006, 0x00000cb4, 1),
+           XDESC(0, 0xf0, 0x2002, 0x00001238, 1), XDESC(0, 0x128, 0x2002, 0x00001244, 1),
+           XDESC(0, 0x130, 0x2002, 0x00001248, 1), XDESC(0, 0x138, 0x2002, 0x0000124c, 1),
+           XDESC(0, 0x140, 0x2002, 0x00001250, 1),
+/* +0x60e0  prefdlg Display exchange table, 16 descriptors
+ * (main_prefdlg.inc:135,143,156, n=0x10; record base PF_DISP +0x5e08 or the
+ * caller's stack block b). */
+AT(0x60e0) XDESC(0, 0x18, 0x2003, 0x000011b6, 1), XDESC(0, 0x20, 0x2003, 0x000011b4, 1),
+           XDESC(0, 0x28, 0x2003, 0x00000556, 1), XDESC(0, 0x30, 0x2003, 0x000011b8, 1),
+           XDESC(1, 0x3c, 0x2006, 0x00000dc6, 1), XDESC(0, 0x44, 0x2003, 0x000003ae, 1),
+           XDESC(0, 0x50, 0x2003, 0x000011b2, 1), XDESC(0, 0x58, 0x2003, 0x0000039c, 1),
+           XDESC(0, 0x60, 0x2003, 0x0000039e, 1), XDESC(0, 0x68, 0x2002, 0x00000398, 1),
+           XDESC(0, 0x70, 0x2003, 0x00000e84, 1), XDESC(0, 0x78, 0x2003, 0x00000e82, 1),
+           XDESC(0, 0x80, 0x2002, 0x000003a4, 1), XDESC(0, 0x88, 0x2003, 0x00000dc0, 1),
+           XDESC(0, 0x90, 0x2003, 0x00000cd0, 1), XDESC(0, 0x98, 0x2003, 0x000011bc, 1),
+/* +0x6220  meaning not yet known */
+AT(0x6220) STR8("PREFS"), STR12("640x480x16"), STR12("640x480x8"), U32(0x003a0076), U32(0x0000001c),
+           U32(0x0000000b), U32(0x00340004), U32(0x00000010), U32(0x00060000), U32(0x000c003b),
+           U32(0x0048001c), U32(0x00220000), U32(0x00180046), U32(0x00000000), U32(0x00003000),
+           U32(0x00000000), U32(0x00000000), U32(0x00220000), U32(0x00a5001a), U32(0xf6b00004),
+           U32(0x00003000), U32(0xd000f6b0), U32(0x09500000), U32(0x0000d000), U32(0x30000950),
+           U32(0x00180000), U32(0x00000000), U32(0x00000000), S4("smoke2  .r8 ", 0),
+           S4("smoke2  .r8 ", 4), S4("smoke2  .r8 ", 8), SB("smoke2  .r8 ", 12), U8(0x00),
+           U16(0x0048), U32(0x00390000), U32(0x03480032), U32(0x001e0001), U32(0x00200003),
+           U32(0x00000004), U32(0x7ff40000), U32(0x00000000), U32(0x000000a5), U32(0x00a60000),
+           U32(0x01000000), U32(0x010000a7), U32(0x00a80100), U32(0x00000100), U32(0x00000022),
+           U32(0x00000000), U32(0x00000000),  /* -> +0x6310, installed from main_pointers.inc */
            U32(0x00000000),  /* -> +0x6300, installed from main_pointers.inc */
            U32(0x00000000),  /* -> +0x6300, installed from main_pointers.inc */
            U32(0x00000000),  /* -> +0x6300, installed from main_pointers.inc */
-           STR16("smoke_wt.r8 "),
-           STR16("smoke_bk.r8 "),
-           U32(0x14211402), U32(0x00001421), U32(0x00000000), U32(0x00000000),
-           U32(0x00000000), U32(0x14221402), U32(0x00001422), U32(0x00000000),
-           U32(0x00000000), U32(0x00000000), U32(0x14231402), U32(0x00001423),
-           U32(0x00000000), U32(0x00000000), U32(0x00000000), U32(0x14241402),
-           U32(0x00001424), U32(0x00000000), U32(0x00000000), U32(0x00000000),
-           U32(0x14251402), U32(0x00001425), U32(0x00000000), U32(0x00000000),
-           U32(0x00000000), U32(0x14261402), U32(0x00001426), U32(0x00000000),
-           U32(0x00000000), U32(0x00000000), U32(0x14271402), U32(0x00001427),
-           U32(0x00000000), U32(0x00000000), U32(0x00000000), U32(0x14281402),
-           U32(0x00001428), U32(0x00000000), U32(0x00000000), U32(0x00000000),
-           U32(0x14291402), U32(0x00001429), U32(0x00000000), U32(0x00000000),
-           U32(0x00000000), U32(0x142a1402), U32(0x0000142a), U32(0x00000000),
-           U32(0x00000000), U32(0x00000000), U32(0xffff1402),
+           STR16("smoke_wt.r8 "), STR16("smoke_bk.r8 "), U32(0x14211402), U32(0x00001421),
+           U32(0x00000000), U32(0x00000000), U32(0x00000000), U32(0x14221402), U32(0x00001422),
+           U32(0x00000000), U32(0x00000000), U32(0x00000000), U32(0x14231402), U32(0x00001423),
+           U32(0x00000000), U32(0x00000000), U32(0x00000000), U32(0x14241402), U32(0x00001424),
+           U32(0x00000000), U32(0x00000000), U32(0x00000000), U32(0x14251402), U32(0x00001425),
+           U32(0x00000000), U32(0x00000000), U32(0x00000000), U32(0x14261402), U32(0x00001426),
+           U32(0x00000000), U32(0x00000000), U32(0x00000000), U32(0x14271402), U32(0x00001427),
+           U32(0x00000000), U32(0x00000000), U32(0x00000000), U32(0x14281402), U32(0x00001428),
+           U32(0x00000000), U32(0x00000000), U32(0x00000000), U32(0x14291402), U32(0x00001429),
+           U32(0x00000000), U32(0x00000000), U32(0x00000000), U32(0x142a1402), U32(0x0000142a),
+           U32(0x00000000), U32(0x00000000), U32(0x00000000), U32(0xffff1402),
 /* +0x6400  meaning not yet known */
 AT(0x6400) U32(0x16611606), U32(0x00001661), U32(0x00000000), U32(0x00000000),
            U32(0x00000000), U32(0x16621606), U32(0x00001662), U32(0x00000000),
@@ -2576,9 +2153,14 @@ AT(0x6dbc) STR4("STN"),
            STR4("Foo"),
            U32(0x00000000), U32(0x00000000), U32(0x00000000),
            STR4("Bar"),
-/* +0x6e9c  meaning not yet known */
-AT(0x6e9c) U32(0x207f8670),  /* retail code address, kept raw */
-           U32(0x207f8800),  /* retail code address, kept raw */
+/* +0x6e98  dialog 0x1508's parameter block VW_DLG (main_viewdlg.inc:4,
+ * V(0x20806e98)), passed to HOST +0x10c (main_viewdlg.inc:104, H_DIALOG(0x1508,
+ * VW_DLG)): the answer at +0 (read at :105), the validate callback at +4 (vw_check, a
+ * raw retail code address kept raw; main_install overwrites it, main.c:266). */
+AT(0x6e98) U32(0x00000000), U32(0x207f8670),  /* retail code address, kept raw */
+/* +0x6ea0  vw_preview's callback slot (a raw retail code address kept raw;
+ * main_install overwrites it, main.c:267).  Listed, not part of the VW_DLG prefix. */
+AT(0x6ea0) U32(0x207f8800),  /* retail code address, kept raw */
 /* +0x6ec0  meaning not yet known */
 AT(0x6ec0) U32(0x00000001), U32(0x00000000), U32(0x00000000), U32(0x00000400),
            U32(0x00007fff), U32(0xffffffff),
@@ -2632,72 +2214,51 @@ AT(0x748a) RETUNE(0x00000000, 0x00000000, 0x00000000, 0x00002328, 0x0000012c, 0x
            RETUNE(0x00000000, 0x00000000, 0x00000000, 0x00004e20, 0x00007530, 0x207f9989),  /* radio_tune_season, retail code address, kept raw */
            RETUNE(0x00000000, 0x00000000, 0x00000000, 0x00001388, 0x00004e20, 0x207f9679),  /* radio_tune_markers, retail code address, kept raw */
 /* +0x7878  meaning not yet known */
-AT(0x7878) U32(0x36ac0064), U32(0x27100003), U32(0x00080000), U32(0x000000c8),
-           U32(0x00000007), U32(0x12c00000), U32(0x000336ac), U32(0x00000064),
-           U32(0x00000002), U32(0x00010000), U32(0x00000000), U32(0x36ac12c0),
-           U32(0x00050003), U32(0x00080007), U32(0x00000000), U32(0x00000001),
-           U32(0x12c00000), U32(0x000536ac), U32(0x0002012c), U32(0x00000006),
-           U32(0x00030001), U32(0x00040001), U32(0x1b560708), U32(0x012c000f),
-           U32(0x00080007), U32(0x00000000), U32(0x00010001), U32(0x07080000),
-           U32(0x001e1b56), U32(0x000203e8), U32(0x00000006), U32(0x00030001),
-           U32(0x00040000), U32(0x05dc0064), U32(0x03e80064), U32(0x00080002),
-           U32(0x00010064), U32(0x00000003), U32(0x00640004), U32(0x012c05dc),
-           U32(0x000604b0), U32(0x00140008), U32(0x00010000), U32(0x00000001),
-           U32(0x05dc0064), U32(0x0258001e), U32(0x00080004), U32(0x00000014),
-           U32(0x00010001), U32(0x00640000), U32(0x006405dc), U32(0x00021388),
-           U32(0x00c80008), U32(0x00030001), U32(0x00040000), U32(0x176e0064),
-           U32(0x232805dc), U32(0x00020000), U32(0x000400c8), U32(0x00010007),
-           U32(0x00000008), U32(0x00000000), U32(0x00000009), U32(0x00000000),
-           U32(0x000d0006), U32(0x00250019), U32(0x004b0032), U32(0x00960064),
-           U32(0x00fa00c8), U32(0x0190012c), U32(0x02bc01f4), U32(0x05dc03e8),
-           U32(0x09c407d0), U32(0x0fa00bb8), U32(0x00007d00), U32(0x00000000),
-           U32(0x00080000), U32(0x00230014), U32(0x00000000), U32(0x207e1680),  /* retail code address, kept raw */
+AT(0x7878) U32(0x36ac0064), U32(0x27100003), U32(0x00080000), U32(0x000000c8), U32(0x00000007),
+           U32(0x12c00000), U32(0x000336ac), U32(0x00000064), U32(0x00000002), U32(0x00010000),
+           U32(0x00000000), U32(0x36ac12c0), U32(0x00050003), U32(0x00080007), U32(0x00000000),
+           U32(0x00000001), U32(0x12c00000), U32(0x000536ac), U32(0x0002012c), U32(0x00000006),
+           U32(0x00030001), U32(0x00040001), U32(0x1b560708), U32(0x012c000f), U32(0x00080007),
+           U32(0x00000000), U32(0x00010001), U32(0x07080000), U32(0x001e1b56), U32(0x000203e8),
+           U32(0x00000006), U32(0x00030001), U32(0x00040000), U32(0x05dc0064), U32(0x03e80064),
+           U32(0x00080002), U32(0x00010064), U32(0x00000003), U32(0x00640004), U32(0x012c05dc),
+           U32(0x000604b0), U32(0x00140008), U32(0x00010000), U32(0x00000001), U32(0x05dc0064),
+           U32(0x0258001e), U32(0x00080004), U32(0x00000014), U32(0x00010001), U32(0x00640000),
+           U32(0x006405dc), U32(0x00021388), U32(0x00c80008), U32(0x00030001), U32(0x00040000),
+           U32(0x176e0064), U32(0x232805dc), U32(0x00020000), U32(0x000400c8), U32(0x00010007),
+           U32(0x00000008), U32(0x00000000), U32(0x00000009), U32(0x00000000), U32(0x000d0006),
+           U32(0x00250019), U32(0x004b0032), U32(0x00960064), U32(0x00fa00c8), U32(0x0190012c),
+           U32(0x02bc01f4), U32(0x05dc03e8), U32(0x09c407d0), U32(0x0fa00bb8), U32(0x00007d00),
+           U32(0x00000000), U32(0x00080000), U32(0x00230014),
+/* +0x79b0  a dialog parameter block, passed to HOST +0x10c as dialog 0x1302
+ * (main_wxdlg.inc:394, H_DIALOG(0x1302, V(0x208079b0))): the answer at +0 (read at
+ * :394, :398), the callback at +4 (main_nothing, a raw retail code address kept raw;
+ * main_install overwrites it, main.c:261). */
+AT(0x79b0) U32(0x00000000), U32(0x207e1680),  /* retail code address, kept raw */
 /* +0x79c8  meaning not yet known */
-AT(0x79c8) U32(0x00000014), U32(0x00000000),
-           STR8("01000"),
-           STR8("01100"),
-           STR8("06000"),
-           STR8("06100"),
-           STR8("10000"),
-           STR8("10100"),
-           U32(0x00000030), U32(0x00000000), U32(0x00000030), U32(0x00000000),
-           U32(0x00000030), U32(0x00000000),
-           STR8("03000"),
-           STR8("04000"),
-           U32(0x00000030), U32(0x00000000),
-           STR4("360"),
-           U32(0x00000000),
-           STR8("09000"),
-           STR8("10000"),
-           U32(0x00003035), U32(0x00000000),
-           STR4("270"),
-           U32(0x00000000),
-           STR8("11000"),
-           STR8("12000"),
-           STR4("100"),
-           U32(0x00000000), U32(0x00003039), U32(0x00000000), U32(0x00003031),
-           U32(0x00000000), U32(0x00000030), U32(0x00000000),
-           STR4("360"),
-           U32(0x00000000),
-           STR4("500"),
-           U32(0x00000000), U32(0x00003038), U32(0x00000000),
-           STR8("5000"),
-           U32(0x00003536), U32(0x00000000),
-           STR8("10000"),
-           U32(0x00003432), U32(0x00000000),
-           STR8("30000"),
-           STR4("-68"),
-           U32(0x00000000), U32(0x00003031), U32(0x00000000),
-           STR8("29.92"),
-           STR8("1013"),
-           STR8("32767"),
-           U32(0x00000030), U32(0x00000000), U32(0x00000031), U32(0x00000000),
-           STR4("360"),
-           U32(0x00000000), U32(0x00000030), U32(0x00000000), U32(0x00003032),
-           U32(0x00000000), U32(0x00003633), U32(0x00000000), U32(0x00000000),
-           U32(0x05f40000), U32(0x00000725), U32(0x072505f4), U32(0x0be80000),
-           U32(0x003d0e4a), U32(0x1dc40be8), U32(0x00000098), U32(0x00000000),
-           U32(0x207fcd50),  /* retail code address, kept raw */
+AT(0x79c8) U32(0x00000014), U32(0x00000000), STR8("01000"), STR8("01100"), STR8("06000"),
+           STR8("06100"), STR8("10000"), STR8("10100"), U32(0x00000030), U32(0x00000000),
+           U32(0x00000030), U32(0x00000000), U32(0x00000030), U32(0x00000000), STR8("03000"),
+           STR8("04000"), U32(0x00000030), U32(0x00000000), STR4("360"), U32(0x00000000),
+           STR8("09000"), STR8("10000"), U32(0x00003035), U32(0x00000000), STR4("270"),
+           U32(0x00000000), STR8("11000"), STR8("12000"), STR4("100"), U32(0x00000000),
+           U32(0x00003039), U32(0x00000000), U32(0x00003031), U32(0x00000000), U32(0x00000030),
+           U32(0x00000000), STR4("360"), U32(0x00000000), STR4("500"), U32(0x00000000),
+           U32(0x00003038), U32(0x00000000), STR8("5000"), U32(0x00003536), U32(0x00000000),
+           STR8("10000"), U32(0x00003432), U32(0x00000000), STR8("30000"), STR4("-68"),
+           U32(0x00000000), U32(0x00003031), U32(0x00000000), STR8("29.92"), STR8("1013"),
+           STR8("32767"), U32(0x00000030), U32(0x00000000), U32(0x00000031), U32(0x00000000),
+           STR4("360"), U32(0x00000000), U32(0x00000030), U32(0x00000000), U32(0x00003032),
+           U32(0x00000000), U32(0x00003633), U32(0x00000000), U32(0x00000000), U32(0x05f40000),
+           U32(0x00000725), U32(0x072505f4), U32(0x0be80000), U32(0x003d0e4a), U32(0x1dc40be8),
+           U32(0x00000098),
+/* +0x7b40  the wxdlg default block WX_DEFAULT_BLOCK (main_wxdlg.inc:18,
+ * V(0x20807b40)), passed to HOST +0x10c as dialog 0x13040001 (main_wxdlg.inc:389,
+ * H_DIALOG(0x13040001, WX_DEFAULT_BLOCK)): the answer at +0 (read at :389, :391),
+ * the validate callback at +4 (wx_check, a raw retail code address kept raw;
+ * main_install overwrites it, main.c:255).  wx_units_up (:214) and
+ * wx_wind_defaults (:355) also take the block. */
+AT(0x7b40) U32(0x00000000), U32(0x207fcd50),  /* retail code address, kept raw */
 /* +0x7b60  meaning not yet known */
 AT(0x7b60) U32(0x00000001), U32(0x00000000), U32(0x00000000),  /* -> +0x79d0, installed from main_pointers.inc */
            U32(0x00000007), U32(0x00000000), U32(0x00000000), U32(0x00000000),
@@ -2781,10 +2342,10 @@ AT(0x7e3c) U32(0x00000000),  /* -> +0x7a90, installed from main_pointers.inc */
 AT(0x7f10) U32(0x00000000),  /* -> +0x7ad8, installed from main_pointers.inc */
            U32(0x00000007), U32(0x00000000), U32(0x00000000), U32(0x00000000),
            U32(0x00000000),  /* -> +0x7ae0, installed from main_pointers.inc */
-           U32(0x00000007), U32(0x00000000), U32(0x00000000), U32(0x207fe100),  /* retail code address, kept raw */
-           U32(0x207fe140),  /* retail code address, kept raw */
-           U32(0x207fdab0),  /* retail code address, kept raw */
-           U32(0x207fdd80),  /* retail code address, kept raw */
+           U32(0x00000007), U32(0x00000000), U32(0x00000000), U32(0x207fe100),  /* +0x7f34: retail code address, kept raw; main_install writes wx_units_up here (main.c:256) */
+           U32(0x207fe140),  /* +0x7f38: retail code address, kept raw; main_install writes wx_units_down here (main.c:257) */
+           U32(0x207fdab0),  /* +0x7f3c: retail code address, kept raw; main_install writes wx_add here (main.c:258) */
+           U32(0x207fdd80),  /* +0x7f40: retail code address, kept raw; main_install writes wx_delete here (main.c:259) */
            U32(0x00000000), U32(0x00000000),  /* -> +0x7b5c, installed from main_pointers.inc */
            U32(0x00000000),  /* -> +0x7ca0, installed from main_pointers.inc */
            U32(0x00000000),  /* -> +0x7e30, installed from main_pointers.inc */

@@ -1732,6 +1732,8 @@ PROGRAM_TYPED = "static struct program_result interpret_program("
 
 # name -> (before, after[, why]) on the typed (candidate) source.  The baseline keeps the BREAKS texts.
 PROGRAM_CANDIDATE_EDITS = {
+    "entry-drop-ecx": ("    ecx = result.return_ecx;", "    ecx = G;"),
+    "entry-first-high": ("        eax |= result.pc & 0xffff0000u;", "        eax &= 0xffffu;"),
     "stop-cleared": ("        if (stop != 0) {\n            M32(PROGRAM_STOP) = 0;\n            return",
                      "        if (stop != 0) {\n            return"),
     "top-opcode": ("        if (opcode > 0x93)",
@@ -1835,7 +1837,7 @@ PROGRAM_BASELINE_EDITS = {
 }
 
 # Scored controls added by g2l (paired N=2000) and the 38 re-anchored rows of the directed lane.
-PROGRAM_NEW = sorted(PROGRAM_BASELINE_EDITS)
+PROGRAM_NEW = sorted([*PROGRAM_BASELINE_EDITS, "entry-drop-ecx", "entry-first-high"])
 # Scored at N but run in the program lane only: with no PC restore the corpus's runway programs resume after an approach-
 # light child's return into stale light rows and never end (the watchdog cut is a guard); the native-boundary fixture
 # resumes at its tagged wrong continuation and ends there.
@@ -1851,7 +1853,7 @@ def program_entries(source_text):
     """Select the g2l edits for typed source or the baseline with its optional pre-load observer."""
     typed = PROGRAM_TYPED in source_text
     entries = {}
-    for name in PROGRAM_NEW if not typed else PROGRAM_CANDIDATE_EDITS:
+    for name in PROGRAM_BASELINE_EDITS if not typed else PROGRAM_CANDIDATE_EDITS:
         edit = (PROGRAM_CANDIDATE_EDITS if typed else PROGRAM_BASELINE_EDITS)[name]
         entries[name] = (name, *edit)
     if not typed and "_g3dprg" in source_text:
@@ -1882,6 +1884,7 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "g3d_program_
     PROGRAM_WITNESSES = json.load(_witnesses)
 # The spec's named observation for each new control: (fixture, field) pins that must be among the differing ones.
 PROGRAM_NAMED = {
+    "entry-drop-ecx": ("admit-93", "ecx"), "entry-first-high": ("invalid-0094", "eax"),
     "fetch-byte": ("invalid-0193", "eax"), "relative32-truncate": ("relative-long", "child"),
     "nested-stop-leaks": ("relative-back", "marker"), "map-restore-depth": ("map-child", "depth"),
     "range-eager-read": ("range-reject-first", "guarded-read"), "rgb-use-al": ("rgb-dispatch", "rgb"),

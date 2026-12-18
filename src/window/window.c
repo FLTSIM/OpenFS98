@@ -129,15 +129,16 @@ typedef uint32_t (FS98_STDCALL *f8)(uint32_t, uint32_t, uint32_t, uint32_t,
 #define HG2D_BEGIN   CALL(HG2D, 0x9c, f1)
 #define HG2D_END     CALL(HG2D, 0xa0, f1)
 #define HG2D_HIT     CALL(HG2D, 0xbc, f2)
-#define G3D_STARS    CALL(G3D, 0x1c, f1)
 #define G3D_DRAW     CALL(G3D, 0x20, f1)
 #define G3D_FRAME_A  CALL(G3D, 0x2c, f0)
 #define G3D_FRAME_B  CALL(G3D, 0x30, f0)
 #define G3D_LAYER    CALL(G3D, 0x34, f3)
 #if defined(FS98_RETAIL_ABI)
 #define G3D_NORMAL   CALL(G3D, 0x3c, f1)
+#define G3D_STARS(program) CALL(G3D, 0x1c, f1)(program)
 #else
 #define G3D_NORMAL   CALL(G3D, 0x3c, fs98_g3d_normalise)
+#define G3D_STARS(program) CALL(G3D, 0x1c, fs98_g3d_run_program)(program, G)
 #endif
 #define G3D_BEGIN    CALL(G3D, 0x5c, f0)
 #define MAIN_SAVE_OPEN CALL(MAIN, 0x5c, f2)  /* (tag, size) */

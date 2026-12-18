@@ -54,7 +54,12 @@ static uint32_t FS98_STDCALL aircraft_border(uint32_t bm, uint32_t c, uint32_t x
 }
 
 /* .text+0x250: the preview: 1 opens it, 2 closes it, 3 draws `rec` a step on. */
+#if defined(FS98_RETAIL_ABI)
 static uint32_t FS98_STDCALL aircraft_preview(uint32_t message, uint32_t rec, uint32_t window)
+#else
+static uint32_t aircraft_preview(uint32_t message, uint32_t rec, uint32_t window,
+                                 fs98_addr destination)
+#endif
 {
     uint32_t p;
 
@@ -111,7 +116,7 @@ static uint32_t FS98_STDCALL aircraft_preview(uint32_t message, uint32_t rec, ui
         return 0;
     p = HOST_(0x38, f0)();
     M32(M32(ACFT_OBJ + 4) + 0x24) = p << 0x11;
-    CALL(G3D, 0x18, f2)(M32(M32(ACFT_OBJ) + 4), M32(ACFT_OBJ + 4));
+    G3D_CONTEXT(M32(M32(ACFT_OBJ) + 4), M32(ACFT_OBJ + 4), destination);
     HOST_(0x84, f1)(ACFT_REC);
     if (aircraft_border(ACFT_BM, 0xffffff96u, 0, 0, M32(ACFT_W), M32(ACFT_H)) == 0)
         return 0;
@@ -125,12 +130,33 @@ static uint32_t FS98_STDCALL aircraft_preview(uint32_t message, uint32_t rec, ui
 
 /* .text+0x640: the dialog's picture box; a choice past the list goes back to
  * the first. */
+#if defined(FS98_RETAIL_ABI)
 static uint32_t FS98_STDCALL aircraft_box(uint32_t message, uint32_t block, uint32_t window)
+#else
+static uint32_t __attribute__((used, noinline)) aircraft_box(uint32_t message, uint32_t block, uint32_t window,
+                                 fs98_addr destination)
+#endif
 {
     if (M32(block + 0x14) > M32(block + 0x18))
         M32(block + 0x14) = 0;
+#if defined(FS98_RETAIL_ABI)
     return aircraft_preview(message, M32(block + 0x1c) + M32(block + 0x14) * 0xa08, window);
+#else
+    return aircraft_preview(message, M32(block + 0x1c) + M32(block + 0x14) * 0xa08,
+                            window, destination);
+#endif
 }
+
+#if !defined(FS98_RETAIL_ABI)
+/* FLIGHTS calls descriptor+0x10 with three stack arguments. Capture the
+ * inherited EDI before any compiler prologue can reuse it. */
+static uint32_t __attribute__((naked, stdcall))
+aircraft_box_entry(uint32_t, uint32_t, uint32_t)
+{
+    __asm__("push %edi; push 16(%esp); push 16(%esp); push 16(%esp);"
+            "call _aircraft_box; add $16,%esp; ret $12");
+}
+#endif
 
 /* .text+0x110, command 0x1201 */
 static uint32_t command_1201(void)
@@ -142,7 +168,11 @@ static uint32_t command_1201(void)
     M32(ACFT_DLG + 4) = ADDR(main_nothing);
     M32(ACFT_DLG + 8) = ADDR(aircraft_minus1);
     M32(ACFT_DLG + 0xc) = ADDR(main_nothing);
+#if defined(FS98_RETAIL_ABI)
     M32(ACFT_DLG + 0x10) = ADDR(aircraft_box);
+#else
+    M32(ACFT_DLG + 0x10) = ADDR(aircraft_box_entry);
+#endif
     CALL(ACONTAIN, 0x1c, f2)(ACFT_COUNT, ACFT_LIST);
     CALL(ACONTAIN, 0x30, f4)(G + 0x11e0, 1, ADDR(path), 0x104);
     if (path[0] == 0) {

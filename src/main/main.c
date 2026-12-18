@@ -58,6 +58,16 @@ typedef uint32_t (FS98_STDCALL *f5)(uint32_t, uint32_t, uint32_t, uint32_t, uint
 #define CALL(m, off, fn) (*(fn *)(uintptr_t)((m) + (off)))
 #define HOST_(off, fn)   CALL(HOST, off, fn)
 
+/* The retail entries read hardware EDI. Keep their original call expressions. */
+#if defined(FS98_RETAIL_ABI)
+#define G3D_RUN(program, destination) CALL(G3D, 0x1c, f1)(program)
+#define G3D_CONTEXT(program, context, destination) CALL(G3D, 0x18, f2)(program, context)
+#else
+#define G3D_RUN(program, destination) CALL(G3D, 0x1c, fs98_g3d_run_program)(program, destination)
+#define G3D_CONTEXT(program, context, destination) \
+    CALL(G3D, 0x18, fs98_g3d_run_in_context)(program, context, destination)
+#endif
+
 #define H_FILE_CLOSE  HOST_(0x13c, f1)   /* (file) */
 #define H_EXISTS      HOST_(0x158, f2)   /* (path, ext): 0 if it is there */
 #define H_FILE_OPEN   HOST_(0x17c, f4)   /* (&file, path, ext, mode) */

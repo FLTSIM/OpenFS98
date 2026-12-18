@@ -67,8 +67,8 @@ that chose it.
 | --- | --- | --- | --- |
 | `+0x04` | `0x206e36c0` | | init (`0x206e3df0`, `0x206f431a`) |
 | `+0x08` | `0x206e36d1` | | deinit (`0x206f431b`, `0x206e3e27`, `0x206e615e`) |
-| `+0x18` | `0x206e2580` | MAIN | run a program `(program, context)`; context to `.data+0x1b7` |
-| `+0x1c` | `0x206e2550` | WINDOW, MAIN ×7 | run a program `(program)` -- the sky and stars |
+| `+0x18` | `0x206e2580` | MAIN | run a program `(program, context)`; context to `.data+0x1b7`. Retail: destination in EDI, `ret 8`. ABI-off: `fs98_g3d_run_in_context(program, context, destination)`, returns EAX |
+| `+0x1c` | `0x206e2550` | WINDOW, MAIN ×7 | run a program `(program)` -- the sky and stars. Retail: destination in EDI, `ret 4`. ABI-off: `fs98_g3d_run_program(program, destination)`, returns EAX |
 | `+0x20` | `0x206e1590` | WINDOW ×2, WEATHERM | draw a `'v'` model `(model)`, keeping the countdown `.data+0x15b` |
 | `+0x24` | `0x206e15c3` | MAIN ×6 | the same with `.data+0x15d`/`+0x15e` cleared |
 | `+0x28` | `0x206e15ee` | ANALYSIS | draw a `'v'` model `(model)`: header byte `0x76`, then the program from the next even address |
@@ -110,8 +110,14 @@ the register thunk still calls the absolute operand. Both paths keep the
 in-image mappings and the G3D-3 out-of-image behavior. The stock model
 entry at `+0x24` establishes EDI = GLOBAL before interpreting its program.
 The model programs execute opcode `0x18`, whose Win32 `CharLowerA` import
-uses `WINAPI` in both builds. ABI-off `+0x18` and `+0x1c` still use the
-register entries and their typed destination inputs are deferred.
+uses `WINAPI` in both builds. ABI-off `+0x18` and `+0x1c` are typed C
+entries (Story 1.9g2m): the caller passes the destination and removes the
+arguments, and the entry returns the interpreter's full EAX. MAIN and
+WINDOW pass GLOBAL, except `tiles_draw` and `face_column`, which pass
+their full modeled EDI. The aircraft preview reaches `+0x18` through a
+PE32 adapter (`aircraft_box_entry`, `ret 12`) that captures the EDI it
+inherits from FLIGHTS. Retail builds keep the register entries and the
+original caller expressions; see [open differences](../open-differences.md).
 
 ## Variables
 

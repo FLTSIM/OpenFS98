@@ -209,6 +209,28 @@ UTIL word 3 lies beyond its two arguments.
 | off / off | `inside-70-repeat` | UTIL word 3 = 2, 2 | P + 10, P + 14 |
 | off / off | `inside-70-reject` | UTIL word 3 = 2, 2 | P + 10, P + 14 |
 
+**Retail caller EDI at G3D's program entries (Story 1.9g2m).** On
+2026-12-16 the user kept these retail-build differences. CD's register
+entries `+0x18` (`206e2580`) and `+0x1c` (`206e2550`) take the destination
+in hardware EDI. The CD callers supply GLOBAL, or for `tiles_draw`
+(`207e9d40`) and `face_column` (`207ea766`) an EDI with a replaced low
+word. Our retail-ABI MAIN and WINDOW keep their original C call
+expressions, so the hardware EDI at each call is whatever the compiler
+left there, not the modeled value:
+
+- the aircraft preview (`207f132c`) inherits EDI as CD does locally;
+- spot (`207e4c5d`), band (`207e232c`) and frame (`207f9832`) carry a
+  compiler-selected EDI;
+- tiles (`207e4a1b`/`4bf7`) use a compiler temporary and loop index, face
+  column (`207f445c`) a stack-copy residue and faces (`207f4945`) a
+  zero-extended temporary;
+- WINDOW's sky (`209069ce`) carries DI from the saved GLOBAL+0x832.
+
+No visible stock failure is established. ABI-off builds pass the
+destination explicitly through the typed entries, matching CD's GLOBAL
+and modeled-EDI values; the caller matrix in
+`~/openfs98-verify/p19g2m/run.LBVdsr` records each site per build.
+
 **MAIN register boundaries (Story 1.9g).** `+0xc0` restores incoming ecx
 and edx on every OpenFS98 path. Retail does so on guarded paths and can
 return HG2D's ecx and edx after drawing at `207e17ce` or `207e18b8`.

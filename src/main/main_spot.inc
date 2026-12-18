@@ -42,7 +42,7 @@ static void spot_measure(uint32_t block)
     uint16_t saved = M16(gp + 0xe88);
 
     M16(gp + 0xe88) = 0x7fff;
-    CALL(G3D, 0x1c, f1)(block);
+    G3D_RUN(block, G);
     M16(G + 0xe88) = saved;
 }
 

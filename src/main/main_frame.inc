@@ -287,7 +287,7 @@ static uint32_t FS98_STDCALL frame_clouds(uint32_t a, uint32_t b)
     puffs_move();
     if (M32(G + 0x390) < 2) {
         M32(V(0x20801a72)) = V(0x20802ea4);
-        CALL(G3D, 0x1c, f1)(V(0x20802ea4));
+        G3D_RUN(V(0x20802ea4), G);
     }
     M16(G + 0xe44) = 0;
     nav_sun();

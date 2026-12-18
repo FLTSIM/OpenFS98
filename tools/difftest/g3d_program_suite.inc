@@ -134,7 +134,11 @@ static struct flat_trap program_traps[] = {
     PROGRAM_TRAP(0x206e25f0), PROGRAM_TRAP(0x206e25f1),
     PROGRAM_TRAP(0x206e25f6), PROGRAM_TRAP(0x206e2600),
     PROGRAM_TRAP(0x206e260c), PROGRAM_TRAP(0x206e260d), PROGRAM_TRAP(0x206e261a),
-    PROGRAM_TRAP(0x206e37a0), PROGRAM_TRAP(0x206e37a2), PROGRAM_TRAP(0x206e37af),
+    PROGRAM_TRAP(0x206e37a0), PROGRAM_TRAP(0x206e37a2),
+#ifdef G3D_NATIVE_PC
+    PROGRAM_TRAP(0x206e37a8),
+#endif
+    PROGRAM_TRAP(0x206e37af),
     PROGRAM_TRAP(0x206e7205), PROGRAM_TRAP(0x206e721d), PROGRAM_TRAP(0x206e7237),
     /* the size divide's numerator at the cdq (0x206f1f2d): a trap on the idiv itself (1f2e) would be stepped over by
      * the host's repair of a faulting divide and never re-armed */

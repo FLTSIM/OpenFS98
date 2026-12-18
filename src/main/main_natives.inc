@@ -214,7 +214,7 @@ static void face_column(struct face_position position)
     face_neighbour(buffer, 0, 1, 0x40, V(0x2080344c));
     face_neighbour(buffer, 0xff, 0, 0x60, V(0x20803452));
 
-    CALL(G3D, 0x1c, f1)(V(0x20803500));
+    G3D_RUN(V(0x20803500), edi);
     ebx = s_ebx;
     eax = s_eax;
     native_ebp = s_ebp;
@@ -367,7 +367,7 @@ static void faces_draw(void)
     M16(V(0x208034f0)) = AX;
     SET_AL(M8(V(0x20803441)));
     M16(V(0x208034f4)) = AX;
-    CALL(G3D, 0x1c, f1)(V(0x208034bc));
+    G3D_RUN(V(0x208034bc), G);
     edi = G;
     SET_AX(M16(edi + 0xce2));
     M16(V(0x20803456)) = AX;
@@ -559,7 +559,7 @@ static void tile_draw(uint16_t x_high, uint16_t y_high)
     SET_AX(M16(edi + 0xb50));
     M16(V(0x20802a9e)) = AX;
     M32(V(0x20801a72)) = V(0x20802a8e);
-    eax = CALL(G3D, 0x1c, f1)(M32(V(0x20801a72)));
+    eax = G3D_RUN(M32(V(0x20801a72)), G);
 }
 
 /* .text+0x8935: the nine tiles round the point, or, from an angle of 0xe001
@@ -591,7 +591,7 @@ static void tiles_draw(uint16_t x_high, uint16_t y_high)
         SET_DI(M16(V(0x2080205c)));
         M16(V(0x2080207e)) = DI;
         M32(V(0x20801a72)) = V(0x20802a3c);
-        eax = CALL(G3D, 0x1c, f1)(M32(V(0x20801a72)));
+        eax = G3D_RUN(M32(V(0x20801a72)), edi);
         return;
     }
     SET_BP(BP >> 1);

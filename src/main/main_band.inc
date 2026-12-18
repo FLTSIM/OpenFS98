@@ -131,7 +131,7 @@ static void band_submit(void)
     M16(gp + 0xd42) = M16(gp + 0xd44);
 
     M32(V(0x20801a72)) = V(0x2080210e);
-    CALL(G3D, 0x1c, f1)(V(0x2080210e));
+    G3D_RUN(V(0x2080210e), G);
 
     if (!(M16(gp + 0xdce) == 0 && M32(gp + 0x394) != 0)) {
         M16(V(0x20802e0a)) = M16(gp + 0xb50);

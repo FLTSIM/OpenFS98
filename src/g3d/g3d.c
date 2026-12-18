@@ -805,11 +805,19 @@ static void run_program(uint32_t program, uint32_t destination)
     dispatch_program(program, destination);
 }
 
+#if defined(FS98_RETAIL_ABI)
 SERVICE(run, 4);
 static void run_body(const uint32_t *arg)
 {
     run_program(arg[0], edi);
 }
+#else
+static uint32_t run_native(fs98_addr program, fs98_addr destination)
+{
+    run_program(program, destination);
+    return eax;
+}
+#endif
 
 /* 0x206e2580 -- +0x18. Install context after the drawing and scale reset. */
 static void run_program_in_context(uint32_t program, uint32_t context, uint32_t destination)
@@ -823,11 +831,19 @@ static void run_program_in_context(uint32_t program, uint32_t context, uint32_t 
     dispatch_program(program, destination);
 }
 
+#if defined(FS98_RETAIL_ABI)
 SERVICE(run_in_context, 8);
 static void run_in_context_body(const uint32_t *arg)
 {
     run_program_in_context(arg[0], arg[1], edi);
 }
+#else
+static uint32_t run_in_context_native(fs98_addr program, fs98_addr context, fs98_addr destination)
+{
+    run_program_in_context(program, context, destination);
+    return eax;
+}
+#endif
 
 /* 0x206e2620 -- opcodes 0x22 and 0x7c, return: stop this program. */
 static void op_return(void)
@@ -15652,8 +15668,13 @@ uint32_t g3d_unmapped_targets;
 static void g3d_install(void)
 {
     static void *const services[20] = {
+#if defined(FS98_RETAIL_ABI)
         (void *)run_in_context,     /* +0x18 */
         (void *)run,                /* +0x1c */
+#else
+        (fs98_g3d_run_in_context)run_in_context_native,
+        (fs98_g3d_run_program)run_native,
+#endif
         (void *)draw_counted,       /* +0x20 */
         (void *)draw_uncounted,     /* +0x24 */
         (void *)draw,               /* +0x28 */

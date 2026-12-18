@@ -75,22 +75,28 @@ assert end >= 0, "window_text_tail.inc include not found after text_constants"
 body = re.sub(r"/\*.*?\*/", " ", c[begin:end], flags=re.S)
 m = re.match(
     r"\s*\{(?P<masks>[^{}]*)\}\s*,\s*\{(?P<zeros>[^{}]*)\}\s*,"
-    r"\s*(?P<pitch>0[xX][0-9a-fA-F]+)\s*,\s*(?P<zoom>0[xX][0-9a-fA-F]+)\s*,",
+    r"(?P<pitch>[^,]+),(?P<zoom>[^,]+),",
     body)
 assert m is not None, (
     "text_constants initializer in %s does not have the shape "
     "{ 22 masks }, { zero }, pitch, zoom," % C_SRC)
 
 
-def c_values(text):
-    """The integer literals of a C initializer group, hex or decimal."""
-    return tuple(int(v, 0) for v in re.findall(r"0[xX][0-9a-fA-F]+|\d+", text))
+def c_values(text, field):
+    """Parse a comma-separated list of plain hex or decimal C literals."""
+    values = []
+    for element in text.strip().removesuffix(",").split(","):
+        literal = element.strip()
+        assert re.fullmatch(r"0[xX][0-9a-fA-F]+|0|[1-9][0-9]*", literal), (
+            f"window.c {field}: expected a hex or decimal literal, got {literal!r}")
+        values.append(int(literal, 0))
+    return tuple(values)
 
 
-assert c_values(m.group("masks")) == masks, "window.c masks differ from retail"
-assert c_values(m.group("zeros")) == (0,), (
+assert c_values(m.group("masks"), "masks") == masks, "window.c masks differ from retail"
+assert c_values(m.group("zeros"), "zero block") == (0,), (
     "window.c zero block is not a single 0 (0x18 zero bytes)")
-assert c_values(m.group("pitch") + "," + m.group("zoom")) == pitch_words, (
+assert c_values(m.group("pitch") + "," + m.group("zoom"), "pitch/zoom words") == pitch_words, (
     "window.c pitch/zoom words differ from retail")
 
 with open(TXT, "w") as output:

@@ -4,15 +4,18 @@
 A compile failure, crash or timeout is a failed check, never a caught break.
 The accepted source, DLL and extracted resources stay untouched.
 
-    gauges_breaks.py [--suction] [--build-only DIR] [case...]
+    gauges_breaks.py [--suction] [--build-only DIR] [case...]   (environment N=scenarios, default 100)
 
---build-only builds each case's mutant DLL, keeps it as DIR/<case>/mutant.dll with meta.json, and runs
-nothing; a case name matching nothing exits non-zero.
+N is the scenario count passed to gaugesdiff.exe/suctiondiff.exe; the default 100 stays pinned until the
+cleanup 5a strict-count remeasurement reruns the published counts. --build-only builds each case's mutant
+DLL, keeps it as DIR/<case>/mutant.dll with meta.json, and runs nothing; a case name matching nothing
+exits non-zero.
 """
 import break_verdict as bv
 import break_select
 import json
 import module_flags
+import os
 import shutil
 from pathlib import Path
 import subprocess
@@ -21,10 +24,14 @@ import sys
 
 
 def main():
-    sel = break_select.Sel('gauges_breaks.py', '[--suction] [--build-only DIR] [CASE...]')
+    sel = break_select.Sel('gauges_breaks.py', '[--suction] [--build-only DIR] [CASE...]   (environment N=scenarios, default 100)')
     build_only = sel.flag('--build-only')
     build_only = Path(build_only) if build_only else None
     suction = sel.switch('--suction')
+    scenarios = os.environ.get('N', '100')
+    if not break_select.digits(scenarios):
+        sel.die('N must be a number, got %r' % scenarios)
+    timeout = max(30, 180 * int(scenarios) // 20000)   # run_gaugesdiff.sh budgets 180 s for 20000 scenarios
     breaks = [
         ('failures-service', 'panel_service(0x60)', 'panel_service(0x68)'),
         ('install-service', 'panel_service(0x64)', 'panel_service(0x70)'),
@@ -110,8 +117,8 @@ def main():
             (kept / 'meta.json').write_text(json.dumps({'name': name, 'gauge': gauge}, sort_keys=True))
             passed += 1
             continue
-        run = subprocess.run(['wine', 'bin/gauges-diff/' + ('suctiondiff.exe' if suction else 'gaugesdiff.exe'), '100', str(dll)],
-                             capture_output=True, text=True, timeout=30)
+        run = subprocess.run(['wine', 'bin/gauges-diff/' + ('suctiondiff.exe' if suction else 'gaugesdiff.exe'), scenarios, str(dll)],
+                             capture_output=True, text=True, timeout=timeout)
         output = run.stdout + run.stderr
         caught = bv.lane('gauges').caught(run.returncode, run.stdout, run.stderr)   # the bare `initial data/bitmap` line is uncredited (5d)
         (directory / f'{name}.log').write_text(output)
@@ -122,7 +129,7 @@ def main():
     if build_only:
         print(f'{passed} mutants built into {build_only}')
         return
-    print(f'{passed} deliberate gauge breaks, all caught')
+    print(f'{passed} deliberate gauge breaks at {scenarios} scenarios each, all caught')
 
 
 if __name__ == '__main__':

@@ -52,7 +52,7 @@ The initial hand-written warning and suction implementations remain in
 committed typed C (`warning_data.inc`, `warning_pointers.inc`, `suction_data.inc`,
 `suction_pointers.inc`, checked by manifest rows WARNING and SUCTION); only the
 bitmaps still come from `orig/` (`tools/gen_warning_data.py`, `gen_suction_data.py`,
-run by `tools/ofs test-gauges`). Their independent regression targets (`gaugesdiff-run`, `suctiondiff-run`, `gauges-panels-run`, `suction-breaks`, `tools/gauges_breaks.py`) (`tools/ofs gauges-check`, `gauges-breaks`, ...).
+run by `tools/ofs test-gauges`). Their independent regression targets (`gaugesdiff-run`, `suctiondiff-run`, `gauges-panels-run`, `suction-breaks`, `tools/gauges_breaks.py`) (`tools/ofs gauges-check`, `gauges-breaks`, ...). `tools/gauges_breaks.py` takes the scenario count from the environment `N=` (default pinned 100 until the cleanup 5a strict-count remeasurement) and passes it to `gaugesdiff.exe`/`suctiondiff.exe`.
 
 ## Verification
 

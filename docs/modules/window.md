@@ -22,9 +22,11 @@ assembly runs from `+0x3504` to the end, with ATC's stack-alignment wrapper
 around every call. There is one 0x8ac-byte `.data` image (0x400 on disk):
 `ImportTable` at `+0`, `Linkage` at `+0x68`, then all of the state. Its only
 relocations are the Linkage's 32 code pointers, which `window.c` installs; the
-image is a typed struct in `window.c`. `tools/gen_window_data.py` only copies
+image is a typed struct in `window.c`. `tools/gen_window_data.py` copies
 the `.text` bytes the assembly reads as data (below) into
-`bin/window/window_text_tail.inc`.
+`bin/window/window_text_tail.inc`, and at every build checks the typed
+constants in `window.c` (the masks, zero block and pitch/zoom words) against
+retail.
 
 `dumplinkage.py` reported a 3-entry Linkage: it stopped at `+0x10`, which
 holds the word `0xc0000000`. CHAIN (`0xe0000000`) and FE (`0xd0000000`) have

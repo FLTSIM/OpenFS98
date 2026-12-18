@@ -369,12 +369,15 @@ static void wrap_module(HMODULE module, const char *name)
     if (!thunks)
         return;
     /* Past the id, until a dword that is neither zero nor inside the image, as
-     * tools/dumplinkage.py reads a Linkage; a slot may hold a pointer to data. */
+     * tools/dumplinkage.py reads a Linkage; a slot may hold a pointer to data.
+     * +0x10 is a flag word in CHAIN, FE and WINDOW (0xe/d/c0000000), not the end. */
     for (offset = 1; offset < 0x400 && reg_slot_count < REG_SLOTS; offset++) {
         uint32_t value = table[offset];
         unsigned c, index;
         DWORD protection;
-        if (value && (value < image_low || value >= image_high))
+        int flag = offset == 4
+            && (value == 0xe0000000u || value == 0xd0000000u || value == 0xc0000000u);
+        if (!flag && value && (value < image_low || value >= image_high))
             break;
         if (value < code_low || value >= code_high)
             continue;

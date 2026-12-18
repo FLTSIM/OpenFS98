@@ -97,8 +97,8 @@ put files, locking and module linkage behind platform services. The deliberate
 ABI bugs belong only in the façade. The divide/x87 islands can then gain
 tested C fallbacks in the same style as `tools/ofs utildiff-portable`.
 
-The Linkage, hand-counted (`dumplinkage.py` stops at `+0x10`, which holds
-`0xd0000000`), runs `+0x18`..`+0x88`:
+The Linkage, hand-counted (`+0x10` holds the flag `0xd0000000`, not a
+service), runs `+0x18`..`+0x88`:
 
 | slot | what | part |
 | --- | --- | --- |

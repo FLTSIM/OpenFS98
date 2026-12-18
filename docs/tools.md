@@ -581,7 +581,7 @@ One text file, one line per event, `\n` terminated, every number 8 lowercase hex
 handles is Story 4.6's). `regs.txt` (`FRAMELOCK_REGS`, one line per module slot: name, offset, calls, input hash, then output and kept hashes per register) is a separate
 file that the recorder does not produce and v1 does not compare.
 
-Limits of v1, kept as FRAMELOCK writes them today (`framelock.c` is unchanged):
+Limits of v1, kept as FRAMELOCK writes them today (`framelock.c`'s frame logging is unchanged):
 
 - there is no window identity: a blit line does not say which window it drew to;
 - blits are logged in call order, as they are made, not as the last frame presented each pass;

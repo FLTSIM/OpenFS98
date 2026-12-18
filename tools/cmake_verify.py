@@ -252,7 +252,7 @@ FORMS = {
     'F8': [r'(?P<c>\d+) caught, (?P<m>\d+) missed'],
     'F9': [r'(?P<t>\d+) mutants, (?P<c>\d+) caught, (?P<m>\d+) missed, (?P<u>\d+) did not build'],
     'F10': [r'(?P<t>\d+) mutations, (?P<c>\d+) caught, (?P<u>\d+) unresolved'],
-    'F11': [r'(?P<t>\d+) deliberate gauge breaks, all caught']}
+    'F11': [r'(?P<t>\d+) deliberate gauge breaks(?: at [1-9][0-9]* scenarios each)?, all caught']}
 FORM_RX = {f: [re.compile(_L + r) for r in rs] for f, rs in FORMS.items()}
 
 
@@ -292,6 +292,8 @@ def judge_summary(form, s, rc, want, suite):
     t, c, e, m, u = (s.get(k) for k in 'tcemu')
     if form == 'F8':
         t, e = want['t'], want['e'] or 0    # no total in the output: the row's
+    if form == 'F11':
+        c = t    # "all caught" supplies the caught count
     if form == 'F5' and suite is not None and s.get('label') != suite:
         return 'summary label %r is not the row\'s SUITE %r' % (s['label'], suite)
     if not t:
@@ -427,6 +429,11 @@ assert _bj('tools/ofs flights-breaks', '-> 12, all caught', 0, '0/0 caught', 'ru
 assert _bj('tools/ofs flights-breaks', '-> 2, all caught', 2, '2/2 caught', 'runner:2')[0] == 'FAIL'
 assert _bj('tools/ofs flights-breaks', '-> 2, all caught', 1, '2/2 caught', 'runner:1')[0] == 'FAIL'    # all caught with exit 1
 assert _bj('tools/ofs flights-breaks', '-> 3, all caught', 0, '2/3 caught', 'runner:0')[0] == 'FAIL'    # partial with exit 0
+assert _bj('tools/ofs suction-breaks', '-> 26, all caught', 0, '26 deliberate gauge breaks, all caught', 'runner:0') == ('PASS', '')
+assert _bj('tools/ofs suction-breaks N=20000', '-> 26, all caught', 0,
+           '26 deliberate gauge breaks at 20000 scenarios each, all caught', 'runner:0') == ('PASS', '')
+assert _bj('python3 tools/gauges_breaks.py', '-> 15, all caught', 0,
+           '14 deliberate gauge breaks at 100 scenarios each, all caught')[0] == 'FAIL'
 assert _bj(_W, '-> 5, all caught', 0, 'World: 5/5 caught', 'runner:0') == ('FAIL', 'foreign summary (not the form of this command)')
 assert _bj(_W, '-> 5, all caught', 0, 'World: 5 / 5 mutations detected', 'runner:0')[0] == 'PASS'
 assert _bj('tools/ofs world-time-breaks', '-> 5, all caught', 0, 'World time guarded mutations: 5/5 actual differences', 'runner:0')[0] == 'PASS'
@@ -1246,7 +1253,7 @@ if '--self-test' in sys.argv:
                 'F6': '%d breaks, %d caught, %d proven equivalent, %d missed' % (t, c, e, m),
                 'F7': '%d breaks, %d caught, %d equivalent, %d unexpected: %s' % (t, c, e, m, names_ if m else ''),
                 'F8': '%d caught, %d missed' % (c, 0), 'F10': '%d mutations, %d caught, %d unresolved' % (t, c, t - c),
-                'F11': '%d deliberate gauge breaks, all caught' % t}[form], int(m > 0)
+                'F11': '%d deliberate gauge breaks at 100 scenarios each, all caught' % t}[form], int(m > 0)
     rows = [r.partition(' #') for r in base.splitlines() if r.strip() and not r.lstrip().startswith('#')]
     for cmd, _, note in rows:
         cmd = cmd.strip()

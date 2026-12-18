@@ -28,10 +28,11 @@ def main():
     build_only = sel.flag('--build-only')
     build_only = Path(build_only) if build_only else None
     suction = sel.switch('--suction')
-    scenarios = os.environ.get('N', '100')
-    if not break_select.digits(scenarios):
-        sel.die('N must be a number, got %r' % scenarios)
-    timeout = max(30, 180 * int(scenarios) // 20000)   # run_gaugesdiff.sh budgets 180 s for 20000 scenarios
+    scenario_arg = os.environ.get('N', '100')
+    if not break_select.digits(scenario_arg):
+        sel.die('N must be a number, got %r' % scenario_arg)
+    scenarios = int(scenario_arg)
+    timeout = max(30, 180 * scenarios // 20000)   # run_gaugesdiff.sh budgets 180 s for 20000 scenarios
     breaks = [
         ('failures-service', 'panel_service(0x60)', 'panel_service(0x68)'),
         ('install-service', 'panel_service(0x64)', 'panel_service(0x70)'),
@@ -117,7 +118,7 @@ def main():
             (kept / 'meta.json').write_text(json.dumps({'name': name, 'gauge': gauge}, sort_keys=True))
             passed += 1
             continue
-        run = subprocess.run(['wine', 'bin/gauges-diff/' + ('suctiondiff.exe' if suction else 'gaugesdiff.exe'), scenarios, str(dll)],
+        run = subprocess.run(['wine', 'bin/gauges-diff/' + ('suctiondiff.exe' if suction else 'gaugesdiff.exe'), str(scenarios), str(dll)],
                              capture_output=True, text=True, timeout=timeout)
         output = run.stdout + run.stderr
         caught = bv.lane('gauges').caught(run.returncode, run.stdout, run.stderr)   # the bare `initial data/bitmap` line is uncredited (5d)

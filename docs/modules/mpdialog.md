@@ -1420,8 +1420,13 @@ parameters. Both handlers are entered for the outer and nested calls. The
 outer refresh sets `+0x1aec=1` before `+0xa0`; the nested handler observes
 that guard and returns without another timer-triggered callback. Both sides
 preserve the outer guard until update completes. The later explicit Browser
-Refresh command is counted separately. The no-op-handler mutant and a
-separate reentry-guard mutant both produce a Browser difference.
+Refresh command is counted separately. The no-op-handler mutant produces a
+timer-dispatch difference. The reentry-guard mutant now builds from pristine
+flow text plus only its guard edit (cleanup 6e16), so it isolates `+0x1aec`:
+its nested refresh clears the outer guard, and the harness's reentry probe
+fails the mutant side instead of recording a Browser difference. Both
+mutants were last verified with the runner's baseline gate bypassed, because
+the gate fails at HEAD (case 205, see deferred work).
 
 **Lifetime hooks (runtime verified).** Before teardown the harness checks
 each binary's Browser vtable slots and module ownership, then wraps the same

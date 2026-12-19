@@ -255,6 +255,32 @@ def check_help_mutant(name, dll):
     print(f'MUTATION CAUGHT {name}: help comparison differs from retail', flush=True)
 
 
+def check_reentry_guard_mutant(name, dll):
+    # Cleanup 6e16: this mutant isolates the +0x1aec refresh-reentry guard, so the harness's
+    # dedicated reentry probe (fs98_flow_refresh_callback in mpdialoguidiff.c) catches it: the
+    # nested Browser refresh clears the outer guard on the mutant side only (side=1; retail keeps
+    # the guard), and fs98_fail exits 2 before any browser_dispatch record.  This is the one
+    # anchored exception to the runner's "no UI fault" rule -- a side=0 UI FAIL, a different
+    # message, or any MP_DIALOG UI FAULT still voids the run.  case=203 is the harness's s_case
+    # for the reentry flow case (--flow-mutation-case 3 -> 200 + 0*12 + 3).
+    if RECORDING is not None:
+        return
+    result = run_wine(['wine', str(OUT / 'mpdialoguidiff.exe'), str(dll), '12',
+                       '--flow-mutation-case', '3'], name)
+    probe = 'MP_DIALOG UI FAIL side=1 case=203: nested Browser refresh cleared outer guard'
+    lines = [line.rstrip('\r') for line in result.stdout.splitlines()]
+    fails = [line for line in lines if ' UI FAIL ' in line]
+    # Only the probe line is excused; any other fatal diagnostic still voids the catch (5a).
+    rest = '\n'.join(line for line in lines if line != probe)
+    if not (result.returncode == 2
+            and fails == [probe]
+            and 'MP_DIALOG UI FAULT' not in result.stdout
+            and not bv.fatal(rest)):
+        raise RuntimeError(f'{name} was not caught by the reentry probe (exit {result.returncode}):\n{result.stdout}')
+    print(f'MUTATION CAUGHT {name}: nested Browser refresh cleared the outer reentry guard (side=1 probe)',
+          flush=True)
+
+
 def baseline_gate():
     WORK.mkdir(parents=True, exist_ok=True)
     baseline = run_wine(
@@ -636,7 +662,7 @@ def run_suite():
             'flow-browser-reentrant-row-pointer', flow.replace(old, new, 1), tables),
             'browser_dispatch', flow_case=3)
 
-    if want('flow-browser-message-handlers') or want('flow-browser-refresh-reentry-guard'):
+    if want('flow-browser-message-handlers'):
         browser_handlers = (
             ('void TC fs98_mpdialog_flow_show_browser(void *object, uint32_t show, uint32_t status)\n'
              '{\n    HWND window = (HWND)D32(object, 0x20);\n    (void)status;\n'
@@ -651,10 +677,13 @@ def run_suite():
              'void TC fs98_mpdialog_flow_timer_browser(void *object, uint32_t timer_id)\n'
              '{ (void)object; (void)timer_id; }'),
         )
+        # Cleanup 6e16: the handler stubs pile up on a copy, so `flow` stays pristine
+        # for the cases after this block (flow-browser-refresh-reentry-guard).
+        mutated = flow
         for old, new in browser_handlers:
-            if flow.count(old) != 1:
+            if mutated.count(old) != 1:
                 raise RuntimeError('Browser timer-handler mutation anchor missing')
-            flow = flow.replace(old, new, 1)
+            mutated = mutated.replace(old, new, 1)
         old = ('int32_t TC fs98_mpdialog_flow_mouse_activate_browser(void *object, uint32_t active,\n'
                '                                                     uint32_t hit_test, uint32_t message)\n'
                '{\n    int32_t result = ((int32_t (TC *)(void *))fs98_mpdialog_mfc(2379))(object);\n'
@@ -663,21 +692,19 @@ def run_suite():
         new = ('int32_t TC fs98_mpdialog_flow_mouse_activate_browser(void *object, uint32_t active,\n'
                '                                                     uint32_t hit_test, uint32_t message)\n'
                '{ (void)object; (void)active; (void)hit_test; (void)message; return 0; }')
-        if flow.count(old) != 1:
+        if mutated.count(old) != 1:
             raise RuntimeError('Browser mouse-activation mutation anchor missing')
-        flow = flow.replace(old, new, 1)
-        if want('flow-browser-message-handlers'):
-            check_mutant('flow-browser-message-handlers', build_flow(
-                'flow-browser-message-handlers', flow, tables), 'browser_dispatch', flow_case=3)
+        mutated = mutated.replace(old, new, 1)
+        check_mutant('flow-browser-message-handlers', build_flow(
+            'flow-browser-message-handlers', mutated, tables), 'browser_dispatch', flow_case=3)
 
     if want('flow-browser-refresh-reentry-guard'):
         old = 'if (!block || D32(object, 0x1aec)) return;'
         new = 'if (!block) return; /* mutation: permit nested refresh callback */'
         if flow.count(old) != 1:
             raise RuntimeError('Browser refresh reentry-guard mutation anchor missing')
-        check_mutant('flow-browser-refresh-reentry-guard', build_flow(
-            'flow-browser-refresh-reentry-guard', flow.replace(old, new, 1), tables),
-            'browser_dispatch', flow_case=3)
+        check_reentry_guard_mutant('flow-browser-refresh-reentry-guard', build_flow(
+            'flow-browser-refresh-reentry-guard', flow.replace(old, new, 1), tables))
 
     if want('accept-result-order'):
         old = '    block->result = 1;\n    ((fs98_mpdialog_callback)block->accept)(block);'

@@ -165,6 +165,57 @@ require the image to fit, and ordinary runs still reject real image
 pointers. See `~/openfs98-verify/p19g2l/round6/first.log` and
 `run.3T9JWP/private-{baseline,candidate}/compare.tsv`.
 
+### Geographic position and the eye basis (Story 1.9g2n)
+
+Seven routines pass their values as C values instead of register-model
+globals. Geographic 48-bit values are `uint64_t` in their low 48 bits
+(`load48`/`store48`; `store48` writes the word, then the dword, only where
+retail does: GLOBAL `+0x30a/0x30c` and `+0x316/0x318`). The 16.16 eye basis
+reuses `flat_vertex` (depth = z).
+
+| CD | Ours | Form |
+| --- | --- | --- |
+| `206e6821` | `unpack_position` | `fs98_addr unpack_position(fs98_addr p)`: `p`, or the record at `206fd8a6` |
+| `206e686c` | `object_relative` | `void object_relative(fs98_addr record)` |
+| `206e694a` | `object_distance` | `uint32_t object_distance(void)`; GLOBAL `+0xd4c` kept |
+| `206e69cd` | `eye_in_object` | `flat_vertex eye_in_object(void)`: `{9186, 918a, 9192}` |
+| `206e6aa8` | `eye_in_object_turned` | `flat_vertex eye_in_object_turned(void)`: `{9182, 918a, 918e}` |
+| `206f1fb0` | `op_eye_in_box` (0x73) | uses the returned words |
+| `206f200d` | `op_eye_in_turned_box` (0x1b) | locals for the register juggling |
+
+Every load stays at its retail position relative to every store and UTIL
+call. `object_relative` reads the record's longitude before UTIL `+0x48`,
+its altitude after UTIL writes GLOBAL `+0x2fc..0x303`, and its latitude
+after the `+0x30a/0x30c` stores, because a `0x3a`/`0x4c` variable record
+can be a GLOBAL address that aliases those outputs. No body assigns a
+register global except the kept `UTIL_*` macros' `eax =`.
+
+Registers still published, each in both ABIs and each to be deleted when
+its caller is converted:
+
+- `publish_relative` (queue_prepare, after the relative call; required):
+  ECX = GLOBAL+0x2fc, EDX = altitude[47:32] << 16 | latitude[47:32]. The
+  `+0x38` refusal exits return them through `queue_model_svc`. Owner: g2x.
+- `eax = object_distance()` at queue_prepare (required: the range test and
+  entry `+4`) and the tile scatter (EAX's high half reaches `SET_AX`, not
+  audited; g2s, tile scatter in the g2g plan), and for uniformity at `op_object_scale`, `place_object`
+  and `object_check` (g2o).
+- `publish_eye_turned` (op_building, after the turned call; conservative):
+  the 0x49 building code runs with the routine's high halves. Owner: g2q.
+
+Every other residue is audited dead (the interpreter and `tile_eye` restore
+all seven registers, queue_prepare restores EDI, every routine keeps ESI).
+CD `206e6816` (`call 6821; call 686c; ret`) is referenced nowhere in the CD
+image; ours has no counterpart.
+
+The companion lane `-DG3D_POSITION_LANE` (`tools/difftest/g3d_position_suite.inc`,
+`g3ddiff.exe 1 0 position:<retail|ours>:<0|1>`) calls the routines, both
+opcodes, `+0x38`, 0x49 and `tile_eye` directly: int3 traps at the CD's
+instruction addresses and `_g3dpos` notes in an observed build, 97 vectors (1834 keys)
+at two placements, compared keyed against a frozen inventory by
+`~/openfs98-verify/p19g2n/helpers/position_compare.py`. The default
+`g3ddiff` never includes it.
+
 ## Retail behaviour worth knowing
 
 - **Three opcodes hang**: `0x01`, `0x4b` and `0x59` are a bare `ret` that

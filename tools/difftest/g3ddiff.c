@@ -10269,6 +10269,9 @@ static unsigned check_lines(unsigned *faults, const char *focus)
 #pragma GCC optimize("Os")
 #include "g3d_program_suite.inc"
 #pragma GCC pop_options
+#ifdef G3D_POSITION_LANE
+#include "g3d_position_suite.inc"
+#endif
 
 int main(int argc, char **argv)
 {
@@ -10320,6 +10323,10 @@ int main(int argc, char **argv)
             printf("g3ddiff program focus %s: %u differ\n", focus + 8, differ);
             return faults ? 2 : differ != 0;
         }
+#ifdef G3D_POSITION_LANE
+        if (!strncmp(focus, "position:", 9))
+            return (int)check_positions(focus + 9);
+#endif
         if (!strncmp(focus, "transform:", 10)) {
             differ = check_transforms(&faults, strcmp(focus + 10, "all") ? focus + 10 : NULL);
             printf("g3ddiff transform focus %s: %u differ\n", focus + 10, differ);

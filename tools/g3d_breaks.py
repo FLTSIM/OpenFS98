@@ -2047,6 +2047,113 @@ def program_verdict(entry, run, last, tree="candidate"):
             program_witness(entry[0], run.stdout, True, tree) else "MISSED")
 
 
+# ---- geographic position and the eye basis (g2n) -------------------------------------------------
+# Twenty rows, each with a baseline-form and a candidate-form edit of the same name and witness, chosen by the source
+# itself (the typed relative routine marks the candidate); mirror-relative-edx is candidate-only, since the baseline
+# has no publication.  D rows are scored here, in the default walk, on their witness; L rows run in the companion lane
+# (-DG3D_POSITION_LANE, p19g2n helpers/position_breaks.py) under the same verdict.  rel-alt-early runs unscored in D.
+POSITION_TYPED = "static void object_relative(fs98_addr record)"
+_POSITION_SHARED = {
+    "turn-shift16": ("    return (uint64_t)p << 17;", "    return (uint64_t)p << 16;"),
+    "dist-constant": ('"m" (*(const double *)(uintptr_t)V(0x206fd8c0))', '"m" (*(const double *)(uintptr_t)V(0x206fd8c4))'),
+    "dist-truncate": ('"fsqrt\\n\\tfistpll %0"', '"fsqrt\\n\\tfisttpll %0"'),
+    "tbox-round": ("    return (uint16_t)(hi + ((int16_t)hi < 0 ? 0xffff : 0) + (lo >> 15));",
+                   "    return (uint16_t)(hi + ((int16_t)hi < 0 ? 0xffff : 0));"),
+    "tbox-half": ("uint16_t a = (uint16_t)((e >> 1) + v[i]);", "uint16_t a = (uint16_t)((e >> 2) + v[i]);"),
+    "unpack-no-shift": ("    M16(V(0x206fd8be)) = w >> 1;", "    M16(V(0x206fd8be)) = w;"),
+    "turn-depth-inverted": ("if (M16(V(0x206f9196)) == 0) {", "if (M16(V(0x206f9196)) != 0) {"),
+}
+POSITION_CANDIDATE_EDITS = {
+    **_POSITION_SHARED,
+    "rel-lon-borrow": ("    M16(V(0x206fd894)) = (uint16_t)(lon >> 16);",
+                       "    M16(V(0x206fd894)) = (uint16_t)(M16(g + 0x5bc) - M16(record + 0xc));"),
+    "rel-lon-high": ("    M16(V(0x206fd896)) = (uint16_t)(lon >> 32);",
+                     "    M16(V(0x206fd896)) = (uint16_t)(M16(g + 0x5be) - M16(record + 0xe));"),
+    "rel-alt-borrow": ("    store48(g + 0x30a, load48(g + 0x5c2) - load48(record + 0x12));",
+                       "    store48(g + 0x30a, load48(g + 0x5c2) - load48(record + 0x12) +\n"
+                       "                       ((uint64_t)(M16(g + 0x5c2) < M16(record + 0x12)) << 16));"),
+    "rel-lat-shift": ("    store48(g + 0x316, load48(g + 0x5b2) - load48(record + 2));",
+                      "    {\n        uint64_t lat = load48(g + 0x5b2) - load48(record + 2);\n\n"
+                      "        M16(g + 0x316) = (uint16_t)lat;\n        M32(g + 0x318) = (uint32_t)(lat >> 15);\n    }"),
+    "rel-keep-cache": ("    M16(V(0x206f917e)) = 0;\n    M16(V(0x206f9180)) = 0;\n    g = G;",
+                       "    M16(V(0x206f9180)) = 0;\n    g = G;"),
+    "eye-x-field": ("value = 0u - (M32(V(0x206fd89a)) - M32(g + 0x2fe));",
+                    "value = 0u - (M32(V(0x206fd898)) - M32(g + 0x2fe));"),
+    "eye-y-sign": ("value = 0u - (M32(g + 0x5c2) - M32(g + 0x572) - M32(g + 0x30a));",
+                   "value = M32(g + 0x5c2) - M32(g + 0x572) - M32(g + 0x30a);"),
+    "eye-once-ignored": ("    if (M16(V(0x206f917e)) == 0) {\n        uint32_t g = G, value;",
+                         "    M16(V(0x206f917e)) = 0;\n    if (M16(V(0x206f917e)) == 0) {\n        uint32_t g = G, value;"),
+    "turn-heading-zero-sets": ("            if (heading != 0) {",
+                               "            M16(V(0x206f9180)) = heading == 0;\n            if (heading != 0) {"),
+    "turn-add-sub": ("M32(V(0x206f918e)) = (uint32_t)((c + b) >> 32);", "M32(V(0x206f918e)) = (uint32_t)((c - b) >> 32);"),
+    "box-exclusive": ("(int16_t)word[i] < (int16_t)M16(at) ||", "(int16_t)word[i] <= (int16_t)M16(at) ||"),
+    "tbox-no-swap": ("    M16(V(0x207087f6)) = (uint16_t)-M16(opcode_pc + 0x14); /* xchg si,cx */\n"
+                     "    M16(V(0x207087f8)) = x;\n    M16(V(0x207087fa)) = y;",
+                     "    M16(V(0x207087f6)) = (uint16_t)-y;\n    M16(V(0x207087f8)) = x;\n"
+                     "    M16(V(0x207087fa)) = M16(opcode_pc + 0x14);"),
+    "mirror-relative-edx": ("    edx = (uint32_t)M16(g + 0x30e) << 16 | M16(g + 0x31a);", "    edx = M16(g + 0x31a);"),
+    "rel-alt-early": ("    UTIL_LON_TO_M(V(0x206fd890), g + 0x5b0, g + 0x2fc);\n"
+                      "    store48(g + 0x30a, load48(g + 0x5c2) - load48(record + 0x12));",
+                      "    {\n        uint64_t alt = load48(g + 0x5c2) - load48(record + 0x12);\n\n"
+                      "        UTIL_LON_TO_M(V(0x206fd890), g + 0x5b0, g + 0x2fc);\n        store48(g + 0x30a, alt);\n    }"),
+}
+POSITION_BASELINE_EDITS = {
+    **_POSITION_SHARED,
+    "rel-lon-borrow": ("    r = (uint32_t)CX - M16(esi + 0xc) - borrow;", "    r = (uint32_t)CX - M16(esi + 0xc);"),
+    "rel-lon-high": ("    SET_DX(DX - M16(esi + 0xe) - borrow);", "    SET_DX(DX - M16(esi + 0xe));"),
+    "rel-alt-borrow": ("        M32(edi + 0x30c) = eax;", "        M32(edi + 0x30c) = eax + (M16(edi + 0x5c2) < M16(esi + 0x12));"),
+    "rel-lat-shift": ("        eax = (eax >> 16) | (edx << 16);\n        M32(edi + 0x318) = eax;",
+                      "        eax = (eax >> 15) | (edx << 17);\n        M32(edi + 0x318) = eax;"),
+    "rel-keep-cache": ("    esi = eax;\n    M16(V(0x206f917e)) = 0;\n", "    esi = eax;\n"),
+    "eye-x-field": ("    SET_AX(M16(V(0x206fd89c)));\n    eax <<= 16;\n    SET_AX(M16(V(0x206fd89a)));",
+                    "    SET_AX(M16(V(0x206fd89a)));\n    eax <<= 16;\n    SET_AX(M16(V(0x206fd898)));"),
+    "eye-y-sign": ("    eax -= M32(edi + 0x30a);\n    eax = (uint32_t)-(int32_t)eax;\n", "    eax -= M32(edi + 0x30a);\n"),
+    "eye-once-ignored": ("    if (M16(V(0x206f917e)) != 0)\n        return;\n    edi = G;",
+                         "    M16(V(0x206f917e)) = 0;\n    if (M16(V(0x206f917e)) != 0)\n        return;\n    edi = G;"),
+    "turn-heading-zero-sets": ("    SET_BX(M16(V(0x206f9198)));\n    if (BX == 0)",
+                               "    SET_BX(M16(V(0x206f9198)));\n    if (BX == 0)\n        M16(V(0x206f9180)) = BX + 1;\n"
+                               "    if (BX == 0)"),
+    "turn-add-sub": ("    c += b;", "    c -= b;"),
+    "box-exclusive": ("(int16_t)AX < (int16_t)M16(esi) ||", "(int16_t)AX <= (int16_t)M16(esi) ||"),
+    "tbox-no-swap": ("    {\n        uint16_t t = CX;\n\n        SET_CX(SI);\n        SET_SI(t);\n    }\n", ""),
+    "rel-alt-early": ("    ecx = edi + 0x2fc;\n    {\n        uint32_t s = esi;\n\n        UTIL_LON_TO_M(V(0x206fd890), ebx, ecx);\n        esi = s;\n    }\n    {\n        uint64_t v, w;\n\n        eax = M32(edi + 0x5c4);\n        edx = (edx << 16) | (eax >> 16);        /* shld edx,eax,0x10 */\n        eax <<= 16;\n        SET_AX(M16(edi + 0x5c2));\n        v = (uint64_t)DX << 32 | eax;\n        w = (uint64_t)M16(esi + 0x16) << 32 | M32(esi + 0x12);\n",
+                      "    uint64_t early = (uint64_t)M16(esi + 0x16) << 32 | M32(esi + 0x12);\n\n    ecx = edi + 0x2fc;\n    {\n        uint32_t s = esi;\n\n        UTIL_LON_TO_M(V(0x206fd890), ebx, ecx);\n        esi = s;\n    }\n    {\n        uint64_t v, w;\n\n        eax = M32(edi + 0x5c4);\n        edx = (edx << 16) | (eax >> 16);        /* shld edx,eax,0x10 */\n        eax <<= 16;\n        SET_AX(M16(edi + 0x5c2));\n        v = (uint64_t)DX << 32 | eax;\n        w = early;\n"),
+}
+# (name, lane, witness): D witnesses are the default walk's first-difference report; L witnesses are fields of the
+# companion lane's DIFF lines (position_compare.py: CD addresses of differing bytes, or a register at a key).
+POSITION_ROWS = [
+    ("rel-lon-borrow", "D", r"image \+0x489[45]:"), ("rel-lon-high", "D", r"image \+0x489[67]:"),
+    ("rel-alt-borrow", "D", r"GLOBAL \+0x30[c-f]:"), ("rel-lat-shift", "D", r"GLOBAL \+0x31[89ab]:"),
+    ("rel-keep-cache", "L", r"@[0-9a-f,]*\b6f918[2-5]\b"), ("eye-x-field", "D", r"image \+0x18[2-5]:"),
+    ("eye-y-sign", "D", r"image \+0x18[a-d]:"), ("eye-once-ignored", "L", r"@[0-9a-f,]*\b6f918e\b"),
+    ("turn-heading-zero-sets", "L", r"@[0-9a-f,]*\b6f9180\b"), ("turn-depth-inverted", "D", r"image \+0x18[2-5]:"),
+    ("turn-shift16", "D", r"image \+0x18[2-5]:"), ("turn-add-sub", "D", r"image \+0x18[e-f]:|image \+0x19[01]:"),
+    ("dist-constant", "D", r"GLOBAL \+0xd4[c-f]:"), ("dist-truncate", "L", r"dist-tie\S* \S+ \d+ gd4c:"),
+    ("box-exclusive", "L", r"box-\S+ \S+ \d+ i9126:"), ("tbox-round", "L", r"tbox-\S+ \S+ \d+ i9126:"),
+    ("tbox-no-swap", "L", r"@[0-9a-f,]*\b7087f6\b"), ("tbox-half", "L", r"tbox-\S+ \S+ \d+ i9126:"),
+    ("unpack-no-shift", "D", r"image \+0x48b[ef]:"), ("mirror-relative-edx", "L", r"queue-\S+ end \d+ edx:"),
+]
+POSITION_UNSCORED = ("rel-alt-early",)
+POSITION_D = frozenset(name for name, lane, _ in POSITION_ROWS if lane == "D")
+POSITION_WITNESS = {name: witness for name, _, witness in POSITION_ROWS}
+
+
+def position_entries(source_text, lane="D"):
+    """The g2n rows of one lane for this source's form (D: scored here, plus the unscored rel-alt-early)."""
+    typed = POSITION_TYPED in source_text
+    edits = POSITION_CANDIDATE_EDITS if typed else POSITION_BASELINE_EDITS
+    names = [name for name, row_lane, _ in POSITION_ROWS if row_lane == lane]
+    if lane == "D":
+        names += list(POSITION_UNSCORED)
+    return {name: (name, *edits[name]) for name in names if name in edits}
+
+
+def position_witness(name, output):
+    """A D row counts only with its witness in the default walk's difference report."""
+    witness = POSITION_WITNESS.get(name)
+    return witness is None or re.search(rf"^scenario \d+: after op \d+, {witness}", output, re.M) is not None
+
+
 def entries_for_source(source_text, broad=False):
     observed_flat = "_g3dflb" in source_text
     flat = {entry[0]: entry for entry in FLAT_BREAKS}
@@ -2079,10 +2186,12 @@ def entries_for_source(source_text, broad=False):
     available.update((name, entry) for name, entry in transforms.items() if name not in TRANSFORM_MUTATIONS)
     available.update(mesh_entries(source_text))
     available.update(program_entries(source_text))
+    available.update(position_entries(source_text))
     return [entry for name, entry in available.items()
             if all(observer in source_text for observer in ENTRY_OBSERVERS.get(name, ()))
             and (name != "ground-count-word" or "_g3dtfb" in source_text)
-            and (broad or name in FOCUSED_BREAKS or name in surface or name in LINE_NEW or name in TRANSFORM_MUTATIONS or name in MESH_MUTATIONS or name in PROGRAM_NEW)]
+            and (broad or name in FOCUSED_BREAKS or name in surface or name in LINE_NEW or name in TRANSFORM_MUTATIONS or name in MESH_MUTATIONS or name in PROGRAM_NEW
+                or name in POSITION_D or name in POSITION_UNSCORED)]
 
 
 # The first odd X-high and Y-low crossings are outbound. The saved-slot
@@ -2434,7 +2543,7 @@ def scored_verdict(entry, run, last, dispatch, line_focus, transform_focus, sour
                   if name in PROGRAM_WITNESSES else
                   program_cross_ok(name, run.stdout, program_tree(source_text),
                                    required=full_run and "_g3dprg" in source_text and not archive))
-    caught = (not lane_fault and program_ok and completed_difference and transform_ok and line_ok and bool(witnessed) and bool(flat_fields) and
+    caught = (not lane_fault and program_ok and position_witness(name, run.stdout) and completed_difference and transform_ok and line_ok and bool(witnessed) and bool(flat_fields) and
               st_pc_marker_witness(name, run.stdout) and surface_consistent and
               mesh_witness(name, run.stdout, "_g3dsfb" in source_text) and
               surface_witness(name, run.stdout, observed="_g3dsfb" in source_text))

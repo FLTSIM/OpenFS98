@@ -806,7 +806,19 @@
       "mesh-polygon-close",
       "mesh-first-latch",
       "mesh-map-width",
-      "mesh-handler-align"
+      "mesh-handler-align",
+      "rel-lon-borrow",
+      "rel-lon-high",
+      "rel-alt-borrow",
+      "rel-lat-shift",
+      "eye-x-field",
+      "eye-y-sign",
+      "turn-depth-inverted",
+      "turn-shift16",
+      "turn-add-sub",
+      "dist-constant",
+      "unpack-no-shift",
+      "rel-alt-early"
     ],
     "gauge_breaks.py": [
       "737flaps-install-order",

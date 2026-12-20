@@ -325,6 +325,18 @@ static flat_vertex read_vertex(uint32_t address)
     return vertex;
 }
 
+/* a 48-bit value (a word, then a dword) in the low 48 bits */
+static uint64_t load48(uint32_t address)
+{
+    return (uint64_t)M32(address + 2) << 16 | M16(address);
+}
+
+static void store48(uint32_t address, uint64_t value)
+{
+    M16(address) = (uint16_t)value;
+    M32(address + 2) = (uint32_t)(value >> 16);
+}
+
 static point_words read_point_words(uint32_t address)
 {
     point_words words;
@@ -5962,112 +5974,56 @@ static void op_value_point(void)
 #define UTIL_LON_TO_M(lon, lat, out)  (eax = IMP3(UTIL, 0x48, lon, lat, out))
 #define UTIL_ROTATE(angles, v, out)   (eax = IMP3(UTIL, 0x4c, angles, v, out))
 
-/* 0x206e686c -- the object whose record is at eax relative to the eye, into
- * GLOBAL +0x2fc (the longitude difference in metres, UTIL +0x48, at the
- * eye's latitude), +0x30a and +0x316 (altitude and latitude, 48-bit);
- * 0x206f917e and 0x206f9180 cleared. */
-static void object_relative(void)
+/* 0x206e686c -- the object whose record is at `record` relative to the
+ * eye, into GLOBAL +0x2fc (the longitude difference in metres, UTIL +0x48,
+ * at the eye's latitude), +0x30a and +0x316 (altitude and latitude,
+ * 48-bit); 0x206f917e and 0x206f9180 cleared.  The record can be a GLOBAL
+ * variable aliasing these outputs, so each part is read where retail reads
+ * it. */
+static void object_relative(fs98_addr record)
 {
-    uint32_t keep_esi = esi, r;
-    uint16_t borrow;
+    uint32_t g;
+    uint64_t lon;
 
-    esi = eax;
     M16(V(0x206f917e)) = 0;
     M16(V(0x206f9180)) = 0;
-    edi = G;
-    SET_AX(M16(edi + 0x5ba));
-    ecx = M32(edi + 0x5bc);
-    edx = sar32(ecx, 16);
-    r = (uint32_t)AX - M16(esi + 0xa);
-    SET_AX(r);
-    borrow = (r >> 16) & 1;
-    r = (uint32_t)CX - M16(esi + 0xc) - borrow;
-    SET_CX(r);
-    borrow = (r >> 16) & 1;
-    SET_DX(DX - M16(esi + 0xe) - borrow);
-    ebx = edi + 0x5b0;
-    M16(V(0x206fd892)) = AX;
-    M16(V(0x206fd894)) = CX;
-    M16(V(0x206fd896)) = DX;
-    ecx = edi + 0x2fc;
-    {
-        uint32_t s = esi;
-
-        UTIL_LON_TO_M(V(0x206fd890), ebx, ecx);
-        esi = s;
-    }
-    {
-        uint64_t v, w;
-
-        eax = M32(edi + 0x5c4);
-        edx = (edx << 16) | (eax >> 16);        /* shld edx,eax,0x10 */
-        eax <<= 16;
-        SET_AX(M16(edi + 0x5c2));
-        v = (uint64_t)DX << 32 | eax;
-        w = (uint64_t)M16(esi + 0x16) << 32 | M32(esi + 0x12);
-        v -= w;
-        eax = (uint32_t)v;
-        SET_DX((uint16_t)(v >> 32));
-        M16(edi + 0x30a) = AX;
-        eax = (eax >> 16) | (edx << 16);        /* shrd eax,edx,0x10 */
-        M32(edi + 0x30c) = eax;
-        eax = M32(edi + 0x5b4);
-        edx = (edx << 16) | (eax >> 16);
-        eax <<= 16;
-        SET_AX(M16(edi + 0x5b2));
-        v = (uint64_t)DX << 32 | eax;
-        w = (uint64_t)M16(esi + 6) << 32 | M32(esi + 2);
-        v -= w;
-        eax = (uint32_t)v;
-        SET_DX((uint16_t)(v >> 32));
-        M16(edi + 0x316) = AX;
-        eax = (eax >> 16) | (edx << 16);
-        M32(edi + 0x318) = eax;
-    }
-    esi = keep_esi;
+    g = G;
+    lon = load48(g + 0x5ba) - load48(record + 0xa);
+    M16(V(0x206fd892)) = (uint16_t)lon;
+    M16(V(0x206fd894)) = (uint16_t)(lon >> 16);
+    M16(V(0x206fd896)) = (uint16_t)(lon >> 32);
+    UTIL_LON_TO_M(V(0x206fd890), g + 0x5b0, g + 0x2fc);
+    store48(g + 0x30a, load48(g + 0x5c2) - load48(record + 0x12));
+    store48(g + 0x316, load48(g + 0x5b2) - load48(record + 2));
 }
 
 /* 0x206e69cd -- once (0x206f917e), the eye relative to the reference and
  * to the object: x (0x206f9182, 0x206f9186) from the longitude difference
  * in metres less GLOBAL +0x2fe, y (0x206f918a) and z (0x206f918e,
- * 0x206f9192) from altitude and latitude, each negated. */
-static void eye_in_object(void)
+ * 0x206f9192) from altitude and latitude, each negated.  The unturned
+ * 16.16 basis, x, y and z, re-read on every path. */
+static flat_vertex eye_in_object(void)
 {
-    uint32_t r;
+    if (M16(V(0x206f917e)) == 0) {
+        uint32_t g = G, value;
+        uint64_t lon = load48(g + 0x5ba) - load48(g + 0x56a);
 
-    if (M16(V(0x206f917e)) != 0)
-        return;
-    edi = G;
-    SET_AX(M16(edi + 0x5ba));
-    ecx = M32(edi + 0x5bc);
-    r = (uint32_t)AX - M16(edi + 0x56a);
-    SET_AX(r);
-    ecx = ecx - M32(edi + 0x56c) - ((r >> 16) & 1);
-    M32(V(0x206fd894)) = ecx;
-    M16(V(0x206fd892)) = AX;
-    ecx = edi + 0x5b0;
-    UTIL_LON_TO_M(V(0x206fd890), ecx, V(0x206fd898));
-    SET_AX(M16(V(0x206fd89c)));
-    eax <<= 16;
-    SET_AX(M16(V(0x206fd89a)));
-    eax -= M32(edi + 0x2fe);
-    eax = (uint32_t)-(int32_t)eax;
-    M32(V(0x206f9182)) = eax;
-    M32(V(0x206f9186)) = eax;
-    edi = G;
-    eax = M32(edi + 0x5c2);
-    eax -= M32(edi + 0x572);
-    eax -= M32(edi + 0x30a);
-    eax = (uint32_t)-(int32_t)eax;
-    M32(V(0x206f918a)) = eax;
-    edi = G;
-    eax = M32(edi + 0x5b2);
-    eax -= M32(edi + 0x562);
-    eax -= M32(edi + 0x316);
-    eax = (uint32_t)-(int32_t)eax;
-    M32(V(0x206f918e)) = eax;
-    M32(V(0x206f9192)) = eax;
-    M16(V(0x206f917e)) = 1;
+        M32(V(0x206fd894)) = (uint32_t)(lon >> 16);
+        M16(V(0x206fd892)) = (uint16_t)lon;
+        UTIL_LON_TO_M(V(0x206fd890), g + 0x5b0, V(0x206fd898));
+        value = 0u - (M32(V(0x206fd89a)) - M32(g + 0x2fe));
+        M32(V(0x206f9182)) = value;
+        M32(V(0x206f9186)) = value;
+        g = G;
+        value = 0u - (M32(g + 0x5c2) - M32(g + 0x572) - M32(g + 0x30a));
+        M32(V(0x206f918a)) = value;
+        g = G;
+        value = 0u - (M32(g + 0x5b2) - M32(g + 0x562) - M32(g + 0x316));
+        M32(V(0x206f918e)) = value;
+        M32(V(0x206f9192)) = value;
+        M16(V(0x206f917e)) = 1;
+    }
+    return (flat_vertex){M32(V(0x206f9186)), M32(V(0x206f918a)), M32(V(0x206f9192))};
 }
 
 /* p << 17 of a 64-bit product, as shld edx,eax,0x11 / shl eax,0x11 */
@@ -6081,47 +6037,42 @@ static uint64_t times_heading(uint16_t a, uint32_t b)
 /* 0x206e6aa8 -- once (0x206f9180), x and z turned by the heading at
  * 0x206f9198 (UTIL +0x2c's sine and cosine at 0x206f91f5/0x206f91fb) when
  * 0x206f9196 is set, as they are otherwise; a heading of 0 with
- * 0x206f9196 set leaves them and the flag as they were. */
-static void eye_in_object_turned(void)
+ * 0x206f9196 set leaves them and the flag as they were.  The turned 16.16
+ * basis, x, y and z, re-read on every path. */
+static flat_vertex eye_in_object_turned(void)
 {
-    uint64_t a, b, c;
+    (void)eye_in_object();
+    if (M16(V(0x206f9180)) == 0) {
+        if (M16(V(0x206f9196)) == 0) {
+            M32(V(0x206f9182)) = M32(V(0x206f9186));
+            M32(V(0x206f918e)) = M32(V(0x206f9192));
+            M16(V(0x206f9180)) = 1;
+        } else {
+            uint16_t heading = M16(V(0x206f9198));
 
-    eye_in_object();
-    if (M16(V(0x206f9180)) != 0)
-        return;
-    if (M16(V(0x206f9196)) == 0) {
-        eax = M32(V(0x206f9186));
-        M32(V(0x206f9182)) = eax;
-        eax = M32(V(0x206f9192));
-        M32(V(0x206f918e)) = eax;
-        M16(V(0x206f9180)) = 1;
-        return;
+            if (heading != 0) {
+                uint64_t a, b, c;
+
+                UTIL_SINCOS(heading, V(0x206f91f5), V(0x206f91fb));
+                a = times_heading(M16(V(0x206f91fb)), M32(V(0x206f9186)));
+                M32(V(0x206fd1c0)) = (uint32_t)a;
+                M32(V(0x206fd1c4)) = (uint32_t)(a >> 32);
+                b = times_heading(M16(V(0x206f91f5)), M32(V(0x206f9186)));
+                M32(V(0x206fd1d0)) = (uint32_t)b;
+                M32(V(0x206fd1d4)) = (uint32_t)(b >> 32);
+                c = times_heading(M16(V(0x206f91f5)), M32(V(0x206f9192)));
+                M32(V(0x206fd1c8)) = (uint32_t)c;
+                M32(V(0x206fd1cc)) = (uint32_t)(c >> 32);
+                M32(V(0x206f9182)) = (uint32_t)((a - c) >> 32);
+                c = times_heading(M16(V(0x206f91fb)), M32(V(0x206f9192)));
+                M32(V(0x206fd1c8)) = (uint32_t)c;
+                M32(V(0x206fd1cc)) = (uint32_t)(c >> 32);
+                M32(V(0x206f918e)) = (uint32_t)((c + b) >> 32);
+                M16(V(0x206f9180)) = 1;
+            }
+        }
     }
-    SET_BX(M16(V(0x206f9198)));
-    if (BX == 0)
-        return;
-    UTIL_SINCOS(BX, V(0x206f91f5), V(0x206f91fb));
-    a = times_heading(M16(V(0x206f91fb)), M32(V(0x206f9186)));
-    M32(V(0x206fd1c0)) = (uint32_t)a;
-    M32(V(0x206fd1c4)) = (uint32_t)(a >> 32);
-    b = times_heading(M16(V(0x206f91f5)), M32(V(0x206f9186)));
-    M32(V(0x206fd1d0)) = (uint32_t)b;
-    M32(V(0x206fd1d4)) = (uint32_t)(b >> 32);
-    c = times_heading(M16(V(0x206f91f5)), M32(V(0x206f9192)));
-    M32(V(0x206fd1c8)) = (uint32_t)c;
-    M32(V(0x206fd1cc)) = (uint32_t)(c >> 32);
-    a -= c;
-    eax = (uint32_t)a;
-    edx = (uint32_t)(a >> 32);
-    M32(V(0x206f9182)) = edx;
-    c = times_heading(M16(V(0x206f91fb)), M32(V(0x206f9192)));
-    M32(V(0x206fd1c8)) = (uint32_t)c;
-    M32(V(0x206fd1cc)) = (uint32_t)(c >> 32);
-    c += b;
-    eax = (uint32_t)c;
-    edx = (uint32_t)(c >> 32);
-    M32(V(0x206f918e)) = edx;
-    M16(V(0x206f9180)) = 1;
+    return (flat_vertex){M32(V(0x206f9182)), M32(V(0x206f918a)), M32(V(0x206f918e))};
 }
 
 /* 0x206f1fb0 -- 0x73, the eye in a box: on past the instruction when the
@@ -6129,29 +6080,22 @@ static void eye_in_object_turned(void)
  * each within their signed ranges, to the target otherwise. */
 static void op_eye_in_box(void)
 {
-    uint32_t i;
-    static const uint32_t at[3] = { 0x206f9184, 0x206f918c, 0x206f9190 };
+    uint32_t opcode_pc = esi, at = opcode_pc + 4, target, i;
+    flat_vertex eye = eye_in_object_turned();
+    uint16_t word[3];
 
-    {
-        uint32_t keep = esi;
-
-        eye_in_object_turned();
-        esi = keep;
-    }
-    ebp = esi;
-    esi += 2;
-    lods16();
-    eax = (uint32_t)(int32_t)(int16_t)AX;
-    ebp += eax;
+    target = opcode_pc + (uint32_t)(int32_t)(int16_t)M16(opcode_pc + 2);
+    word[0] = (uint16_t)(eye.x >> 16);
+    word[1] = (uint16_t)(eye.y >> 16);
+    word[2] = (uint16_t)(eye.depth >> 16);
     for (i = 0; i < 3; i++) {
-        SET_AX(M16(V(at[i])));
-        if ((int16_t)AX < (int16_t)M16(esi) || (int16_t)AX > (int16_t)M16(esi + 2)) {
-            M32(V(0x206f9126)) = ebp;
+        if ((int16_t)word[i] < (int16_t)M16(at) || (int16_t)word[i] > (int16_t)M16(at + 2)) {
+            M32(V(0x206f9126)) = target;
             return;
         }
-        esi += 4;
+        at += 4;
     }
-    M32(V(0x206f9126)) = esi;
+    M32(V(0x206f9126)) = at;
 }
 
 /* x + sign(x) + the top bit of the fraction: cwd / add lo,lo / adc hi,dx */
@@ -6168,68 +6112,31 @@ static uint16_t round_word(uint16_t hi, uint16_t lo)
  * to the target otherwise. */
 static void op_eye_in_turned_box(void)
 {
-    uint16_t bp_, cx_, di_;
-    uint32_t keep;
+    uint32_t opcode_pc = esi, i;
+    flat_vertex eye = eye_in_object();
+    uint16_t x = (uint16_t)((eye.x >> 16) - M16(opcode_pc + 4));
+    uint16_t y = (uint16_t)((eye.y >> 16) - M16(opcode_pc + 6));
+    uint16_t z = (uint16_t)((eye.depth >> 16) - M16(opcode_pc + 8));
+    uint16_t v[3];
+    static const uint32_t ext[3] = { 0xa, 0xc, 0xe };
 
-    keep = esi;
-    eye_in_object();
-    esi = keep;
-    SET_DX(M16(V(0x206f9188)) - M16(esi + 4));
-    SET_CX(M16(V(0x206f918c)) - M16(esi + 6));
-    SET_DI(M16(V(0x206f9194)) - M16(esi + 8));
-    keep = esi;
-    SET_AX(M16(esi + 0x10));
-    SET_BX(M16(esi + 0x12));
-    SET_SI(M16(esi + 0x14));
-    {
-        uint16_t t = CX;
-
-        SET_CX(SI);
-        SET_SI(t);
-    }
-    SET_AX(-AX);
-    SET_BX(-BX);
-    SET_CX(-CX);
-    M16(V(0x207087f2)) = AX;
-    M16(V(0x207087f4)) = BX;
-    M16(V(0x207087f6)) = CX;
-    M16(V(0x207087f8)) = DX;
-    M16(V(0x207087fa)) = SI;
-    M16(V(0x207087fc)) = DI;
+    M16(V(0x207087f2)) = (uint16_t)-M16(opcode_pc + 0x10);
+    M16(V(0x207087f4)) = (uint16_t)-M16(opcode_pc + 0x12);
+    M16(V(0x207087f6)) = (uint16_t)-M16(opcode_pc + 0x14); /* xchg si,cx */
+    M16(V(0x207087f8)) = x;
+    M16(V(0x207087fa)) = y;
+    M16(V(0x207087fc)) = z;
     UTIL_ROTATE(V(0x207087f2), V(0x207087f8), V(0x207087fe));
-    SET_AX(M16(V(0x207087fe)));
-    SET_DX(M16(V(0x20708800)));
-    SET_BX(M16(V(0x20708802)));
-    SET_CX(M16(V(0x20708804)));
-    SET_SI(M16(V(0x20708806)));
-    SET_DI(M16(V(0x20708808)));
-    bp_ = round_word(DX, AX);
-    cx_ = round_word(CX, BX);
-    di_ = round_word(DI, SI);
-    SET_AX(DI);                                 /* mov ax,di / cwd, before adc */
-    SET_DX((int16_t)DI < 0 ? 0xffff : 0);
-    SET_BX(BX + BX);
-    SET_SI(SI + SI);
-    SET_BP(bp_);
-    SET_CX(cx_);
-    SET_DI(di_);
-    esi = keep;
-    {
-        static const uint32_t ext[3] = { 0xa, 0xc, 0xe };
-        uint16_t v[3] = { bp_, cx_, di_ };
-        uint32_t i;
+    v[0] = round_word(M16(V(0x20708800)), M16(V(0x207087fe)));
+    v[1] = round_word(M16(V(0x20708804)), M16(V(0x20708802)));
+    v[2] = round_word(M16(V(0x20708808)), M16(V(0x20708806)));
+    for (i = 0; i < 3; i++) {
+        uint16_t e = M16(opcode_pc + ext[i]);
+        uint16_t a = (uint16_t)((e >> 1) + v[i]);
 
-        for (i = 0; i < 3; i++) {
-            uint16_t e = M16(esi + ext[i]);
-            uint16_t a = (uint16_t)((e >> 1) + v[i]);
-
-            SET_AX(a - e);
-            if (a >= e) {
-                eax = (uint32_t)(int32_t)(int16_t)M16(esi + 2);
-                esi += eax;
-                M32(V(0x206f9126)) = esi;
-                return;
-            }
+        if (a >= e) {
+            M32(V(0x206f9126)) = opcode_pc + (uint32_t)(int32_t)(int16_t)M16(opcode_pc + 2);
+            return;
         }
     }
     M32(V(0x206f9126)) += 0x16;
@@ -6296,7 +6203,7 @@ static void op_shadow(void)
     M16(V(0x206f91c9)) = (uint16_t)v;
     M32(V(0x206f91cb)) = (uint32_t)(v >> 16);
     eax = V(0x206f91bf);
-    object_relative();
+    object_relative(eax);
     if (M16(V(0x206fd8dd)) == 0)
         goto on;
     {
@@ -6359,17 +6266,15 @@ static void op_own_shadow(void)
 /* 0x206e694a -- the object's distance, GLOBAL +0xd4c: the square root of
  * the sum of the squares of the three 48-bit offsets (GLOBAL +0x2fe, +0x30a,
  * +0x316, each as a qword with 16 zero bits below), each times the double
- * at 0x206fd8c0, rounded by fistp (the low dword kept). */
-static void object_distance(void)
+ * at 0x206fd8c0, rounded by fistp (the low dword kept, and returned). */
+static uint32_t object_distance(void)
 {
     int64_t q[3], r;
-    uint32_t i;
+    uint32_t g = G, i;
     static const uint32_t at[3] = { 0x2fe, 0x30a, 0x316 };
 
-    edi = G;
     for (i = 0; i < 3; i++)
-        q[i] = (int64_t)((uint64_t)M32(edi + at[i] + 2) << 32 |
-                         (uint32_t)M16(edi + at[i]) << 16);
+        q[i] = (int64_t)(load48(g + at[i]) << 16);
 #if G3D_FP_X87
     __asm__ __volatile__ ("fildll %1\n\tfmull %4\n\tfmul %%st(0), %%st\n\t"
                           "fildll %2\n\tfmull %4\n\tfmul %%st(0), %%st\n\tfaddp\n\t"
@@ -6392,8 +6297,8 @@ static void object_distance(void)
                                                   : (int64_t)nearbyintl(d);
     }
 #endif
-    eax = (uint32_t)r;
-    M32(edi + 0xd4c) = eax;
+    M32(g + 0xd4c) = (uint32_t)r;
+    return (uint32_t)r;
 }
 
 /* 0x206e6606 -- 0x34, an object's scale: GLOBAL +0xd42 from +0xd44, the
@@ -6488,7 +6393,7 @@ static void op_object_scale(void)
     esi = M32(V(0x206f9126));
     SET_AX(M16(esi + 4));
     if (AX != 0) {
-        object_distance();
+        eax = object_distance();
         esi = M32(V(0x206f9126));
         edi = G;
         if (M8(edi + 0xd4f) != 0)
@@ -6549,29 +6454,23 @@ static void object_from_queue(void)
     M32(ebx + 0xd4c) = eax;
 }
 
-/* 0x206e6821 -- a position packed in 18 bytes at eax into a record at
- * 0x206fd8a6 (eax then points at it), unless bit 0 of 0x206fd8be, shifted
- * out, says eax is a record already. */
-static void unpack_position(void)
+/* 0x206e6821 -- a position packed in 18 bytes at `p` into a record at
+ * 0x206fd8a6, returned, unless bit 0 of 0x206fd8be, shifted out, says `p`
+ * is a record already (returned as it is). */
+static fs98_addr unpack_position(fs98_addr p)
 {
     uint16_t w = M16(V(0x206fd8be));
 
     M16(V(0x206fd8be)) = w >> 1;
     if (w & 1)
-        return;
-    SET_CX(M16(eax));
-    M16(V(0x206fd8a8)) = CX;
-    ecx = M32(eax + 2);
-    M32(V(0x206fd8aa)) = ecx;
-    SET_CX(M16(eax + 6));
-    M16(V(0x206fd8b0)) = CX;
-    ecx = M32(eax + 8);
-    M32(V(0x206fd8b2)) = ecx;
-    SET_CX(M16(eax + 0xc));
-    M16(V(0x206fd8b8)) = CX;
-    ecx = M32(eax + 0xe);
-    M32(V(0x206fd8ba)) = ecx;
-    eax = V(0x206fd8a6);
+        return p;
+    M16(V(0x206fd8a8)) = M16(p);
+    M32(V(0x206fd8aa)) = M32(p + 2);
+    M16(V(0x206fd8b0)) = M16(p + 6);
+    M32(V(0x206fd8b2)) = M32(p + 8);
+    M16(V(0x206fd8b8)) = M16(p + 0xc);
+    M32(V(0x206fd8ba)) = M32(p + 0xe);
+    return V(0x206fd8a6);
 }
 
 /* one row of the view matrix (words at m0, m1, m2 off GLOBAL) by the
@@ -6806,9 +6705,9 @@ static int place_object(void)
             return object_eye();
         }
     }
-    unpack_position();
-    object_relative();
-    object_distance();
+    eax = unpack_position(eax);
+    object_relative(eax);
+    eax = object_distance();
     M16(esi + 8) = 0;
     return object_tests();
 }
@@ -6898,14 +6797,14 @@ static void object_check(int packed)
     }
     if (packed) {
         eax = esi + 0xa;
-        unpack_position();
+        eax = unpack_position(eax);
     } else {
         variable_at(esi + 0xa);
         eax = ebx;
     }
-    object_relative();
+    object_relative(eax);
     if (M16(esi + 4) != 0) {
-        object_distance();
+        eax = object_distance();
         esi = M32(V(0x206f9126));
         edi = G;
         if (M8(edi + 0xd4f) != 0)
@@ -6981,6 +6880,17 @@ static void queue_search(void)
  * instruction's address pushed: it pops that into 0x206f91b7 and returns
  * to the old context as a code address.  Here it pops both and answers 1,
  * a deliberate fix of a crash (docs/modules/g3d.md). */
+/* 0x206e686c's ECX and EDX, read on queue_prepare's refusal paths and
+ * republished by +0x38: GLOBAL +0x2fc, and the altitude's and latitude's
+ * top words.  Deleted when g2x converts queue_prepare. */
+static void publish_relative(void)
+{
+    uint32_t g = G;
+
+    ecx = g + 0x2fc;
+    edx = (uint32_t)M16(g + 0x30e) << 16 | M16(g + 0x31a);
+}
+
 static int queue_prepare(void)
 {
     uint32_t keep_ctx, keep_esi;
@@ -7018,7 +6928,7 @@ static int queue_prepare(void)
     }
     M32(esi + 0x1a) = M32(V(0x206f91d9));
 packed:
-    unpack_position();
+    eax = unpack_position(eax);
     goto relative;
 variable:
     ebx = (uint32_t)(int32_t)(int16_t)AX;
@@ -7028,7 +6938,8 @@ relative:
     {
         uint32_t e = edi;
 
-        object_relative();
+        object_relative(eax);
+        publish_relative();
         edi = e;
     }
     esi = G;
@@ -7047,7 +6958,7 @@ relative:
     {
         uint32_t e = edi;
 
-        object_distance();
+        eax = object_distance();
         edi = e;
     }
     M32(edi + 4) = eax;
@@ -10312,15 +10223,44 @@ static void building_1(void) { building_kind(1); }
 static void building_2(void) { building_kind(2); }
 static void building_3(void) { building_kind(3); }
 
+/* 0x206e6aa8's registers as retail leaves them for the building code,
+ * which runs with their high halves (conservative; deleted when g2q
+ * converts op_building).  The flags and ECX/EDX are as at the call. */
+static void publish_eye_turned(uint16_t eye_done, uint16_t turned, uint16_t depth,
+                               uint32_t entry_ecx, uint32_t entry_edx)
+{
+    ecx = entry_ecx;
+    edx = entry_edx;
+    if (eye_done == 0) {
+        eax = M32(V(0x206f9192));
+        ecx = G + 0x5b0;
+        edi = G;
+    }
+    if (turned != 0)
+        return;
+    if (depth == 0) {
+        eax = M32(V(0x206f9192));
+        return;
+    }
+    SET_BX(M16(V(0x206f9198)));
+    if (BX == 0)
+        return;
+    eax = M32(V(0x206fd1c8)) + M32(V(0x206fd1d0));
+    edx = M32(V(0x206f918e));
+}
+
 /* 0x206e997d -- 0x49, a building: the eye in the object (0x206e6aa8); the
  * operand's +4 to 0x206f931c; its first word the colours (0x206f931a: the
  * low three bits, or 0xffff when negative) and the kind (bits 4 and 3, or
  * the low two when negative); position, sizes from the next six words. */
 static void op_building(void)
 {
-    uint32_t keep_esi = esi;
+    uint32_t keep_esi = esi, entry_ecx = ecx, entry_edx = edx;
+    uint16_t eye_done = M16(V(0x206f917e)), turned = M16(V(0x206f9180));
+    uint16_t depth = M16(V(0x206f9196));
 
-    eye_in_object_turned();
+    (void)eye_in_object_turned();
+    publish_eye_turned(eye_done, turned, depth, entry_ecx, entry_edx);
     esi = keep_esi;
     SET_AX(M16(esi + 4));
     M16(V(0x206f931c)) = AX;
@@ -13004,7 +12944,7 @@ static void tile_eye(void)
 {
     uint32_t a = eax, b = ebx, c = ecx, d = edx, s = esi, i = edi, p = ebp;
 
-    eye_in_object_turned();
+    (void)eye_in_object_turned();
     eax = a, ebx = b, ecx = c, edx = d, esi = s, edi = i, ebp = p;
 }
 
@@ -13126,7 +13066,7 @@ static void tile_scatter_cell(void)
     SET_DX((int16_t)M16(V(0x206fdc5b)) < 0 ? 0xffff : 0);
     M16(edi + 0x318) = BX;
     M16(edi + 0x31a) = CX;
-    object_distance();
+    eax = object_distance();
     SET_AX(M16(V(0x206fdc59)));
     SET_DX((int16_t)AX < 0 ? 0xffff : 0);
     SET_AX(AX ^ DX);

@@ -364,6 +364,17 @@
 - The `0x206e37a8` restored-PC observation is a companion gate (`-DG3D_NATIVE_PC` in `tools/difftest/g3d_program_suite.inc`, run by the queue's `native_pc.py`), not a key in `tools/g3d_program_witnesses.json`, so existing witnesses stay byte-identical. Folding it into the default stream needs a witness refresh.
 - Timing: the full queue took 10:26:23 against the 3–4 h target (g2l 6:10:43). Private jobs grew to 7:42 with the six paired MAIN N=20000 suites and per-width probe executions. A faster queue is open work.
 
+## Story 1.9g2n (2026-12-17)
+
+- source_spec: `docs/implementation/spec-1-9g2n-g3d-geographic-position-and-basis.md`
+- Register publications to delete when their callers are converted: `publish_relative` and `eax = object_distance()` in `queue_prepare` (g2x, with the `+0x38` exits); `eax = object_distance()` at `op_object_scale`, `place_object` and `object_check` (g2o); `publish_eye_turned` in `op_building` (g2q); `eax = object_distance()` in the tile scatter (g2s, the tile-scatter checkpoint of the g2g plan; its EAX high half is not audited).
+- `load48`/`store48` adopters: the same 48-bit idiom is still inline in `op_shadow` (the two 48-bit subtractions) and the tile height (`tile_scatter_cell`); left alone by the spec.
+- The aliased-record fixture (a `0x3a`/`0x4c` variable record at GLOBAL `+0x2e5..0x2ec` aliasing the relative outputs) was not built, by the user's decision (D6): retail read order is kept exactly and the lane tests image records only. The default walk's variable table already draws those addresses.
+- "Dead" register residues are dead in the companion lane, the default walk at N=2000, g2m's stock pass and one N=20000 run, not in every reachable state.
+- Evidence: the full queue passed 2026-12-20 (`~/openfs98-verify/p19g2n/run.LoszO2/queue.done`, seal `37d2e2d8`); see the spec's Verification section.
+- Timing: 10:49:13 against the 3–4 h target. The queue reuse plan (T1–T6) records its bindings but skips nothing (`SKIPS_WIRED = False`); T1's binding checks less than the spec lists and must be completed before any skip is wired. A faster queue remains open work.
+- The g2n queue's inherited g2m caller/device/spot/program probes run with masked pairing (user, 2026-12-19). A later slice that relocates G3D code reuses `masked_probes_lib.py`; one that changes those probes' record formats must extend its recognised formats, because unrecognised code addresses fail.
+
 ## Deferred from: FRAMELOCK +0x10 flag-word fix (2026-12-18)
 
 - source_spec: `docs/implementation/spec-framelock-linkage-flag-word.md`

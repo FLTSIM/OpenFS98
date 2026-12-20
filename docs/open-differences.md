@@ -231,6 +231,21 @@ destination explicitly through the typed entries, matching CD's GLOBAL
 and modeled-EDI values; the caller matrix in
 `~/openfs98-verify/p19g2m/run.LBVdsr` records each site per build.
 
+**G3D's object distance off x86 (Story 1.9g2n).** `object_distance`
+(CD `206e694a`) keeps two branches. x86 runs the CD's own x87 sequence
+under the caller's control word. Every other build uses a `long double`
+sum and `nearbyintl`; no harness compiles that branch (`FS98_PORTABLE_FP`
+is set only for `g3d_mesh.c`), and it ignores the 24-bit x87 precision the
+game runs under Direct3D. Kept unchanged by the user's decision (2026-12-17).
+
+**ABI-off ECX/EDX after G3D's UTIL calls (Story 1.9g2n).** The geographic
+routines call UTIL `+0x2c/+0x48/+0x4c` through `import_call`, which
+captures ECX and EDX after the call. In ABI-off builds the UTIL slots hold
+plain C functions, so those values are compiler residue and differ from
+the ABI-off baseline. Nothing reads them: the values that a caller reads
+(`+0x38`'s ECX/EDX and 0x49's registers) are now published explicitly and
+follow retail in both ABIs, which also differs from the ABI-off baseline.
+
 **MAIN register boundaries (Story 1.9g).** `+0xc0` restores incoming ecx
 and edx on every OpenFS98 path. Retail does so on guarded paths and can
 return HG2D's ecx and edx after drawing at `207e17ce` or `207e18b8`.

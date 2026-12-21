@@ -112,13 +112,41 @@ def literal_calls(path):
     return lanes, attrs, strings, imported
 
 
+def runner_imports_delegate(path, delegate):
+    """Require an absolute, module-level import of the audited delegate."""
+    module = Path(delegate).stem
+    tree = ast.parse(path.read_text())
+    return any(
+        (isinstance(node, ast.Import) and any(alias.name == module for alias in node.names))
+        or (isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == module)
+        for node in tree.body
+    )
+
+
+def coverage_gate():
+    """Every `tools/*_breaks.py` must be named by the manifest, and every manifest row's file must exist."""
+    listed = {file for _, file, _, _ in mf.E}
+    actual = {path.name for path in TOOLS.glob('*_breaks.py') if path.is_file()}
+    for missing in sorted(actual - listed):
+        fail('%s: not covered by the fixture manifest' % missing)
+    for filename in sorted(listed - actual):
+        if not (TOOLS / filename).is_file():
+            fail('%s: manifest row names a file that is missing from the tree' % filename)
+    count('coverage gate files', len(actual))
+
+
 def entries_gate():
     for row, file, sites, extra in mf.E:
         path = TOOLS / file
-        holder = TOOLS / extra['delegate'] if 'delegate' in extra else path
-        if not path.exists():
-            fail('%s: %s is missing' % (row, file))
+        if not path.is_file():
+            continue  # coverage_gate already reports missing manifest files.
+        delegate = extra.get('delegate')
+        holder = TOOLS / delegate if delegate else path
+        if delegate and not holder.is_file():
+            fail('%s: %s is missing its verdict delegate %s' % (row, file, delegate))
             continue
+        if delegate and not runner_imports_delegate(path, delegate):
+            fail('%s: %s does not import its verdict delegate %s' % (row, file, delegate))
         lanes, attrs, strings, imported = literal_calls(holder)
         if not imported:
             fail('%s: %s does not import break_verdict' % (row, holder.name))
@@ -837,7 +865,11 @@ def main():
     args = sys.argv[1:]
     base = args[args.index('--preservation-base') + 1] if '--preservation-base' in args else 'b0a9114'  # cleanup 7, committed (story 1.9g2k)
     replay_dir = Path(args[args.index('--replay') + 1]) if '--replay' in args else Path.home() / 'openfs98-verify'
+    coverage_gate()
     entries_gate()
+    if FAILURES:
+        print('%d FAILURES' % len(FAILURES))
+        return 1
     lane_fixtures()
     special_fixtures()
     function_fixtures()

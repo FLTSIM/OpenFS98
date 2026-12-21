@@ -2,13 +2,6 @@
   summary: Open break coverage found by the CMake re-verification (PANELS' 12 mutants missed at N=3000; SIMSUI init-far and char-digit-end; MAIN open-id/open-answer and G3D plane-facet-skip crashing). Not caused by the port.
   evidence: docs/remaining-work.md "Open from the CMake re-verification"; logs in ~/openfs98-verify/p3-results (panels-breaks-3000.log, simsui-3-2000.log, simsui-probe2.log).
 
-## Deferred from: code review of spec-1-2-cmake-targets-for-every-tools-md-target.md (2026-11-19)
-
-- source_spec: spec-1-2-cmake-targets-for-every-tools-md-target.md
-  summary: Break runners other than the nine already fixed (WINDOW, WINMSG, REALITY, ANALYSIS, MPCHAT, HOST, G3D, PANELS, CONTROLS) may still count a harness crash as a caught break.
-  evidence: Unverified; read each remaining tools/*_breaks.py verdict test.
-  resolved in code: Cleanup 5a (2026-12-10) -- every Python verdict judges one invocation by exit 1 and a whole-line harness record (`tools/break_verdict.py`, checked by `tools/check_break_verdicts.py`); the published counts stay until the strict-count reruns below.
-
 ## Deferred from: Story 1.4, slice 1 (WINMSG and MPCHAT data decompiled, 2026-11-19)
 
 - source_spec: `docs/implementation/spec-1-4-module-data-decompiled-no-raw-dumps-in-git.md`

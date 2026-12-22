@@ -33,6 +33,7 @@
 #include "fs98/linkage.h"
 #include "fs98/host.h"
 #include "fs98/demo.h"
+#include "fs98/divide.h"
 
 #define DEMO_IMAGE_SIZE 0x1168          /* .data's 0x1165, rounded */
 #define DEMO_IMPORTS    0x000
@@ -312,7 +313,6 @@ static uint32_t playing_this(uint32_t path);
 #if !defined(FS98_RETAIL_ABI)
 static controls_dispatch_continuation *controls_continuation;
 #endif
-static void fault_div(void);
 
 /* ---- writing: .text+0x1113..+0x121d ------------------------------------------- */
 
@@ -1790,10 +1790,11 @@ five:
 step:
     edi = G;
     {
-        uint32_t speed = M32(edi + 0x634);
         uint64_t m;
 
-        eax = 0x640000u / speed;
+        /* RETAIL BUG (kept): DEMO-10 -- a replay speed of 0 is not tested: the quotient saturates, and the
+         * key moves by 0xffffffff times the interval. */
+        eax = fs98_div32(0, 0x640000u, M32(edi + 0x634), NULL);
         m = (uint64_t)eax * ecx;
         eax = (uint32_t)(m >> 16);
         M32(S_KEY) += eax;
@@ -2203,8 +2204,9 @@ static void key_long(void)
 /* .text+0x24fe -- after a frame, while applying: the airspeed from the
  * distance between the keys (unless the video gave it), averaged over five
  * frames and ignored above 0x5dc00, and the vertical speed and the pitch
- * rate.  The square root is three Newton steps from a quick estimate; a
- * zero interval divides by zero, as in retail. */
+ * rate.  The square root is three Newton steps from a quick estimate, whose
+ * quotients always fit; the other divides go on with the host's repaired
+ * quotient, as in retail. */
 void derive_speeds(void)
 {
     uint32_t dt, sum_lo, sum_hi, dz;
@@ -2243,25 +2245,17 @@ void derive_speeds(void)
             int i;
 
             for (i = 0; i < 3; i++) {
-                uint64_t q = (((uint64_t)sum_hi << 32) | sum_lo) / ebx;
                 uint64_t a;
 
-                if (q > 0xffffffffu) fault_div();
-                eax = (uint32_t)q;
+                eax = fs98_div32(sum_hi, sum_lo, ebx, NULL);
                 a = (uint64_t)ebx + eax;
                 ebx = (uint32_t)(a >> 1);
             }
         }
         eax = ebx;
-        /* RETAIL BUG (kept): DEMO-10 -- a zero frame interval divides by zero (see fault_div; retail goes on
-         * with the repaired quotient, ours with the next divide, which is by zero too). */
-        if (dt == 0) fault_div();
-        {
-            uint64_t n = (uint64_t)eax << 15, q;
-            q = n / dt;
-            if (q > 0xffffffffu) fault_div();
-            eax = (uint32_t)q;
-        }
+        /* RETAIL BUG (kept): DEMO-10 -- a zero frame interval is not tested: the quotient saturates, and the
+         * limit below then leaves the average alone. */
+        eax = fs98_div32(eax >> 17, eax << 15, dt, NULL);
         edi = G;
         if (eax <= 0x5dc00) {
             uint32_t old;
@@ -2282,35 +2276,16 @@ void derive_speeds(void)
         }
     }
     if (M32(S_VS_SET) == 0) {
-        int64_t n = (int64_t)(int32_t)dz << 16, q;
-
-        /* RETAIL BUG (kept): DEMO-10 -- a zero interval, or a vertical speed that overflows, divides by
-         * zero (see fault_div). */
-        if (dt == 0) fault_div();
-        q = n / (int32_t)dt;
-        if (q != (int32_t)q) fault_div();
-        eax = (uint32_t)q;
+        /* RETAIL BUG (kept): DEMO-10 -- a zero interval, or a vertical speed that overflows, stores the
+         * saturated quotient. */
+        /* RETAIL BUG (fixed, not kept): DEMO-DIVIDE-DISP8 -- both saturate by dt's own sign. */
+        eax = fs98_idiv32((0u - (dz >> 31)) << 16 | dz >> 16, dz << 16, dt, NULL);
         M32(edi + 0x2c8) = eax;
         SET_AX(M16(D + 0x564) - M16(D + 0x57c));
-        n = (int64_t)(int32_t)(eax << 16);
-        q = n / (int32_t)dt;
-        if (q != (int32_t)q) fault_div();
-        eax = (uint32_t)q;
+        eax <<= 16;
+        eax = fs98_idiv32(0u - (eax >> 31), eax, dt, NULL);
         M16(edi + 0x37c) = AX;
     }
-}
-
-/* The #DE retail's div takes: a real one, which the compiler cannot drop as
- * it may a C division by zero. */
-static void fault_div(void)
-{
-    /* RETAIL BUG (kept): DEMO-10 -- the same #DE retail takes.  Not reproduced (DEMO-10): (1) ours divides
-     * through an unsigned divl, so the host's repair saturates unsigned where retail's idivl saturates signed;
-     * (2) retail resumes at the instruction that consumes the repaired quotient, but ours resumes here, inside
-     * a void helper, and the quotient is discarded: after a zero interval ours goes on to the next divide,
-     * also by zero, and after an overflow it stores the truncated quotient.  demodiff stops at the fault, so
-     * the repair is never compared (docs/open-differences.md). */
-    __asm__ volatile("xorl %%ecx, %%ecx\n\tdivl %%ecx" : : : "eax", "ecx", "edx");
 }
 
 /* ---- the command records' handlers: .text+0x265d..+0x2927 ------------------------ */

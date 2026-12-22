@@ -29,7 +29,9 @@ static LONG WINAPI pair_step_handler(EXCEPTION_POINTERS *e)
         c->EFlags |= 0x100u;
     return EXCEPTION_CONTINUE_EXECUTION;
 }
-static uint32_t directed_bad;
+/* Ours apart from the expected values, or the two sides apart; retail apart from the expected values;
+ * and what makes the vector no evidence at all: a fixture assertion, or a call that was abandoned. */
+static uint32_t directed_bad, directed_retail_bad, directed_fixture;
 static const char *directed_vector;
 static const char *directed_case;
 static uint32_t directed_variant;
@@ -154,8 +156,33 @@ static void check_directed(const char *field, uint32_t got, uint32_t want)
     if (got == want) return;
     printf("%s %s %u %s mismatch %s got=%08x want=%08x\n",
            directed_vector, directed_case, directed_variant, cur->name, field, got, want);
-    directed_bad++;
+    if (cur == &retail)
+        directed_retail_bad++;
+    else
+        directed_bad++;
 }
+
+static void check_fixture(const char *field, uint32_t got, uint32_t want)
+{
+    if (got == want) return;
+    printf("%s %s %u %s FIXTURE %s got=%08x want=%08x\n",
+           directed_vector, directed_case, directed_variant, cur->name, field, got, want);
+    directed_fixture++;
+}
+
+/* One call into DEMO: a fault in it, or a runaway, lands here, and the vector gives no verdict. */
+#define DIRECTED_CALL(call) do { \
+        op_reads = op_alerts = 0; \
+        op_started = GetTickCount(); \
+        if (!__builtin_setjmp(fault_jb)) { \
+            in_demo = 1; \
+            call; \
+            in_demo = 0; \
+        } else { \
+            in_demo = 0; \
+            check_fixture("abandoned", 1, 0); \
+        } \
+    } while (0)
 
 static void directed_reset(struct side *s)
 {
@@ -222,7 +249,7 @@ static uint32_t event_context(void)
                         bytes[2] = (uint8_t)word; bytes[3] = (uint8_t)(word >> 8); size = 4;
                     }
                     before = directed_bad;
-                    call_event(0xa51e0000u | events[e], 0x5ea10000u | word);
+                    DIRECTED_CALL(call_event(0xa51e0000u | events[e], 0x5ea10000u | word));
                     printf("event=%02x value=%04x caller=%08x demo=%08x ",
                            events[e], word, caller_edi_block[0x468], DG32(0x11a0));
                     check_event_bytes(fill, bytes, size);
@@ -238,7 +265,7 @@ static uint32_t event_context(void)
         DD32(0x29c) = (uint32_t)(uintptr_t)files;
         DD32(0x4cc) = 0x1fe;
         before = directed_bad;
-        call_event(0xf00d000c, 0xdead2345);
+        DIRECTED_CALL(call_event(0xf00d000c, 0xdead2345));
         check_directed("flush-count", directed_writes, 1);
         check_directed("flushed-tag", (directed_flush[0x1fe] << 8) | directed_flush[0x1ff], 0x2007);
         check_directed("fill", DD32(0x4cc), 2);
@@ -365,10 +392,10 @@ static void pair_row(struct side *s, enum pair_case c, uint32_t v)
     pair_trace = s == &retail && c != PAIR_SCRIPT && c != PAIR_WORD &&
                  c != PAIR_FLAPS && c != PAIR_RECORD && getenv("DEMO_PAIR_TRACE") != NULL;
     if (c == PAIR_DIRTY) {
-        pair_dispatch(pair_ids[v][0], input);
+        DIRECTED_CALL(pair_dispatch(pair_ids[v][0], input));
     } else {
-        s->link->parse((uint32_t)(uintptr_t)&cursor, cursor + sizeof payload, 1,
-                       (uint32_t)(uintptr_t)&done);
+        DIRECTED_CALL(s->link->parse((uint32_t)(uintptr_t)&cursor, cursor + sizeof payload, 1,
+                                     (uint32_t)(uintptr_t)&done));
         check_directed("cursor", cursor - (uint32_t)(uintptr_t)payload, c == PAIR_WORD ? 4 : 2);
         check_directed("end", done, 0);
     }
@@ -480,10 +507,207 @@ static uint32_t demo_pair(void)
     return differences != 0;
 }
 
+/* demo-divides (Story 1.10b3): one frame of a recording through +0x20 for every way DEMO's divides
+ * fault, and their neighbours in range.  The frame tag 0x80 adds 1000 ticks scaled by the replay speed
+ * (0x640001 and above: none; 0x10000: one, dt 32; 0: 0x3e7ffff after the repair, dt 0x8000013f); the
+ * newer key is the seeded one plus the row's differences.  The expected values are worked out from the
+ * inputs with integer arithmetic, apart from either DLL and from divide.h. */
+#define DV_NONE 0x5e417e1u              /* nothing stored: the seeded value stays */
+static const struct dv_row {
+    const char *name;
+    uint32_t speed;                     /* GLOBAL +0x634 */
+    uint32_t given;                     /* by the video: 1 the airspeed, 2 the vertical speed */
+    uint32_t move[3], pitch;            /* newer key less older; move[1] is the height */
+    uint32_t ticks, airspeed;           /* added to the key's time; entering the average */
+    uint32_t climb, pitch_rate;         /* GLOBAL +0x2c8, +0x37c */
+    struct { uint32_t rva, high, low, divisor; } fault[4];     /* retail's, in order */
+} dv_rows[] = {
+    { "ordinary", 0x64, 0, { 0x12c, 0x2000, 0x4b0 }, 0x123, 0x3e8, 0x205c, 0x4000, 0x246,
+      { { 0, 0, 0, 0 } } },
+    { "ordinary-back", 0x64, 0, { 0xfffffed4, 0xffffe000, 0x4b0 }, 0xff00, 0x3e8, 0x205c, 0xffffc000, 0xfe00,
+      { { 0, 0, 0, 0 } } },
+    { "ordinary-fast", 0xfa, 0, { 0xffffdcd8, 0xffffffb3, 0x11170 }, 0x8000, 0x18f, 0x2b2f8, 0xfffffe7f, 0x7e60,
+      { { 0, 0, 0, 0 } } },
+    { "short-interval", 0x10000, 0, { 0x5, 0xfffffffd, 0x9 }, 0x7fff, 0x1, 0x2800, 0xffffe800, 0xf800,
+      { { 0, 0, 0, 0 } } },
+    { "speed-0", 0x0, 0, { 0x1000, 0x0, 0x0 }, 0x100, 0x3e7ffff, 0x0, 0x0, 0x0,
+      { { 0x2f2f, 0x0, 0x640000, 0x0 } } },
+    { "zero-up-up", 0x640001, 0, { 0x12c, 0x2000, 0x4b0 }, 0x123, 0x0, DV_NONE, 0x7fffffff, 0xffff,
+      { { 0x35d0, 0x0, 0x102e0000, 0x0 }, { 0x3637, 0x0, 0x20000000, 0x0 }, { 0x3651, 0x0, 0x1230000, 0x0 } } },
+    { "zero-up-down", 0x640001, 0, { 0x12c, 0x2000, 0x4b0 }, 0xff00, 0x0, DV_NONE, 0x7fffffff, 0x1,
+      { { 0x35d0, 0x0, 0x102e0000, 0x0 }, { 0x3637, 0x0, 0x20000000, 0x0 }, { 0x3651, 0xffffffff, 0xff000000, 0x0 } } },
+    { "zero-down-up", 0x640001, 0, { 0x12c, 0xffffe000, 0x4b0 }, 0x123, 0x0, DV_NONE, 0x80000001, 0xffff,
+      { { 0x35d0, 0x0, 0x102e0000, 0x0 }, { 0x3637, 0xffffffff, 0xe0000000, 0x0 }, { 0x3651, 0x0, 0x1230000, 0x0 } } },
+    { "zero-down-down", 0x640001, 0, { 0x12c, 0xffffe000, 0x4b0 }, 0xff00, 0x0, DV_NONE, 0x80000001, 0x1,
+      { { 0x35d0, 0x0, 0x102e0000, 0x0 }, { 0x3637, 0xffffffff, 0xe0000000, 0x0 }, { 0x3651, 0xffffffff, 0xff000000, 0x0 } } },
+    { "airspeed-one-past", 0x10000, 0, { 0x400000, 0x0, 0x0 }, 0x0, 0x1, DV_NONE, 0x0, 0x0,
+      { { 0x35d0, 0x20, 0x0, 0x20 } } },
+    { "airspeed-unsigned", 0x0, 0, { 0x40000000, 0x0, 0x0 }, 0x0, 0x3e7ffff, 0x3fff, 0x0, 0x0,
+      { { 0x2f2f, 0x0, 0x640000, 0x0 } } },
+    { "root-carry", 0x0, 0, { 0x80000000, 0x80000000, 0x80000000 }, 0x0, 0x3e7ffff, 0xddb3, 0x10000, 0x0,
+      { { 0x2f2f, 0x0, 0x640000, 0x0 } } },
+    { "vspeed-one-past", 0x10000, 0, { 0x0, 0x100000, 0x0 }, 0x0, 0x1, DV_NONE, 0x7fffffff, 0x0,
+      { { 0x3637, 0x10, 0x0, 0x20 } } },
+    { "vspeed-large", 0x10000, 0, { 0x0, 0x40000000, 0x0 }, 0x0, 0x1, DV_NONE, 0x7fffffff, 0x0,
+      { { 0x35d0, 0x2000, 0x0, 0x20 }, { 0x3637, 0x4000, 0x0, 0x20 } } },
+    { "vspeed-large-down", 0x10000, 0, { 0x0, 0xc0000000, 0x0 }, 0x0, 0x1, DV_NONE, 0x80000001, 0x0,
+      { { 0x35d0, 0x2000, 0x0, 0x20 }, { 0x3637, 0xffffc000, 0x0, 0x20 } } },
+    { "vspeed-down-last", 0x10000, 0, { 0x0, 0xfff00000, 0x0 }, 0x0, 0x1, DV_NONE, 0x80000000, 0x0,
+      { { 0, 0, 0, 0 } } },
+    { "vspeed-down-one-past", 0x10000, 0, { 0x0, 0xffefffff, 0x0 }, 0x0, 0x1, DV_NONE, 0x80000001, 0x0,
+      { { 0x3637, 0xffffffef, 0xffff0000, 0x20 } } },
+    { "negative-dt-up", 0x0, 0, { 0x0, 0x40000000, 0x0 }, 0x8000, 0x3e7ffff, 0x3fff, 0xffff8000, 0x1,
+      { { 0x2f2f, 0x0, 0x640000, 0x0 } } },
+    { "negative-dt-down", 0x0, 0, { 0x0, 0xc0000000, 0x0 }, 0x7fff, 0x3e7ffff, 0x3fff, 0x8000, 0x0,
+      { { 0x2f2f, 0x0, 0x640000, 0x0 } } },
+    { "speed-given", 0x640001, 1, { 0x12c, 0x2000, 0x4b0 }, 0xff00, 0x0, DV_NONE, 0x7fffffff, 0x1,
+      { { 0x3637, 0x0, 0x20000000, 0x0 }, { 0x3651, 0xffffffff, 0xff000000, 0x0 } } },
+    { "vspeed-given", 0x640001, 2, { 0x12c, 0x2000, 0x4b0 }, 0xff00, 0x0, DV_NONE, DV_NONE, DV_NONE,
+      { { 0x35d0, 0x0, 0x102e0000, 0x0 } } },
+};
+#define DV_ROWS (sizeof dv_rows / sizeof *dv_rows)
+
+/* +0x20 with the dword at [ebp+0xfc] of derive_speeds' frame, which the host's filter reads for the
+ * divisor's sign, planted: [esp+0xc8] here, before the arguments. */
+void STDCALL dv_parse(void *fn, uint32_t *cursor, uint32_t end, uint32_t *done, uint32_t planted);
+__asm__(".text\n\t.p2align 4\n"
+        "_dv_parse@20:\n\t"
+        "pushl %ebp\n\t"
+        "movl %esp, %ebp\n\t"
+        "subl $0x100, %esp\n\t"
+        "movl 24(%ebp), %eax\n\t"
+        "movl %eax, 0xc8(%esp)\n\t"
+        "pushl 20(%ebp)\n\t"
+        "pushl $0\n\t"
+        "pushl 16(%ebp)\n\t"
+        "pushl 12(%ebp)\n\t"
+        "call *8(%ebp)\n\t"
+        "leave\n\t"
+        "ret $20\n");
+
+static void dv_run(struct side *s, const struct dv_row *t, uint32_t planted)
+{
+    static const uint32_t old[3] = { 0x11111111u, 0xfffffff0u, 0x7fffff00u };
+    static uint8_t payload[24];
+    uint32_t cursor = (uint32_t)(uintptr_t)payload, done = 7, n = 0, k;
+    uint32_t sum = 1000, speed = DV_NONE;
+
+    directed_reset(s);
+    DG32(0x74c) = 1;
+    DG32(0x634) = t->speed;
+    DG32(0x2b8) = DG32(0x2bc) = DG32(0x2c8) = DV_NONE;
+    DG16(0x37c) = (uint16_t)DV_NONE;
+    DD32(0x2a4) = t->given & 1;
+    DD32(0x2a8) = t->given >> 1;
+    DD32(0x2b4) = 0;                    /* short keys, none pending or replacing the older too */
+    cur->image[0x63a] = cur->image[0x63b] = 0;
+    DD32(0x550) = 5000;
+    memcpy(cur->image + 0x554, old, sizeof old);
+    *(uint16_t *)(cur->image + 0x564) = 0xff80;
+    DD32(0x5f0) = 4;                    /* the average: the next slot is 8, holding 300 of 1000 */
+    DD32(0x5f4) = sum;
+    DD32(0x600) = 300;
+    payload[n++] = 0x80;
+    payload[n++] = 0x82;
+    for (k = 0; k < 3; k++)
+        put32le(payload, &n, old[k] + t->move[k]);
+    put16le(payload, &n, 0);
+    put16le(payload, &n, 0);
+    put16le(payload, &n, (uint16_t)(0xff80 + t->pitch));
+    payload[n] = 0x80;                  /* the next frame, not taken */
+
+    dv_nseen = 0;
+    dv_on = 1;
+    DIRECTED_CALL(dv_parse((void *)s->link->parse, &cursor, cursor + n + 1, &done, planted));
+    dv_on = 0;
+    put("cursor %#x end %u", cursor - (uint32_t)(uintptr_t)payload, done);
+    put_state();
+
+    check_directed("end", done, 0);
+    check_directed("cursor", cursor - (uint32_t)(uintptr_t)payload, n);
+    check_directed("old-time", DD32(0x568), 5000);
+    check_directed("time", DD32(0x550), 5000 + t->ticks);
+    if (t->airspeed != DV_NONE) {
+        sum += t->airspeed - 300;
+        speed = sum / 5;
+    }
+    check_directed("average-slot", DD32(0x5f0), t->airspeed != DV_NONE ? 8 : 4);
+    check_directed("average-entry", DD32(0x600), t->airspeed != DV_NONE ? t->airspeed : 300);
+    check_directed("average-sum", DD32(0x5f4), sum);
+    check_directed("airspeed", DG32(0x2b8), speed);
+    check_directed("airspeed-2", DG32(0x2bc), speed);
+    check_directed("vertical-speed", DG32(0x2c8), t->climb);
+    check_directed("pitch-rate", DG16(0x37c), (uint16_t)t->pitch_rate);
+    if (s == &retail) {
+        for (k = 0; k < 4 && t->fault[k].rva != 0; k++) {
+            struct dv_fault f = k < dv_nseen ? dv_seen[k] : (struct dv_fault){ 0, 0, 0, 0, 0 };
+
+            check_fixture("fault-site", f.rva, t->fault[k].rva);
+            check_fixture("fault-edx", f.high, t->fault[k].high);
+            check_fixture("fault-eax", f.low, t->fault[k].low);
+            check_fixture("fault-divisor", f.divisor, t->fault[k].divisor);
+            if (t->fault[k].rva != 0x2f2f)
+                check_fixture("fault-ebp+fc", f.above, planted);
+        }
+        check_fixture("faults", dv_nseen, k);
+    }
+}
+
+static uint32_t demo_divides(void)
+{
+    static const uint32_t planted[2] = { 0x12345678u, 0x87654321u };
+    uint32_t p, k, differences = 0;
+
+    directed_vector = "demo-divides";
+    for (p = 0; p < 2; p++) {
+        memset(disp8_seen, 0, sizeof disp8_seen);
+        for (k = 0; k < DV_ROWS; k++) {
+            directed_case = dv_rows[k].name;
+            directed_variant = p;
+            uint32_t bad = directed_bad;
+
+            dv_run(&retail, &dv_rows[k], planted[p]);
+            dv_run(&ours, &dv_rows[k], planted[p]);
+            /* a row differs when the two sides do; sides that agree on an unexpected value mean a wrong row, and so
+             * does retail missing one whether or not the sides differ (directed_retail_bad) */
+            if (retail.length != ours.length || memcmp(retail.transcript, ours.transcript, retail.length) != 0) {
+                printf("%s %s %u state mismatch\n", directed_vector, directed_case, p);
+                differences++;
+            } else if (directed_bad != bad) {
+                check_fixture("expected values", directed_bad - bad, 0);
+            }
+        }
+        /* where the planted dword is negative and the divisor is not, the filter alone is wrong for
+         * either sign of the dividend; elsewhere it is right */
+        cur = &retail;
+        directed_case = "disp8";
+        for (k = 0; k < 2; k++) {
+            printf("%s planted=%08x site=%s disagree=%lu/%lu agree=%lu\n", directed_vector, planted[p],
+                   k ? "3651" : "3637", disp8_seen[k][0], disp8_seen[k][1], disp8_seen[k][2]);
+            check_fixture("disagree-positive", disp8_seen[k][0] != 0, p);
+            check_fixture("disagree-negative", disp8_seen[k][1] != 0, p);
+            check_fixture("agree", disp8_seen[k][2] != 0, !p);
+        }
+    }
+    printf("directed %s: %u calls, %u differ\n", directed_vector, (uint32_t)(2 * DV_ROWS), differences);
+    return differences != 0;
+}
+
 static int demo_directed(const char *name)
 {
-    if (strcmp(name, "demo-40-pair") == 0) return demo_pair();
-    if (strcmp(name, "demo-event-context") == 0) return event_context();
-    fprintf(stderr, "unknown DEMO_DV %s\n", name);
-    return 2;
+    int status;
+
+    if (strcmp(name, "demo-40-pair") == 0) status = (int)demo_pair();
+    else if (strcmp(name, "demo-event-context") == 0) status = (int)event_context();
+    else if (strcmp(name, "demo-divides") == 0) status = (int)demo_divides();
+    else {
+        fprintf(stderr, "unknown DEMO_DV %s\n", name);
+        return 2;
+    }
+    if (directed_fixture + directed_retail_bad != 0) {
+        printf("NO VERDICT: %u fixture failures, %u values of retail's not as expected\n",
+               directed_fixture, directed_retail_bad);
+        return 2;
+    }
+    return status;
 }

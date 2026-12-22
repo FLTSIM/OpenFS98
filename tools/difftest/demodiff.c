@@ -46,8 +46,8 @@
  * of each scenario the trees.
  *
  * Kept clear of, as the real callers do or as retail faults:
- *   - a replay speed (GLOBAL +0x634) of 0, which divides by zero;
- *   - frame intervals that come out 0 while applying (the same);
+ *   - a replay speed (GLOBAL +0x634) of 0, which divides by zero (the
+ *     directed lane demo-divides takes it);
  *   - +0x24 outside recording, which writes past the buffer, and view
  *     numbers (its event 10) past 3: the tag it writes is 0x80 + the view,
  *     and a wild one makes reviewing the recording recurse without end;
@@ -62,6 +62,21 @@
  *     ever, and a replay loses its place);
  *   - memory recordings without an end.
  *
+ * Divide faults (Story 1.10b3): retail's are repaired by the host's filter
+ * (divrepair.h) and the operation goes on; one in ours fails the run with
+ * exit 5.  At the two idiv [ebp-4] sites the filter reads the divisor's sign
+ * 256 bytes too far on (DIVIDE-DISP8-UNSIGNED); the harness commits the true
+ * divisor's quotient there, as ours does (DEMO-DIVIDE-DISP8), and counts how
+ * often the two disagree.  DIVREPAIR=off abandons the operation at the fault
+ * on both sides instead (the control).  DIVREPAIR_SCENLOG=file writes a line
+ * a scenario about retail: divide faults, access violations and cuts apart,
+ * and the transcript's length and crc.
+ *
+ * Exit: 0 no difference; 5 a repair failed or ours took a divide fault (over
+ * everything below); 2 the harness itself failed (setup, a directed fixture,
+ * an abandoned directed call, the scenario log): no verdict; 1 the two sides
+ * differ; 3 an unhandled fault, 4 a spin, 6 a stack overflow.
+ *
  * Build: make demodiff     Run: make demodiff-run
  */
 #include "argcount.h"
@@ -71,6 +86,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include "divrepair.h"
 
 #define STDCALL __attribute__((stdcall))
 
@@ -1660,7 +1676,7 @@ static void call_event(uint32_t which, uint32_t value)
 static void *fault_jb[5];
 static volatile int in_demo;
 static int trace_exceptions;
-static unsigned long cover_faults;
+static unsigned long cover_faults, cover_div;
 
 static void fault_land(void)
 {
@@ -1681,6 +1697,104 @@ static void cut_op(void)
     if (counting)
         cover_hangs++;
     __builtin_longjmp(fault_jb, 1);
+}
+
+static int divrepair_off;               /* DIVREPAIR=off */
+/* The idiv [ebp-4] at RVA 0x3637 and 0x3651, the filter's quotient against the true divisor's:
+ * [0] disagree, dividend not negative; [1] disagree, dividend negative; [2] agree. */
+static unsigned long disp8_seen[2][3];
+
+/* The directed lane's record of retail's divide faults, taken before the repair. */
+static struct dv_fault { uint32_t rva, high, low, divisor, above; } dv_seen[8];
+static uint32_t dv_nseen;
+static int dv_on;
+
+/* 0: an operand is not readable, and nothing is recorded */
+static int dv_note(const CONTEXT *c, uint32_t rva)
+{
+    struct dv_fault f = { rva, c->Edx, c->Eax, 0, 0 };
+    const uint32_t *divisor = NULL, *above = NULL;
+
+    if (rva == 0x2f2f) {
+        divisor = (const uint32_t *)(uintptr_t)(c->Edi + 0x634);
+    } else if (rva == 0x35d0 || rva == 0x3637 || rva == 0x3651) {
+        divisor = (const uint32_t *)(uintptr_t)(c->Ebp - 4);
+        above = (const uint32_t *)(uintptr_t)(c->Ebp + 0xfc);
+    }
+    if ((divisor != NULL && !divrepair_readable_strict((const uint8_t *)divisor, 4)) ||
+        (above != NULL && !divrepair_readable_strict((const uint8_t *)above, 4)))
+        return 0;
+    if (divisor != NULL)
+        f.divisor = *divisor;
+    if (above != NULL)
+        f.above = *above;
+    if (dv_nseen < sizeof dv_seen / sizeof *dv_seen)
+        dv_seen[dv_nseen] = f;
+    dv_nseen++;
+    return 1;
+}
+
+static uint32_t idiv_saturated(uint32_t divisor, uint32_t high)
+{
+    return (divisor ^ high) >> 31 ? 0x80000001u : 0x7fffffffu;
+}
+
+/* The filter runs on a copy and is checked; the true divisor's quotient is committed. */
+static int divide_disp8(EXCEPTION_POINTERS *e, unsigned site)
+{
+    CONTEXT *c = e->ContextRecord, raw = *c;
+    EXCEPTION_POINTERS copy = { e->ExceptionRecord, &raw };
+    const uint32_t *divisor = (const uint32_t *)(uintptr_t)(c->Ebp - 4);
+    uint32_t read_at, fixed;
+
+    if (divrepair_guard_full(e, &read_at) != 1 || read_at != c->Ebp + 0xfc ||
+        memcmp((const void *)(uintptr_t)c->Eip, "\xf7\x7d\xfc", 3) != 0 ||
+        !divrepair_readable_strict((const uint8_t *)divisor, 4)) {
+        divrepair_guarded++;
+        return 0;
+    }
+    if (fs98_host_rt_divide_filter((void **)&copy) != -1 || raw.Eip != c->Eip + 3 || raw.Edx != 0x7fffffffu ||
+        raw.Eax != idiv_saturated(*(const uint32_t *)(uintptr_t)read_at, c->Edx)) {
+        divrepair_unrepaired++;
+        return 0;
+    }
+    fixed = idiv_saturated(*divisor, c->Edx);
+    disp8_seen[site][raw.Eax == fixed ? 2 : c->Edx >> 31]++;
+    divrepair_count(divrepair_retail_side(), (uint8_t *)(uintptr_t)c->Eip);
+    c->Eax = fixed;
+    c->Edx = 0x7fffffffu;
+    c->Eip += 3;
+    return 1;
+}
+
+/* A divide fault.  1: repaired, go on.  0: not in a DEMO image (UTIL, CONTROLS), not repaired, or
+ * ours (recorded: the run ends with DIVREPAIR_EXIT): the handling below, as before. */
+static int divide_fault(EXCEPTION_POINTERS *e)
+{
+    uint8_t *ip = (uint8_t *)(uintptr_t)e->ContextRecord->Eip;
+    int mine = ip >= ours.lo && ip < ours.hi;
+    uint32_t rva;
+
+    if (!mine && (ip < retail.lo || ip >= retail.hi))
+        return 0;
+    if (!mine) {
+        rva = (uint32_t)(ip - retail.lo);
+        if (counting)
+            cover_div++;
+        if (dv_on && !dv_note(e->ContextRecord, rva)) {
+            divrepair_guarded++;
+            return 0;
+        }
+        if (!divrepair_off && (rva == 0x3637 || rva == 0x3651))
+            return divide_disp8(e, rva == 0x3651);
+    }
+    if (divrepair_handle(e))
+        return 1;
+    if (mine && !divrepair_off && !in_demo) {       /* nowhere to land */
+        divrepair_report();
+        ExitProcess(DIVREPAIR_EXIT);
+    }
+    return 0;
 }
 
 static LONG WINAPI on_vectored(EXCEPTION_POINTERS *e)
@@ -1709,6 +1823,8 @@ static LONG WINAPI on_vectored(EXCEPTION_POINTERS *e)
         WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), text, sizeof text - 1, &w, NULL);
         ExitProcess(6);
     }
+    if ((code == EXCEPTION_INT_DIVIDE_BY_ZERO || code == EXCEPTION_INT_OVERFLOW) && divide_fault(e))
+        return EXCEPTION_CONTINUE_EXECUTION;
     if (!in_demo || cur == NULL || ip < cur->lo || ip >= cur->hi)
         return EXCEPTION_CONTINUE_SEARCH;
     if (code == EXCEPTION_INT_DIVIDE_BY_ZERO || code == EXCEPTION_INT_OVERFLOW)
@@ -1820,6 +1936,8 @@ static void steer_global(void)
     }
 }
 
+static FILE *scenario_log;              /* DIVREPAIR_SCENLOG */
+
 static void run_side(struct side *s)
 {
     uint32_t i, nops;
@@ -1832,7 +1950,7 @@ static void run_side(struct side *s)
     s->chain_c = s->chain_c2 = NULL;
     memcpy(s->image, s->pristine, IMAGE_SIZE);
     arena_used = 0;
-    memset(arena, 0, 0x100000);
+    memset(arena, 0, scenario_log != NULL ? ARENA_SIZE : 0x100000);
     memset(global, 0, sizeof global);
     *(uint32_t *)(global + 0x634) = 100;     /* the replay speed, percent */
     *(uint32_t *)(global + 0x260) = 2;
@@ -2171,11 +2289,21 @@ static LONG WINAPI on_fault(EXCEPTION_POINTERS *e)
 
 #include "demodiff_directed.inc"
 
+/* the end of every lane: a failed repair, or a divide fault in ours, wins over any other status */
+static int finish(int status)
+{
+    printf("DISP8 sites, filter against true divisor: 3637 %lu/%lu disagree, %lu agree; "
+           "3651 %lu/%lu disagree, %lu agree\n", disp8_seen[0][0], disp8_seen[0][1], disp8_seen[0][2],
+           disp8_seen[1][0], disp8_seen[1][1], disp8_seen[1][2]);
+    return divrepair_report() ? DIVREPAIR_EXIT : status;
+}
+
 int main(int argc, char **argv)
 {
     uint32_t n = argc > 1 ? (uint32_t)arg_count(argv[1]) : 20000;
     uint32_t first = argc > 3 ? (uint32_t)strtoul(argv[3], NULL, 0) : 0;
     uint32_t i, differ = 0;
+    int log_failed = 0;
 
     if (argc < 3) {
         printf("usage: demodiff N CD-ROOT [FIRST]\n");
@@ -2184,6 +2312,11 @@ int main(int argc, char **argv)
     snprintf(cd_root, sizeof cd_root, "%s", argv[2]);
     for (i = 0; cd_root[i]; i++)
         if (cd_root[i] == '/') cd_root[i] = '\\';
+    if (divrepair_ours_mode()) {
+        printf("DIVREPAIR_OURS=repair is refused: a divide fault in ours is a failure\n");
+        return 2;
+    }
+    divrepair_off = divrepair_is_off();
     trace_exceptions = getenv("DEMO_EXC") != NULL;
     AddVectoredExceptionHandler(1, on_vectored);
     DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &main_thread,
@@ -2197,14 +2330,34 @@ int main(int argc, char **argv)
     load_side(&retail, "DEMO_retail.dll", "retail");
     load_side(&ours, "DEMO_ours.dll", "ours");
 
-    if (getenv("DEMO_DV")) return demo_directed(getenv("DEMO_DV"));
+    divrepair_add("DEMO", 0, (uint8_t *)retail.module);
+    divrepair_add("DEMO", 1, (uint8_t *)ours.module);
 
+    if (getenv("DEMO_DV")) return finish(demo_directed(getenv("DEMO_DV")));
+
+    if (getenv("DIVREPAIR_SCENLOG") != NULL &&
+        (scenario_log = fopen(getenv("DIVREPAIR_SCENLOG"), "w")) == NULL) {
+        printf("cannot write %s\n", getenv("DIVREPAIR_SCENLOG"));
+        return 2;
+    }
     for (i = first; i < first + n; i++) {
+        unsigned long div = cover_div, faults = cover_faults, hangs = cover_hangs;
+
         make_scenario(i);
+        divrepair_tag = i;
+        if (scenario_log != NULL)       /* no scenario's transcript depends on an earlier one */
+            npairs = npairs_ours = 0;
         precision_start = sc.precision;
         counting = 1;
         run_side(&retail);
         counting = 0;
+        if (scenario_log != NULL) {
+            div = cover_div - div;
+            faults = cover_faults - faults;     /* with DIVREPAIR=off, the divides too */
+            fprintf(scenario_log, "%u div=%lu av=%lu cut=%lu len=%u crc=%08x\n", i, div,
+                    divrepair_off ? faults - div : faults, cover_hangs - hangs, retail.length,
+                    (unsigned)divrepair_crc(retail.transcript, retail.length));
+        }
         run_side(&ours);
         if (getenv("DEMO_DUMP") != NULL) {
             FILE *f = fopen("demo_retail.txt", "wb");
@@ -2239,7 +2392,16 @@ int main(int argc, char **argv)
            cover_dialog[0], cover_dialog[1], cover_dialog[2], cover_dialog[3], cover_dialog[4]);
     printf("  faults (both sides alike) %lu, ops cut short %lu, handles retail left open %u\n",
            cover_faults, cover_hangs, leaked / 2);
+    printf("  divide faults in retail %lu, %s\n", cover_div, divrepair_off ? "abandoned (DIVREPAIR=off)" : "repaired");
+    if (scenario_log != NULL) {
+        int bad = ferror(scenario_log);
+
+        if (fclose(scenario_log) != 0 || bad) {
+            printf("cannot write the scenario log\n");
+            log_failed = 1;
+        }
+    }
     (void)cover_inserts;
     (void)cover_play_fail;
-    return differ ? 1 : 0;
+    return finish(log_failed ? 2 : differ ? 1 : 0);
 }

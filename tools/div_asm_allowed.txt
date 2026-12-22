@@ -1,3 +1,2 @@
 # Story 1.10: the hand-written divides left in src/ (tools/check_div_asm.py): file|function|mnemonic|normalised statement.
-# Rows may only shrink; the check fails on a row that is new, raised against HEAD, or no longer in src/. b2 deletes PANELS', b3 DEMO's.
-src/demo/demo.c|fault_div|divl|divl %%ecx
+# Rows may only shrink; the check fails on a row that is new, raised against HEAD, or no longer in src/. None are left.

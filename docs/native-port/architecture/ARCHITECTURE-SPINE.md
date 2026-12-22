@@ -332,7 +332,7 @@ graph LR
 - **Prevents:** a 446 module beside a 418 host; 446 changes checked only against our reading of them
 - **Rule:**
   - **Switch:** `FS98_VERSION` (418 or 446) in the shared flag set. Version-specific code is chosen per function with `#if`; data initialisers, relocation and rebind lists, data-image rows and image bases come from per-version files (446 moved most module bases by +0x10000).
-  - **Oracle:** 418 is frozen. 446 deltas are verified against retail 446 (`isos/FLTSIM98.ISO`, the same code as `fs98pat1.exe`) under wine, in its own prefix.
+  - **Oracle:** 418 is frozen. 446 deltas are verified against retail 446 (the reference CD with `fs98pat1.exe` applied) under wine, in its own prefix.
   - **Targets:** native targets build 446 only. `win32-retail` builds both while 418's baselines are needed.
 
 ## Consistency Conventions

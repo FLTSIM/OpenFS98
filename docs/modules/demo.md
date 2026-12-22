@@ -124,7 +124,8 @@ where it started.
 
 ## Retail behaviour worth knowing
 
-All reproduced.
+All reproduced, except the sign at two divides (DEMO-DIVIDE-DISP8, under
+Divides below).
 
 - **A flush loses edx.** The flush (`.text+0x117e`) keeps eax and ecx and
   nothing else. When a word event (`0x2006` and the rest) fills the buffer
@@ -167,9 +168,15 @@ All reproduced.
 - **A replay longer than the ring runs into the fill.** The dialog's check
   refuses a length over `+0x630`. A replay started past it would parse the
   ring's 0xffff fill and spin, alerting, for ever.
-- **Faults.** A zero frame interval divides by zero deriving the speeds, and
-  so does a vertical speed that overflows; ours takes the same #DE with a
-  real `div`. A misparsed dword length makes the file reader skip gigabytes
+- **Divides.** A replay speed of 0, a zero frame interval and a vertical
+  speed that overflows all fault in a `div` or `idiv`, and retail goes on with
+  the quotient the host's filter leaves. Ours gets it from
+  `include/fs98/divide.h` without a fault (DEMO-10). At the two
+  `idiv [ebp-4]` the filter reads the interval's sign from the wrong dword;
+  ours uses the interval's own (DEMO-DIVIDE-DISP8). The square root's three
+  `div ebx` cannot fault: the first estimate exceeds the sum's high dword and
+  the later ones are at least the root's floor.
+- **Slow skips.** A misparsed dword length makes the file reader skip gigabytes
   0x200 bytes at a time, and a record that will not parse makes it skip a
   second at a time to the clock. Both are slow, not wrong.
 
@@ -192,8 +199,10 @@ NUMERIC, SOUND and WINMSG are logged, and CONTROLS and the host's write
 leave registers of their own.
 
 Fixtures are the CD's six videos (`Videos\FS98.VID` and the five lessons),
-some with bits flipped, and synthetic videos with every record class. Faults
-in either DEMO are outcomes: the op is abandoned and the next one runs. Ops
+some with bits flipped, and synthetic videos with every record class. A
+divide fault in retail is repaired by the host's filter (`divrepair.h`) and
+the op goes on; one in ours fails the run (exit 5). Other faults in either
+DEMO are outcomes: the op is abandoned and the next one runs. Ops
 that run past 4,096 reads or 2,048 alerts are cut at that count on both
 sides. A watchdog reports any spin with no host calls in it.
 
@@ -203,15 +212,26 @@ pointers into the image as offsets), the arena and GLOBAL (its replay
 pointers as offsets). At each scenario's end the trees are compared, with
 their contents.
 
-Result: **20,000 scenarios, 0 differences** (about 25 minutes). The run
-made 74,471 plays, 265,715 frame ops (1,516,069 frames), 59,820 recordings
-(4,487 saved), 97,181 sample ops with 46,803 `+0x24` events, 22,356 replay
-dialogs, 36,646 ring positions, 18,429 memory-recording ops and 41,036
-interpolations. Inside them: 368,394 CONTROLS commands, 20,464 situations
-loaded, 27,369 messages shown and 1,835 sound cues. The dialog stand-in ran
-89,457 list, 20,066 replay, 17,304 finished and 1,791 message dialogs. Both
-sides took 1,143 faults alike. 50,461 ops were cut at the fixed count, and
-retail left a file open 172 times.
+Result: **20,000 scenarios, 0 differences** (about 25 minutes alone). The run
+made 74,472 plays, 265,756 frame ops (1,519,341 frames), 59,776 recordings
+(4,465 saved), 97,208 sample ops with 46,729 `+0x24` events, 22,404 replay
+dialogs, 36,593 ring positions, 18,452 memory-recording ops and 41,011
+interpolations. Inside them: 368,086 CONTROLS commands, 20,469 situations
+loaded, 27,324 messages shown and 1,844 sound cues. The dialog stand-in ran
+89,387 list, 20,135 replay, 17,278 finished and 1,795 message dialogs.
+Retail's 1,247 divide faults (931 at the vertical speed's `idiv`, 316 at the
+airspeed's `div`, in 915 scenarios) were repaired; ours took none. Both sides
+took 93 access violations alike. 50,448 ops were cut at the fixed count, and
+retail left a file open 170 times.
+
+Before Story 1.10b3 a divide fault ended its op, and `DIVREPAIR=off` still
+does that: with the DEMO of `2744ad4` it gives the old counts (1,143 faults,
+1,050 of them divides; 50,461 cut; 172 left open). The scenarios whose retail
+transcript changes between the two are exactly the 915 with a divide fault.
+The random scenarios never fault the pitch rate's `idiv` or the replay
+speed's `div`; `DEMO_DV=demo-divides` does, over 21 crafted frames, each with
+the dword the filter misreads positive and negative. Ten one-line mutants of
+the conversions were all caught by it.
 
 Story 1.9h2b1 adds `DEMO_DV=demo-40-pair` (148 variants with CD CONTROLS
 and CD DEMO's event writer on both sides) and `DEMO_DV=demo-event-context`

@@ -336,13 +336,14 @@ The `radios` suite's stand-in now logs edi, and catches the old call.
   run on a real display without `SEHFIX.DLL`; see [wine.md](wine.md).
 - **Non-x86.** HG2D's floating precision and status; see
   [modules/hg2d.md](modules/hg2d.md).
-- **DEMO's divide faults and the host's repair** (DEMO-10). Ours faults through an unsigned `divl`
-  where retail uses `idivl` for the vertical-speed and pitch-rate divides (the airspeed divide at
-  `0x206935d0` is unsigned in retail too), so the host's repair saturates unsigned for ours and signed
-  for retail there. Separately, retail resumes at the instruction consuming the repaired
-  quotient; ours resumes inside the void `fault_div`, discarding it (a zero interval goes on to another
-  divide by zero, an overflow stores the truncated quotient). `demodiff` stops at the fault, so the
-  repair is never compared.
+- **DEMO's vertical speed and pitch rate after a divide fault** (DEMO-DIVIDE-DISP8, fixed, not
+  kept; the user's decision of 2026-11-25). At `0x20693637` and `0x20693651` retail's
+  `idiv [ebp-4]` faults on a zero frame interval, the first also when the vertical speed
+  overflows. The host's filter, adding the 8-bit displacement unsigned, takes the interval's sign
+  from the dword at `[ebp+0xfc]`, in a caller's frame. Ours uses the interval's own sign, so where
+  that dword is negative GLOBAL `+0x2c8` (`0x7fffffff` or `0x80000001`) and `+0x37c` (`0xffff` or
+  `1`) have the other sign in retail. `demodiff` commits the true divisor's quotient on retail's
+  side and counts how often the filter disagrees (`docs/tools.md`).
 - **PANELS's shrink reciprocals** (PANEL-DIVIDE-DISP8, fixed, not kept; the user's decision of
   2026-11-25). At `0x1000419d` (`shrink_24`, `idiv [ebp-0x3c]`), `0x100044bc` (`shrink_8`,
   `[ebp-0x14]`) and `0x100048cd` (`shrink_8_to_8`, `[ebp-0x6c]`) retail's `2^32 / d` faults for

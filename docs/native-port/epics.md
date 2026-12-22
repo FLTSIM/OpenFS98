@@ -410,16 +410,17 @@ The decompilation behaves as FS98 6.10.446 (Patch Set 1, 1997-12-18), Microsoft'
 ### Story 3.1: The 446 install, catalogued, and the delta map
 
 As the developer,
-I want retail 6.10.446 installed from `isos/FLTSIM98.ISO` in its own wine prefix, catalogued, and every changed function located,
+I want retail 6.10.446, made by applying `fs98pat1.exe` to the reference CD's install in its own wine prefix, catalogued, and every changed function located,
 So that the patch work starts from a measured list.
 
 **Acceptance Criteria:**
 
 **Given** Epic 1
-**When** I install the 446 pressing into a separate prefix (never the shared one) and catalogue it with `tools/pressing_catalogue.py`
+**When** I install the reference CD into a separate prefix (never the shared one), apply `fs98pat1.exe` (SHA-256 `cd75e73e…`) to that copy, and catalogue it with `tools/pressing_catalogue.py`
 **Then** `docs/building.md` lists it beside the reference ("Which CD"), with its image bases, and `AGENTS.md`'s pressing pitfall names it
-**And** the 446 pressing's EXE and modules are shown to have the same instruction streams as `fs98pat1.exe`'s (and the 4 gauges, 10 adventures and 2 lessons are listed)
-**And** for each of the 12 binaries, a delta map in `docs/modules/<name>.md` lists every changed function by our names and 418 address, its 446 address, and whether code, data or both change, with the patch's readme item it belongs to where one fits
+**And** every file the patch does not replace is byte-identical to the reference CD's, and every file it replaces to the one in `fs98pat1.exe` (11 binaries, 4 gauges, 10 adventures and 2 lessons)
+**And** `isos/FLTSIM98.ISO`, a Japanese 446 pressing, is used for static comparison only
+**And** for each of the 11 binaries, a delta map in `docs/modules/<name>.md` lists every changed function by our names and 418 address, its 446 address, and whether code, data or both change, with the patch's readme item it belongs to where one fits
 
 ### Story 3.2: The version switch
 
@@ -438,7 +439,7 @@ So that one tree builds either version and nothing mixes them.
 ### Story 3.3: Harnesses against 446
 
 As the developer,
-I want every difftest, data-image check and break suite to take its retail binary from the 446 install when the switch is 446,
+I want every difftest, data-image check and break suite to take its retail binary from the 446 install (Story 3.1: the reference CD plus `fs98pat1.exe`) when the switch is 446,
 So that each delta is checked against retail 446, not against our reading of it.
 
 **Acceptance Criteria:**
@@ -534,8 +535,8 @@ So that native work has its baseline (AD-8).
 **Acceptance Criteria:**
 
 **Given** Story 3.9
-**When** I record the 74 flights and the scripted flights from the 446 install twice, plus the GLOBAL-dump flight for Story 4.6
-**Then** the checksums are identical, the manifest names pressing 6.10.446, and nondeterministic flights are listed
+**When** I record the 74 flights and the scripted flights from Story 3.1's 446 install (the reference CD plus `fs98pat1.exe`) twice, plus the GLOBAL-dump flight for Story 4.6
+**Then** the checksums are identical, the manifest names the reference CD and the patch (6.10.446), and nondeterministic flights are listed
 **And** the all-ours 446 build is frame-identical to them on all 74 flights, and `main-dialogs` and `flights-play` pass
 **And** `FS98_VERSION` defaults to 446; native targets build 446 only; 418 stays buildable in `win32-retail` for its baselines (AD-28)
 

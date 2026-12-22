@@ -77,7 +77,7 @@ ofs_step(difftests
   OUTPUTS bin/difftest/demodiff.exe
   COMMANDS
     [==[mkdir -p bin/difftest]==]
-    [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O1 -Wall -Wextra -o bin/difftest/demodiff.exe tools/difftest/demodiff.c]==]
+    [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O1 -Wall -Wextra -Iinclude -Isrc/host/runtime -o bin/difftest/demodiff.exe tools/difftest/demodiff.c src/host/runtime/host_rt_divide.c]==]
   )
 
 ofs_step(difftests

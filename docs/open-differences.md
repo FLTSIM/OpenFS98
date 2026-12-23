@@ -78,7 +78,8 @@ does not is a broken contract. On 2026-11-01 it found 18, now fixed with entries
 | FE | `+0x18` | ebx, esi, edi rotated after scene state 4 (FE-18-PUSH) | retail ABI output adapter | G3D forwards the rotation |
 | FE | `+0x40` | the caller's edi as the too-big block's destination (input); ebx, esi, edi rotated on status -1 (FE-40-CONVENTION) | retail ABI adapter; native reads into `buf` | DYNAMIC's probe |
 | FE | `+0x84`, `+0x88` | the stack words at entry `esp - 0x120`, `- 0x11c` (input: FE-84/88-LEFTOVER) | retail ABI adapter; native word 1 | FACIL's runway rows (FACIL-8) |
-| CONTROLS | all 15 Linkage cells, the three CHAIN callbacks, the mouse hook | the caller's eax, ecx, edx, ebx, esi, edi into the model (input: only AX at `+0x24` is read, CTL-10); the model's eax, ecx, edx back | retail ABI `CT_ENTRY` stubs. ABI-off typed entries zero the model and return eax. DEMO's ABI-off companion returns the `0x40` continuation | retail DEMO reads `+0x44`'s ecx (DEMO-3). CHAIN passes a callback's edx on (CHAIN-1) |
+| CONTROLS | all 15 Linkage cells, the three CHAIN callbacks, the mouse hook | the caller's eax, ecx, edx, ebx, esi, edi into the model (input: only AX at `+0x24` is read, CTL-10); the model's eax, ecx, edx back | retail ABI `CT_ENTRY` stubs. ABI-off typed entries zero the model and return eax. DEMO's ABI-off companion returns the `0x40` continuation | retail DEMO reads `+0x44`'s ecx (DEMO-3). Retail-ABI CHAIN passes a callback's edx on (CHAIN-1); nothing reads it |
+| CHAIN | `+0x20` and every callback it calls | the list block, first argument, depth, slot, offset, index and second argument in eax, ecx, edx, ebx, esi, edi, ebp (output to the callback); a callback's edx to the next; ecx and edx back (CHAIN-1) | retail ABI asm entry and `chain_call`. ABI-off, `cb(a, b)` in C and only eax's value back (Story 1.9h2b2) | ANALYSIS's change test reads ecx, which is argument `a` (explicit since 1.9d). DYNAMIC `+0x18` takes the dispatch's ecx through MAIN (DYN-5) |
 | CONTROLS | `controls_xcall`, 42 retail import cells at 62 sites | all six model registers into the callee, all six back | retail ABI asm bridge. ABI-off, `pilot_event` passes GLOBAL explicitly to DEMO and preserves the live model. The other 61 sites use typed C calls with eax as the return value, ecx and edx zeroed, and ebx/esi/edi preserved | `+0x44`'s returned ecx after a handler that ends in an import |
 
 Class is pinned by `tools/keep_entries.txt` and `tools/check_keep_entries.py` (Story 1.9b): **c** means
@@ -104,9 +105,10 @@ at typed probe boundaries. The mixed retail CD CONTROLS/OpenFS98 DEMO
 writer case still changes the returned ECX at seven flush variants. See
 [deferred work](implementation/deferred-work.md).
 
-CHAIN-1 remains open in 1.9h2b2. ABI-off callbacks return no EDX and four of
-96 retail-ABI `chain-edx` variants already disagree. ABI-off CONTROLS
-`+0x24` has no EDX result. Retail returns NUMERIC's leftover EDX there,
+Story 1.9h2b2 closed CHAIN-1 for ABI-off builds, whose callbacks take and
+return no registers, and matched the one retail-ABI callback EDX that
+differed (`JOYSTICK_CALIBRATE`, CTL-9). ABI-off CONTROLS `+0x24` has no EDX
+result. Retail returns NUMERIC's leftover EDX there,
 with no known reader. The ABI-off zoom fallback AX is zero (CTL-10), yielding
 `.00` and DEMO event `0xc` with value zero while recording.
 
@@ -383,6 +385,13 @@ The `radios` suite's stand-in now logs edi, and catches the old call.
 
 ## Unsettled questions
 
+- **`KENNEDY`'s frames depend on the test directory's name (found 2026-12-22, unsolved).** From pass 514
+  to 522 of 901, depending on the setup, one red pixel (probably a light) in the 3D view is drawn or not,
+  and later frames differ too: 56 to 159 log lines. Retail repeats itself in one directory but gives four
+  different logs in directories with different names; ours does the same. Path length alone does not explain
+  it: with equally long paths retail and ours still differ in some directories and match in others. It is
+  not from Story 1.9h2b2: the code before and after it gives identical logs in every setup compared.
+  Evidence: `/media/steve/Data/openfs98/p19h2b2/flights/kennedy` (`rerun.log`, `equal.log`).
 - **Two deliberate HG2D breaks are nearly or wholly unreached.** The depth-shade clamp
   (`value >= 14` in `hg2d_draw.inc`) is caught on one of 74 flights, `KENNEDY`, at pass 522.
   The haze tick's rate (`301u *` in `hg2d_init.inc`) is caught on none, with nobody flying, nor

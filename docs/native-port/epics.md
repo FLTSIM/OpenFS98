@@ -76,7 +76,7 @@ From the architecture spine (`architecture/ARCHITECTURE-SPINE.md`). The AD numbe
 - AR17 (AD-12): no Microsoft bytes in the repo. The 26 committed `*_data.inc` files and the generated resources become build outputs.
 - AR18 (`retail-bugs.md`): mark all register entries in the code as `RETAIL BUG (kept): <id>`; today there are 57 markers for 289 entries. Then fix them after FR1.
 - AR19 (`decisions.md`): the dynamic flight pass over the freeware aircraft and the curated payware list, which is still pending.
-- AR20 (AD-28): the `FS98_VERSION` switch (418 or 446): version-specific code per function, per-version data initialisers, relocation and rebind lists, data-image rows and image bases; 446 deltas verified against retail 446 under wine in their own prefix.
+- AR20 (AD-28): the `FS98_VERSION` switch (418 or 446): version-specific code per function; `#if` inside a shared initialiser for small data differences, a per-version file where the structure differs; per-version relocation and rebind lists, data-image rows and image bases; 446 deltas verified against retail 446 under wine in their own prefix.
 
 ### UX Design Requirements
 
@@ -304,7 +304,7 @@ So that decompiled slices can replace ordinals one at a time.
 **When** I install the forwarder under wine
 **Then** `main-dialogs` and `flights-play` pass, and all 74 flights stay frame-identical
 **And** `docs/modules/mfc42.md` lists each ordinal with its name, its callers (SIMSUI 189, World 105, Options 102, Flights 80, Views 78, Sim 76, mpdialog 72, Alerts 70, Help 68, the EXE 43) and the functions it reaches, including through vtables and message maps
-**And** the CD DLL's data and resources are generated at build time from `cd/mfc42.dll`, never committed (NFR1)
+**And** the forwarder contains nothing from `cd/mfc42.dll` but ordinal numbers; the CD's DLL is copied at install as `MFC42CD.DLL` (NFR1)
 
 ### Story 2.2: The MFC difftest and the retail layouts FS98 depends on
 
@@ -317,17 +317,40 @@ So that every later slice has ground truth.
 **Given** Story 2.1
 **When** I run the harness on a few forwarded ordinals
 **Then** it reports 0 differences, and a deliberate break is caught
-**And** the size asserts cover the classes FS98 extends or embeds: `CWnd` and the `CButton`/`CStatic`/`CEdit`/`CComboBox` wrappers at 0x40 (SIMSUI's subclasses start at +0x40), `CDialog` at 0x60, `CGdiObject` and its subclasses at 8, `CString` at 4, `CException` at 0xc, and `CWinApp` (the host's application subclasses it)
-**And** the field asserts cover the fields FS98 reads or writes directly: `CWnd::m_hWnd` +0x20, `CGdiObject::m_hObject` +4, `CDC::m_hDC` +4, `CPtrArray` data +4 and size +8, and `AFX_MODULE_STATE` +0x1c/+0x20/+0x28/+0x2c (moved by the Options and Flights `DllMain`)
+**And** the size asserts cover the classes FS98 extends or embeds: `CWnd` and the `CButton`/`CStatic`/`CEdit`/`CComboBox` wrappers at 0x40 (SIMSUI's subclasses start at +0x40), `CDialog` at 0x60, `CGdiObject` and its subclasses at 8, `CString` at 4, `CException` at 8, `CFileException` at 0x14, `CCheckListBox` at 0x48, and `CWinApp` (the host's application subclasses it)
+**And** the field asserts cover the fields FS98 reads or writes directly: `CWnd::m_hWnd` +0x20, `CGdiObject::m_hObject` +4, `CDC::m_hDC` +4 and `CDC` +8, `CObArray` and `CUIntArray` data +4 and size +8, the other fields `layouts.md` marks (Story 2.2's trace), and `AFX_MODULE_STATE` +0x1c/+0x20/+0x28/+0x2c (moved by the `DllMain` of SIMSUI and every English DLL except Sim)
 **And** the vtable slot layouts match retail for `CWnd`, `CDialog`, the control wrappers, `CDC` (+0x70), `CFile` (+0x14, +0x30) and `CWinApp` (+0x70), which SIMSUI's classes and the host override or call by slot
 **And** `CRuntimeClass`, `AFX_CLASSINIT` and the message-map structures match retail, since module data defines them
 **And** MFC throws produce MSVC C++ exceptions (code `0xe06d7363`, ThrowInfo and CatchableType records naming `.PAVCException@@`), since World catches `CException*` by walking them
 **And** `fs98mfc` objects use arena addresses, an explicit `this` and handle vtables (AD-25)
 
+**Slices (2026-12-22):** Stories 2.3 to 2.8 are done in two slices each. One slice owns each function ordinal and each internal function (`mfc42-map.md` and `inventory-2-8.md` of Story 2.1's trace). Estimates:
+
+| Slice | Content | Ordinals | Internal functions | Instructions |
+|---|---|---|---|---|
+| 2.3a | CString, new and delete, CRect | 28 | 88 | 1,860 |
+| 2.3b | CObject, collections, CException | 12 | 23 | 525 |
+| 2.4a | state accessors, extension-DLL init, AfxMessageBox, CCmdTarget | 22 | 95 | 1,644 |
+| 2.4b | CWinApp, CWinThread, the message pump | 21 | 156 | 3,727 |
+| 2.5a | CWnd: handle maps, attach and detach, plain wrappers | 26 | 31 | 903 |
+| 2.5b | CWnd: creation, window procedure, message search, notifications | 24 | 87 | 3,228 |
+| 2.6a | CDialog, DDX and DDV | 20 | 72 | 2,340 |
+| 2.6b | controls | 39 | 91 | 1,585 |
+| 2.7a | CDC and GDI objects | 34 | 54 | 1,196 |
+| 2.7b | CFile, CFileException | 5 | 59 | 1,147 |
+| 2.8a | the nine data exports; what only they or `Serialize` reach; start-up and tables are extra | 9 data | 65 | 2,111 |
+
+**All ordinals:** where Stories 2.3 to 2.7 say "each ordinal in the slice", it means function ordinals. The nine data exports (#1795, #1816, #1829, #1871, #4225, #4234, #4274, #4275, #6379) stay forwards until 2.8.
+
+Each slice of 2.3 to 2.7 also meets:
+
+**And** each replaced ordinal is shown to run ours, in the difftest and, where the game reaches it, in `main-dialogs`
+**And** a call to an internal function that a later slice owns goes to the CD's copy through the table of private addresses, which names that owner; the owner removes that row, and a function row whose owner is done fails the build check. Rows for storage stay until 2.8b
+
 ### Story 2.3: CString, memory and exceptions
 
 As the developer,
-I want the `CString`, `operator new`/`delete`, `CException`/`AfxThrow*` and collection ordinals decompiled,
+I want the `CString`, `operator new`/`delete`, `CException` and collection ordinals decompiled (MFC throws only from inside itself; no `AfxThrow*` is imported),
 So that the base everything else uses is ours.
 
 **Acceptance Criteria:**
@@ -341,7 +364,7 @@ So that the base everything else uses is ours.
 
 As the developer,
 I want `AfxGetModuleState`, the thread state, `CWinApp` startup, `AfxWinInit` and the DLL-init path decompiled,
-So that our DLL initialises itself.
+So that this code is ours and tested. The switch is in Story 2.8.
 
 **Acceptance Criteria:**
 
@@ -403,6 +426,22 @@ So that FS98 under wine runs on `fs98mfc` alone.
 **And** `main-dialogs`, `flights-play` and all 74 flights pass
 **And** `revert` restores the CD's DLL
 
+Two slices:
+
+**2.8a, our DLL stands alone:** start-up and shutdown, storage, class records, vtables, message maps, callbacks, the nine data ordinals and resources are ours. The difftest runs the whole DLL, with no CD copy behind it, against the CD's.
+
+**And** it is built as `bin/mfc-standalone/MFC42.DLL`, which `install`, `main-dialogs`, `flights-play` and the flights never take. `bin/MFC42.DLL` stays the forwarding DLL
+
+**And** the harness has a comparison map, because our code and data no longer lie at the CD's offsets: each storage place, class record, vtable, message map and code target of the CD's that is compared is paired with ours by name. Pointers are equal when they lead to a pair, with the same offset inside it. An address on either side without a pair is a failure, not a skip. The map is checked for doubles, and a swapped pair is caught as a break
+
+**And** its state is all its own: `MFC42CD.DLL` is neither imported nor loaded, shown by the import table and the loader log
+
+**And** `win32-retail` takes the resources from the user's `cd/mfc42.dll` at build time, as SIMSUI does; the output is never committed or released. Native builds read them at run time from `Data/Retail/mfc42.dll` (AD-26, NFR1)
+
+**2.8b, the CD's DLL is no longer loaded:** the criteria above.
+
+**And** the standalone DLL becomes `bin/MFC42.DLL`; the forwards, the table of private addresses and `MFC42CD.DLL` are gone, from the build, install and the gates. The state changes owner in this one step
+
 ## Epic 3: FS98 Patch Set 1 (6.10.446)
 
 The decompilation behaves as FS98 6.10.446 (Patch Set 1, 1997-12-18), Microsoft's last FS98 build, behind a build switch that keeps 6.10.418 buildable as the frozen oracle. Covers FR13, NFR15, AR20 and AD-28. Runs in the wine build; it needs only Epic 1 and may run beside Epic 2.
@@ -432,9 +471,13 @@ So that one tree builds either version and nothing mixes them.
 
 **Given** Story 3.1
 **When** I build `win32-retail` both ways
-**Then** version-specific code is selected per function with `#if FS98_VERSION` (no duplicated modules), and per-version data initialisers, relocation and rebind lists, data-image rows and image bases come from per-version files (AD-28)
+**Then** version-specific code is selected per function with `#if FS98_VERSION` (no duplicated modules); data initialisers use `#if` inside a shared initialiser for small data differences, a per-version file where the structure differs; relocation and rebind lists, data-image rows and image bases come from per-version files (AD-28)
+**And** a checkout holds one version, which its `orig/` decides; the source keeps its 418 addresses, and a generated, separately checked address map gives their 446 places
 **And** the 418 build is byte-identical to before the switch and every 418 baseline in `docs/tools.md` is unchanged
 **And** a build check refuses a module of one version beside a host or module of the other
+**And** the four patched gauges are retail's 446 files until Story 3.8, and every report says so
+
+Four runs: 3.2a1 (the address map; may start before Epic 1 closes), 3.2a2, 3.2b, 3.2c.
 
 ### Story 3.3: Harnesses against 446
 
@@ -446,8 +489,12 @@ So that each delta is checked against retail 446, not against our reading of it.
 
 **Given** Story 3.2
 **When** I run each harness with `FS98_VERSION=446` before any delta is ported
-**Then** functions the delta map marks unchanged match 446 retail at full N, and the changed ones are the only differences, each listed
+**Then** a scenario that runs no changed function matches 446 retail, and in the others every difference is recorded in a committed baseline; any change to it fails the run
+**And** an unchanged function is proved only by a matching scenario without changed functions, or by a directed comparison; every other one is a named obligation of a story from 3.4 to 3.8
+**And** a planted break in an unchanged function is reported, also in a scenario that runs changed functions
 **And** `docs/tools.md` records a 446 baseline beside each 418 baseline
+
+Four runs: 3.3a first, then 3.3b and 3.3c, then 3.3d after the G3D slices.
 
 ### Story 3.4: The host EXE and the small modules
 
@@ -458,9 +505,10 @@ So that these match retail 446.
 **Acceptance Criteria:**
 
 **Given** Story 3.3
-**When** each module's deltas land
+**When** each module's deltas land, the functions that run in every scenario first
 **Then** its harness matches retail 446 at full N with 0 differ, and its 418 build and baseline are unchanged
 **And** a break in each delta is caught
+**And** no obligation Story 3.3 assigned to this story is open, and the module's whole 446 baseline has 0 differ at N=20000, with the named directed cases it does not reach
 **And** new or changed retail bugs in 446 code are logged in `retail-bugs.md` and marked
 
 ### Story 3.5: CONTROLS 446
@@ -474,6 +522,7 @@ So that CONTROLS matches retail 446.
 **Given** Story 3.3
 **When** the deltas land
 **Then** `controlsdiff` matches retail 446 at full N with 0 differ, its fixture CFG files include ones 446 parses differently from 418, and `controls-breaks` catches breaks in the new code
+**And** no obligation Story 3.3 assigned to this story is open, and the module's whole 446 baseline has 0 differ at N=20000, with the named directed cases it does not reach
 **And** the 418 build and baseline are unchanged
 
 ### Story 3.6: HG2D 446
@@ -487,6 +536,7 @@ So that HG2D matches retail 446 on both renderers.
 **Given** Story 3.3
 **When** the deltas land
 **Then** HG2D's harnesses match retail 446 at full N, and the frame comparison matches retail 446 on the software renderer and on Direct3D (`HG2D_FRAMES_MODE=640x480x16`)
+**And** no obligation Story 3.3 assigned to this story is open, and the module's whole 446 baseline has 0 differ at N=20000, with the named directed cases it does not reach
 **And** the 418 build and baseline are unchanged
 
 ### Story 3.7: MULTIPLAYER 446
@@ -500,6 +550,7 @@ So that MULTIP matches retail 446 before Epic 11 builds its transport.
 **Given** Story 3.3
 **When** the deltas land
 **Then** MULTIP's harness matches retail 446 at full N, and the 418 build and baseline are unchanged
+**And** no obligation Story 3.3 assigned to this story is open, and the module's whole 446 baseline has 0 differ at N=20000, with the named directed cases it does not reach
 
 ### Story 3.8: The four patched gauges
 
@@ -512,6 +563,7 @@ So that the rebuilt gauges match retail 446.
 **Given** Story 3.3
 **When** I run `gauges-check` with the switch at 446
 **Then** all 120 gauges match their 446 retail binaries at full N, the four changed ones included
+**And** no obligation Story 3.3 assigned to this story is open
 
 ### Story 3.9: The retail-bugs register against 446
 
@@ -918,6 +970,7 @@ So that the sim has everything it needs.
 **And** no CD code we replace is installed into `Modules/`, `Gauges/` or `Aircraft/` (AD-13)
 **And** each file is copied under a temporary name then renamed; an interrupted install resumes or restarts cleanly, and a second install changes nothing
 **And** Patch Set 1's 10 adventures and 2 lessons are installed from a 6.10.446 pressing, or from `fs98pat1.exe` (or its extracted files) if the user points setup at one; otherwise the pressing's own are kept and setup says which the user has
+**And** `mfc42.dll` and `SIMSUI.DLL` are among the files copied into `Data/Retail/` (AD-12, AD-26)
 
 ### Story 7.4: The dialog API, natively
 

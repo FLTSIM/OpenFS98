@@ -370,10 +370,13 @@ static uint32_t STDCALL chain_remove(uint32_t list, uint32_t cb)
  * local "taken" dword the list's callbacks may set to claim it, so b is
  * logged by name and the scripted answer written through it -- mostly
  * not taken, sometimes 1, now and then any nonzero value. */
+static int never_taken;              /* the chain-all vector: list 0xc lets every command through */
+static uint32_t let_through;        /* and how many it did */
 static uint32_t STDCALL chain_dispatch(uint32_t list, uint32_t a, uint32_t b)
 {
     if (list == 0xc) {
-        uint32_t t = rnd_n(5) ? 0 : rnd_n(2) ? 1 : (rnd() | 1);
+        uint32_t t = never_taken || rnd_n(5) ? 0 : rnd_n(2) ? 1 : (rnd() | 1);
+        if (t == 0) let_through++;
         put("\n  chain+0x20(0xc,%#x,&taken) taken=%#x", a, t);
         *(uint32_t *)(uintptr_t)b = t;
         return 0;
@@ -1635,9 +1638,7 @@ static uint32_t STDCALL demo_24(uint32_t which, uint32_t value)
 static struct {
     uintptr_t caller;
     uint32_t which, value, calls;
-/* Keep the observer in initialized data so it leaves the historical
- * CHAIN fixture's BSS addresses and pointer-relative pins intact. */
-} pilot_capture = { 0, 0, 0, UINT32_MAX };
+} pilot_capture;
 
 void STDCALL capture_pilot(uint32_t which, uint32_t value, uintptr_t caller)
 {
@@ -2354,6 +2355,17 @@ static const char *nv(uint32_t v, char *b)
     else strcpy(b, p);
     return b;
 }
+/* a CHAIN callback's returned edx.  A handler whose last write to edx is 16 bits wide leaves the top half the logging
+ * stub before it left: the address of the side's own record, which differs between the sides (trace of 1.9h2b2) */
+static const char *callback_edx(uint32_t v, char *b)
+{
+    uint32_t side = (uint32_t)(uintptr_t)cur;
+    char t[24];
+    if (v == side) strcpy(b, "side");
+    else if (v >> 16 == side >> 16 && strcmp(pptr(v, t), "<ptr>") == 0) sprintf(b, "side.hi|%#x", v & 0xffff);
+    else nv(v, b);
+    return b;
+}
 /* what an entry leaves: ebx, esi, edi and the stack delta are its contract and are compared; eax, ecx and edx
  * are written as a "leftover" line, which directed() leaves out of the comparison unless CONTROLS_LEFTOVERS=1
  * (the retail entries leave junk in them that nothing reads; the audits in the 1.9h2a evidence say which
@@ -2362,7 +2374,8 @@ static void put_regs(const char *tag, const struct regs *o, uint32_t n, uint32_t
 {
     char a[24], c[24], d[24], bx[24], s[24], di[24];
     put("\n  %s: ebx=%s esi=%s edi=%s sp=%d/%u", tag, nv(o->ebx, bx), nv(o->esi, s), nv(o->edi, di), (int)o->sp, 4 * n);
-    put("\n  %s %s eax=%s ecx=%s edx=%s", keep == 7 ? "kept" : "leftover", tag, nv(o->eax, a), nv(o->ecx, c), nv(o->edx, d));
+    put("\n  %s %s eax=%s ecx=%s edx=%s", keep == 7 ? "kept" : "leftover", tag, nv(o->eax, a), nv(o->ecx, c),
+        strcmp(tag, "callback") ? nv(o->edx, d) : callback_edx(o->edx, d));
     if (keep != 7 && keep) put("\n  %s keep=%u eax=%s ecx=%s edx=%s", tag, keep, keep & 1 ? a : "-", keep & 2 ? c : "-", keep & 4 ? d : "-");
     if (nv_depth) nv_depth--;
 }
@@ -2380,15 +2393,13 @@ static struct regs seeds(void)
     return r;
 }
 
-static uint32_t pinned_moved;       /* CONTROLS_EDX=1: a pinned callback edx that is not its measured value */
-/* measured 2026-12-10 on the unchanged tree with this harness build; addresses in the harness image move with the harness, so re-measure
- * (CONTROLS_PINLOG=1) whenever it is rebuilt with other code */
-#define PINNED_EDX { { 6, "img+0x8414", "side+0" }, { 13, "0x4b0000", "0x4a0000" }, { 25, "0x4b0000", "0x4a0000" }, { 38, "0x4bffff", "side+0x969f" } }
-static unsigned long dvn[2][10];     /* per side: the branches the vectors reach */
-enum { DV_ZOOM_CALLS, DV_ZOOM_FALLBACK, DV_CELLS, DV_CHAIN_EDX, DV_CHAIN_CALLS, DV_MOUSE, DV_REENT, DV_REENT_IN, DV_SMOKE_ELSE, DV_EXIT_CONFIRM };
-static const char *const dv_branch[10] = { "zoom calls", "zoom fallback (no view, kind above 4)", "cell calls",
+static unsigned long dvn[2][12];     /* per side: the branches the vectors reach */
+enum { DV_ZOOM_CALLS, DV_ZOOM_FALLBACK, DV_CELLS, DV_CHAIN_EDX, DV_CHAIN_CALLS, DV_MOUSE, DV_REENT, DV_REENT_IN, DV_SMOKE_ELSE, DV_EXIT_CONFIRM,
+       DV_ALL_ENTERED, DV_ALL_FAULTED };
+static const char *const dv_branch[12] = { "zoom calls", "zoom fallback (no view, kind above 4)", "cell calls",
     "callbacks, edx back changed", "callbacks entered", "mouse hook calls", "re-entrant vectors", "re-entries into CONTROLS",
-    "smoke toggles off (MAIN +0x8c)", "exit confirms (UTIL +0xa4)" };
+    "smoke toggles off (MAIN +0x8c)", "exit confirms (UTIL +0xa4)",
+    "chain-all commands entered", "chain-all commands that faulted" };
 #define DVN(k) (dvn[cur == &retail ? 0 : 1][k]++)
 
 static void reent_into_controls(int event)
@@ -2480,28 +2491,46 @@ static void dv_chain(uint32_t v)
     DVN(DV_CHAIN_CALLS);
     put("\n#chain list %#x a %#x", list, args[0]);
     sc(cbs[list][0], 2, args, &in, &out);
-    /* edx is recorded, not compared (CHAIN-1, 1.9h2b).  CONTROLS_EDX=1 compares it on every variant, and on the four that differ on
-     * the unchanged tree (retail leaves a pointer into its own image, ours the last stub's leftover) it asserts the measured value
-     * of each side instead (pinned_edx), so a change in either is a difference. */
-    {
-        static const struct { uint32_t v; const char *retail, *ours; } pinned_edx[4] = PINNED_EDX;
-        uint32_t k, pin = 0;
-        for (k = 0; k < 4; k++) if (pinned_edx[k].v == v) {
-            char nb[24];
-            const char *want = cur == &retail ? pinned_edx[k].retail : pinned_edx[k].ours;
-            pin = 1;
-            nv_stack[nv_depth++] = in;
-            nv(out.edx, nb);
-            nv_depth--;
-            if (getenv("CONTROLS_PINLOG")) printf("pinned %u %s edx=%s\n", v, cur->name, nb);
-            if (getenv("CONTROLS_EDX") && strcmp(nb, want)) {
-                pinned_moved++;
-                printf("pinned edx moved: chain-edx variant %u %s expected %s got %s\n", v, cur->name, want, nb);
-            }
-        }
-        put_regs("callback", &out, 2, getenv("CONTROLS_EDX") && !pin ? 4 : 0);
-    }
+    put_regs("callback", &out, 2, 4);           /* edx is compared: CHAIN hands it to the next callback (CHAIN-1) */
     if (out.edx != in.edx) DVN(DV_CHAIN_EDX);
+}
+
+/* every command once through list 0xb, with nothing in the way of its handler: list 0xc does not take it, no crash, no
+ * key being bound.  dv_side counts it entered when list 0xc let it through, and faulted. */
+#define COMMANDS 383
+static void dv_chain_all(uint32_t v)
+{
+    uint32_t args[2];
+    struct regs in = seeds(), out;
+    if (ncbs[0xb] == 0) { put("\n#chain-all: none registered"); return; }
+    args[0] = in.ecx = 0x10000 + v;
+    record[0] = rnd(); record[1] = rnd(); record[2] = rnd(); record[3] = rnd();
+    args[1] = (uint32_t)(uintptr_t)record;
+    G8(0x838) = 0; I8(0x185) = 0;
+    never_taken = 1; let_through = 0;
+    put("\n#chain-all command %#x", args[0]);
+    sc(cbs[0xb][0], 2, args, &in, &out);
+    put_regs("callback", &out, 2, 4);
+}
+
+/* JOYSTICK_CALIBRATE straight through Linkage +0x44, on and off: the ecx and edx of the axis reset it ends with (CTL-9).
+ * Variant 2 is a first init (deinit, then +0x04), which ends with the same reset: its edx is printed, not compared. */
+static void dv_calibrate(uint32_t v)
+{
+    uint32_t args[2] = { 0x10025, rnd() };
+    struct regs in = seeds(), out;
+    char b[24];
+    G8(0x838) = 0; I8(0x185) = 0; I32(0xbf8c) = v & 1;
+    if (v < 2) {
+        sc((uint32_t)(uintptr_t)SVC(0x44), 2, args, &in, &out);
+        put_regs("+0x44", &out, 2, 6);
+        return;
+    }
+    sc((uint32_t)(uintptr_t)SVC(0x08), 0, NULL, &in, &out);
+    nv_depth--;
+    sc((uint32_t)(uintptr_t)SVC(0x04), 0, NULL, &in, &out);
+    printf("init returns edx=%s on %s\n", nv(out.edx, b), cur->name);
+    put_regs("+0x04", &out, 0, 0);
 }
 
 /* the host's mouse hook (dx, dy, flags), called straight: flags 0..3, extreme dx and dy,
@@ -2575,8 +2604,7 @@ static void dv_exit(uint32_t v)
     util_alert_answer = 0x40;
 }
 
-/* Only this vector uses the EDI observer. Existing transcripts and CHAIN
- * pins retain their original stub and seeds. */
+/* Only this vector uses the EDI observer. */
 static void dv_pilot(uint32_t v)
 {
     static const uint32_t gates[] = { 0, 1, 0x10000, 0x80000000u };
@@ -2614,6 +2642,7 @@ static const struct dv {
     { "mouse-hook", dv_mouse, 64 }, { "reentrant", dv_reent, 10 },
     { "smoke-off", dv_smoke, 4 }, { "exit-confirm", dv_exit, 5 },
     { "pilot-demo-context", dv_pilot, 24 },
+    { "chain-all", dv_chain_all, COMMANDS }, { "calibrate-44", dv_calibrate, 3 },
 };
 
 /* drop the leftover lines (see put_regs) from a side's transcript */
@@ -2631,7 +2660,7 @@ static void dv_filter(struct side *s)
 
 static void dv_side(struct side *s, uint32_t vec, uint32_t variant)
 {
-    cur = s; s->length = 0; adv_ctr = 0; mouse_cb = 0; reent_mode = 0; nv_depth = 0;
+    cur = s; s->length = 0; adv_ctr = 0; mouse_cb = 0; reent_mode = 0; nv_depth = 0; never_taken = 0;
     memcpy(s->image, s->pristine, IMAGE_SIZE);
     helper_restore(&util); helper_restore(&numeric);
     scenario_seed = (0x1badf00du ^ (vec * 0x9e3779b1u) ^ (variant * 0x85ebca6bu)) | 1;
@@ -2648,10 +2677,26 @@ static void dv_side(struct side *s, uint32_t vec, uint32_t variant)
     if (__builtin_setjmp(fault_jb) == 0) dvs[vec].fn(variant);
     SET_SLOT(demo, 0x24, demo_24);
     inside = 0;
+    if (never_taken) {
+        if (let_through == 1) DVN(DV_ALL_ENTERED);
+        if (faulted) { DVN(DV_ALL_FAULTED); printf("chain-all command %#x faulted on %s\n", 0x10000 + variant, s->name); }
+        never_taken = 0;
+    }
     put_state();
     fx_dump();
     put("\n");
     cur = NULL;
+}
+
+/* a chain-all difference, by its command: the first line that differs */
+static void show_command(uint32_t v)
+{
+    uint32_t i, from = 0;
+    for (i = 0; i < retail.length && i < ours.length && retail.transcript[i] == ours.transcript[i]; i++)
+        if (retail.transcript[i] == '\n') from = i + 1;
+    printf("  differ at command %#x: retail %.*s | ours %.*s\n", 0x10000 + v,
+           (int)strcspn(retail.transcript + from, "\n"), retail.transcript + from,
+           (int)strcspn(ours.transcript + from, "\n"), ours.transcript + from);
 }
 
 /* run every vector on both sides; the number that differ.  CONTROLS_DV=name runs one. */
@@ -2670,6 +2715,7 @@ static uint32_t directed(void)
             if (!getenv("CONTROLS_LEFTOVERS")) { dv_filter(&retail); dv_filter(&ours); }
             if (retail.length != ours.length || memcmp(retail.transcript, ours.transcript, retail.length)) {
                 if (strlen(which) < 200) sprintf(which + strlen(which), " %u", v);
+                if (dvs[vec].fn == dv_chain_all) show_command(v);
                 if (bad++ == 0) {
                     uint32_t n = retail.length < ours.length ? retail.length : ours.length, i;
                     const char *a = retail.transcript, *b = ours.transcript, *ls;
@@ -2685,11 +2731,13 @@ static uint32_t directed(void)
         if (bad) printf("  differ at variants:%s\n", which);
         differ += bad;
     }
-    if (getenv("CONTROLS_EDX") && !only) {
-        printf("directed chain-edx pinned exceptions (variants 6, 13, 25, 38) asserted at their measured edx: %u moved\n", pinned_moved);
-        differ += pinned_moved;
-    }
-    for (v = 0; v < 10; v++)
+    if (!only || !strcmp(only, "chain-all"))
+        for (v = 0; v < 2; v++)
+            if (dvn[v][DV_ALL_ENTERED] != COMMANDS) {
+                printf("directed chain-all: %lu of %u commands entered on %s\n", dvn[v][DV_ALL_ENTERED], COMMANDS, v ? "ours" : "retail");
+                differ++;
+            }
+    for (v = 0; v < 12; v++)
         printf("  directed %-40s retail %lu ours %lu\n", dv_branch[v], dvn[0][v], dvn[1][v]);
     fflush(stdout);
     return differ;

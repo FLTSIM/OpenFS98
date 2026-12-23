@@ -302,16 +302,21 @@ a shared array and UTIL/NUMERIC to retail, and drives:
   second start (the second part needs the device up, crashes enabled, the
   joysticks on and no slew: 31 in the full run's 20,000 scenarios).
 
-Directed vectors (Stories 1.9h2a and 1.9h2b1) run once before the scenarios, on both sides, through a thunk that seeds eax..edi and
+Directed vectors (Stories 1.9h2a, 1.9h2b1 and 1.9h2b2) run once before the scenarios, on both sides, through a thunk that seeds eax..edi and
 records them and the stack after the call (`seedcall`): `zoom-24` (`+0x24` with no view and kinds 0..4, 5, 7 over
 AX 0, 0x1234, 0xffff and a word with eax's top half set), `cells` (the 15 cells), `chain-edx` (the callbacks of lists
 0xb, 2, 3 entered with distinct edx), `mouse-hook` (called directly), `reentrant` (WINDOW `+0x40/+0x48/+0x58` calling
 back into `+0x24`/`+0x40` with seeded ebx/esi/edi), `smoke-off` (MAIN `+0x8c`), `exit-confirm` (UTIL `+0xa4`,
-stubbed), and `pilot-demo-context` (24 variants checking the recording gate, caller provenance and low words).
-The comparison includes ebx, esi, edi, the stack delta, dispatch ecx at `+0x44` and zoom eax/ecx/edx in `zoom-24`.
-`CONTROLS_LEFTOVERS=1` also compares the recorded leftover registers. Callback edx normally stays record-only
-(CHAIN-1). `CONTROLS_EDX=1` checks all 96 variants and requires variants 6, 13, 25 and 38 to retain their
-measured retail and OpenFS98 values. `CONTROLS_PINLOG=1` prints all eight values. A clean run reports `0 moved`.
+stubbed), `pilot-demo-context` (24 variants checking the recording gate, caller provenance and low words),
+`chain-all` (each of the 383 commands once through list 0xb, not marked taken and with the crash and key-binding gates
+clear; it prints the commands entered and faulted, and names each command that differs) and `calibrate-44`
+(`0x10025` through `+0x44`, joysticks off and on, and the edx a first init returns, which is printed only).
+The comparison includes ebx, esi, edi, the stack delta, dispatch ecx at `+0x44`, zoom eax/ecx/edx in `zoom-24` and a
+callback's edx, which CHAIN hands to the next callback (CHAIN-1). A handler whose last write to edx is 16 bits wide
+returns the top half its import stub left, the address of the side's own record: such an edx prints as `side.hi|<low
+half>`, and the whole address as `side`. That would hide a handler writing the harness's
+own top half as a constant, so after a change to such a handler repeat the directed vectors with the harness relinked
+at another base (`-Wl,--image-base=0x1000000`). `CONTROLS_LEFTOVERS=1` also compares the recorded leftover registers.
 `CONTROLS_NOECX=1` drops the ecx `+0x44` leaves (the Phase A poison audit), `CONTROLS_DIRECTED_ONLY=1` skips the
 scenarios, `CONTROLS_DV=name` runs one vector.
 

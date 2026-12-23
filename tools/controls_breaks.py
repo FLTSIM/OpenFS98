@@ -90,17 +90,17 @@ BREAKS += [
 WITNESS = {   # name: (directed vector, extra environment, what the first differing line must be)
     "zoom-ax-entry": ("zoom-24", {}, "zoom"),
     "zoom-fallthrough-zero": ("zoom-24", {}, "zoom"),
-    "callback-edx-result": ("chain-edx", {"CONTROLS_EDX": "1"}, "edx"),   # callback edx is compared only under CONTROLS_EDX=1
+    "callback-edx-result": ("chain-edx", {}, "edx"),
     "mouse-flags": ("mouse-hook", {}, "post"),
     "xcall-edx-back": ("zoom-24", {}, "zoomedx"),   # +0x24's returned edx is the last import's leftover (decided 2026-12-10)
+    "axis-reset-edx": ("chain-all", {}, "calibrate"),
 }
-PINNED_VARIANTS = (6, 13, 25, 38)
 
 
 def witness_change(vec, kind, out):
     """The first differing variant of `vec` printed its two transcripts; the first differing line must be the expected semantic change
-    (never a FAULT or a guard line): zoom -- the DEMO event 0xc or the +0xc1c text; edx -- a callback's returned edx on a variant that is not
-    pinned; post -- the HOST +0x3c call.  Returns (ok, why)."""
+    (never a FAULT or a guard line): zoom -- the DEMO event 0xc or the +0xc1c text; edx -- a callback's returned edx; calibrate -- the
+    edx of JOYSTICK_CALIBRATE's callback (command 0x10025), retail's the axis loop's end; post -- the HOST +0x3c call.  Returns (ok, why)."""
     m = re.search(r"^directed %s variant (\d+) differs at byte \d+\n--- retail:\n(.*?)\n--- ours:\n(.*?)(?=\ndirected |\n  directed |\n  differ at|\Z)" % re.escape(vec),
                   out, re.M | re.S)
     if not m:
@@ -119,8 +119,10 @@ def witness_change(vec, kind, out):
             tx, ty = dict(re.findall(r"(eax|ecx|edx)=(\S+)", x)), dict(re.findall(r"(eax|ecx|edx)=(\S+)", y))
             if tx.get("eax") == ty.get("eax") and tx.get("ecx") == ty.get("ecx") and tx.get("edx") != ty.get("edx"):
                 return True, "variant %d: %s" % (variant, both[:100])
-        if kind == "edx" and x.startswith("  callback keep=4") and y.startswith("  callback keep=4") and variant not in PINNED_VARIANTS:
+        if kind == "edx" and x.startswith("  callback keep=4") and y.startswith("  callback keep=4"):
             return True, "variant %d: %s" % (variant, both[:100])
+        if kind == "calibrate" and variant == 0x25 and x.startswith("  callback keep=4") and y.startswith("  callback keep=4") and x.endswith(" edx=img+0x8414"):
+            return True, "command 0x10025: %s" % both[:100]
         if kind == "post" and ("host+0x3c(" in x or "host+0x3c(" in y):
             return True, "variant %d: %s" % (variant, both[:100])
         return False, "first differing line is not the expected change: %s" % both[:120]
@@ -241,6 +243,9 @@ INPUT_BREAKS = [
      "which only fill_joy reads, and fill_joy reads the axis and button commands and their "
      "extras, never +8"),
 ]
+
+# Story 1.9h2b2: the edx the axis reset leaves (CTL-9)
+INPUT_BREAKS += [("axis-reset-edx", "    edx = D + 0x8414;\n", "")]
 
 ONLY = _SEL.resolve([t[0] for t in BREAKS] + [t[0] for t in INPUT_BREAKS], ONLY)
 if not os.path.exists("bin/difftest/controlsdiff.exe"):

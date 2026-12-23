@@ -229,14 +229,16 @@ static void axis_reset(void)
         for (i = 0; i < 0x10; i++)
             M32(p + i * 4) = 0xffff8000u;
     }
-    /* RETAIL BUG (kept): CTL-9 -- the rep stosd leaves ecx 0, which JOYSTICK_CALIBRATE's +0x44 (h_4b16) returns.
+    /* RETAIL BUG (kept): CTL-9 -- the rep stosd leaves ecx 0 and the loop leaves edx on its end address, which
+     * JOYSTICK_CALIBRATE (h_4b16) returns: through +0x44, and edx through CHAIN to list 0xb's next callback.
      * Calibration is outside DEMO's 0x40 command pairs. */
     ecx = 0;
+    edx = D + 0x8414;
 }
 
 /* .text+0x9270 -- JOYSTICK_CALIBRATE's enable/report: with `set`, store `on`
  * as the joysticks' state (D+0xbf8c) and reset the axis caches; return the
- * state.  (The axis_reset leaves ecx 0, which the assembly does not read.) */
+ * state.  (What axis_reset leaves in ecx and edx, the assembly does not read.) */
 uint32_t FS98_STDCALL controls_joystick(uint32_t set, uint32_t on)
 {
     if (set) {

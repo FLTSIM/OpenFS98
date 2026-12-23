@@ -172,6 +172,14 @@ the ImportTable, the Linkage at `+0x18`, a zero word, the lists at `+0x40`,
 the flag at `+0xcc`, with `ImportTable` and `Linkage` exported as names into
 it. The add and remove services' leftover registers are not reproduced.
 
+**With the retail ABI off** (Story 1.9h2b2) none of this exists: a callback is
+called as C, `cb(a, b)`, and dispatch returns only what retail returns in eax.
+The depth, the reread count, deferred removal and compaction are the same code
+in both builds. The story's audit followed every callback and every caller of
+dispatch in the retail modules: only ANALYSIS's list-5 callback reads a
+register CHAIN leaves (ecx, which is `a`), and only DYNAMIC `+0x18` one that
+dispatch returns (ecx, through MAIN: DYN-5). Both are explicit natively.
+
 Both move sizes are computed as `((i+1)·0x1fffffff + count) << 3`, which wraps
 to `(count − i − 1)·8`; transliterated as the latter. No caller in the retail
 modules reads any of the three services' return values -- every one overwrites

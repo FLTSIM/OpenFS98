@@ -744,7 +744,8 @@ def replay(directory):
 
 # --- 5. preservation -------------------------------------------------------------------------------------------------------------
 # verdict data the live decision replaced: mdl_crash_breaks.MARKERS is now break_verdict's mdl_crash whitelist
-RETIRED = {'tools/mdl_crash_breaks.py': ('MARKERS',)}
+RETIRED = {'tools/mdl_crash_breaks.py': ('MARKERS',),
+           'tools/controls_breaks.py': ('PINNED_VARIANTS',)}       # Story 1.9h2b2: every chain-edx variant is compared
 # module-level names Cleanup 5b added on purpose: the ids a runner was asked to run (an empty list is all)
 ADDED = {'tools/mpdialog_ui_breaks.py': ('SELECTED',)}
 # Cleanup 5c, tools/cmake_verify.py: the new form and status tables, the retired break_counts() and the verdict functions it rewrote
@@ -783,7 +784,10 @@ ADDED['tools/g3d_breaks.py'] += ('POSITION_TYPED', '_POSITION_SHARED', 'POSITION
 ADDED['tools/g3d_breaks.py'] += ('G2O_TYPED', '_G2O_SHARED', 'G2O_CANDIDATE_EDITS', 'G2O_BASELINE_EDITS', 'G2O_ROWS',
                                  'G2O_UNSCORED')
 CHANGED_FUNCTIONS['tools/g3d_breaks.py'] += ('position_entries',)
-CHANGED_ENTRIES = {'tools/g3d_breaks.py': {'SURFACE_WITNESSES': ('facet-gate-word',)}}
+CHANGED_ENTRIES = {'tools/g3d_breaks.py': {'SURFACE_WITNESSES': ('facet-gate-word',)},
+                   # Story 1.9h2b2: callback-edx-result without CONTROLS_EDX=1, and the new axis-reset-edx row's witness
+                   'tools/controls_breaks.py': {'WITNESS': ('callback-edx-result', 'axis-reset-edx')},
+                   'tools/check_break_verdicts.py': {'RETIRED': ('tools/controls_breaks.py',)}}
 # Story 1.10c1: the rows re-aimed from the private divide helpers onto their divide.h calls, as {elements that may change: {name:
 # (pin of the base's, pin of the approved)}}. Every other element (name, order, reason, scenario count) and every other row is
 # still compared; a row whose text matches neither pin is refused (reaimed_control). follow-repair's file moved with its helper.
@@ -849,6 +853,7 @@ REAIMED_GENERATED = {'tools/hg2d_breaks.py': {(1, 3): {
 ADDED['tools/check_break_verdicts.py'] = ('CHANGED_ENTRIES', 'REAIMED', 'REAIMED_GENERATED', 'ADDED', 'CHANGED_FUNCTIONS', 'RETIRED_FUNCTIONS')  # allowlists grow per story by design
 CHANGED_FUNCTIONS['tools/check_break_verdicts.py'] = ('main', 'preservation', 'tables_of')
 CHANGED_FUNCTIONS['tools/break_pool.py'] = ('go',)
+CHANGED_FUNCTIONS['tools/controls_breaks.py'] = ('witness_change',)     # Story 1.9h2b2: no pinned variants, the calibrate witness
 CHANGED_FUNCTIONS['tools/check_break_selectors.py'] = ('runners',)
 # Cleanup 6c, tools/check_data_image.py (a data-image checker, not a break verdict): the MAIN G3D span re-parse
 ADDED['tools/check_data_image.py'] += ('MAIN_IMAGE_INC', 'MAIN_G3D_SPAN', 'MAIN_G3D_COMMANDS', 'MAIN_G3D_DATA', 'MAIN_G3D_DATA_LINES',

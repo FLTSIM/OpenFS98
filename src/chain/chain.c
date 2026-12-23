@@ -26,7 +26,8 @@
  *     esi 0x10 + 8 * its index, edi its index, ebp the second argument.  And
  *     dispatch returns with retail's ecx and edx (see chain_dispatch_body).
  *     Asm callbacks read them; so the module's data is laid out as retail's
- *     .data, which ebx points into.
+ *     .data, which ebx points into.  Only with the retail ABI: without it a
+ *     callback is called as C, cb(a, b), and dispatch returns only eax's value.
  */
 #include <windows.h>
 #include <stdint.h>
@@ -60,14 +61,18 @@ struct chain_linkage {
     void    *dialogs;           /* +0x14: no dialog table */
     int32_t  (FS98_STDCALL *add)(uint32_t, chain_cb);
     int32_t  (FS98_STDCALL *remove)(uint32_t, chain_cb);
-    void    *dispatch;          /* chain_dispatch, asm */
+    void    *dispatch;          /* chain_dispatch; asm with the retail ABI */
 };
 
 static void chain_init(void);
 static void chain_deinit(void);
 static int32_t FS98_STDCALL chain_add(uint32_t index, chain_cb cb);
 static int32_t FS98_STDCALL chain_remove(uint32_t index, chain_cb cb);
+#if defined(FS98_RETAIL_ABI)
 void chain_dispatch(void) __asm__("_chain_dispatch");
+#else
+static uint32_t FS98_STDCALL chain_dispatch(uint32_t index, uint32_t a, uint32_t b);
+#endif
 
 /* Retail's .data, as it lies: the ImportTable (+0x00), the Linkage (+0x18),
  * a zero word, the lists (+0x40), then the module-wide flag that some list
@@ -188,7 +193,14 @@ static int32_t FS98_STDCALL chain_remove(uint32_t index, chain_cb cb)
  * dispatched.  Returns 1 if none was left waiting, 0 if a list with pending
  * removals is still mid-dispatch.  A list whose count has reached zero keeps
  * its pending flag: it is skipped before the flag is cleared. */
+#if defined(FS98_RETAIL_ABI)
 uint32_t chain_ecx, chain_edx;            /* what dispatch returns in them */
+#define LEAVES_ECX(v) (chain_ecx = (v))
+#define LEAVES_EDX(v) (chain_edx = (v))
+#else
+#define LEAVES_ECX(v) ((void)(v))
+#define LEAVES_EDX(v) ((void)(v))
+#endif
 
 static int32_t chain_compact(void)
 {
@@ -203,7 +215,7 @@ static int32_t chain_compact(void)
             continue;
         /* RETAIL BUG (kept): CHAIN-1 -- the dispatch returns edx as the compaction leaves it: every allocated
          * list's count, then (below) the walk's pointer and count. */
-        chain_edx = l->count;               /* every allocated list's count */
+        LEAVES_EDX(l->count);               /* every allocated list's count */
         if (l->count == 0 || l->pending == 0)
             continue;
         if (l->depth > 0) {
@@ -227,8 +239,8 @@ static int32_t chain_compact(void)
         }
         if (walked) {
             /* the walk's pointer to the flag one past the last entry left */
-            chain_ecx = (uint32_t)(uintptr_t)&l->entry[l->count].removed;
-            chain_edx = l->count;
+            LEAVES_ECX((uint32_t)(uintptr_t)&l->entry[l->count].removed);
+            LEAVES_EDX(l->count);
         }
         l->pending = 0;
     }
@@ -245,6 +257,7 @@ static int32_t chain_compact(void)
  * the last callback's edx (the depth before any), which a compaction then
  * overwrites with its walk's pointer and every allocated list's count. */
 
+#if defined(FS98_RETAIL_ABI)
 /* The callback with retail's registers (r: eax, edx, ebx, esi, edi), ecx a
  * and ebp b; its edx back. */
 /* RETAIL BUG (kept): CHAIN-1 -- the callback thunk: callbacks are entered with eax = the list's block, edx = the
@@ -265,6 +278,9 @@ __asm__(".text\n\t.p2align 4\n"
 
 uint32_t chain_dispatch_body(uint32_t index, uint32_t a, uint32_t b) __asm__("_chain_dispatch_body");
 uint32_t chain_dispatch_body(uint32_t index, uint32_t a, uint32_t b)
+#else
+static uint32_t FS98_STDCALL chain_dispatch(uint32_t index, uint32_t a, uint32_t b)
+#endif
 {
     struct chain_list **pp = &chain.list[index];
     uint32_t i, r, edx;
@@ -272,13 +288,13 @@ uint32_t chain_dispatch_body(uint32_t index, uint32_t a, uint32_t b)
     /* RETAIL BUG (kept): CHAIN-1 -- the return paths leave ecx and edx as retail does: b and a with no list, 0 and
      * a for an empty one (the list pointer in eax). */
     if (!*pp) {
-        chain_ecx = b;
-        chain_edx = a;
+        LEAVES_ECX(b);
+        LEAVES_EDX(a);
         return 0;
     }
     if ((*pp)->count == 0) {
-        chain_ecx = 0;
-        chain_edx = a;
+        LEAVES_ECX(0);
+        LEAVES_EDX(a);
         return (uint32_t)(uintptr_t)*pp;
     }
 
@@ -287,6 +303,7 @@ uint32_t chain_dispatch_body(uint32_t index, uint32_t a, uint32_t b)
     edx = ++(*pp)->depth;
     for (i = 0; i < (*pp)->count; i++)     /* count and block reread each step */
         if (!(*pp)->entry[i].removed) {
+#if defined(FS98_RETAIL_ABI)
             uint32_t regs[5];
 
             regs[0] = (uint32_t)(uintptr_t)*pp;
@@ -295,10 +312,13 @@ uint32_t chain_dispatch_body(uint32_t index, uint32_t a, uint32_t b)
             regs[3] = 0x10 + 8 * i;
             regs[4] = i;
             edx = chain_call((*pp)->entry[i].callback, a, b, regs);
+#else
+            (*pp)->entry[i].callback(a, b);
+#endif
         }
     /* RETAIL BUG (kept): CHAIN-1 -- returns ecx = the depth after the decrement and edx = the last callback's. */
-    chain_ecx = --(*pp)->depth;
-    chain_edx = edx;
+    LEAVES_ECX(--(*pp)->depth);
+    LEAVES_EDX(edx);
 
     if (!chain.pending)
         return 0;
@@ -308,6 +328,7 @@ uint32_t chain_dispatch_body(uint32_t index, uint32_t a, uint32_t b)
     return r;
 }
 
+#if defined(FS98_RETAIL_ABI)
 /* +0x20 (index, a, b), stdcall: the body, then ecx and edx as retail's.
  * RETAIL BUG (kept): CHAIN-1 -- the final register reload below. */
 __asm__(".text\n\t.p2align 4\n"
@@ -317,6 +338,7 @@ __asm__(".text\n\t.p2align 4\n"
         "addl $12, %esp\n\t"
         "movl _chain_ecx, %ecx\n\tmovl _chain_edx, %edx\n\t"
         "ret $12");
+#endif
 
 /* ---- the module ------------------------------------------------------------ */
 

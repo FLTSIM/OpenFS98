@@ -182,7 +182,7 @@ graph LR
 - **Prevents:** shipping Microsoft bytes; an installer that looks unlike FS98
 - **Rule:** Neither releases nor the git repo contain **bytes copied or generated from a Microsoft file**: no raw `.data`/`.rdata` dumps and no retail resources. A module's initial data is decompiled, like its code: C initialisers (tables, constants, strings) verified by the difftests. Releases are per-platform tarballs or zips.
   - On first launch a setup dialog in retail MFC style (built on `fs98mfc`) asks for the user's FS98 CD: an ISO 9660 or BIN/CUE image read with libcdio, a mounted folder, or a drive.
-  - It installs the game files, and copies the CD files our units read resources from (`FLTSIM98.EXE`, `Modules/*.DLL`, the language DLLs) into `Data/Retail/`. Those files are never executed.
+  - It installs the game files, and copies the CD files our units read resources from (`FLTSIM98.EXE`, `Modules/*.DLL`, the language DLLs, `mfc42.dll`, `SIMSUI.DLL`) into `Data/Retail/`. Those files are never executed.
   - It strips `;1` and writes names in the case AD-10 chooses, so every source installs the same tree.
   - **Pressings:** setup accepts a pressing when its game files and the resources our units read match the catalogue in `docs/building.md`, file by file. Rebuilt programs, like the November 1997 pressing's, are fine, since no image is read from them. An uncatalogued pressing is refused with a message naming it.
 
@@ -331,7 +331,7 @@ graph LR
 - **Binds:** every decompiled module, the host, the gauges, the build, test tooling; CAP-1, CAP-13
 - **Prevents:** a 446 module beside a 418 host; 446 changes checked only against our reading of them
 - **Rule:**
-  - **Switch:** `FS98_VERSION` (418 or 446) in the shared flag set. Version-specific code is chosen per function with `#if`; data initialisers, relocation and rebind lists, data-image rows and image bases come from per-version files (446 moved most module bases by +0x10000).
+  - **Switch:** `FS98_VERSION` (418 or 446) in the shared flag set. Version-specific code is chosen per function with `#if`; data initialisers use `#if` inside a shared initialiser for small data differences, a per-version file where the structure differs; relocation and rebind lists, data-image rows and image bases come from per-version files (446 moved most module bases by +0x10000).
   - **Oracle:** 418 is frozen. 446 deltas are verified against retail 446 (the reference CD with `fs98pat1.exe` applied) under wine, in its own prefix.
   - **Targets:** native targets build 446 only. `win32-retail` builds both while 418's baselines are needed.
 

@@ -191,7 +191,8 @@
       "setup-noff",
       "dialog-answer",
       "keyboard-name",
-      "current-mask"
+      "current-mask",
+      "axis-reset-edx"
     ],
     "flights_breaks.py": [
       "disable-window",

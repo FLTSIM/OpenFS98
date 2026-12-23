@@ -385,6 +385,13 @@
 - "Dead" register residues are dead in the companion lane, the default walk at N=2000, g2m's stock pass and one N=20000 run, not in every reachable state.
 - Evidence: the lane is 0-differ-verified over 2428 keys (g2n keys byte-identical); the full queue passed 2026-12-22 (`/media/steve/Data/openfs98/p19g2o/run.xSfrN9/queue.done`, seal `2aeb7ef4`); see the spec's Verification section.
 
+## Story 1.9g2p (2026-12-21)
+
+- source_spec: `docs/implementation/spec-1-9g2p-g3d-turned-calls-and-shadows.md`
+- G3D-23: seed the shadow's sun vector at porting.
+- Evidence: the full queue passed 2026-12-23 (`/media/steve/Data/openfs98/p19g2p/run.zxStou`, seal `00cdeedd`); see the spec's Verification section.
+- `view_turned_cofactors` still carries EBX, ECX and EDX over `transform_pop`; that goes when the function itself is converted.
+
 ## Deferred from: FRAMELOCK +0x10 flag-word fix (2026-12-18)
 
 - source_spec: `docs/implementation/spec-framelock-linkage-flag-word.md`

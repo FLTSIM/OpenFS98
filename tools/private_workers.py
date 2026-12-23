@@ -296,6 +296,10 @@ def send(pid, start, sig):
                 signal.pidfd_send_signal(handle.fd, sig)
     except ProcessLookupError:
         pass
+    except OSError as exc:
+        # pidfd_open says EINVAL, not ESRCH, for a process caught halfway through being reaped; the caller scans again
+        if exc.errno != errno.EINVAL or ((stat := proc(pid)) and stat[0] == start and stat[2] != 'Z'):
+            raise
 
 
 class _PidFd:
@@ -942,6 +946,14 @@ time.sleep(50)
                             unrelated_start = proc(unrelated.pid)[0]
                             w.cleanup(final=False)
                             assert unrelated.poll() is None
+                            with patch.object(os, 'pidfd_open', side_effect=OSError(errno.EINVAL, 'being reaped')):
+                                send(unrelated.pid, unrelated_start - 1, signal.SIGTERM)
+                                try:
+                                    send(unrelated.pid, unrelated_start, signal.SIGTERM)
+                                except OSError:
+                                    pass
+                                else:
+                                    raise AssertionError('EINVAL ignored for a live process')
                             send(unrelated.pid, unrelated_start, signal.SIGTERM)
                         detached = w.run([sys.executable, '-c', '''
 import os

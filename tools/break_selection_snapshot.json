@@ -824,7 +824,15 @@
       "place-scale-hi",
       "queue-from-entry",
       "rel-range-count",
-      "eye-carry"
+      "eye-carry",
+      "turn-pair-sign",
+      "turn-shift",
+      "turn-rows-order",
+      "turn-neg-sine",
+      "call-angle-order",
+      "pop-missing",
+      "col-order",
+      "run-restore"
     ],
     "gauge_breaks.py": [
       "737flaps-install-order",

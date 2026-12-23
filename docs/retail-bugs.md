@@ -501,6 +501,7 @@ All in `src/panels/panels.c`, each noted where it happens.
 | G3D-20 | Opcode `0x55` | Reads the encoded X bound and overwrites it with the view pointer. Compares X against half the low word of that address. | Admitted area-colour tests. | Use the encoded X bound. |
 | G3D-21 | Opcode `0x70` | Starts the angle loop for a zero count, then decrements the count to `0xffffffff`. | A zero-count area. | Check the count before the first read. |
 | G3D-22 | Opcode `0x62` | Starts the point loop for a zero count. Its index times 16 is truncated to a word before adding the point table base. | A zero count or index at least `0x1000`. | Check the count and use the full stride. |
+| G3D-23 | The shadow's sun vector, `206fd8ff`, `206fd903`, `206fd907` | No code found in any shipped module gives it a starting value; it is zero on disk. `0x41` and the shadow form of `0x46` only turn it, so it stays zero, and the face test inside an object's shadow (`map_facing_core`) always gives 0. A face with a plane is then always drawn (`js` at `206e42a3`), and one with a point and a normal never is (`jns` at `206e40b1`). A write through a computed address is not ruled out. The turns also add up: nothing puts the vector back after a shadow. | Every object shadow. `g3ddiff` seeds the words at random. | Seed it from the sun, and turn a copy for each shadow. |
 
 ## HG2D.DLL
 

@@ -473,6 +473,9 @@ tools/ofs main-dialogs                    # 47 menu commands and dialog steps in
 # The g2o baseline tree is the g2n candidate, so mirror-relative-edx is caught on both trees: with the inherited scored 166/167, baseline 201/202,
 # candidate 204/205 (sole miss plane-facet-skip). The six lane negatives fail closed on both trees. The lane's 0x3c sphere/entry traps, the
 # eye_from_offsets loop interiors and the three sphere returns are pinned by the frozen inventory (position_compare.py's g2o allow-list).
+# Story 1.9g2p: 30 turned-call and shadow rows (G2P_ROWS), both forms caught on both trees: 8 D rows in the default walk, 22 L rows in the companion
+# lane (12542 keys over both placements; every g2o key kept). With the inherited scored 166/167 and the 38 earlier rows the target is 234/235 on both
+# trees (sole miss plane-facet-skip). One baseline exception is accepted by the user: 26 trap/field pairs in call33-scratch-overlap, exact set only.
 tools/ofs hostdiff-run N=20000            # HOST (id 1, FLTSIM98.EXE) slices 1-28, all 194 services, real files in bin/difftest/hostfs -> 0 differ (~11 min)
 tools/ofs host-breaks                     # HOST broken on purpose -> 505 breaks (498 ran until the 2026-11-24 anchor repair), 467 caught, 15 proven equivalent, 21 crash, 2 rare display paths missed at N=2000 (caught at N=3000) (~5 h)
 python3 tools/check_raw_dumps.py  # no raw retail dump in git (`src/`, `include/`, `tools/difftest/`) beyond tools/raw_dumps_allowed.txt (may only shrink, bar an entry newly detected by a stricter rule, with its reason on its line; Story 1.4; the shrink rule is enforced against `git show HEAD:` of the allowlist, pending edits only, skipped with a note when HEAD has none; (c) also follows the `tools/*.sh` wrappers' own `python3 tools/x.py` lines; `--self-test` covers the ratchet and the wrappers) -> raw dumps: 6 allowed dump files, 54 scripts reading orig/ (1 gen, 17 resource, 36 oracle), none new, exit 0

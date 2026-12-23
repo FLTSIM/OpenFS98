@@ -257,6 +257,32 @@ eye_from_offsets loop interiors, both typed returns, and the mirror witnesses
 after the calls at `5f71`, `ea9d5` and `eb10b`; the g2n keys are byte-identical, and the comparison is frozen in
 `~/openfs98-verify/p19g2o/helpers/position_inventory.json`.
 
+### Turned calls and shadows (Story 1.9g2p)
+
+The turned calls (`0x33`, `0x3b`, `0x46`), the shadows (`0x40`, `0x82`,
+`0x41`, `0x4a`, and `0x46` in a shadow) and the ground projection they share
+pass C values instead of register-model globals. No register mirror was added.
+
+| CD | Ours | Form |
+| --- | --- | --- |
+| `206e7047` | `onto_ground` | `point_words onto_ground(point_words words)` |
+| `206e70f5`, `206e897f` | `sun_rotate`, `shadow_scale` | `point_words` in and out |
+| `206e723f` | `object_shadow` | `void object_shadow(uint32_t instruction)`, for `0x40` and the fake instruction of `0x82` |
+| `206ef162`, `206ef1e0` | `transform_push`, `transform_pop` | a caller-owned `struct transform_state` |
+| `206ef25e` | `transform_turn` | no arguments: the angles are GLOBAL `+0x5ca`, `+0x5ce`, `+0x5d2` |
+| six call sites | `run_nested` | `void run_nested(uint32_t target, uint32_t g)`, GLOBAL as the program's destination |
+
+Kept on purpose, because a nested program or an overlapping record can see it:
+
+- `0x3b` stores each angle before it reads the next word of its record; `0x41`
+  and `0x4a` read all three first.
+- The products and first rows of the turns go through their image cells
+  (`206fd1c0`.., `206f91ff`.., `206f920d`..).
+- GLOBAL is read again after a nested run wherever retail does.
+- `0x40` stores `206fd8e7` before its second stop test, and a stop leaves the
+  program counter alone.
+- The shadow's sun vector is never seeded or put back: G3D-23.
+
 ## Retail behaviour worth knowing
 
 - **Three opcodes hang**: `0x01`, `0x4b` and `0x59` are a bare `ret` that

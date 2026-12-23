@@ -10,7 +10,40 @@ enum position_kind {
     POS_REL_TURN,  /* relative, then the turned basis: the cache relative clears is the one the basis reads */
     POS_OBJECT, POS_SCALE, POS_SPHERE, POS_EYE_OFFSETS, POS_CHECK,
     POS_TILE_GRID, POS_TILE_OP,  /* the tile callers of eye_from_offsets: eb106 (reads CX) and ea9d0 (discards it) */
-    POS_AGAIN                    /* op_object_again (0x83): the tests and eye again at the scale dword at +8 */
+    POS_AGAIN,                   /* op_object_again (0x83): the tests and eye again at the scale dword at +8 */
+    /* g2p: the turned calls (0x33, 0x3b, 0x46), the shadows (0x40, 0x82, 0x41, 0x4a) and the ground projection.  These
+     * kinds record typed values with a validity mask, never the modeled registers (position_live) */
+    POS_TURNED_CALL, POS_TURNED_VAR, POS_MOVED_CALL, POS_SHADOW, POS_OWN_SHADOW, POS_OBJECT_SHADOW, POS_SHADOW_RUN,
+    POS_GROUND
+};
+
+/* What a g2p vector's nested program does. */
+enum position_nested {
+    NEST_RECORD,          /* 0x8c into the harness (the registers and the state at a native callback), 0x22 */
+    NEST_AGAIN,           /* 0x46 -- a turned call in a turned call -- to a program that records, then 0x22 */
+    NEST_STOP,            /* 0x22 at once */
+    NEST_INVALID_ENTRY,   /* an opcode past 0x93 first */
+    NEST_INVALID_LATER,   /* 0x1f (GLOBAL +0x394, which persists), then one */
+    NEST_SCRIBBLE,        /* a callback that writes over what the caller restores, and over what it does not */
+    NEST_SWAP,            /* the same, and GLOBAL moved: the caller reads the pointer again */
+    NEST_COFACTORS        /* 0x8c to 0x206eb5dc, which keeps the turned eye over its pop, then NEST_RECORD */
+};
+
+/* The g2p kinds' inputs. */
+struct position_turned {
+    uint8_t nested;
+    uint8_t overlap;                 /* the record or the variables are GLOBAL's own angles; 2: GLOBAL lies in the image,
+                                      * the eye's x on the high dword of turn_pair's product at 0x206fd1d0 */
+    uint8_t context;                 /* 0x206f91b7 set: the variable is an offset from it; 2: an unmapped variable */
+    uint16_t angle[3], next[3], var[3];   /* pitch, bank, heading; the words after them in GLOBAL; 0x46's variables */
+    uint16_t move[3], shift;         /* 0x46's operand (the point for 0x4a and POS_GROUND); 0x206f9159 */
+    uint16_t map, shadow, scaled, scale;  /* GLOBAL +0xdca; 0x206f91bd, 0x206fd8dd, 0x206fd8e7 */
+    uint16_t sun[3], height;         /* GLOBAL +0xb2a, +0xb2e, +0xb32; +0xb34 */
+    uint16_t view[9], light[9];      /* GLOBAL +0xce8, +0xcfa */
+    uint32_t eye[3], vector[3];      /* GLOBAL +0xcdc; 0x206fd8ff */
+    uint16_t g11b4, ge8a, g116e;     /* the gates */
+    uint32_t g390, g28c;
+    uint64_t ground;                 /* 0x206f916a */
 };
 
 struct position_vector {
@@ -24,6 +57,7 @@ struct position_vector {
     uint16_t words[12];              /* program words, or queue words (range, radius) */
     uint32_t repeat;                 /* calls (unpack), or the between-calls change (turn twice) */
     double k;                        /* a synthetic fd8c0 (0: the CD's own) */
+    struct position_turned turned;   /* g2p kinds only */
 };
 
 /* the range-boundary vectors' geometry and measured distance word (see their comment) */
@@ -33,7 +67,7 @@ struct position_vector {
 #define CHECK_D4D 0x0123u   /* G+d4d for CHECK_LAT: CHECK_LAT >> 16 */
 
 #define POS_ME(x) ((x) & 0xffffffffffffull)
-#define POSITION_MAX_VECTORS 160   /* g2n's 97 plus the g2o object/placement vectors; position_add() refuses to overflow */
+#define POSITION_MAX_VECTORS 360   /* g2n's 97, g2o's 36 and g2p's; position_add() refuses to overflow */
 static struct position_vector position_vectors[POSITION_MAX_VECTORS];
 static unsigned position_count;
 
@@ -54,6 +88,234 @@ static struct position_vector *position_add(const char *name, uint8_t kind)
     v->cw = 0x037f;
     v->repeat = 1;
     return v;
+}
+
+/* A g2p vector with everything it needs to reach its nested program; each case then changes what it tests. */
+static struct position_vector *position_add_turned(const char *name, uint8_t kind)
+{
+    static const struct position_turned plain = {
+        .angle = {0x1200, 0x2300, 0x3400}, .move = {0x0123, 0xfedc, 0x0456}, .shift = 3, .scale = 0x0180,
+        .sun = {0x1234, 0xc100, 0x2345}, .height = 0x8765,
+        .view = {0x6000, 0x1000, 0xe000, 0xf000, 0x5800, 0x2000, 0x1800, 0xe800, 0x5000},
+        .light = {0x5a00, 0xf200, 0x1a00, 0x0c00, 0x6100, 0xe400, 0xe900, 0x1700, 0x5500},
+        .eye = {0x00123456, 0xffe54321, 0x0076abcd}, .vector = {0x12345678, 0xd2345678, 0x3a5b7c9d},
+        .g11b4 = 1, .ge8a = 0x0100, .g390 = 2, .g28c = 1, .ground = 0x000000001234ull,
+    };
+    struct position_vector *v = position_add(name, kind);
+
+    v->turned = plain;
+    v->eye[0] = 0x00002d000000ull, v->eye[1] = 0x000001000000ull, v->eye[2] = 0x000000123456ull;
+    v->ref[0] = 0x00002cff0000ull, v->ref[1] = 0x000000ff0000ull, v->ref[2] = 0x000000100000ull;
+    v->other[0] = 0x00002d123456ull, v->other[1] = 0x000001234567ull, v->other[2] = 0x000000345678ull;
+    v->depth = 1, v->heading = 0x0777;
+    if (kind == POS_SHADOW_RUN)    /* a light that ends below -0x400 whatever the angles do to it */
+        v->turned.angle[0] = v->turned.angle[1] = v->turned.angle[2] = 0, v->turned.move[1] = 0xa000;
+    return v;
+}
+
+static void position_build_turned(void)
+{
+    static const struct { const char *name; uint8_t kind; uint16_t map, shadow; } calls[] = {
+        {"call33", POS_TURNED_CALL, 0, 0}, {"call3b", POS_TURNED_VAR, 0, 0}, {"call3b-map", POS_TURNED_VAR, 1, 0},
+        {"call46", POS_MOVED_CALL, 0, 0}, {"shadow46", POS_MOVED_CALL, 1, 1},
+    };
+    static const struct { const char *name; uint8_t kind; uint16_t map, shadow; } runs[] = {
+        {"call33", POS_TURNED_CALL, 0, 0}, {"call3b", POS_TURNED_VAR, 0, 0}, {"call46", POS_MOVED_CALL, 0, 0},
+        {"shadow46", POS_MOVED_CALL, 1, 1}, {"shadow41", POS_OBJECT_SHADOW, 0, 0},
+        {"shadow4a", POS_SHADOW_RUN, 0, 0},
+    };
+    static const char *const nests[] = { "record", "again", "stop", "invalid-entry", "invalid-later", "scribble",
+                                         "swap" };   /* NEST_COFACTORS has one vector of its own */
+    static const uint16_t shifts[] = { 0, 3, 16, 17, 31, 32, 33 };
+    struct position_vector *v;
+    char name[40];
+
+    for (unsigned c = 0; c < sizeof calls / sizeof *calls; c++) {
+        /* every combination of zero and nonzero angles, then zero words with nonzero next words (retail tests the
+         * dword), one at a time and all three */
+        for (unsigned bits = 0; bits < 12; bits++) {
+            snprintf(name, sizeof name, bits < 8 ? "%s-angles-%u" : "%s-next-%u", calls[c].name, bits < 8 ? bits : bits - 8);
+            v = position_add_turned(name, calls[c].kind);
+            v->turned.map = calls[c].map, v->turned.shadow = calls[c].shadow;
+            for (unsigned i = 0; i < 3; i++) {
+                if (bits < 8 && !(bits >> i & 1))
+                    v->turned.angle[i] = 0;
+                if (bits >= 8) {
+                    v->turned.angle[i] = 0;
+                    v->turned.next[i] = bits - 8 == i || bits == 11 ? (uint16_t)(0x0101 * (i + 1)) : 0;
+                }
+            }
+        }
+    }
+    for (unsigned r = 0; r < sizeof runs / sizeof *runs; r++)
+        for (unsigned n = 0; n < sizeof nests / sizeof *nests; n++) {
+            snprintf(name, sizeof name, "%s-nest-%s", runs[r].name, nests[n]);
+            v = position_add_turned(name, runs[r].kind);
+            v->turned.map = runs[r].map, v->turned.shadow = runs[r].shadow;
+            v->turned.nested = (uint8_t)n;
+        }
+    for (unsigned s = 0; s < 2; s++)
+        for (unsigned i = 0; i < sizeof shifts / sizeof *shifts; i++) {
+            snprintf(name, sizeof name, "%s-shift-%u", s ? "shadow46" : "call46", shifts[i]);
+            v = position_add_turned(name, POS_MOVED_CALL);
+            v->turned.shadow = v->turned.map = (uint16_t)s;
+            v->turned.shift = shifts[i];
+        }
+    for (unsigned s = 0; s < 2; s++) {   /* 0x46: the variables added, and the variables that are the angles themselves */
+        for (unsigned i = 0; i < 2; i++) {
+            snprintf(name, sizeof name, "%s-%s", s ? "shadow46" : "call46", i ? "overlap" : "variables");
+            v = position_add_turned(name, POS_MOVED_CALL);
+            v->turned.shadow = v->turned.map = (uint16_t)s;
+            v->turned.overlap = (uint8_t)i;
+            v->turned.var[0] = 0x0111, v->turned.var[1] = 0xf222, v->turned.var[2] = 0x0333;
+        }
+        /* pitch and heading words that cancel their variables: the OR of the words is 0 with nonzero next words */
+        v = position_add_turned(s ? "shadow46-cancel" : "call46-cancel", POS_MOVED_CALL);
+        v->turned.shadow = v->turned.map = (uint16_t)s;
+        for (unsigned i = 0; i < 3; i++)
+            v->turned.var[i] = (uint16_t)-v->turned.angle[i], v->turned.next[i] = 0x0055;
+    }
+    /* a record four bytes below the angles: retail's 0x3b reads each word after the store before it, 0x41 and 0x4a
+     * read all three first */
+    for (unsigned i = 0; i < 4; i++) {
+        static const char *const names[4] = { "call3b-overlap", "call3b-map-overlap", "shadow41-overlap",
+                                              "shadow4a-overlap" };
+        static const uint8_t kinds[4] = { POS_TURNED_VAR, POS_TURNED_VAR, POS_OBJECT_SHADOW, POS_SHADOW_RUN };
+
+        v = position_add_turned(names[i], kinds[i]);
+        v->turned.overlap = 1;
+        v->turned.map = i == 1;
+        v->turned.angle[0] = 0x0100, v->turned.angle[1] = 0x0200, v->turned.angle[2] = 0x0300;
+    }
+    for (unsigned i = 0; i < 2; i++) {
+        v = position_add_turned(i ? "call3b-unmapped" : "call3b-context", POS_TURNED_VAR);
+        v->turned.context = (uint8_t)(i + 1);
+    }
+    for (unsigned s = 0; s < 2; s++)     /* the doubled sums past a word both ways, at a turn of an eighth */
+        for (unsigned i = 0; i < 2; i++) {
+            snprintf(name, sizeof name, "%s-saturate-%s", s ? "shadow46" : "call33", i ? "low" : "high");
+            v = position_add_turned(name, s ? POS_MOVED_CALL : POS_TURNED_CALL);
+            v->turned.shadow = v->turned.map = (uint16_t)s;
+            v->turned.angle[0] = 0x2000, v->turned.angle[1] = 0xe000, v->turned.angle[2] = 0x2000;
+            for (unsigned j = 0; j < 9; j++)
+                v->turned.view[j] = v->turned.light[j] = i ? 0x8000 : 0x7fff;
+        }
+    for (unsigned s = 0; s < 2; s++) {
+        uint8_t kind = s ? POS_MOVED_CALL : POS_OBJECT_SHADOW;
+        static const struct { const char *name; uint32_t vector[3]; uint16_t angle; } vec[] = {
+            {"zero", {0, 0, 0}, 0x1200},                                  /* as retail's never-seeded vector is */
+            {"magnitude", {0x80000000u, 0x80000000u, 0x80000000u}, 0x4000},
+            {"magnitude-back", {0x80000000u, 0x7fffffffu, 0x80000001u}, 0xc000},
+            {"wrap", {0x7fffffffu, 0x7fffffffu, 0x80000000u}, 0xe000},
+        };
+
+        for (unsigned i = 0; i < sizeof vec / sizeof *vec; i++) {
+            snprintf(name, sizeof name, "%s-vector-%s", s ? "shadow46" : "shadow41", vec[i].name);
+            v = position_add_turned(name, kind);
+            v->turned.shadow = v->turned.map = (uint16_t)s;
+            for (unsigned j = 0; j < 3; j++)
+                v->turned.vector[j] = vec[i].vector[j], v->turned.angle[j] = vec[i].angle;
+        }
+        /* nothing puts the vector back: a second call turns what the first left */
+        v = position_add_turned(s ? "shadow46-vector-twice" : "shadow41-vector-twice", kind);
+        v->turned.shadow = v->turned.map = (uint16_t)s;
+        v->repeat = 2;
+    }
+    for (unsigned bits = 0; bits < 8; bits++) {
+        snprintf(name, sizeof name, "ground-state-%u", bits);
+        v = position_add_turned(name, POS_GROUND);
+        v->turned.map = bits & 1, v->turned.shadow = bits >> 1 & 1, v->turned.scaled = bits >> 2 & 1;
+    }
+    {
+        static const struct { const char *name; uint16_t point[3], sun[3], shadow, scaled; } ground[] = {
+            {"ground-sun-zero", {0x0100, 0x0200, 0x0300}, {0x1000, 0, 0xf000}, 0, 0},     /* the repaired divide */
+            {"ground-sun-zero-rise", {0x0100, 0xfe00, 0x0300}, {0x1000, 0, 0xf000}, 0, 0},
+            {"ground-clamp-high-low", {0x7000, 0x7fff, 0x9000}, {0x7fff, 0xff00, 0x8000}, 0, 0},
+            {"ground-clamp-low-high", {0x9000, 0x7fff, 0x7000}, {0x8000, 0xff00, 0x7fff}, 0, 0},
+            {"ground-clamp-edge", {0x7fff, 0, 0x8001}, {0x1000, 0xc000, 0x1000}, 0, 0},
+            {"ground-below-edge", {0x8000, 0, 0x8000}, {0x1000, 0xc000, 0x1000}, 0, 0},   /* -0x8000 comes to -0x7fff */
+            {"ground-zero", {0, 0, 0}, {0x1000, 0xc000, 0x1000}, 1, 1},                   /* a zero result, compared */
+            {"ground-truncate", {0x0100, 0x0101, 0xff00}, {0x0333, 0xc001, 0xfccd}, 0, 1},
+        };
+
+        for (unsigned i = 0; i < sizeof ground / sizeof *ground; i++) {
+            v = position_add_turned(ground[i].name, POS_GROUND);
+            v->turned.map = 1, v->turned.shadow = ground[i].shadow, v->turned.scaled = ground[i].scaled;
+            for (unsigned j = 0; j < 3; j++)
+                v->turned.move[j] = ground[i].point[j], v->turned.sun[j] = ground[i].sun[j];
+        }
+    }
+    {
+        /* 0x40, and 0x82 where own is set.  alt less ground is the height: its dword at bit 8 over 8 plus 0x100 stops
+         * past 0x1fff (0xf800; 0xf7f8 is stored and then stopped by the second test), its word at bit 8 within 0x2400
+         * of 0x7fff stops too (0x5c00; 0x5bff goes on) */
+        static const struct { const char *name; uint8_t own; uint16_t scaled, g11b4, height; uint16_t sun_y;
+                              uint64_t lat, lon, alt, ground; } shadow[] = {
+            {"shadow40-plain", 0, 0, 1, 0x8765, 0xc100, 0x00002d123456ull, 0x000001234567ull, 0x345678, 0x1234},
+            {"shadow40-gate-global", 0, 0, 0, 0x8765, 0xc100, 0x00002d123456ull, 0x000001234567ull, 0x345678, 0x1234},
+            {"shadow40-gate-height", 0, 0, 1, 0, 0xc100, 0x00002d123456ull, 0x000001234567ull, 0x345678, 0x1234},
+            {"shadow40-gates-passed", 0, 1, 0, 0, 0xc100, 0x00002d123456ull, 0x000001234567ull, 0x345678, 0x1234},
+            {"shadow40-sun-zero", 0, 0, 1, 1, 0, 0x00002d123456ull, 0x000001234567ull, 0x345678, 0x1234},
+            {"shadow40-sun-zero-below", 0, 0, 1, 1, 0, 0x00002d123456ull, 0x000001234567ull, 0x1234, 0x345678},
+            {"shadow40-lat-borrow", 0, 0, 1, 1, 0x3f00, 0x000100000001ull, 0x000001234567ull, 0x345678, 0x1234},
+            {"shadow40-lon-borrow", 0, 0, 1, 1, 0x3f00, 0x00002d123456ull, 0x000100000001ull, 0x345678, 0x1234},
+            {"shadow40-lon-wrap", 0, 0, 1, 1, 0x3f00, 0, 0, 0x345678, 0x1234},
+            {"shadow40-alt-borrow", 0, 0, 1, 1, 0xc100, 0x00002d123456ull, 0x000001234567ull, 0x000000010000ull, 1},
+            {"shadow40-low-dword", 0, 0, 1, 1, 0xc100, 0x00002d123456ull, 0x000001234567ull, 0x001200345678ull, 0x1234},
+            {"shadow40-low-sign", 0, 0, 1, 1, 0xc100, 0x00002d123456ull, 0x000001234567ull, 0x000090000000ull, 0},
+            {"shadow40-far-1fff", 0, 1, 1, 1, 0xc100, 0x00002d123456ull, 0x000001234567ull, 0xf7f800, 0},
+            {"shadow40-far-2000", 0, 1, 1, 1, 0xc100, 0x00002d123456ull, 0x000001234567ull, 0xf80000, 0},
+            {"shadow40-fade-2400", 0, 1, 1, 1, 0xc100, 0x00002d123456ull, 0x000001234567ull, 0x5bff00, 0},
+            {"shadow40-fade-23ff", 0, 1, 1, 1, 0xc100, 0x00002d123456ull, 0x000001234567ull, 0x5c0000, 0},
+            {"shadow82-plain", 1, 0, 1, 1, 0xc100, 0x00002d123456ull, 0x000001234567ull, 0x345678, 0x1234},
+            {"shadow82-scaled", 1, 1, 1, 1, 0xc100, 0x00002d123456ull, 0x000001234567ull, 0x345678, 0x1234},
+            {"shadow82-stopped", 1, 1, 1, 1, 0xc100, 0x00002d123456ull, 0x000001234567ull, 0x5c0000, 0},
+            {"shadow82-gate", 1, 0, 0, 1, 0xc100, 0x00002d123456ull, 0x000001234567ull, 0x345678, 0x1234},
+        };
+
+        for (unsigned i = 0; i < sizeof shadow / sizeof *shadow; i++) {
+            v = position_add_turned(shadow[i].name, shadow[i].own ? POS_OWN_SHADOW : POS_SHADOW);
+            v->turned.scaled = shadow[i].scaled, v->turned.g11b4 = shadow[i].g11b4;
+            v->turned.height = shadow[i].height, v->turned.sun[1] = shadow[i].sun_y;
+            v->other[0] = shadow[i].lat, v->other[1] = shadow[i].lon, v->other[2] = shadow[i].alt;
+            v->turned.ground = shadow[i].ground;
+        }
+    }
+    for (unsigned i = 0; i < 8; i++) {
+        static const char *const names[8] = { "shadow41-gate-global", "shadow41-gate-height", "shadow41-gate-fa",
+                                              "shadow41-gate-fb", "shadow4a-gate-390", "shadow4a-gate-28c",
+                                              "shadow4a-gate-116e", "shadow4a-gate-116e-high" };
+
+        v = position_add_turned(names[i], i < 4 ? POS_OBJECT_SHADOW : POS_SHADOW_RUN);
+        switch (i) {
+        case 0: v->turned.g11b4 = 0; break;
+        case 1: v->turned.height = 0; break;
+        case 2: v->turned.ge8a = 0xfa; break;
+        case 3: v->turned.ge8a = 0xfb; break;
+        case 4: v->turned.g390 = 1; break;
+        case 5: v->turned.g28c = 0; break;
+        case 6: v->turned.g116e = 2; break;
+        case 7: v->turned.g116e = 4; break;
+        }
+    }
+    for (unsigned i = 0; i < 3; i++) {   /* the light through a matrix of no turn: y - 1 at -0x401, equal at -0x400 */
+        static const char *const names[3] = { "shadow4a-sun-fbff", "shadow4a-sun-fc00", "shadow4a-turned" };
+
+        v = position_add_turned(names[i], POS_SHADOW_RUN);
+        if (i < 2)      /* the program that must not run would leave its marks (NEST_SCRIBBLE) */
+            v->turned.move[1] = i ? 0xfc00 : 0xfbff, v->turned.nested = i ? NEST_SCRIBBLE : NEST_RECORD;
+        else
+            v->turned.angle[0] = 0x0300, v->turned.angle[1] = 0x0500, v->turned.angle[2] = 0x3400;
+    }
+}
+
+static void position_build_round1(void)
+{
+    struct position_vector *v = position_add_turned("call33-cofactors", POS_TURNED_CALL);
+
+    v->turned.nested = NEST_COFACTORS;
+    v = position_add_turned("call33-scratch-overlap", POS_TURNED_CALL);
+    v->turned.overlap = 2;
 }
 
 static void position_build_vectors(void)
@@ -449,6 +711,8 @@ static void position_build_vectors(void)
             v->words[8] = 0x0000, v->words[9] = 0x0000, v->words[10] = 0x0000;
         }
     }
+    position_build_turned();
+    position_build_round1();
 }
 
 #define POSITION_TRAP(address) {address, 0, 0, 0, 0}
@@ -473,21 +737,110 @@ static struct flat_trap position_traps[] = {
     POSITION_TRAP(0x206e6bdf), POSITION_TRAP(0x206e6494), POSITION_TRAP(0x206e6c28), POSITION_TRAP(0x206e64ed),
     POSITION_TRAP(0x206e658a), POSITION_TRAP(0x206e632a), POSITION_TRAP(0x206e655f), POSITION_TRAP(0x206e65db),
     POSITION_TRAP(0x206e5f71), POSITION_TRAP(0x206ea9d5), POSITION_TRAP(0x206eb10b),
+    /* g2p (recorded for the g2p kinds only): the turned calls and their stages, the shadows, the ground projection and
+     * the interpreter's entry */
+    POSITION_TRAP(0x206eefe0), POSITION_TRAP(0x206ef013), POSITION_TRAP(0x206ef03b), POSITION_TRAP(0x206efdf4),
+    POSITION_TRAP(0x206efe2c), POSITION_TRAP(0x206efe72), POSITION_TRAP(0x206efe9a), POSITION_TRAP(0x206efe9b),
+    POSITION_TRAP(0x206effb0), POSITION_TRAP(0x206effef), POSITION_TRAP(0x206ef162), POSITION_TRAP(0x206ef1e0),
+    POSITION_TRAP(0x206ef25e), POSITION_TRAP(0x206ef32e), POSITION_TRAP(0x206ef3f1), POSITION_TRAP(0x206ef4b4),
+    POSITION_TRAP(0x206ef577), POSITION_TRAP(0x206ef63a), POSITION_TRAP(0x206ef6fd), POSITION_TRAP(0x206ef7c0),
+    POSITION_TRAP(0x206ef9d1), POSITION_TRAP(0x206efbe2), POSITION_TRAP(0x206efdf3), POSITION_TRAP(0x206ef3b5),
+    POSITION_TRAP(0x206ef478), POSITION_TRAP(0x206ef53b), POSITION_TRAP(0x206ef5fe), POSITION_TRAP(0x206ef6c1),
+    POSITION_TRAP(0x206ef784), POSITION_TRAP(0x206ef8c3), POSITION_TRAP(0x206efad4), POSITION_TRAP(0x206efce5),
+    POSITION_TRAP(0x206ef024), POSITION_TRAP(0x206ef029), POSITION_TRAP(0x206efe83), POSITION_TRAP(0x206efe88),
+    POSITION_TRAP(0x206effd8), POSITION_TRAP(0x206effdd), POSITION_TRAP(0x206e7581), POSITION_TRAP(0x206e7586),
+    POSITION_TRAP(0x206e7faa), POSITION_TRAP(0x206e7faf), POSITION_TRAP(0x206e8917), POSITION_TRAP(0x206e891c),
+    POSITION_TRAP(0x206e25c0), POSITION_TRAP(0x206e7047), POSITION_TRAP(0x206e706d), POSITION_TRAP(0x206e708f),
+    POSITION_TRAP(0x206e70be), POSITION_TRAP(0x206e70da), POSITION_TRAP(0x206e70f3), POSITION_TRAP(0x206e70f5),
+    POSITION_TRAP(0x206e71d4), POSITION_TRAP(0x206e897f), POSITION_TRAP(0x206e89b3), POSITION_TRAP(0x206e723f),
+    POSITION_TRAP(0x206e7296), POSITION_TRAP(0x206e72f4), POSITION_TRAP(0x206e7310), POSITION_TRAP(0x206e7334),
+    POSITION_TRAP(0x206e736c), POSITION_TRAP(0x206e7390), POSITION_TRAP(0x206e73c2), POSITION_TRAP(0x206e73e2),
+    POSITION_TRAP(0x206e73f8), POSITION_TRAP(0x206e7400), POSITION_TRAP(0x206e8bda), POSITION_TRAP(0x206e8c09),
+    POSITION_TRAP(0x206e8c0e), POSITION_TRAP(0x206e8c21), POSITION_TRAP(0x206e747f), POSITION_TRAP(0x206e74fc),
+    POSITION_TRAP(0x206e755a), POSITION_TRAP(0x206e75cb), POSITION_TRAP(0x206e75d3), POSITION_TRAP(0x206e7693),
+    POSITION_TRAP(0x206e787b), POSITION_TRAP(0x206e7a63), POSITION_TRAP(0x206e7c4b), POSITION_TRAP(0x206e77ed),
+    POSITION_TRAP(0x206e79d5), POSITION_TRAP(0x206e7bbd), POSITION_TRAP(0x206e7dce), POSITION_TRAP(0x206e7e6a),
+    POSITION_TRAP(0x206e7f8d), POSITION_TRAP(0x206e802f), POSITION_TRAP(0x206e8030), POSITION_TRAP(0x206e80ea),
+    POSITION_TRAP(0x206e82ee), POSITION_TRAP(0x206e84f2), POSITION_TRAP(0x206e86f6), POSITION_TRAP(0x206e81e0),
+    POSITION_TRAP(0x206e83e4), POSITION_TRAP(0x206e85e8), POSITION_TRAP(0x206e87d1), POSITION_TRAP(0x206e8869),
+    POSITION_TRAP(0x206e88d4), POSITION_TRAP(0x206e8905), POSITION_TRAP(0x206e8922), POSITION_TRAP(0x206e8977),
     /* UTIL +0x2c, +0x48, +0x4c entries, filled in at setup: keyed by the CD call site their arguments name */
     POSITION_TRAP(0), POSITION_TRAP(0), POSITION_TRAP(0),
+    /* UTIL +0x40 and WINDOW +0x2c, for the g2p kinds */
+    POSITION_TRAP(0), POSITION_TRAP(0),
 };
 #define POSITION_TRAPS (sizeof position_traps / sizeof *position_traps)
-#define POSITION_UTIL (POSITION_TRAPS - 3)
+#define POSITION_UTIL (POSITION_TRAPS - 5)
+
+/* The live registers at each g2p trap: what the CD's code goes on to read there, as a mask of dwords (bit n: register
+ * n of eax ebx ecx edx esi edi ebp) and one of words.  Our notes name the typed values they pass in those places; the
+ * mask of what a note passed is recorded beside them, so a value that was never captured is not a zero that was. */
+#define LIVE_A 1u
+#define LIVE_B 2u
+#define LIVE_C 4u
+#define LIVE_D 8u
+#define LIVE_S 16u
+#define LIVE_I 32u
+#define LIVE_P 64u
+#define LIVE_POINT (LIVE_A | LIVE_B | LIVE_D)
+static const struct { uint32_t address; uint8_t dwords, words; } position_live[] = {
+    {0x206eefe0, LIVE_S, 0}, {0x206ef013, 0, 0}, {0x206ef03b, 0, 0}, {0x206efdf4, LIVE_S, 0}, {0x206efe2c, LIVE_B, 0},
+    {0x206efe72, 0, 0}, {0x206efe9a, 0, 0}, {0x206efe9b, LIVE_S, 0}, {0x206effb0, LIVE_I, 0}, {0x206effef, 0, 0},
+    {0x206ef162, LIVE_A, 0}, {0x206eb5e1, 0, 0} /* 0x206ef162 as 0x206eb5dc calls it: eax is not a target there */, {0x206ef1e0, 0, 0}, {0x206ef25e, 0, 0}, {0x206ef32e, LIVE_I, 0}, {0x206ef3f1, LIVE_I, 0},
+    {0x206ef4b4, LIVE_I, 0}, {0x206ef577, LIVE_I, 0}, {0x206ef63a, LIVE_I, 0}, {0x206ef6fd, LIVE_I, 0},
+    {0x206ef7c0, LIVE_I, 0}, {0x206ef9d1, LIVE_I, 0}, {0x206efbe2, LIVE_I, 0}, {0x206efdf3, 0, 0}, {0x206ef3b5, 0, 0},
+    {0x206ef478, 0, 0}, {0x206ef53b, 0, 0}, {0x206ef5fe, 0, 0}, {0x206ef6c1, 0, 0}, {0x206ef784, 0, 0},
+    {0x206ef8c3, 0, 0}, {0x206efad4, 0, 0}, {0x206efce5, 0, 0}, {0x206ef024, LIVE_I, 0}, {0x206ef029, 0, 0},
+    {0x206efe83, LIVE_I, 0}, {0x206efe88, 0, 0}, {0x206effd8, LIVE_I, 0}, {0x206effdd, 0, 0}, {0x206e7581, LIVE_I, 0},
+    {0x206e7586, 0, 0}, {0x206e7faa, LIVE_I, 0}, {0x206e7faf, 0, 0}, {0x206e8917, LIVE_I, 0}, {0x206e891c, 0, 0},
+    {0x206e25c0, LIVE_I, 0}, {0x206e7047, 0, LIVE_POINT}, {0x206e706d, 0, LIVE_POINT},
+    {0x206e708f, LIVE_A | LIVE_C, 0}, {0x206e70be, LIVE_A | LIVE_P, 0}, {0x206e70da, 0, LIVE_C | LIVE_P},
+    {0x206e70f3, 0, LIVE_POINT}, {0x206e70f5, 0, LIVE_POINT}, {0x206e71d4, 0, LIVE_POINT},
+    {0x206e897f, 0, LIVE_POINT}, {0x206e89b3, 0, LIVE_POINT}, {0x206e723f, LIVE_S, 0}, {0x206e7296, LIVE_B, 0},
+    {0x206e72f4, 0, 0}, {0x206e7310, LIVE_A, 0}, {0x206e7334, LIVE_A, 0}, {0x206e736c, 0, 0}, {0x206e7390, 0, 0},
+    {0x206e73c2, 0, LIVE_A}, {0x206e73e2, 0, LIVE_A}, {0x206e73f8, 0, 0}, {0x206e7400, 0, 0}, {0x206e8bda, LIVE_S, 0},
+    {0x206e8c09, LIVE_S, 0}, {0x206e8c0e, 0, 0}, {0x206e8c21, 0, 0}, {0x206e747f, LIVE_S, 0}, {0x206e74fc, LIVE_B, 0},
+    {0x206e755a, 0, 0}, {0x206e75cb, 0, 0}, {0x206e75d3, 0, 0}, {0x206e7693, 0, 0}, {0x206e787b, 0, 0},
+    {0x206e7a63, 0, 0}, {0x206e7c4b, 0, 0}, {0x206e77ed, 0, 0}, {0x206e79d5, 0, 0}, {0x206e7bbd, 0, 0},
+    {0x206e7dce, LIVE_S, 0}, {0x206e7e6a, 0, LIVE_POINT}, {0x206e7f8d, 0, 0}, {0x206e802f, 0, 0}, {0x206e8030, 0, 0},
+    {0x206e80ea, LIVE_I, 0}, {0x206e82ee, LIVE_I, 0}, {0x206e84f2, LIVE_I, 0}, {0x206e86f6, 0, 0}, {0x206e81e0, 0, 0},
+    {0x206e83e4, 0, 0}, {0x206e85e8, 0, 0}, {0x206e87d1, LIVE_S, 0}, {0x206e8869, LIVE_B, 0},
+    {0x206e88d4, 0, LIVE_POINT}, {0x206e8905, 0, LIVE_B}, {0x206e8922, 0, 0}, {0x206e8977, 0, 0},
+};
 
 static const struct position_vector *position_vector;
 static uint8_t *position_memory, *position_base, *position_g, *position_record, *position_pc, *position_model;
+static uint8_t *position_active;        /* the GLOBAL a vector starts with: position_g, or in the image (overlap 2) */
 static unsigned position_placement, position_records, position_faults;
-static struct { char trap[8]; unsigned count; } position_seen[64];   /* occurrences per trap within a vector */
+static struct { char trap[8]; unsigned count; } position_seen[160];   /* occurrences per trap within a vector */
 static unsigned position_seen_count;
 static struct flat_trap *position_pending;
 static uint32_t *position_modeled[7];   /* ours: eax ebx ecx edx esi edi ebp */
 static uint8_t *position_st0;
 static uint32_t *position_vertex;
+static uint32_t *position_captured;     /* ours: position_vertex holds a g2p call's typed return */
+
+#define POSITION_G2 0x8000u          /* the second GLOBAL, NEST_SWAP's */
+#define POSITION_TYPED 0x100u        /* a g2p record: the live registers and their validity */
+#define POSITION_FOUR 0x200u         /* four stack arguments */
+
+/* Whether register `index` at a trap holds an address.  Every other value is compared raw: a wrong number that happens to
+ * lie in the image must not pass for an address.  At the inherited traps, the registers that hold an image address in the
+ * CD's runs; at the g2p ones the counter, the destination, records and call targets. */
+static int position_address(const char *trap, unsigned index, int live)
+{
+    static const struct { const char *trap; uint8_t registers; } inherited[] = {
+        {"5eec", LIVE_A}, {"686c", LIVE_A | LIVE_S}, {"68e9", LIVE_S}, {"690b", LIVE_S}, {"6916", LIVE_S},
+        {"6937", LIVE_S}, {"6942", LIVE_S}, {"6949", LIVE_S}, {"end", LIVE_I},
+    };
+
+    if (live)
+        return index == 1 || index == 4 || index == 5 || (index == 0 && !strcmp(trap, "ef162"));
+    for (unsigned i = 0; i < sizeof inherited / sizeof *inherited; i++)
+        if (!strcmp(trap, inherited[i].trap))
+            return inherited[i].registers >> index & 1;
+    return 0;
+}
 
 static uint32_t position_value(uint32_t value)
 {
@@ -512,9 +865,49 @@ static uint16_t position_cw(void)
     return cw;
 }
 
-/* One record: the seven registers, the control word, the image and GLOBAL cells the routines read and write. */
-static void position_record_regs(const char *trap, const uint32_t r[7], uint32_t esp, uint16_t cw,
-                                 const uint8_t *st0, const uint32_t *stack)
+static int position_typed_kind(void)
+{
+    return position_vector && position_vector->kind >= POS_TURNED_CALL;
+}
+
+/* An image pointer cell, as the CD's address: a side's own image would show otherwise. */
+static void position_pointer(const char *field, uint32_t offset)
+{
+    printf(" %s=%08x", field, position_value(r32(cur->image + offset)));
+}
+
+/* The state the g2p routines read, write, keep and put back.  Either GLOBAL: a nested program can move it. */
+static void position_turned_state(void)
+{
+    static const struct { const char *name; uint16_t at, bytes; } globals[] = {
+        {"5c8", 0x5c8, 0xe}, {"b28", 0xb28, 0xe}, {"cdc", 0xcdc, 0xc}, {"ce8", 0xce8, 0x24}, {"dca", 0xdca, 2},
+        {"832", 0x832, 2}, {"3a8", 0x3a8, 2}, {"394", 0x394, 4},
+    };
+    static const struct { const char *name; uint32_t at; uint8_t bytes; } images[] = {
+        {"i912e", 0x12e, 6}, {"i91bd", 0x1bd, 2}, {"i91bf", 0x1bf, 0x18}, {"i91f3", 0x1f3, 0x20}, {"ifd204", 0x4204, 4},
+        {"ifd8dd", 0x48dd, 0x2e},
+    };
+    char field[8];
+
+    position_pointer("p9126", 0x126);
+    position_pointer("p91b7", 0x1b7);
+    position_pointer("p900c", 0xc);
+    for (unsigned g = 0; g < 2; g++)
+        for (unsigned i = 0; i < sizeof globals / sizeof *globals; i++) {
+            snprintf(field, sizeof field, "%c%s", g ? 'h' : 'g', globals[i].name);
+            /* +0xdca of a GLOBAL in the image is half a pointer of the opcode table, a side's own */
+            position_bytes(field, (g || globals[i].at == 0xdca ? position_g : position_active) + g * POSITION_G2 +
+                           globals[i].at, globals[i].bytes);
+        }
+    for (unsigned i = 0; i < sizeof images / sizeof *images; i++)
+        position_bytes(images[i].name, cur->image + images[i].at, images[i].bytes);
+}
+
+/* One record: the seven registers, the control word, the image and GLOBAL cells the routines read and write.  At a g2p
+ * trap the live registers only (position_live), with `valid`, the mask of those the note passed: the CD passes all. */
+static void position_record_live(const char *trap, const uint32_t r[7], uint32_t esp, uint16_t cw,
+                                 const uint8_t *st0, const uint32_t *stack, uint32_t dwords, uint32_t words,
+                                 uint32_t valid)
 {
     static const char *const names[7] = { "eax", "ebx", "ecx", "edx", "esi", "edi", "ebp" };
     unsigned index;
@@ -542,25 +935,39 @@ static void position_record_regs(const char *trap, const uint32_t r[7], uint32_t
 #endif
     printf("G3D position %s %u %s %s %u:", position_vector->name, position_placement, cur->name, trap,
            position_seen[index].count++);
-    for (unsigned i = 0; i < 7; i++)
-        printf(" %s=%08x", names[i], position_value(r[i]));
+    if (valid & POSITION_TYPED) {
+        printf(" valid=%02x", valid & 0x7f);
+        for (unsigned i = 0; i < 7; i++)
+            if ((dwords | words) >> i & 1)
+                printf(" l%s=%08x", names[i], !(dwords >> i & 1) ? r[i] & 0xffff :
+                       position_address(trap, i, 1) ? position_value(r[i]) : r[i]);
+    } else {
+        for (unsigned i = 0; i < 7; i++)
+            printf(" %s=%08x", names[i], position_address(trap, i, 0) ? position_value(r[i]) : r[i]);
+    }
     printf(" cw=%04x", cw);
     if (st0)
         position_bytes("st0", st0, 10);
     if (stack) {
+        /* pointers, but for the angle words, which are below any image */
         printf(" s1=%08x s2=%08x s3=%08x esp3=%u", position_value(stack[0]), position_value(stack[1]),
                position_value(stack[2]), esp & 3);
+        if (valid & POSITION_FOUR)
+            printf(" s4=%08x", position_value(stack[3]));
     }
     position_bytes("i917e", cur->image + 0x17e, 0x1c);
     position_bytes("i91f5", cur->image + 0x1f5, 0xa);
-    position_bytes("i9126", cur->image + 0x126, 4);
+    if (!position_typed_kind())     /* 0x82 points the counter into the image: position_turned_state() */
+        position_bytes("i9126", cur->image + 0x126, 4);
     position_bytes("ifd1c0", cur->image + 0x41c0, 0x18);
     position_bytes("ifd890", cur->image + 0x4890, 0x38);
     position_bytes("i207087f2", cur->image + 0xf7f2, 0x18);
     position_bytes("g2fc", position_g + 0x2fc, 0x20);
     position_bytes("gd4c", position_g + 0xd4c, 4);
     position_bytes("g5b0", position_g + 0x5b0, 0x18);
-    if (position_vector && position_vector->kind >= POS_OBJECT) {
+    if (position_typed_kind()) {
+        position_turned_state();
+    } else if (position_vector && position_vector->kind >= POS_OBJECT) {
         position_bytes("g320", position_g + 0x320, 4);
         position_bytes("gcdc", position_g + 0xcdc, 0xc);
         position_bytes("ge04", position_g + 0xe04, 2);
@@ -579,9 +986,15 @@ static void position_record_regs(const char *trap, const uint32_t r[7], uint32_t
 #ifdef G3D_POSITION_NEGATIVE
     if (G3D_POSITION_NEGATIVE == 2 && position_records == 8) {   /* a duplicated key */
         position_seen[index].count--;
-        position_record_regs(trap, r, esp, cw, st0, stack);
+        position_record_live(trap, r, esp, cw, st0, stack, dwords, words, valid);
     }
 #endif
+}
+
+static void position_record_regs(const char *trap, const uint32_t r[7], uint32_t esp, uint16_t cw,
+                                 const uint8_t *st0, const uint32_t *stack)
+{
+    position_record_live(trap, r, esp, cw, st0, stack, 0, 0, 0);
 }
 
 /* The UTIL entries: the CD site whose call this is, from the slot and its arguments. */
@@ -592,6 +1005,31 @@ static const char *position_util_site(unsigned slot, const uint32_t *stack)
     if (slot == 2)
         return "f20a2";
     return position_value(stack[2]) == 0x206fd898u ? "6a34" : "68e9";
+}
+
+static uint32_t *position_import_site;   /* ours: the CD address of the import call being made */
+
+/* An import of a g2p routine, keyed by its call instruction: the CD's own return address, or the site our note set. */
+static void position_import_event(unsigned slot, CONTEXT *c, uint32_t back)
+{
+    const uint32_t *stack = (const uint32_t *)(uintptr_t)(c->Esp + 4);
+    static const uint32_t none[7];
+    uint32_t words[4] = { stack[0], stack[1], stack[2], slot == 4 ? stack[3] : 0 }, at;
+    char site[16];
+
+    if (cur == &ours) {
+        at = *position_import_site;
+        *position_import_site = 0;       /* a call nobody announced is not the last one's */
+    } else {
+        at = back - 3;                   /* call [eax+n], three bytes; the CD's image is at its own address */
+    }
+    if (slot == 0 || slot == 4)          /* word arguments, pushed after sub esp,2 */
+        words[0] &= 0xffff;
+    if (slot == 4)
+        words[1] &= 0xffff, words[2] &= 0xffff;
+    snprintf(site, sizeof site, "%x", at & 0xfffff);
+    position_record_live(site, none, c->Esp, (uint16_t)c->FloatSave.ControlWord, NULL, words, 0, 0,
+                         POSITION_TYPED | (slot == 4 ? POSITION_FOUR : 0));
 }
 
 static void position_util_event(unsigned slot, CONTEXT *c)
@@ -605,6 +1043,11 @@ static void position_util_event(unsigned slot, CONTEXT *c)
 
     if (back - (uint32_t)(uintptr_t)cur->lo >= (uint32_t)(cur->hi - cur->lo))
         return;         /* UTIL's own nested calls (+0x4c calls +0x2c): not a G3D call site */
+    if (slot > 2 || (slot == 0 && position_typed_kind())) {
+        if (position_typed_kind())
+            position_import_event(slot, c, back);
+        return;
+    }
     if (cur == &ours)   /* the import bridge loads EAX/ECX/EDX; the rest of the model stays in its cells */
         r[1] = *position_modeled[1], r[4] = *position_modeled[4], r[5] = *position_modeled[5],
         r[6] = *position_modeled[6];
@@ -614,10 +1057,25 @@ static void position_util_event(unsigned slot, CONTEXT *c)
     position_record_regs(site, r, c->Esp, (uint16_t)c->FloatSave.ControlWord, NULL, words);
 }
 
-static void position_event(uint32_t at, const uint32_t r[7], uint16_t cw, const uint8_t *st0)
+static void position_event(uint32_t at, const uint32_t r[7], uint32_t esp, uint16_t cw, const uint8_t *st0, uint32_t valid)
 {
     char trap[16];
 
+    for (unsigned i = 0; i < sizeof position_live / sizeof *position_live; i++)
+        if (at == position_live[i].address) {
+            if (!position_typed_kind())
+                return;        /* an inherited vector's path through a g2p routine: its keys stay as they were */
+            if (cur == &retail && at == 0x206ef162 && *(const uint32_t *)(uintptr_t)esp == 0x206eb5e1) {
+                position_event(0x206eb5e1, r, esp, cw, st0, valid);
+                return;
+            }
+            if (cur == &retail)
+                valid = position_live[i].dwords | position_live[i].words;
+            snprintf(trap, sizeof trap, "%x", at & 0xfffff);
+            position_record_live(trap, r, 0, cw, NULL, NULL, position_live[i].dwords, position_live[i].words,
+                                 valid | POSITION_TYPED);
+            return;
+        }
     snprintf(trap, sizeof trap, "%x", at >> 16 == 0x206e ? at & 0xffff : at & 0xfffff);
     position_record_regs(trap, r, 0, cw, st0, NULL);
 }
@@ -628,9 +1086,45 @@ static void position_model_event(uint32_t at, uint32_t a, uint32_t c, uint32_t d
 {
     const uint32_t r[7] = { a, b, c, d, s, i, p };
 
-    position_event(at, r, position_cw(), at == 0x206e69bf ? position_st0 : NULL);
+    position_event(at, r, 0, position_cw(), at == 0x206e69bf ? position_st0 : NULL, 0);
     if (at == 0x206e99db)   /* the building code is g2q's: stop at its call */
         fault_land();
+}
+
+/* The g2p notes: the typed values that stand for the live registers, and the mask of those passed. */
+static void position_turned_event(uint32_t at, uint32_t valid, const uint32_t r[7])
+{
+    position_event(at, r, 0, position_cw(), NULL, valid & 0x7f);
+}
+
+/* The native callback of a nested program's 0x8c: the CD calls it out of the program, ours through native_thunk. */
+void position_native(void);
+__asm__(".text\n_position_native:\n\tpushal\n\tmovl %esp, %eax\n\tpushl %eax\n\tcld\n\t"
+        "call _position_native_event\n\taddl $4, %esp\n\tpopal\n\tret\n");
+void position_native_event(const uint32_t *pushed);
+void __attribute__((used)) position_native_event(const uint32_t *pushed)
+{
+    /* what the turned calls and shadows put back, then what a nested program changes for good */
+    static const uint16_t kept[] = { 0x5c8, 0x5cc, 0x5d0, 0xb28, 0xb2c, 0xb30, 0xcdc, 0xce0, 0xce4, 0xce8, 0xcec, 0xcf0,
+                                     0xcf4, 0xcf8, 0xcfc, 0xd00, 0xd04, 0xd08, 0x394 };
+    const uint32_t r[7] = { pushed[7], pushed[4], pushed[6], pushed[5], pushed[1], pushed[0], pushed[2] };
+    uint8_t nested = position_vector->turned.nested, *g = position_g;
+
+    /* the target in eax (the harness's own address, the same in every run), the counter in esi, GLOBAL in edi */
+    position_record_live("native", r, 0, position_cw(), NULL, NULL, LIVE_A | LIVE_S | LIVE_I, 0,
+                         POSITION_TYPED | LIVE_A | LIVE_S | LIVE_I);
+    if (nested != NEST_SCRIBBLE && nested != NEST_SWAP)
+        return;
+    for (unsigned i = 0; i < sizeof kept / sizeof *kept; i++)
+        w32(g + kept[i], 0xa5000000u + 0x010203u * (i + 1));
+    w16(g + 0xb34, 0x4321), w16(g + 0x832, 0x5678), w16(g + 0x3a8, 0x1111);
+    w16(cur->image + 0x198, 0x2222), w16(cur->image + 0x180, 0x3333);
+    w16(cur->image + 0x196, r16(cur->image + 0x196) + 3);    /* counted down, not put back */
+    w16(cur->image + 0x1bd, r16(cur->image + 0x1bd) + 5);
+    w16(cur->image + 0x48dd, r16(cur->image + 0x48dd) + 7);
+    w16(g + 0xdca, r16(g + 0xdca) + 9);
+    if (nested == NEST_SWAP)
+        w32(cur->image + 0xc, program_address(g + POSITION_G2));
 }
 
 static LONG WINAPI position_breakpoint(EXCEPTION_POINTERS *exception)
@@ -659,8 +1153,8 @@ static LONG WINAPI position_breakpoint(EXCEPTION_POINTERS *exception)
         } else {
             const uint32_t r[7] = { c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp };
 
-            position_event(at, r, (uint16_t)c->FloatSave.ControlWord,
-                           at == 0x206e69bf ? (const uint8_t *)c->FloatSave.RegisterArea : NULL);
+            position_event(at, r, c->Esp, (uint16_t)c->FloatSave.ControlWord,
+                           at == 0x206e69bf ? (const uint8_t *)c->FloatSave.RegisterArea : NULL, 0);
             if (at == 0x206e99db) {
                 c->Eip = (DWORD)(uintptr_t)fault_land;
                 c->Esp = saved_esp - 64;
@@ -689,13 +1183,138 @@ static void position_put_point(uint8_t *record, const uint64_t v[3])
     position_put48(record + 0x12, v[2]);
 }
 
+static void position_words(uint8_t *at, const uint16_t *words, unsigned count)
+{
+    for (unsigned i = 0; i < count; i++)
+        w16(at + 2 * i, words[i]);
+}
+
+/* A nested program at `at`; an inner one, for NEST_AGAIN, 0x80 on. */
+static void position_nested_program(uint8_t *at, uint8_t nested)
+{
+    static const uint16_t again[] = { 0x46, 0x80, 0x0011, 0x0022, 0xffcd, 0x0900, 0, 0xf700, 0, 0x0500, 0 };
+    uint32_t callback = (uint32_t)(uintptr_t)position_native;
+
+    switch (nested) {
+    case NEST_AGAIN:
+        position_words(at, again, 11);
+        w16(at + 0x16, 0x22);
+        position_nested_program(at + 0x80, NEST_RECORD);
+        break;
+    case NEST_COFACTORS:
+        w16(at, 0x8c);
+        w32(at + 2, 0x206eb5dc);
+        position_nested_program(at + 6, NEST_RECORD);
+        break;
+    case NEST_STOP:
+        w16(at, 0x22);
+        break;
+    case NEST_INVALID_ENTRY:
+        w16(at, 0x94);
+        break;
+    case NEST_INVALID_LATER:
+        w16(at, 0x1f), w16(at + 2, 0x7777), w16(at + 4, 0xffff);
+        break;
+    default:
+        w16(at, 0x8c);
+        w32(at + 2, callback);
+        w16(at + 6, 0x22);
+        break;
+    }
+}
+
+/* The g2p kinds: the instruction at the counter, its record and variables, and all the state the routines use. */
+static void position_setup_turned(const struct position_vector *v)
+{
+    const struct position_turned *t = &v->turned;
+    uint8_t *image = cur->image, *g = position_g, *pc = position_pc, *vars = image + 0x6950;
+    uint32_t record = program_address(position_record);
+
+    memset(g + POSITION_G2, 0x3c, 0x1000);
+    for (unsigned i = 0; i < 3; i++) {
+        w16(g + 0x5c8 + 4 * i, i ? t->next[i - 1] : 0x0c0c), w16(g + 0x5ca + 4 * i, 0x0707 * (i + 1));
+        w16(g + 0xb28 + 4 * i, 0x1111 * (i + 1)), w16(g + 0xb2a + 4 * i, t->sun[i]);
+        w32(g + 0xcdc + 4 * i, t->eye[i]);
+        w32(image + 0x48ff + 4 * i, t->vector[i]);
+    }
+    w16(g + 0x5d4, t->next[2]);
+    w16(g + 0xb34, t->height);
+    position_words(g + 0xce8, t->view, 9);
+    position_words(g + 0xcfa, t->light, 9);
+    w16(g + 0xdca, t->map), w16(g + 0x832, 0x0832), w16(g + 0x3a8, 0x03a8), w32(g + 0x394, 0x00000394);
+    w16(g + 0x11b4, t->g11b4), w16(g + 0xe8a, t->ge8a), w16(g + 0x116e, t->g116e);
+    w32(g + 0x390, t->g390), w32(g + 0x28c, t->g28c);
+    w16(image + 0x159, t->shift), w16(image + 0x1bd, t->shadow);
+    w16(image + 0x48dd, t->scaled), w16(image + 0x48e7, t->scale);
+    position_put48(image + 0x16a, t->ground);
+    w32(image + 0x1b7, t->context == 1 ? record - 0x40 : 0);
+    position_nested_program(pc + 0x100, t->nested);
+
+    /* variable 5 is the record (0x40 with offset 0x40 in a context), 6..8 are 0x46's variables, 9 is not mapped */
+    if (v->kind == POS_SHADOW || v->kind == POS_OWN_SHADOW) {
+        position_put_point(position_record, v->other);
+    } else {
+        for (unsigned i = 0; i < 3; i++)
+            w16(position_record + 2 + 4 * i, t->angle[i]);
+    }
+    if (t->overlap == 2) {
+        uint8_t *in_image = image + 0x41d4 - 0xcdc;
+
+        memcpy(in_image + 0x5c8, g + 0x5c8, 0xe);
+        memcpy(in_image + 0xb28, g + 0xb28, 0xc);
+        memcpy(in_image + 0xcdc, g + 0xcdc, 0x1e);
+        w32(image + 0xc, program_address(in_image));
+        position_active = in_image;
+    } else if (t->overlap) {             /* the record at GLOBAL +0x5c4: its second and third words are the first two angles */
+        record = program_address(g + 0x5c4);
+        w16(g + 0x5c6, t->angle[0]), w16(g + 0x5ca, t->angle[1]), w16(g + 0x5ce, t->angle[2]);
+    }
+    w32(vars + 4 * 5, record);
+    for (unsigned i = 0; i < 3; i++) {
+        w16(position_record + 0x20 + 4 * i, t->var[i]);
+        w32(vars + 4 * (6 + i), program_address(t->overlap ? g + 0x5ca + 4 * i : position_record + 0x20 + 4 * i));
+    }
+    w32(vars + 4 * 9, program_address(g));
+    for (unsigned i = 0; i < 3; i++)     /* the scratch words an unmapped variable names */
+        w16(image + 0xf7e2 + 4 * i, 0x0600 + 0x0123 * i);
+    switch (v->kind) {
+    case POS_TURNED_CALL:
+        w16(pc, 0x33), w16(pc + 2, 0x100);
+        position_words(pc + 4, t->angle, 3);
+        break;
+    case POS_TURNED_VAR:
+        w16(pc, 0x3b), w16(pc + 2, 0x100), w16(pc + 4, t->context == 1 ? 0x40 : t->context == 2 ? 9 : 5);
+        break;
+    case POS_MOVED_CALL:
+        w16(pc, 0x46), w16(pc + 2, 0x100);
+        position_words(pc + 4, t->move, 3);
+        for (unsigned i = 0; i < 3; i++)
+            w16(pc + 0xa + 4 * i, t->angle[i]), w16(pc + 0xc + 4 * i, t->var[i] ? 6 + i : 0);
+        break;
+    case POS_SHADOW:
+        w16(pc, 0x40), w16(pc + 2, 5);
+        break;
+    case POS_OWN_SHADOW:                 /* the record follows the opcode */
+        w16(pc, 0x82);
+        position_put_point(pc + 2, v->other);
+        break;
+    case POS_OBJECT_SHADOW:
+        w16(pc, 0x41), w16(pc + 2, 0x100), w16(pc + 4, 5);
+        break;
+    case POS_SHADOW_RUN:
+        w16(pc, 0x4a), w16(pc + 2, 0x100), w16(pc + 4, 5);
+        position_words(pc + 6, t->move, 3);
+        break;
+    }
+}
+
 static void position_setup(const struct position_vector *v)
 {
     uint8_t *image = cur->image;
 
     memcpy(image, cur->pristine, IMAGE_SIZE);
     memset(position_base, 0, 0x10000);
-    position_g = position_base + 0x1000;
+    position_g = position_active = position_base + 0x1000;
     position_record = position_base + 0x4000;
     position_pc = position_base + 0x5000;
     position_model = position_base + 0x7000;
@@ -711,6 +1330,10 @@ static void position_setup(const struct position_vector *v)
     w16(image + 0x48be, v->unpack);
     if (v->k != 0)
         memcpy(image + 0x48c0, &v->k, 8);
+    if (v->kind >= POS_TURNED_CALL) {
+        position_setup_turned(v);
+        return;
+    }
     switch (v->kind) {
     case POS_REL:
     case POS_REL_TURN:
@@ -863,12 +1486,17 @@ static const uint32_t position_cd[] = {
     [POS_OBJECT] = 0x206e6189, [POS_SCALE] = 0x206e6606, [POS_SPHERE] = 0x206e1774,
     [POS_EYE_OFFSETS] = 0x206e63ee, [POS_CHECK] = 0x206e64ed,
     [POS_TILE_GRID] = 0x206eaffe, [POS_TILE_OP] = 0x206ea8b2, [POS_AGAIN] = 0x206e6c28,
+    [POS_TURNED_CALL] = 0x206eefe0, [POS_TURNED_VAR] = 0x206efdf4, [POS_MOVED_CALL] = 0x206efe9b,
+    [POS_SHADOW] = 0x206e723f, [POS_OWN_SHADOW] = 0x206e8bda, [POS_OBJECT_SHADOW] = 0x206e747f,
+    [POS_SHADOW_RUN] = 0x206e87d1, [POS_GROUND] = 0x206e7047,
 };
 
 /* Poisoned high halves for every register a routine may leave (0x49 is called with them). */
 static const uint32_t position_registers[7] = {
     0xa1a10000, 0xb2b20000, 0xc3c30000, 0xd4d40000, 0xe5e50000, 0xf6f60000, 0x97970000
 };
+
+static int position_uncalled;
 
 static void position_call(const struct position_vector *v, unsigned call)
 {
@@ -894,6 +1522,11 @@ static void position_call(const struct position_vector *v, unsigned call)
     if (v->kind == POS_BOX || v->kind == POS_TBOX || v->kind == POS_BUILD ||
         v->kind == POS_SCALE || v->kind == POS_CHECK || v->kind == POS_TILE_OP || v->kind == POS_AGAIN)
         regs_in[4] = program_address(position_pc);
+    if (v->kind >= POS_TURNED_CALL && v->kind != POS_GROUND)
+        regs_in[4] = program_address(position_pc);
+    if (v->kind == POS_GROUND)
+        regs_in[0] = 0xa1a10000u | v->turned.move[0], regs_in[1] = 0xb2b20000u | v->turned.move[1],
+        regs_in[3] = 0xd4d40000u | v->turned.move[2];
     if (v->kind == POS_QUEUE) {
         call_target = r32(cur->link + 0x38);
         call_nargs = 2;
@@ -915,10 +1548,11 @@ static void position_call(const struct position_vector *v, unsigned call)
             for (unsigned i = 0; i < 7; i++)
                 *position_modeled[i] = regs_in[i];
             if (v->kind == POS_BOX || v->kind == POS_TBOX || v->kind == POS_BUILD ||
-                v->kind == POS_SCALE || v->kind == POS_CHECK || v->kind == POS_AGAIN)
+                v->kind == POS_SCALE || v->kind == POS_CHECK || v->kind == POS_AGAIN ||
+                (v->kind >= POS_TURNED_CALL && v->kind != POS_GROUND))
                 lookup(call_target)();
-            else
-                call_ours(v->kind, regs_in[0]);
+            else if (call_ours(v->kind, regs_in[0]) != 0 && v->kind >= POS_TURNED_CALL)
+                position_uncalled = 1;     /* a kind the observed build does not know: never a silent no-op */
             for (unsigned i = 0; i < 7; i++)
                 regs_out[i] = *position_modeled[i];
         }
@@ -941,7 +1575,8 @@ static void position_call(const struct position_vector *v, unsigned call)
 
 static void position_run(const struct position_vector *v)
 {
-    unsigned calls = v->kind == POS_UNPACK ? v->repeat : v->kind == POS_TURN_TWICE || v->kind == POS_REL_TURN ? 2 : 1;
+    unsigned calls = v->kind == POS_UNPACK ? v->repeat : v->kind == POS_TURN_TWICE || v->kind == POS_REL_TURN ? 2 :
+                     v->kind >= POS_TURNED_CALL ? v->repeat : 1;
 
     position_vector = v;
     position_seen_count = 0;
@@ -959,12 +1594,31 @@ static void position_run(const struct position_vector *v)
         if (position_vertex)
             memset(position_vertex, 0, 12);
         position_call(v, call);
+        if (position_uncalled)
+            faulted = 1;
         if (faulted) {
             printf("G3D position %s %u %s fault\n", v->name, position_placement, cur->name);
             position_faults++;
             break;
         }
-        {
+        if (v->kind >= POS_TURNED_CALL) {
+            /* the end: the state, and for the ground projection the returned point -- the CD's AX, BX and DX, or the
+             * three words our call returned, each with a bit that says it was captured, zero included */
+            static const uint32_t none[7];
+            uint32_t point[3] = { regs_out[0], regs_out[1], regs_out[3] };
+
+            if (cur == &ours)
+                memcpy(point, position_vertex, sizeof point);
+            position_record_live("end", none, 0, position_cw(), NULL, NULL, 0, 0, POSITION_TYPED);
+            if (v->kind == POS_GROUND) {
+                int captured = cur == &retail || *position_captured;
+
+                printf("G3D position-end %s %u %s %u: vertex %08x %08x %08x\n", v->name, position_placement, cur->name,
+                       call, captured << 16 | (point[0] & 0xffff), captured << 16 | (point[1] & 0xffff),
+                       captured << 16 | (point[2] & 0xffff));
+                *position_captured = 0;
+            }
+        } else {
             /* the end: the registers at the return, and the basis each routine answers with -- the candidate's
              * returned vertex where it returns one, the image's words otherwise */
             const uint8_t *image = cur->image;
@@ -987,6 +1641,7 @@ static unsigned check_positions(const char *which)
 {
     void (**observer)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
                       uint32_t, uint32_t, uint32_t) = ours_coff_symbol("_g3dpos");
+    void (**turned)(uint32_t, uint32_t, const uint32_t *) = ours_coff_symbol("_g3dptv");
     static const char *const regs[7] = { "_g3d_eax", "_g3d_ebx", "_g3d_ecx", "_g3d_edx", "_g3d_esi", "_g3d_edi",
                                          "_g3d_ebp" };
     void *handler;
@@ -1005,7 +1660,9 @@ static unsigned check_positions(const char *which)
         position_modeled[i] = ours_coff_symbol(regs[i]);
     position_st0 = ours_coff_symbol("_g3dpst");
     position_vertex = ours_coff_symbol("_g3dpvx");
-    if (!observer || !position_st0 || !position_vertex || !ours_coff_symbol("_g3dpcl") || !ours_coff_symbol("_g3drte") ||
+    position_captured = ours_coff_symbol("_g3dpvv");
+    position_import_site = ours_coff_symbol("_g3dpus");
+    if (!observer || !turned || !position_captured || !position_import_site || !position_st0 || !position_vertex || !ours_coff_symbol("_g3dpcl") || !ours_coff_symbol("_g3drte") ||
         !position_modeled[6]) {
         printf("G3D position: the observed build's _g3dpos notes are missing\n");
         return 1;
@@ -1020,16 +1677,20 @@ static unsigned check_positions(const char *which)
     position_traps[POSITION_UTIL].address = r32(util_link + 0x2c);
     position_traps[POSITION_UTIL + 1].address = r32(util_link + 0x48);
     position_traps[POSITION_UTIL + 2].address = r32(util_link + 0x4c);
+    position_traps[POSITION_UTIL + 3].address = r32(util_link + 0x40);
+    position_traps[POSITION_UTIL + 4].address = r32(window_link + 0x2c);
     position_build_vectors();
     handler = AddVectoredExceptionHandler(1, position_breakpoint);
     surface_trap_page(position_traps, POSITION_TRAPS, 1);
     *observer = position_model_event;
+    *turned = position_turned_event;
     cur = side;
     printf("G3D position-layout %s %u: memory %08x base %08x image %08x\n", side->name, position_placement,
            program_address(position_memory), program_address(position_base), program_address(side->image));
     for (unsigned i = 0; i < position_count; i++)
         position_run(&position_vectors[i]);
     *observer = NULL;
+    *turned = NULL;
     surface_trap_page(position_traps, POSITION_TRAPS, 0);
     RemoveVectoredExceptionHandler(handler);
     printf("G3D position directed: %s %u: %u vectors, %u records, %u faults\n", side->name, position_placement,

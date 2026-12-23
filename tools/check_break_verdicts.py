@@ -796,6 +796,8 @@ ADDED['tools/g3d_breaks.py'] += ('POSITION_TYPED', '_POSITION_SHARED', 'POSITION
 ADDED['tools/g3d_breaks.py'] += ('G2O_TYPED', '_G2O_SHARED', 'G2O_CANDIDATE_EDITS', 'G2O_BASELINE_EDITS', 'G2O_ROWS',
                                  'G2O_UNSCORED')
 CHANGED_FUNCTIONS['tools/g3d_breaks.py'] += ('position_entries',)
+# Story 1.9g2p: the turned-call and shadow rows, both forms each; no inherited verdict changed.
+ADDED['tools/g3d_breaks.py'] += ('G2P_TYPED', '_G2P_SHARED', 'G2P_CANDIDATE_EDITS', 'G2P_BASELINE_EDITS', 'G2P_ROWS')
 CHANGED_ENTRIES = {'tools/g3d_breaks.py': {'SURFACE_WITNESSES': ('facet-gate-word',)},
                    # Story 1.9h2b2: callback-edx-result without CONTROLS_EDX=1, and the new axis-reset-edx row's witness
                    'tools/controls_breaks.py': {'WITNESS': ('callback-edx-result', 'axis-reset-edx')},
@@ -894,6 +896,8 @@ CHANGED_FUNCTIONS['tools/check_raw_dumps.py'] = ('head_flags', 'real_stricter', 
 # Story 1.9g2k full queue: concurrent lanes start their private-display probe at a random offset (no verdict effect)
 ADDED['tools/private_workers.py'] = ('DISPLAY_SPREAD',)
 CHANGED_FUNCTIONS['tools/private_workers.py'] = ('display',)
+# Story 1.9g2p smoke: a worker was quarantined when pidfd_open said EINVAL for a process being reaped (no verdict effect)
+CHANGED_FUNCTIONS['tools/private_workers.py'] += ('send', 'self_test')
 # Cleanup 6e6, the break runners (SIGTERM cleanup): the serial write-back moved into a finally block, nothing else
 CHANGED_FUNCTIONS['tools/window_breaks.py'] = ('main',)
 CHANGED_FUNCTIONS['tools/winmsg_breaks.py'] = ('main',)

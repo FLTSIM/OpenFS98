@@ -6142,6 +6142,16 @@ static void op_eye_in_turned_box(void)
     M32(V(0x206f9126)) += 0x16;
 }
 
+/* GLOBAL's sun word at `sun` times a height, over the sun's y word (GLOBAL
+ * +0xb2e): a full signed product and an idiv the host repairs. */
+static uint32_t over_sun(uint32_t g, uint32_t sun, uint32_t height)
+{
+    uint64_t product = (uint64_t)((int64_t)(int16_t)M16(g + sun) * (int32_t)height);
+
+    return fs98_idiv32((uint32_t)(product >> 32), (uint32_t)product,
+                       (uint32_t)(int32_t)(int16_t)M16(g + 0xb2e), NULL);
+}
+
 /* 0x206e723f -- 0x40, an object's shadow: with 0x206fd8dd set, or GLOBAL
  * +0x11b4 and +0xb34, the object (the variable at +2's record) moved down
  * the sun (GLOBAL +0xb2a/+0xb2e/+0xb32) by its height over the ground
@@ -6150,86 +6160,59 @@ static void op_eye_in_turned_box(void)
  * object (object_relative()).  With 0x206fd8dd set, the height's distance
  * (its bits 3..18 plus 0x100) past 0x1fff, or the height's top word
  * (capped at 0x7fff) within 0x2400 of it, stops the program; otherwise the
- * last goes negated to GLOBAL +0xb34. */
-static void op_shadow(void)
+ * last goes negated to GLOBAL +0xb34.  0x82 passes an instruction of its
+ * own. */
+static void object_shadow(uint32_t instruction)
 {
-    uint64_t v;
+    uint32_t g, record, quotient;
+    uint64_t latitude;
+    uint16_t scale, fade;
 
     if (M16(V(0x206fd8dd)) == 0) {
-        edi = G;
-        if (M16(edi + 0x11b4) == 0 || M16(edi + 0xb34) == 0)
+        g = G;
+        if (M16(g + 0x11b4) == 0 || M16(g + 0xb34) == 0)
             goto on;
     }
-    variable_at(esi + 2);
-    SET_AX(M16(ebx + 2));
-    edx = M32(ebx + 4);
-    M16(V(0x206f91c1)) = AX;
-    M32(V(0x206f91c3)) = edx;
-    SET_AX(M16(ebx + 0xa));
-    edx = M32(ebx + 0xc);
-    M16(V(0x206f91c9)) = AX;
-    M32(V(0x206f91cb)) = edx;
-    SET_AX(M16(V(0x206f916a)));
-    edx = M32(V(0x206f916c));
-    M16(V(0x206f91d1)) = AX;
-    M32(V(0x206f91d3)) = edx;
-    v = ((uint64_t)M32(ebx + 0x14) << 16 | M16(ebx + 0x12)) -
-        ((uint64_t)M32(V(0x206f91d3)) << 16 | M16(V(0x206f91d1)));
-    SET_AX((uint16_t)v);
-    edx = (uint32_t)(v >> 16);
-    M16(V(0x206fd8e1)) = AX;
-    M32(V(0x206fd8e3)) = edx;
-    edi = G;
-    eax = (uint32_t)(int32_t)(int16_t)M16(edi + 0xb32);
-    imul32(M32(V(0x206fd8e1)));
-    ebx = (uint32_t)(int32_t)(int16_t)M16(edi + 0xb2e);
-    idiv32(ebx);
-    cdq();
-    v = ((uint64_t)M16(V(0x206f91c5)) << 32 | M32(V(0x206f91c1))) -
-        ((uint64_t)(uint16_t)edx << 32 | eax);
-    M32(V(0x206f91c1)) = (uint32_t)v;
-    M16(V(0x206f91c5)) = (uint16_t)(v >> 32);
-    eax = (uint32_t)(int32_t)(int16_t)M16(edi + 0xb2a);
-    imul32(M32(V(0x206fd8e1)));
-    ebx = (uint32_t)(int32_t)(int16_t)M16(edi + 0xb2e);
-    idiv32(ebx);
-    M32(V(0x206fd8ef)) = eax;
-    eax = edi + 0x560;
-    UTIL_M32_TO_LON(V(0x206fd8ef), eax, V(0x206fd8f3));
-    SET_AX(M16(V(0x206fd8f5)));
-    edx = M32(V(0x206fd8f7));
-    v = ((uint64_t)M32(V(0x206f91cb)) << 16 | M16(V(0x206f91c9))) -
-        ((uint64_t)edx << 16 | AX);
-    M16(V(0x206f91c9)) = (uint16_t)v;
-    M32(V(0x206f91cb)) = (uint32_t)(v >> 16);
-    eax = V(0x206f91bf);
-    object_relative(eax);
+    record = contextual_address(instruction + 2);
+    store48(V(0x206f91c1), load48(record + 2));
+    store48(V(0x206f91c9), load48(record + 0xa));
+    store48(V(0x206f91d1), load48(V(0x206f916a)));
+    store48(V(0x206fd8e1), load48(record + 0x12) - load48(V(0x206f91d1)));
+    /* only the height's low dword is used from here */
+    g = G;
+    quotient = over_sun(g, 0xb32, M32(V(0x206fd8e1)));
+    latitude = load48(V(0x206f91c1)) - (uint64_t)(int64_t)(int32_t)quotient;
+    M32(V(0x206f91c1)) = (uint32_t)latitude;    /* a dword, then a word: not store48() */
+    M16(V(0x206f91c5)) = (uint16_t)(latitude >> 32);
+    quotient = over_sun(g, 0xb2a, M32(V(0x206fd8e1)));
+    M32(V(0x206fd8ef)) = quotient;
+    (void)IMP3(UTIL, 0x40, V(0x206fd8ef), g + 0x560, V(0x206fd8f3));
+    store48(V(0x206f91c9), load48(V(0x206f91c9)) - load48(V(0x206fd8f5)));
+    object_relative(V(0x206f91bf));
     if (M16(V(0x206fd8dd)) == 0)
         goto on;
-    {
-        uint32_t d = ((uint32_t)M16(V(0x206fd8e4)) << 16 | M16(V(0x206fd8e2))) >> 3;
-
-        d += 0x100;
-        SET_DX(d >> 16);
-        SET_AX(d);
-    }
-    if (AX > 0x1fff)
+    scale = (uint16_t)((M32(V(0x206fd8e2)) >> 3) + 0x100);
+    if (scale > 0x1fff)
         goto stop;
-    M16(V(0x206fd8e7)) = AX;
-    SET_AX(M16(V(0x206fd8e2)));
-    if (AX >= 0x7fff)
-        SET_AX(0x7fff);
-    SET_AX(AX ^ 0x7fff);
-    if (AX < 0x2400)
+    M16(V(0x206fd8e7)) = scale;
+    fade = M16(V(0x206fd8e2));
+    if (fade >= 0x7fff)
+        fade = 0x7fff;
+    fade ^= 0x7fff;
+    if (fade < 0x2400)
         goto stop;
-    SET_AX(-AX);
-    edi = G;
-    M16(edi + 0xb34) = AX;
+    g = G;
+    M16(g + 0xb34) = (uint16_t)-fade;
 on:
-    M32(V(0x206f9126)) += 4;
+    M32(PROGRAM_PC) += 4;
     return;
 stop:
-    M32(V(0x206fd204)) = 1;
+    M32(PROGRAM_STOP) = 1;
+}
+
+static void op_shadow(void)
+{
+    object_shadow(esi);
 }
 
 /* 0x206e8bda -- 0x82, a shadow of the object in the instruction itself:
@@ -6238,18 +6221,15 @@ stop:
  * kept round it, on past 0x14 bytes. */
 static void op_own_shadow(void)
 {
-    uint32_t keep_ctx = M32(V(0x206f91b7)), keep_pc = M32(V(0x206f9126));
+    uint32_t keep_context = M32(V(0x206f91b7)), keep_pc = M32(PROGRAM_PC);
 
-    eax = V(0x206fd8e7);
-    M32(V(0x206f9126)) = eax;
-    esi += 2;
-    M32(V(0x206f91b7)) = esi;
+    M32(PROGRAM_PC) = V(0x206fd8e7);
+    M32(V(0x206f91b7)) = esi + 2;
     M16(V(0x206fd8e9)) = 0;
-    esi = M32(V(0x206f9126));
-    op_shadow();
-    M32(V(0x206f9126)) = keep_pc;
-    M32(V(0x206f91b7)) = keep_ctx;
-    M32(V(0x206f9126)) += 0x14;
+    object_shadow(M32(PROGRAM_PC));
+    M32(PROGRAM_PC) = keep_pc;
+    M32(V(0x206f91b7)) = keep_context;
+    M32(PROGRAM_PC) += 0x14;
 }
 
 
@@ -7235,120 +7215,76 @@ static void op_run_and_queue(void)
 
 /* ---- shadows: .text+0x6047..+0x61d4, +0x77d1..+0x79b3 -------------------------------- */
 
-/* 0x206e70f5 -- the point (ax, bx, dx) through the sun's matrix (GLOBAL
- * +0xcfa.., 1.15 words), each row a 32-bit sum of 16x16 products doubled,
- * its high word: back in ax, bx, dx (kept at 0x206f912e..). */
-static void sun_rotate(void)
+/* 0x206e70f5 -- the point through the sun's matrix (GLOBAL +0xcfa.., 1.15
+ * words), each row a 32-bit sum of 16x16 products doubled, its high word:
+ * no saturation, unlike turn_word().  The point is kept at 0x206f912e.. and
+ * read back for each row. */
+static point_words sun_rotate(point_words words)
 {
     static const uint32_t row[3] = { 0xcfa, 0xd00, 0xd06 };
     uint16_t out[3];
-    uint32_t i;
+    uint32_t g, i;
 
-    M16(V(0x206f912e)) = AX;
-    M16(V(0x206f9130)) = BX;
-    M16(V(0x206f9132)) = DX;
-    edi = G;
+    M16(V(0x206f912e)) = words.x;
+    M16(V(0x206f9130)) = words.y;
+    M16(V(0x206f9132)) = words.z;
+    g = G;
     for (i = 0; i < 3; i++) {
-        int32_t t;
-        uint32_t sum;
+        uint32_t sum = (uint32_t)((int32_t)(int16_t)M16(V(0x206f912e)) * (int16_t)M16(g + row[i]));
 
-        t = (int32_t)(int16_t)M16(V(0x206f912e)) * (int16_t)M16(edi + row[i]);
-        SET_BX(t);
-        SET_CX((uint32_t)t >> 16);
-        t = (int32_t)(int16_t)M16(V(0x206f9130)) * (int16_t)M16(edi + row[i] + 2);
-        sum = ((uint32_t)CX << 16 | BX) + (uint32_t)t;
-        SET_BX(sum);
-        SET_CX(sum >> 16);
-        t = (int32_t)(int16_t)M16(V(0x206f9132)) * (int16_t)M16(edi + row[i] + 4);
-        sum = ((uint32_t)CX << 16 | BX) + (uint32_t)t;
-        sum <<= 1;
-        SET_AX(sum);
-        SET_DX(sum >> 16);
-        out[i] = DX;
+        sum += (uint32_t)((int32_t)(int16_t)M16(V(0x206f9130)) * (int16_t)M16(g + row[i] + 2));
+        sum += (uint32_t)((int32_t)(int16_t)M16(V(0x206f9132)) * (int16_t)M16(g + row[i] + 4));
+        out[i] = (uint16_t)((sum << 1) >> 16);
     }
-    SET_BX(out[1]);
-    SET_AX(out[0]);
+    return (point_words){out[0], out[1], out[2]};
 }
 
-/* 0x206e897f -- (ax, bx, dx) times the word at 0x206fd8e7, each the middle
- * word of its product ((dx:ax) >> 8). */
-static void shadow_scale(void)
+/* a word times the word at 0x206fd8e7, the product's middle word */
+static uint16_t scaled_word(uint16_t word)
 {
-    uint16_t a = AX;
-    int32_t t;
-
-    t = (int32_t)(int16_t)DX * (int16_t)M16(V(0x206fd8e7));
-    SET_AX((uint32_t)t >> 8);
-    SET_DX((uint32_t)t >> 16);
-    SET_BP(AX);
-    t = (int32_t)(int16_t)BX * (int16_t)M16(V(0x206fd8e7));
-    SET_AX((uint32_t)t >> 8);
-    SET_DX((uint32_t)t >> 16);
-    SET_BX(AX);
-    t = (int32_t)(int16_t)a * (int16_t)M16(V(0x206fd8e7));
-    SET_AX((uint32_t)t >> 8);
-    SET_DX(BP);
+    return (uint16_t)((uint32_t)((int32_t)(int16_t)word * (int16_t)M16(V(0x206fd8e7))) >> 8);
 }
 
-/* x - ebx * sun / height, clamped to +-0x7fff, an idiv the host repairs;
- * ebx left the height */
-static uint32_t along_sun(uint32_t x, uint32_t sun)
+/* 0x206e897f -- the point times the word at 0x206fd8e7. */
+static point_words shadow_scale(point_words words)
 {
-    eax = (uint32_t)(int32_t)(int16_t)M16(edi + sun);
-    imul32(ebx);
-    ebx = (uint32_t)(int32_t)(int16_t)M16(edi + 0xb2e);
-    idiv32(ebx);
-    x -= eax;
-    if ((int32_t)x > 0x7fff)
-        x = 0x7fff;
-    if ((int32_t)x < -0x7fff)
-        x = (uint32_t)-0x7fff;
-    return x;
+    words.z = scaled_word(words.z);
+    words.y = scaled_word(words.y);
+    words.x = scaled_word(words.x);
+    return words;
 }
 
-/* 0x206e7047 -- in the map, the point (ax, bx, dx) down the sun onto the
- * ground (y 0), through the sun's matrix first when 0x206f91bd is set and
- * shadow_scale() after when 0x206fd8dd is. */
-static void onto_ground(void)
+/* x - height * sun / the sun's y, wrapped, then clamped to +-0x7fff */
+static uint16_t along_sun(uint32_t g, uint16_t x, uint32_t sun, uint16_t height)
 {
-    uint32_t keep = edi, x, z;
+    uint32_t quotient = over_sun(g, sun, (uint32_t)(int32_t)(int16_t)height);
+    int32_t moved = (int32_t)((uint32_t)(int32_t)(int16_t)x - quotient);
 
-    edi = G;
-    if (M16(edi + 0xdca) == 0)
-        goto out;
+    if (moved > 0x7fff)
+        moved = 0x7fff;
+    if (moved < -0x7fff)
+        moved = -0x7fff;
+    return (uint16_t)moved;
+}
+
+/* 0x206e7047 -- in the map, the point down the sun onto the ground (y 0),
+ * through the sun's matrix first when 0x206f91bd is set and shadow_scale()
+ * after when 0x206fd8dd is. */
+static point_words onto_ground(point_words words)
+{
+    uint32_t g = G;
+
+    if (M16(g + 0xdca) == 0)
+        return words;
     if (M16(V(0x206f91bd)) != 0)
-        sun_rotate();
-    ecx = (uint32_t)(int32_t)(int16_t)AX;
-    ebp = (uint32_t)(int32_t)(int16_t)DX;
-    ebx = (uint32_t)(int32_t)(int16_t)BX;
-    {
-        uint32_t y = ebx;                       /* push ebx / pop ebx */
-
-        edi = G;
-        x = along_sun(ecx, 0xb2a);
-        ecx = x;
-        ebx = y;
-        z = along_sun(ebp, 0xb32);
-        ebp = z;
-    }
-    SET_AX(CX);
-    SET_BX(0);
-    SET_DX(BP);
+        words = sun_rotate(words);
+    g = G;
+    words.x = along_sun(g, words.x, 0xb2a, words.y);
+    words.z = along_sun(g, words.z, 0xb32, words.y);
+    words.y = 0;
     if (M16(V(0x206fd8dd)) != 0)
-        shadow_scale();
-out:
-    edi = keep;
-}
-
-/* The shared ground projection still has its original AX/BX/DX ABI. */
-static point_words ground_words(point_words words, uint32_t destination)
-{
-    SET_AX(words.x);
-    SET_BX(words.y);
-    SET_DX(words.z);
-    edi = destination;
-    onto_ground();
-    return (point_words){AX, BX, DX};
+        words = shadow_scale(words);
+    return words;
 }
 
 /* 0x206e3e4b -- 0x1a, points into the table from an index for a count,
@@ -7367,7 +7303,7 @@ static void op_ground_points(void)
         point_words words;
 
         esi = cursor;
-        words = ground_words(read_point_words(cursor), destination);
+        words = onto_ground(read_point_words(cursor));
         (void)transform_words(words, destination);
         SET_AL(M8(V(0x206f9122)));
         M8(destination + 0xd) = AL;
@@ -7400,7 +7336,7 @@ static void op_shaded_points(void)
 
         esi = cursor;
         M8(V(0x206f9122)) = 0;
-        words = ground_words(read_point_words(cursor), destination);
+        words = onto_ground(read_point_words(cursor));
         (void)transform_words(words, destination);
         esi = cursor + 6;
         light = shade_core(cursor + 6);
@@ -7419,7 +7355,38 @@ static void op_shaded_points(void)
     M32(V(0x206f9126)) = cursor;
 }
 
-#define WINDOW_ANGLES_MATRIX(p, b, h, out) (eax = IMP4(WINDOW, 0x2c, p, b, h, out))
+/* The program a call names: the signed word offset at `operand`, from the
+ * counter. */
+static uint32_t call_target(uint32_t operand)
+{
+    uint32_t displacement = (uint32_t)(int32_t)(int16_t)M16(operand);
+
+    return M32(PROGRAM_PC) + displacement;
+}
+
+/* A turned call's or a shadow's program, the counter kept round it.  The
+ * points go to GLOBAL: every one of these runs enters with edi there. */
+static void run_nested(uint32_t target, uint32_t g)
+{
+    uint32_t keep = M32(PROGRAM_PC);
+
+    M32(PROGRAM_PC) = target;
+    dispatch_program(target, g);
+    M32(PROGRAM_PC) = keep;
+}
+
+/* The angles in a record (+2 pitch, +6 bank, +0xa heading, all three read
+ * before the first store) to GLOBAL +0x5ca/+0x5ce/+0x5d2, and the sun's
+ * matrix (GLOBAL +0xcfa) from them through WINDOW +0x2c. */
+static void sun_matrix_from(uint32_t g, uint32_t record)
+{
+    uint16_t pitch = M16(record + 2), heading = M16(record + 0xa), bank = M16(record + 6);
+
+    M16(g + 0x5ca) = pitch;
+    M16(g + 0x5ce) = bank;
+    M16(g + 0x5d2) = heading;
+    (void)IMP4(WINDOW, 0x2c, pitch, bank, heading, g + 0xcfa);
+}
 
 /* 0x206e87d1 -- 0x4a, a shadow: with GLOBAL +0x390 at 2 or more, +0x28c
  * set and +0x116e's low bits clear, the sun's matrix (GLOBAL +0xcfa) from
@@ -7430,62 +7397,36 @@ static void op_shaded_points(void)
  * it put back after, GLOBAL +0x3a8 cleared.  Past 0xc bytes. */
 static void op_shadow_run(void)
 {
-    uint16_t keep[7], i;
     static const uint32_t at[7] = { 0x5ca, 0x5ce, 0x5d2, 0xb2a, 0xb2e, 0xb32, 0xb34 };
-    uint32_t target, keep_pc;
+    uint32_t instruction = esi, g = G, target, i;
+    uint16_t keep[7];
+    point_words sun;
 
-    edi = G;
-    if (M32(edi + 0x390) < 2 || M32(edi + 0x28c) == 0 || (M16(edi + 0x116e) & 3))
+    if (M32(g + 0x390) < 2 || M32(g + 0x28c) == 0 || (M16(g + 0x116e) & 3))
         goto on;
-    esi += 2;
-    lods16();
-    eax = (uint32_t)(int32_t)(int16_t)AX;
-    eax += M32(V(0x206f9126));
+    target = call_target(instruction + 2);
     for (i = 0; i < 7; i++)
-        keep[i] = M16(edi + at[i]);
-    target = eax;
-    lods16();
-    variable_at(esi - 2);
-    SET_CX(M16(ebx + 2));
-    SET_DX(M16(ebx + 0xa));
-    SET_BX(M16(ebx + 6));
-    M16(edi + 0x5ca) = CX;
-    M16(edi + 0x5ce) = BX;
-    M16(edi + 0x5d2) = DX;
-    {
-        uint32_t s = esi;
-
-        eax = edi + 0xcfa;
-        WINDOW_ANGLES_MATRIX(CX, BX, DX, eax);
-        esi = s;
-    }
-    SET_AX(M16(esi));
-    SET_BX(M16(esi + 2));
-    SET_DX(M16(esi + 4));
-    sun_rotate();
-    edi = G;
-    M16(edi + 0xb2a) = AX;
-    M16(edi + 0xb2e) = BX;
-    M16(edi + 0xb32) = DX;
-    eax = target;
+        keep[i] = M16(g + at[i]);
+    sun_matrix_from(g, contextual_address(instruction + 4));
+    sun = sun_rotate(read_point_words(instruction + 6));
+    g = G;
+    M16(g + 0xb2a) = sun.x;
+    M16(g + 0xb2e) = sun.y;
+    M16(g + 0xb32) = sun.z;
     M16(V(0x206f91bd)) += 1;
-    M16(edi + 0xdca) += 1;
+    M16(g + 0xdca) += 1;
     M16(V(0x206fd8dd)) += 1;
-    if ((int16_t)BX < (int16_t)0xfc00) {
-        keep_pc = M32(V(0x206f9126));
-        M32(V(0x206f9126)) = eax;
-        interpret();
-        M32(V(0x206f9126)) = keep_pc;
-    }
-    edi = G;
+    if ((int16_t)sun.y < -0x400)
+        run_nested(target, g);
+    g = G;
     for (i = 7; i-- > 0; )
-        M16(edi + at[i]) = keep[i];
+        M16(g + at[i]) = keep[i];
     M16(V(0x206fd8dd)) -= 1;
     M16(V(0x206f91bd)) -= 1;
-    M16(edi + 0xdca) -= 1;
-    M16(edi + 0x3a8) = 0;
+    M16(g + 0xdca) -= 1;
+    M16(g + 0x3a8) = 0;
 on:
-    M32(V(0x206f9126)) += 0xc;
+    M32(PROGRAM_PC) += 0xc;
 }
 
 
@@ -7858,53 +7799,58 @@ struct transform_state {
 
 static void transform_push(struct transform_state *t)
 {
-    uint32_t i;
+    uint32_t g = G, i;
 
-    edi = G;
     for (i = 0; i < 4; i++)
-        t->matrix[i] = M32(edi + 0xce8 + 4 * i);
-    t->m8 = M16(edi + 0xcf8);
+        t->matrix[i] = M32(g + 0xce8 + 4 * i);
+    t->m8 = M16(g + 0xcf8);
     t->heading = M16(V(0x206f9198));
-    for (i = 0; i < 3; i++) {
-        t->eye[i] = M32(edi + 0xcdc + 4 * i);
-        t->sun[i] = M32(edi + 0xb28 + 4 * i);
-        t->angles[i] = M32(edi + 0x5c8 + 4 * i);
-    }
-    M16(edi + 0x3a8) = 0;
+    for (i = 0; i < 3; i++)
+        t->eye[i] = M32(g + 0xcdc + 4 * i);
+    for (i = 0; i < 3; i++)
+        t->sun[i] = M32(g + 0xb28 + 4 * i);
+    for (i = 0; i < 3; i++)
+        t->angles[i] = M32(g + 0x5c8 + 4 * i);
+    M16(g + 0x3a8) = 0;
     M16(V(0x206f9180)) = 0;
     M16(V(0x206f9196)) += 1;
 }
 
 static void transform_pop(const struct transform_state *t)
 {
-    uint32_t i;
+    uint32_t g = G, i;
 
-    edi = G;
-    for (i = 0; i < 3; i++) {
-        M32(edi + 0x5c8 + 4 * i) = t->angles[i];
-        M32(edi + 0xb28 + 4 * i) = t->sun[i];
-        M32(edi + 0xcdc + 4 * i) = t->eye[i];
-    }
+    for (i = 3; i-- > 0; )
+        M32(g + 0x5c8 + 4 * i) = t->angles[i];
+    for (i = 3; i-- > 0; )
+        M32(g + 0xb28 + 4 * i) = t->sun[i];
+    for (i = 3; i-- > 0; )
+        M32(g + 0xcdc + 4 * i) = t->eye[i];
     M16(V(0x206f9198)) = t->heading;
-    M16(edi + 0xcf8) = t->m8;
-    for (i = 0; i < 4; i++)
-        M32(edi + 0xce8 + 4 * i) = t->matrix[i];
-    M16(edi + 0x3a8) = 0;
+    M16(g + 0xcf8) = t->m8;
+    for (i = 4; i-- > 0; )
+        M32(g + 0xce8 + 4 * i) = t->matrix[i];
+    M16(g + 0x3a8) = 0;
     M16(V(0x206f9196)) -= 1;
     M16(V(0x206f9180)) = 0;
 }
 
 /* (word) * (dword) << 17, kept as a qword at `at` */
-static uint64_t turn_term(uint32_t word_at, uint32_t dword_at, uint32_t at)
+static void turn_term(uint32_t word_at, uint32_t dword_at, uint32_t at)
 {
-    int64_t p = (int64_t)(int16_t)M16(V(word_at)) * (int32_t)M32(dword_at);
+    int16_t word = (int16_t)M16(V(word_at));
+    int64_t p = (int64_t)word * (int32_t)M32(dword_at);
     uint64_t q = (uint64_t)p << 17;
 
-    eax = (uint32_t)q;
-    edx = (uint32_t)(q >> 32);
-    M32(V(at)) = eax;
-    M32(V(at) + 4) = edx;
-    return q;
+    M32(V(at)) = (uint32_t)q;
+    M32(V(at) + 4) = (uint32_t)(q >> 32);
+}
+
+static uint64_t turn_product(uint32_t at)
+{
+    uint32_t low = M32(V(at));
+
+    return (uint64_t)M32(V(at) + 4) << 32 | low;
 }
 
 /* A pair of dwords (a, b) turned by cos/sin words: a = hi(c*a -/+ s*b),
@@ -7912,20 +7858,19 @@ static uint64_t turn_term(uint32_t word_at, uint32_t dword_at, uint32_t at)
  * them.  minus: a gets the minus. */
 static void turn_pair(uint32_t a, uint32_t b, uint32_t cos_at, uint32_t sin_at, int minus)
 {
-    uint64_t c_a, s_a, s_b, c_b;
+    uint64_t left, right;
 
-    c_a = turn_term(cos_at, a, 0x206fd1c0);
-    s_a = turn_term(sin_at, a, 0x206fd1d0);
-    s_b = turn_term(sin_at, b, 0x206fd1c8);
-    c_a = minus ? c_a - s_b : c_a + s_b;
-    eax = (uint32_t)c_a;
-    edx = (uint32_t)(c_a >> 32);
-    M32(a) = edx;
-    c_b = turn_term(cos_at, b, 0x206fd1c8);
-    c_b = minus ? c_b + s_a : c_b - s_a;
-    eax = (uint32_t)c_b;
-    edx = (uint32_t)(c_b >> 32);
-    M32(b) = edx;
+    /* the products are read back from the image: a can be one of them */
+    turn_term(cos_at, a, 0x206fd1c0);
+    turn_term(sin_at, a, 0x206fd1d0);
+    turn_term(sin_at, b, 0x206fd1c8);
+    left = turn_product(0x206fd1c0);
+    right = turn_product(0x206fd1c8);
+    M32(a) = (uint32_t)((minus ? left - right : left + right) >> 32);
+    turn_term(cos_at, b, 0x206fd1c8);
+    left = turn_product(0x206fd1c8);
+    right = turn_product(0x206fd1d0);
+    M32(b) = (uint32_t)((minus ? left + right : left - right) >> 32);
 }
 
 /* the high word of (a*b + c*d) * 2, 16x16 products summed in 32 bits;
@@ -7937,14 +7882,12 @@ static uint16_t turn_word(uint16_t a, uint16_t b, uint16_t c, uint16_t d)
                    (uint32_t)((int32_t)(int16_t)c * (int16_t)d);
     uint32_t twice = sum << 1;
 
-    SET_AX(twice);
-    SET_DX(twice >> 16);
     if ((sum ^ twice) & 0x80000000u)
         return (int32_t)twice < 0 ? 0x7fff : 0x8000;
     return (uint16_t)(twice >> 16);
 }
 
-/* Two rows of the view matrix (three words each, at r and q) turned:
+/* Two rows of the view matrix (three words each, at addresses r and q) turned:
  * r' = c*r + s1*q, q' = s2*r + c*q, word by word, r' kept at
  * 0x206f920d..0x206f9211 until q' is written. */
 static void turn_rows(uint32_t r, uint32_t q, uint16_t c, uint16_t s1, uint16_t s2)
@@ -7952,14 +7895,14 @@ static void turn_rows(uint32_t r, uint32_t q, uint16_t c, uint16_t s1, uint16_t 
     uint32_t i;
 
     for (i = 0; i < 3; i++)
-        M16(V(0x206f920d) + 2 * i) = turn_word(c, M16(edi + r + 2 * i), s1, M16(edi + q + 2 * i));
+        M16(V(0x206f920d) + 2 * i) = turn_word(c, M16(r + 2 * i), s1, M16(q + 2 * i));
     for (i = 0; i < 3; i++) {
-        M16(edi + q + 2 * i) = turn_word(s2, M16(edi + r + 2 * i), c, M16(edi + q + 2 * i));
-        M16(edi + r + 2 * i) = M16(V(0x206f920d) + 2 * i);
+        M16(q + 2 * i) = turn_word(s2, M16(r + 2 * i), c, M16(q + 2 * i));
+        M16(r + 2 * i) = M16(V(0x206f920d) + 2 * i);
     }
 }
 
-#define UTIL_SINCOS_AT(angle, sin, cos) (eax = IMP3(UTIL, 0x2c, angle, sin, cos))
+#define UTIL_SINCOS_AT(angle, sin, cos) ((void)IMP3(UTIL, 0x2c, angle, sin, cos))
 
 /* 0x206ef25e -- the eye, the sun (its words at GLOBAL +0xb2a.. as 16.16)
  * and the view matrix turned by GLOBAL +0x5ca (pitch), +0x5ce (bank) and
@@ -7969,53 +7912,49 @@ static void turn_rows(uint32_t r, uint32_t q, uint16_t c, uint16_t s1, uint16_t 
  * counts too. */
 static void transform_turn(void)
 {
-    edi = G;
-    M16(edi + 0xb28) = 0;
-    M16(edi + 0xb2c) = 0;
-    M16(edi + 0xb30) = 0;
-    SET_BX(M16(edi + 0x5ca));
-    UTIL_SINCOS_AT(BX, V(0x206f91f7), V(0x206f91fd));
-    SET_BX(M16(edi + 0x5ce));
-    UTIL_SINCOS_AT(BX, V(0x206f91f3), V(0x206f91f9));
-    SET_BX(M16(edi + 0x5d2));
-    M16(V(0x206f9198)) += BX;
-    UTIL_SINCOS_AT(BX, V(0x206f91f5), V(0x206f91fb));
-    if (M32(edi + 0x5d2) != 0)
-        turn_pair(edi + 0xcdc, edi + 0xce4, 0x206f91fb, 0x206f91f5, 1);
-    if (M32(edi + 0x5ca) != 0)
-        turn_pair(edi + 0xce0, edi + 0xce4, 0x206f91fd, 0x206f91f7, 0);
-    if (M32(edi + 0x5ce) != 0)
-        turn_pair(edi + 0xcdc, edi + 0xce0, 0x206f91f9, 0x206f91f3, 0);
-    if (M32(edi + 0x5d2) != 0)
-        turn_pair(edi + 0xb28, edi + 0xb30, 0x206f91fb, 0x206f91f5, 1);
-    if (M32(edi + 0x5ca) != 0)
-        turn_pair(edi + 0xb2c, edi + 0xb30, 0x206f91fd, 0x206f91f7, 0);
-    if (M32(edi + 0x5ce) != 0)
-        turn_pair(edi + 0xb28, edi + 0xb2c, 0x206f91f9, 0x206f91f3, 0);
-    if (M32(edi + 0x5d2) != 0) {
+    uint32_t g = G;
+    uint16_t heading;
+
+    M16(g + 0xb28) = 0;
+    M16(g + 0xb2c) = 0;
+    M16(g + 0xb30) = 0;
+    UTIL_SINCOS_AT(M16(g + 0x5ca), V(0x206f91f7), V(0x206f91fd));
+    UTIL_SINCOS_AT(M16(g + 0x5ce), V(0x206f91f3), V(0x206f91f9));
+    heading = M16(g + 0x5d2);
+    M16(V(0x206f9198)) += heading;
+    UTIL_SINCOS_AT(heading, V(0x206f91f5), V(0x206f91fb));
+    if (M32(g + 0x5d2) != 0)
+        turn_pair(g + 0xcdc, g + 0xce4, 0x206f91fb, 0x206f91f5, 1);
+    if (M32(g + 0x5ca) != 0)
+        turn_pair(g + 0xce0, g + 0xce4, 0x206f91fd, 0x206f91f7, 0);
+    if (M32(g + 0x5ce) != 0)
+        turn_pair(g + 0xcdc, g + 0xce0, 0x206f91f9, 0x206f91f3, 0);
+    if (M32(g + 0x5d2) != 0)
+        turn_pair(g + 0xb28, g + 0xb30, 0x206f91fb, 0x206f91f5, 1);
+    if (M32(g + 0x5ca) != 0)
+        turn_pair(g + 0xb2c, g + 0xb30, 0x206f91fd, 0x206f91f7, 0);
+    if (M32(g + 0x5ce) != 0)
+        turn_pair(g + 0xb28, g + 0xb2c, 0x206f91f9, 0x206f91f3, 0);
+    if (M32(g + 0x5d2) != 0) {
         M16(V(0x206f920b)) = (uint16_t)-M16(V(0x206f91f5));
-        turn_rows(0xce8, 0xcf4, M16(V(0x206f91fb)), M16(V(0x206f920b)), M16(V(0x206f91f5)));
+        turn_rows(g + 0xce8, g + 0xcf4, M16(V(0x206f91fb)), M16(V(0x206f920b)), M16(V(0x206f91f5)));
     }
-    if (M32(edi + 0x5ca) != 0) {
+    if (M32(g + 0x5ca) != 0) {
         M16(V(0x206f920b)) = (uint16_t)-M16(V(0x206f91f7));
-        turn_rows(0xcee, 0xcf4, M16(V(0x206f91fd)), M16(V(0x206f91f7)), M16(V(0x206f920b)));
+        turn_rows(g + 0xcee, g + 0xcf4, M16(V(0x206f91fd)), M16(V(0x206f91f7)), M16(V(0x206f920b)));
     }
-    if (M32(edi + 0x5ce) != 0) {
+    if (M32(g + 0x5ce) != 0) {
         M16(V(0x206f920b)) = (uint16_t)-M16(V(0x206f91f3));
-        turn_rows(0xce8, 0xcee, M16(V(0x206f91f9)), M16(V(0x206f91f3)), M16(V(0x206f920b)));
+        turn_rows(g + 0xce8, g + 0xcee, M16(V(0x206f91f9)), M16(V(0x206f91f3)), M16(V(0x206f920b)));
     }
 }
 
 /* A transformed subroutine: the state kept, the counter round it, on past
  * `len` bytes after. */
-static void transform_run(uint32_t target, uint32_t len, struct transform_state *t)
+static void transform_run(uint32_t target, uint32_t len, const struct transform_state *t)
 {
-    uint32_t keep = M32(V(0x206f9126));
-
-    M32(V(0x206f9126)) = target;
-    interpret();
-    M32(V(0x206f9126)) = keep;
-    M32(V(0x206f9126)) += len;
+    run_nested(target, G);
+    M32(PROGRAM_PC) += len;
     transform_pop(t);
 }
 
@@ -8023,22 +7962,14 @@ static void transform_run(uint32_t target, uint32_t len, struct transform_state 
  * angles (pitch, bank, heading). */
 static void op_turned_call(void)
 {
+    uint32_t instruction = esi, target = call_target(instruction + 2), g;
     struct transform_state t;
-    uint32_t target;
 
-    esi += 2;
-    lods16();
-    eax = (uint32_t)(int32_t)(int16_t)AX;
-    eax += M32(V(0x206f9126));
-    target = eax;
     transform_push(&t);
-    edi = G;
-    lods16();
-    M16(edi + 0x5ca) = AX;
-    lods16();
-    M16(edi + 0x5ce) = AX;
-    lods16();
-    M16(edi + 0x5d2) = AX;
+    g = G;
+    M16(g + 0x5ca) = M16(instruction + 4);
+    M16(g + 0x5ce) = M16(instruction + 6);
+    M16(g + 0x5d2) = M16(instruction + 8);
     transform_turn();
     transform_run(target, 0xa, &t);
 }
@@ -8048,28 +7979,19 @@ static void op_turned_call(void)
  * as dwords). */
 static void op_turned_call_var(void)
 {
+    uint32_t instruction = esi, target = call_target(instruction + 2), g, record;
     struct transform_state t;
-    uint32_t target;
 
-    esi += 2;
-    lods16();
-    eax = (uint32_t)(int32_t)(int16_t)AX;
-    eax += M32(V(0x206f9126));
-    target = eax;
     transform_push(&t);
-    lods16();
-    ebx = (uint32_t)(int32_t)(int16_t)AX;
-    variable();
-    edi = G;
-    SET_AX(M16(ebx + 2));
-    M16(edi + 0x5ca) = AX;
-    SET_AX(M16(ebx + 6));
-    M16(edi + 0x5ce) = AX;
-    SET_AX(M16(ebx + 0xa));
-    M16(edi + 0x5d2) = AX;
-    if (M16(edi + 0xdca) != 0) {
-        M32(edi + 0x5ce) = 0;
-        M32(edi + 0x5ca) = 0;
+    record = contextual_address(instruction + 4);
+    g = G;
+    /* each stored before the next is read: the record can be these words */
+    M16(g + 0x5ca) = M16(record + 2);
+    M16(g + 0x5ce) = M16(record + 6);
+    M16(g + 0x5d2) = M16(record + 0xa);
+    if (M16(g + 0xdca) != 0) {
+        M32(g + 0x5ce) = 0;
+        M32(g + 0x5ca) = 0;
     }
     transform_turn();
     transform_run(target, 6, &t);
@@ -8077,19 +7999,14 @@ static void op_turned_call_var(void)
 
 static void shadow_object_46(void);
 
-/* an angle word plus, when the variable word after it is not 0, the
- * variable's word */
-static void angle_plus(uint32_t at)
+/* GLOBAL's angle at `at`: the operand word plus, when the variable word after
+ * it is not 0, the variable's word -- read after the store, since the
+ * variable can be the angle itself */
+static void angle_plus(uint32_t g, uint32_t at, uint32_t operand)
 {
-    lods16();
-    M16(edi + at) = AX;
-    lods16();
-    if (AX != 0) {
-        ebx = (uint32_t)(int32_t)(int16_t)AX;
-        variable();
-        SET_AX(M16(ebx));
-        M16(edi + at) += AX;
-    }
+    M16(g + at) = M16(operand);
+    if (M16(operand + 2) != 0)
+        M16(g + at) += M16(contextual_address(operand + 2));
 }
 
 /* 0x206efe9b -- 0x46, a subroutine moved and turned: the eye less three
@@ -8098,34 +8015,24 @@ static void angle_plus(uint32_t at)
  * is set (a shadow), 0x206e7dce instead. */
 static void op_moved_call(void)
 {
+    uint32_t instruction = esi, target, g, i;
     struct transform_state t;
-    uint32_t target, i;
+    uint16_t shift;
 
     if (M16(V(0x206f91bd)) != 0) {
         shadow_object_46();
         return;
     }
-    esi += 2;
-    lods16();
-    eax = (uint32_t)(int32_t)(int16_t)AX;
-    eax += M32(V(0x206f9126));
-    target = eax;
+    target = call_target(instruction + 2);
     transform_push(&t);
-    edi = G;
-    SET_CX(M16(V(0x206f9159)));
-    SET_CX(-CX);
-    SET_CX(CX + 0x10);
-    for (i = 0; i < 3; i++) {
-        lods16();
-        eax = (uint32_t)(int32_t)(int16_t)AX;
-        eax = shl32(eax, CL);
-        M32(edi + 0xcdc + 4 * i) -= eax;
-    }
-    angle_plus(0x5ca);
-    angle_plus(0x5ce);
-    angle_plus(0x5d2);
-    SET_AX(M16(edi + 0x5ca) | M16(edi + 0x5ce) | M16(edi + 0x5d2));
-    if (AX != 0)
+    g = G;
+    shift = (uint16_t)(0x10 - M16(V(0x206f9159)));
+    for (i = 0; i < 3; i++)
+        M32(g + 0xcdc + 4 * i) -= shl32((uint32_t)(int32_t)(int16_t)M16(instruction + 4 + 2 * i), shift);
+    angle_plus(g, 0x5ca, instruction + 0xa);
+    angle_plus(g, 0x5ce, instruction + 0xe);
+    angle_plus(g, 0x5d2, instruction + 0x12);
+    if ((M16(g + 0x5ca) | M16(g + 0x5ce) | M16(g + 0x5d2)) != 0)
         transform_turn();
     transform_run(target, 0x16, &t);
 }
@@ -8146,26 +8053,52 @@ static uint32_t times_signed(uint32_t v, uint16_t w)
     return r << 1;
 }
 
+/* an image dword as retail's 16-bit code takes it: the low word, then the high */
+static uint32_t load_words(uint32_t at)
+{
+    uint16_t low = M16(V(at));
+
+    return (uint32_t)M16(V(at) + 2) << 16 | low;
+}
+
+static void store_words(uint32_t at, uint32_t value)
+{
+    M16(V(at)) = (uint16_t)value;
+    M16(V(at) + 2) = (uint16_t)(value >> 16);
+}
+
+static void shadow_term(uint32_t word_at, uint32_t dword_at, uint32_t at)
+{
+    uint32_t value = load_words(dword_at);
+
+    store_words(at, times_signed(value, M16(V(word_at))));
+}
+
 /* a pair of the shadow vector's dwords turned: a = c*a -/+ s*b,
  * b = c*b +/- s*a, through 0x206f91ff/9203/9207 as retail keeps them */
 static void shadow_pair(uint32_t a, uint32_t b, uint32_t cos_at, uint32_t sin_at, int minus)
 {
-    uint32_t ca, sa, sb, cb;
+    uint32_t left, right;
 
-    ca = times_signed(M32(V(a)), M16(V(cos_at)));
-    M32(V(0x206f91ff)) = ca;
-    sa = times_signed(M32(V(a)), M16(V(sin_at)));
-    M32(V(0x206f9207)) = sa;
-    sb = times_signed(M32(V(b)), M16(V(sin_at)));
-    M32(V(0x206f9203)) = sb;
-    M32(V(a)) = minus ? ca - sb : ca + sb;
-    cb = times_signed(M32(V(b)), M16(V(cos_at)));
-    M32(V(0x206f9203)) = cb;
-    M32(V(b)) = minus ? cb + sa : cb - sa;
+    shadow_term(cos_at, a, 0x206f91ff);
+    shadow_term(sin_at, a, 0x206f9207);
+    shadow_term(sin_at, b, 0x206f9203);
+    left = load_words(0x206f91ff);
+    right = load_words(0x206f9203);
+    store_words(a, minus ? left - right : left + right);
+    shadow_term(cos_at, b, 0x206f9203);
+    left = load_words(0x206f9203);
+    right = load_words(0x206f9207);
+    store_words(b, minus ? left + right : left - right);
 }
 
 /* 0x206e7693 -- the shadow's sun vector (0x206fd8ff, 0x206fd903,
- * 0x206fd907) turned by heading, pitch and bank. */
+ * 0x206fd907) turned by heading, pitch and bank, in place: nothing puts it
+ * back, so the turns add up.
+ * RETAIL BUG (kept): G3D-23 -- no code found in any shipped module gives the
+ * vector a starting value, so it stays zero and so is map_facing_core()'s dot
+ * product in an object's shadow: a face with a plane is always drawn (js at
+ * 0x206e42a3), one with a point and a normal never (jns at 0x206e40b1). */
 static void shadow_vector_turn(void)
 {
     shadow_pair(0x206fd8ff, 0x206fd907, 0x206f91fb, 0x206f91f5, 1);
@@ -8176,15 +8109,9 @@ static void shadow_vector_turn(void)
 /* the three angles' sines and cosines (pitch, bank, heading) */
 static void shadow_angles(void)
 {
-    edi = G;
-    SET_BX(M16(edi + 0x5ca));
-    UTIL_SINCOS_AT(BX, V(0x206f91f7), V(0x206f91fd));
-    edi = G;
-    SET_BX(M16(edi + 0x5ce));
-    UTIL_SINCOS_AT(BX, V(0x206f91f3), V(0x206f91f9));
-    edi = G;
-    SET_BX(M16(edi + 0x5d2));
-    UTIL_SINCOS_AT(BX, V(0x206f91f5), V(0x206f91fb));
+    UTIL_SINCOS_AT(M16(G + 0x5ca), V(0x206f91f7), V(0x206f91fd));
+    UTIL_SINCOS_AT(M16(G + 0x5ce), V(0x206f91f3), V(0x206f91f9));
+    UTIL_SINCOS_AT(M16(G + 0x5d2), V(0x206f91f5), V(0x206f91fb));
 }
 
 /* 0x206e75d3 -- the angles' sines and cosines, then the vector turned. */
@@ -8198,14 +8125,13 @@ static void shadow_turn(void)
  * rows of three words) turned, as turn_rows() turns rows */
 static void turn_columns(uint32_t a, uint32_t b, uint16_t c, uint16_t s1, uint16_t s2)
 {
-    static const uint32_t row[3] = { 0xcfa, 0xd00, 0xd06 };
-    uint32_t i;
+    uint32_t row = G + 0xcfa, i;
 
     for (i = 0; i < 3; i++)
-        M16(V(0x206f920d) + 2 * i) = turn_word(c, M16(edi + row[i] + a), s1, M16(edi + row[i] + b));
+        M16(V(0x206f920d) + 2 * i) = turn_word(c, M16(row + 6 * i + a), s1, M16(row + 6 * i + b));
     for (i = 0; i < 3; i++) {
-        M16(edi + row[i] + b) = turn_word(s2, M16(edi + row[i] + a), c, M16(edi + row[i] + b));
-        M16(edi + row[i] + a) = M16(V(0x206f920d) + 2 * i);
+        M16(row + 6 * i + b) = turn_word(s2, M16(row + 6 * i + a), c, M16(row + 6 * i + b));
+        M16(row + 6 * i + a) = M16(V(0x206f920d) + 2 * i);
     }
 }
 
@@ -8213,7 +8139,6 @@ static void turn_columns(uint32_t a, uint32_t b, uint16_t c, uint16_t s1, uint16
 static void shadow_matrix_turn(void)
 {
     shadow_angles();
-    edi = G;
     M16(V(0x206f920b)) = (uint16_t)-M16(V(0x206f91f5));
     turn_columns(0, 4, M16(V(0x206f91fb)), M16(V(0x206f920b)), M16(V(0x206f91f5)));
     M16(V(0x206f920b)) = (uint16_t)-M16(V(0x206f91f7));
@@ -8230,51 +8155,32 @@ static void shadow_matrix_turn(void)
  * cleared.  Past six bytes. */
 static void op_object_shadow(void)
 {
-    uint16_t keep_5ca, keep_5ce, keep_5d2, keep_832;
-    uint32_t target, keep_pc;
+    static const uint32_t at[3] = { 0x5ca, 0x5ce, 0x5d2 };
+    uint32_t instruction = esi, g = G, target, i;
+    uint16_t keep[3], keep_832;
 
-    edi = G;
-    if (M16(edi + 0x11b4) == 0 || M16(edi + 0xb34) == 0 || (int16_t)M16(edi + 0xe8a) <= 0xfa)
+    if (M16(g + 0x11b4) == 0 || M16(g + 0xb34) == 0 || (int16_t)M16(g + 0xe8a) <= 0xfa)
         goto on;
-    esi += 2;
-    lods16();
-    eax = (uint32_t)(int32_t)(int16_t)AX;
-    eax += M32(V(0x206f9126));
-    keep_5ca = M16(edi + 0x5ca);
-    keep_5ce = M16(edi + 0x5ce);
-    keep_5d2 = M16(edi + 0x5d2);
-    target = eax;
-    lods16();
-    ebx = (uint32_t)(int32_t)(int16_t)AX;
-    variable();
-    SET_CX(M16(ebx + 2));
-    SET_DX(M16(ebx + 0xa));
-    SET_BX(M16(ebx + 6));
-    M16(edi + 0x5ca) = CX;
-    M16(edi + 0x5ce) = BX;
-    M16(edi + 0x5d2) = DX;
-    eax = edi + 0xcfa;
-    WINDOW_ANGLES_MATRIX(CX, BX, DX, eax);
+    target = call_target(instruction + 2);
+    for (i = 0; i < 3; i++)
+        keep[i] = M16(g + at[i]);
+    sun_matrix_from(g, contextual_address(instruction + 4));
     shadow_turn();
     M16(V(0x206f91bd)) += 1;
-    edi = G;
-    M16(edi + 0xdca) += 1;
-    keep_832 = M16(edi + 0x832);
-    keep_pc = M32(V(0x206f9126));
-    M32(V(0x206f9126)) = target;
-    interpret();
-    edi = G;
-    M32(V(0x206f9126)) = keep_pc;
-    M16(edi + 0x832) = keep_832;
-    M16(edi + 0x5d2) = keep_5d2;
-    M16(edi + 0x5ce) = keep_5ce;
-    M16(edi + 0x5ca) = keep_5ca;
+    g = G;
+    M16(g + 0xdca) += 1;
+    keep_832 = M16(g + 0x832);
+    run_nested(target, g);
+    g = G;
+    M16(g + 0x832) = keep_832;
+    for (i = 3; i-- > 0; )
+        M16(g + at[i]) = keep[i];
     M16(V(0x206f91bd)) -= 1;
-    edi = G;
-    M16(edi + 0xdca) -= 1;
-    M16(edi + 0x3a8) = 0;
+    g = G;
+    M16(g + 0xdca) -= 1;
+    M16(g + 0x3a8) = 0;
 on:
-    M32(V(0x206f9126)) += 6;
+    M32(PROGRAM_PC) += 6;
 }
 
 /* 0x206e7dce -- 0x46 while 0x206f91bd is set, a shadow's moved and turned
@@ -8288,55 +8194,39 @@ on:
  * 0x46 comes here only with it set -- and is left out.) */
 static void shadow_object_46(void)
 {
-    uint32_t keep_eye[3], target, keep_pc, i;
-    uint16_t keep_angle[3], keep_sun[9];
+    uint32_t instruction = esi, target = call_target(instruction + 2), g = G, keep_eye[3], i;
+    uint16_t keep_angle[3], keep_sun[9], shift;
+    point_words move;
 
-    esi += 2;
-    lods16();
-    eax = (uint32_t)(int32_t)(int16_t)AX;
-    eax += M32(V(0x206f9126));
-    edi = G;
-    for (i = 0; i < 3; i++) {
-        keep_eye[i] = M32(edi + 0xcdc + 4 * i);
-        keep_angle[i] = M16(edi + 0x5ca + 4 * i);
-    }
+    for (i = 0; i < 3; i++)
+        keep_eye[i] = M32(g + 0xcdc + 4 * i);
+    for (i = 0; i < 3; i++)
+        keep_angle[i] = M16(g + 0x5ca + 4 * i);
     for (i = 0; i < 9; i++)
-        keep_sun[i] = M16(edi + 0xcfa + 2 * i);
-    target = eax;
-    SET_CX(M16(V(0x206f9159)));
-    SET_AX(sar16(M16(esi), CL));
-    SET_BX(sar16(M16(esi + 2), CL));
-    SET_DX(sar16(M16(esi + 4), CL));
-    {
-        uint32_t s = esi;
-
-        onto_ground();
-        esi = s;
-    }
-    esi += 6;
-    edi = G;
-    M16(edi + 0xcde) -= AX;
-    M16(edi + 0xce2) -= BX;
-    M16(edi + 0xce6) -= DX;
-    angle_plus(0x5ca);
-    angle_plus(0x5ce);
-    angle_plus(0x5d2);
+        keep_sun[i] = M16(g + 0xcfa + 2 * i);
+    shift = M16(V(0x206f9159));
+    move = read_point_words(instruction + 4);
+    move = onto_ground((point_words){sar16(move.x, shift), sar16(move.y, shift), sar16(move.z, shift)});
+    g = G;
+    M16(g + 0xcde) -= move.x;
+    M16(g + 0xce2) -= move.y;
+    M16(g + 0xce6) -= move.z;
+    angle_plus(g, 0x5ca, instruction + 0xa);
+    angle_plus(g, 0x5ce, instruction + 0xe);
+    angle_plus(g, 0x5d2, instruction + 0x12);
     shadow_matrix_turn();
     shadow_vector_turn();
     M16(V(0x206f91bd)) += 1;
-    keep_pc = M32(V(0x206f9126));
-    M32(V(0x206f9126)) = target;
-    interpret();
-    M32(V(0x206f9126)) = keep_pc;
+    run_nested(target, G);
     M16(V(0x206f91bd)) -= 1;
-    M32(V(0x206f9126)) += 0x16;
-    edi = G;
+    M32(PROGRAM_PC) += 0x16;
+    g = G;
     for (i = 9; i-- > 0; )
-        M16(edi + 0xcfa + 2 * i) = keep_sun[i];
-    for (i = 3; i-- > 0; ) {
-        M16(edi + 0x5ca + 4 * i) = keep_angle[i];
-        M32(edi + 0xcdc + 4 * i) = keep_eye[i];
-    }
+        M16(g + 0xcfa + 2 * i) = keep_sun[i];
+    for (i = 3; i-- > 0; )
+        M16(g + 0x5ca + 4 * i) = keep_angle[i];
+    for (i = 3; i-- > 0; )
+        M32(g + 0xcdc + 4 * i) = keep_eye[i];
 }
 
 

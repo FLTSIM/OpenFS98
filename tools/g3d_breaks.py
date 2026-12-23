@@ -2209,12 +2209,142 @@ G2O_ROWS = [
     ("mirror-eye-cx", "L", r"tile-\S+ \S+ \d+ ecx:"), ("mirror-sphere-ecx", "L", r"queue-\S+ \S+ \d+ ecx:"),
 ]
 G2O_UNSCORED = ()
-POSITION_D = frozenset(name for name, lane, _ in POSITION_ROWS + G2O_ROWS if lane == "D")
-POSITION_WITNESS = {name: witness for name, _, witness in POSITION_ROWS + G2O_ROWS}
+
+
+# ---- the turned calls and the shadows (g2p) ----------------------------------------------
+# Typed in the candidate, which G2P_TYPED marks; every row has both forms and the same witness.  Lanes and witnesses from
+# the measured reach (the walk at N=20000, the D rows at N=2000 and the L rows in the lane, both trees).
+G2P_TYPED = "static point_words onto_ground(point_words words)"
+_G2P_SHARED = {
+    "turn-shift": ("    uint64_t q = (uint64_t)p << 17;", "    uint64_t q = (uint64_t)p << 16;"),
+    "turn-neg-sine": ("        M16(V(0x206f920b)) = (uint16_t)-M16(V(0x206f91f7));\n        turn_rows(",
+                      "        M16(V(0x206f920b)) = M16(V(0x206f91f7));\n        turn_rows("),
+    "turn-word-sat": ("        return (int32_t)twice < 0 ? 0x7fff : 0x8000;", "        return 0x7fff;"),
+    "vec-magnitude": ("(uint32_t)(((uint64_t)m * wm) >> 16);", "(uint32_t)(((int64_t)(int32_t)m * wm) >> 16);"),
+}
+G2P_CANDIDATE_EDITS = {
+    **_G2P_SHARED,
+    "turn-pair-sign": ("    M32(a) = (uint32_t)((minus ?", "    M32(a) = (uint32_t)((!minus ?"),
+    "vec-pair-sign": ("    store_words(a, minus ?", "    store_words(a, !minus ?"),
+    "turn-rows-order": ("        M16(q + 2 * i) = turn_word(s2, M16(r + 2 * i), c, M16(q + 2 * i));\n"
+                        "        M16(r + 2 * i) = M16(V(0x206f920d) + 2 * i);",
+                        "        M16(r + 2 * i) = M16(V(0x206f920d) + 2 * i);\n"
+                        "        M16(q + 2 * i) = turn_word(s2, M16(r + 2 * i), c, M16(q + 2 * i));"),
+    "call-angle-order": ("    M16(g + 0x5ca) = M16(instruction + 4);\n    M16(g + 0x5ce) = M16(instruction + 6);",
+                         "    M16(g + 0x5ce) = M16(instruction + 4);\n    M16(g + 0x5ca) = M16(instruction + 6);"),
+    "moved-shift": ("    shift = (uint16_t)(0x10 - M16(V(0x206f9159)));", "    shift = (uint16_t)(0xf - M16(V(0x206f9159)));"),
+    "pop-missing": ("    for (i = 3; i-- > 0; )\n        M32(g + 0xb28 + 4 * i) = t->sun[i];\n", ""),
+    "col-order": ("        M16(row + 6 * i + b) = turn_word(s2, M16(row + 6 * i + a), c, M16(row + 6 * i + b));\n"
+                  "        M16(row + 6 * i + a) = M16(V(0x206f920d) + 2 * i);",
+                  "        M16(row + 6 * i + a) = M16(V(0x206f920d) + 2 * i);\n"
+                  "        M16(row + 6 * i + b) = turn_word(s2, M16(row + 6 * i + a), c, M16(row + 6 * i + b));"),
+    "run-restore": ("    for (i = 7; i-- > 0; )\n        M16(g + at[i]) = keep[i];",
+                    "    for (i = 7; i-- > 3; )\n        M16(g + at[i]) = keep[i];"),
+    "turn-dword-test": ("    if (M32(g + 0x5ca) != 0)\n        turn_pair(g + 0xce0,",
+                        "    if (M32(g + 0x5ca) != 0) if (M16(g + 0x5ca) != 0)\n        turn_pair(g + 0xce0,"),
+    "var-map-clear": ("        M32(g + 0x5ce) = 0;\n        M32(g + 0x5ca) = 0;",
+                      "        M16(g + 0x5ce) = 0;\n        M16(g + 0x5ca) = 0;"),
+    "var-alias": ("    M16(g + 0x5ca) = M16(record + 2);\n    M16(g + 0x5ce) = M16(record + 6);",
+                  "    {\n        uint16_t next = M16(record + 6);\n\n        M16(g + 0x5ca) = M16(record + 2);\n"
+                  "        M16(g + 0x5ce) = next;\n    }"),
+    "push-eye-late": ("    angle_plus(g, 0x5d2, instruction + 0x12);\n    if ((",
+                      "    angle_plus(g, 0x5d2, instruction + 0x12);\n    t.eye[0] = M32(g + 0xcdc);\n    if (("),
+    "sun-row": ("(int16_t)M16(g + row[i] + 2));", "(int16_t)M16(g + row[i] + 4));"),
+    "scale-byte": ("(int16_t)M16(V(0x206fd8e7))) >> 8);", "(int16_t)M16(V(0x206fd8e7))) >> 7);"),
+    "ground-clamp": ("    if (moved < -0x7fff)", "    if (moved < -0x8000)"),
+    "ground-sun-axis": ("    words.z = along_sun(g, words.z, 0xb32, words.y);",
+                        "    words.z = along_sun(g, words.z, 0xb2a, words.y);"),
+    "shadow-borrow": ("    M16(V(0x206f91c5)) = (uint16_t)(latitude >> 32);",
+                      "    M16(V(0x206f91c5)) -= (uint16_t)((int32_t)quotient >> 31);"),
+    "shadow-stop-1fff": ("    if (scale > 0x1fff)", "    if (scale > 0x1ffe)"),
+    "shadow-stop-2400": ("    if (fade < 0x2400)", "    if (fade < 0x2401)"),
+    "own-shadow-context": ("    M32(PROGRAM_PC) = keep_pc;\n    M32(V(0x206f91b7)) = keep_context;\n",
+                           "    M32(PROGRAM_PC) = keep_pc;\n"),
+    "own-shadow-length": ("    M32(V(0x206f91b7)) = keep_context;\n    M32(PROGRAM_PC) += 0x14;",
+                          "    M32(V(0x206f91b7)) = keep_context;\n    M32(PROGRAM_PC) += 0x12;"),
+    "obj-shadow-gate": ("(int16_t)M16(g + 0xe8a) <= 0xfa)", "(int16_t)M16(g + 0xe8a) < 0xfa)"),
+    "obj-shadow-keep832": ("    M16(g + 0x832) = keep_832;\n", ""),
+    "run-gate": ("    if ((int16_t)sun.y < -0x400)", "    if ((int16_t)sun.y < -0x3ff)"),
+    "obj46-restore": ("    for (i = 3; i-- > 0; )\n        M32(g + 0xcdc + 4 * i) = keep_eye[i];\n", ""),
+    "nested-destination": ("    run_nested(target, G);\n    M32(PROGRAM_PC) += len;",
+                           "    run_nested(target, G + 4);\n    M32(PROGRAM_PC) += len;"),
+}
+G2P_BASELINE_EDITS = {
+    **_G2P_SHARED,
+    "turn-pair-sign": ("    c_a = minus ? c_a - s_b : c_a + s_b;", "    c_a = minus ? c_a + s_b : c_a - s_b;"),
+    "vec-pair-sign": ("    M32(V(a)) = minus ? ca - sb : ca + sb;", "    M32(V(a)) = minus ? ca + sb : ca - sb;"),
+    "turn-rows-order": ("        M16(edi + q + 2 * i) = turn_word(s2, M16(edi + r + 2 * i), c, M16(edi + q + 2 * i));\n"
+                        "        M16(edi + r + 2 * i) = M16(V(0x206f920d) + 2 * i);",
+                        "        M16(edi + r + 2 * i) = M16(V(0x206f920d) + 2 * i);\n"
+                        "        M16(edi + q + 2 * i) = turn_word(s2, M16(edi + r + 2 * i), c, M16(edi + q + 2 * i));"),
+    "call-angle-order": ("    M16(edi + 0x5ca) = AX;\n    lods16();\n    M16(edi + 0x5ce) = AX;",
+                         "    M16(edi + 0x5ce) = AX;\n    lods16();\n    M16(edi + 0x5ca) = AX;"),
+    "moved-shift": ("    SET_CX(CX + 0x10);\n    for (i = 0; i < 3; i++) {\n        lods16();",
+                    "    SET_CX(CX + 0xf);\n    for (i = 0; i < 3; i++) {\n        lods16();"),
+    "pop-missing": ("        M32(edi + 0xb28 + 4 * i) = t->sun[i];\n", ""),
+    "col-order": ("        M16(edi + row[i] + b) = turn_word(s2, M16(edi + row[i] + a), c, M16(edi + row[i] + b));\n"
+                  "        M16(edi + row[i] + a) = M16(V(0x206f920d) + 2 * i);",
+                  "        M16(edi + row[i] + a) = M16(V(0x206f920d) + 2 * i);\n"
+                  "        M16(edi + row[i] + b) = turn_word(s2, M16(edi + row[i] + a), c, M16(edi + row[i] + b));"),
+    "run-restore": ("    for (i = 7; i-- > 0; )\n        M16(edi + at[i]) = keep[i];",
+                    "    for (i = 7; i-- > 3; )\n        M16(edi + at[i]) = keep[i];"),
+    "turn-dword-test": ("    if (M32(edi + 0x5ca) != 0)\n        turn_pair(edi + 0xce0,",
+                        "    if (M32(edi + 0x5ca) != 0) if (M16(edi + 0x5ca) != 0)\n        turn_pair(edi + 0xce0,"),
+    "var-map-clear": ("        M32(edi + 0x5ce) = 0;\n        M32(edi + 0x5ca) = 0;",
+                      "        M16(edi + 0x5ce) = 0;\n        M16(edi + 0x5ca) = 0;"),
+    "var-alias": ("    M16(edi + 0x5ca) = AX;\n    SET_AX(M16(ebx + 6));\n",
+                  "    SET_CX(M16(ebx + 6));\n    M16(edi + 0x5ca) = AX;\n    SET_AX(CX);\n"),
+    "push-eye-late": ("    angle_plus(0x5d2);\n    SET_AX(M16(edi + 0x5ca) |",
+                      "    angle_plus(0x5d2);\n    t.eye[0] = M32(edi + 0xcdc);\n    SET_AX(M16(edi + 0x5ca) |"),
+    "sun-row": ("(int16_t)M16(edi + row[i] + 2);", "(int16_t)M16(edi + row[i] + 4);"),
+    "scale-byte": ("    SET_AX((uint32_t)t >> 8);\n    SET_DX((uint32_t)t >> 16);\n    SET_BP(AX);",
+                   "    SET_AX((uint32_t)t >> 7);\n    SET_DX((uint32_t)t >> 16);\n    SET_BP(AX);"),
+    "ground-clamp": ("    if ((int32_t)x < -0x7fff)", "    if ((int32_t)x < -0x8000)"),
+    "ground-sun-axis": ("        z = along_sun(ebp, 0xb32);", "        z = along_sun(ebp, 0xb2a);"),
+    "shadow-borrow": ("    M16(V(0x206f91c5)) = (uint16_t)(v >> 32);", "    M16(V(0x206f91c5)) -= (uint16_t)edx;"),
+    "shadow-stop-1fff": ("    if (AX > 0x1fff)", "    if (AX > 0x1ffe)"),
+    "shadow-stop-2400": ("    if (AX < 0x2400)", "    if (AX < 0x2401)"),
+    "own-shadow-context": ("    M32(V(0x206f9126)) = keep_pc;\n    M32(V(0x206f91b7)) = keep_ctx;\n",
+                           "    M32(V(0x206f9126)) = keep_pc;\n"),
+    "own-shadow-length": ("    M32(V(0x206f91b7)) = keep_ctx;\n    M32(V(0x206f9126)) += 0x14;",
+                          "    M32(V(0x206f91b7)) = keep_ctx;\n    M32(V(0x206f9126)) += 0x12;"),
+    "obj-shadow-gate": ("(int16_t)M16(edi + 0xe8a) <= 0xfa)", "(int16_t)M16(edi + 0xe8a) < 0xfa)"),
+    "obj-shadow-keep832": ("    M16(edi + 0x832) = keep_832;\n", ""),
+    "run-gate": ("    if ((int16_t)BX < (int16_t)0xfc00) {\n        keep_pc",
+                 "    if ((int16_t)BX < (int16_t)0xfc01) {\n        keep_pc"),
+    "obj46-restore": ("        M32(edi + 0xcdc + 4 * i) = keep_eye[i];\n", ""),
+    "nested-destination": ("    M32(V(0x206f9126)) = target;\n    interpret();\n    M32(V(0x206f9126)) = keep;",
+                           "    M32(V(0x206f9126)) = target;\n    edi += 4;\n    interpret();\n    M32(V(0x206f9126)) = keep;"),
+}
+G2P_ROWS = [
+    # every witness is a changed value, never a key alone: a mutation could remove or rename a key by itself
+    # what the turns leave in the image's scratch cells, and the state a run did not put back
+    ("turn-pair-sign", "D", r"image \+0x41[cd][0-9a-f]:"), ("turn-shift", "D", r"image \+0x41[cd][0-9a-f]:"),
+    ("turn-rows-order", "D", r"image \+0x2(?:0[def]|1[0-2]):"), ("turn-neg-sine", "D", r"image \+0x20[bc]:"),
+    ("call-angle-order", "D", r"image \+0x1f[3-9a-e]:"),
+    # In all three scenarios the walk reports, the first differing byte is a point or the eye: the moved eye, in the lane.
+    ("moved-shift", "L", r"call46-shift-\S+ ef25e \d+ gcdc:"),
+    ("pop-missing", "D", r"GLOBAL \+0xb(?:2[89a-f]|3[0-3]):"), ("col-order", "D", r"image \+0x2(?:0[def]|1[0-2]):"),
+    ("run-restore", "D", r"GLOBAL \+0x5(?:c[a-f]|d[0-3]):"),
+    ("turn-word-sat", "L", r"(?:call33|shadow46)-saturate-\S+ \S+ \d+ (?:gce8|i91f3):"),
+    ("turn-dword-test", "L", r"call\S+-next-\S+ ef4b4 \d+ ifd1c0:"), ("var-map-clear", "L", r"call3b-map-next-\S+ \S+ \d+ g5c8:"),
+    ("var-alias", "L", r"call3b-(?:map-)?overlap \S+ \d+ g5c8:"), ("push-eye-late", "L", r"call46-\S+ end \d+ gcdc:"),
+    ("sun-row", "L", r"ground-state-[37] e71d4 \d+ le[abd]x:"), ("scale-byte", "L", r"ground-state-[57] e89b3 \d+ ledx:"),
+    ("ground-clamp", "L", r"ground-below-edge vertex \d+ [xz]:"), ("ground-sun-axis", "L", r"ground-\S+ e70be \d+ leax:"),
+    ("shadow-borrow", "L", r"shadow40-lat-borrow \S+ \d+ i91bf:"), ("shadow-stop-1fff", "L", r"shadow40-far-1fff end \d+ ifd8dd:"),
+    ("shadow-stop-2400", "L", r"shadow40-fade-2400 end \d+ ifd204:"), ("own-shadow-context", "L", r"shadow82-\S+ end \d+ p91b7:"),
+    ("own-shadow-length", "L", r"shadow82-\S+ end \d+ p9126:"), ("obj-shadow-gate", "L", r"shadow41-gate-fa end \d+ ifd8dd:"),
+    ("obj-shadow-keep832", "L", r"shadow41-nest-\S+ end \d+ [gh]832:"), ("run-gate", "L", r"shadow4a-sun-fc00 end \d+ i91bd:"),
+    ("vec-pair-sign", "L", r"shadow4[16]-\S+ \S+ \d+ ifd8dd:"),
+    ("vec-magnitude", "L", r"shadow4[16]-vector-magnitude\S* \S+ \d+ i91f3:"),
+    ("obj46-restore", "L", r"shadow46-\S+ end \d+ [gh]cdc:"), ("nested-destination", "L", r"call\S+ e25c0 \d+ ledi:"),
+]
+POSITION_D = frozenset(name for name, lane, _ in POSITION_ROWS + G2O_ROWS + G2P_ROWS if lane == "D")
+POSITION_WITNESS = {name: witness for name, _, witness in POSITION_ROWS + G2O_ROWS + G2P_ROWS}
 
 
 def position_entries(source_text, lane="D"):
-    """The g2n and g2o rows of one lane for this source's form (D: scored here, plus rel-alt-early)."""
+    """The g2n, g2o and g2p rows of one lane for this source's form (D: scored here, plus rel-alt-early)."""
     typed = POSITION_TYPED in source_text
     edits = POSITION_CANDIDATE_EDITS if typed else POSITION_BASELINE_EDITS
     names = [name for name, row_lane, _ in POSITION_ROWS if row_lane == lane]
@@ -2227,6 +2357,8 @@ def position_entries(source_text, lane="D"):
         if row_lane != lane or name not in g2o:
             continue
         rows[name] = (name, *g2o[name])
+    g2p = G2P_CANDIDATE_EDITS if G2P_TYPED in source_text else G2P_BASELINE_EDITS
+    rows.update((name, (name, *g2p[name])) for name, row_lane, _ in G2P_ROWS if row_lane == lane)
     return rows
 
 

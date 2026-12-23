@@ -47,14 +47,14 @@ static void season_snapshot(uint32_t buf)
 static uint16_t season_hm(int16_t minutes)
 {
     uint16_t ax = (uint16_t)minutes;
+    uint8_t al, ah;
 
     if ((int16_t)ax < 0)
         ax = (uint16_t)(ax + 0x5a0);
     if ((int16_t)ax >= (int16_t)0x5a0)
         ax = (uint16_t)(ax - 0x5a0);
-    if (ax / 60u > 0xff)
-        return 0xffff;
-    return (uint16_t)((ax % 60u) << 8 | ax / 60u);
+    al = fs98_div8(ax, 0x3c, &ah);
+    return (uint16_t)(ah << 8 | al);
 }
 
 /* .text+0x18781 == Linkage +0x74: (local_to_zulu, day_of_year). */

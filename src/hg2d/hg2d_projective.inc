@@ -5,12 +5,7 @@
 
 static uint32_t projective_divide(int64_t dividend, uint32_t denominator)
 {
-    int64_t quotient;
-    if (denominator) {
-        quotient = dividend / (int32_t)denominator;
-        if (quotient >= -2147483648LL && quotient <= 2147483647LL) return (uint32_t)quotient;
-    }
-    return ((dividend < 0) != ((int32_t)denominator < 0)) ? 0x80000001u : 0x7fffffffu;
+    return fs98_idiv32((uint32_t)((uint64_t)dividend >> 32), (uint32_t)dividend, denominator, 0);
 }
 
 static uint32_t projective_coordinate(uint32_t attribute, uint32_t factor, uint32_t axis)

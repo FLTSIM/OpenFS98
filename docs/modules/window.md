@@ -167,7 +167,8 @@ All reproduced.
   loop runs under a `__try` (`0x412140`) whose filter (`0x4119a0`) decodes
   the F6/F7, saturates the result (div: all ones; idiv: 0x7fff, or 0x8001
   when the operands' signs differ, with a 0x7fff remainder) and carries on.
-  OpenFS98's WINDOW computes the same saturation in C and never traps; the
+  OpenFS98's WINDOW gets the same saturation from `include/fs98/divide.h`
+  (`div16`, `idiv16`) and never traps; the
   harness models the filter for retail.
 - **The map reads its own code as heights.** With GLOBAL `+0x390` 2 the
   map's zoom (view `+0x26`, copied to GLOBAL `+0x2b2`) indexes the interpolation masks unclamped, up to
@@ -264,5 +265,5 @@ moved to 157.4 and a map clamp of 0x780 at 0x700, and were replaced.
 
 No platform calls: everything goes through the host, G3D, HG2D and UTIL.
 The C half's one x87 compare (the vertical speed against ±158.4) is exact.
-The divides are C with the host filter's saturation, so a native build
+The divides go through `include/fs98/divide.h`, so a native build
 needs nothing from the filter.

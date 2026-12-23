@@ -106,7 +106,8 @@ the table is committed C (`src/controls/controls_table.inc`), taken from
   bigger step — the held-key "fast" behaviour.
 - **The altitude-hold target rounds by dividing into overflow below the sea**,
   which the host's integer-divide repair saturates (host `0x4119a0`,
-  docs/modules/host.md). Reproduced with the saturating `div32`.
+  docs/modules/host.md). Reproduced with `div32`, which calls
+  `include/fs98/divide.h`, as the axis curve's `idiv16` does.
 - **The eye** goes through GLOBAL `+0x11a0` (the active view): kinds 0/1 pan by
   their own offsets and are re-aimed through a view callback (`.text+0x6bda`),
   kind 4 (the spot plane) by a heading and a distance it recomputes with UTIL.

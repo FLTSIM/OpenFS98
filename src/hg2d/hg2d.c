@@ -6,6 +6,7 @@
 /* Keep the existing preprocessor order for HG2D's device and raster entries. */
 #pragma push_macro("FS98_RETAIL_ABI")
 #include "../../include/fs98/g3d.h"
+#include "../../include/fs98/divide.h"
 #pragma pop_macro("FS98_RETAIL_ABI")
 #include <stdint.h>
 

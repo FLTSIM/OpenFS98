@@ -33,6 +33,7 @@
 #include "fs98/linkage.h"
 #include "fs98/demo.h"
 #include "controls.h"
+#include "fs98/divide.h"
 
 struct controls_regs controls_regs;
 
@@ -1678,15 +1679,10 @@ static void h_49e7(void)                    /* PITOT_HEAT_TOGGLE */
 /* the C runtime's divide, with the host's repair of an overflow */
 static void div32(uint32_t d)
 {
-    uint64_t n = ((uint64_t)edx << 32) | eax;
+    uint32_t r, q = fs98_div32(edx, eax, d, &r);
 
-    if (d == 0 || n / d > 0xffffffffu) {
-        eax = 0xffffffffu;
-        edx = 0xffffffffu;
-        return;
-    }
-    eax = (uint32_t)(n / d);
-    edx = (uint32_t)(n % d);
+    eax = q;
+    edx = r;
 }
 
 static void h_4a08(void)                    /* AP_HDG_HOLD */
@@ -2737,18 +2733,10 @@ static void engines_toggle_heat(void)
  * >> 7) against the knees lo and hi.  Divides as retail, repaired. */
 static void idiv16(uint16_t d)
 {
-    int64_t n = (int32_t)(((uint32_t)DX << 16) | AX), q;
+    uint16_t r, q = fs98_idiv16(DX, AX, d, &r);
 
-    if (d != 0) {
-        q = n / (int16_t)d;
-        if (q >= -0x8000 && q <= 0x7fff) {
-            SET_AX(q);
-            SET_DX(n % (int16_t)d);
-            return;
-        }
-    }
-    SET_AX(((int16_t)d < 0) != ((int16_t)DX < 0) ? 0x8001 : 0x7fff);
-    SET_DX(0x7fff);
+    SET_AX(q);
+    SET_DX(r);
 }
 
 static void imul16(uint16_t b)              /* dx:ax = ax * b */

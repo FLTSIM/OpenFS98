@@ -283,7 +283,7 @@ gauges. All of them are *modal dialogs*, which is why a smoke test cannot treat
 
 ## Integer divides
 
-Retail relies on the host's divide filter (`0x4119a0`) to saturate a faulting `div` or `idiv`. Every retail divide that can fault is to call a helper from `include/fs98/divide.h` (`fs98_div32`, `fs98_idiv32`, `fs98_div16`, `fs98_idiv16`, `fs98_div8`, `fs98_idiv8`; ARCHITECTURE-SPINE AD-18), which returns what the filter writes. The helpers exist; the modules still use their own divides and move onto them in Stories 1.10b and 1.10c. `tools/ofs dividediff-run` checks them against retail's filter and ours on real faulting instructions. The filter's decode-time quirks (DIVIDE-BYTE-REGISTER, DIVIDE-DISP8-UNSIGNED, DIVIDE-SIB-REGISTER-STEP) are not modelled by the helpers.
+Retail relies on the host's divide filter (`0x4119a0`) to saturate a faulting `div` or `idiv`. Every retail divide that can fault is to call a helper from `include/fs98/divide.h` (`fs98_div32`, `fs98_idiv32`, `fs98_div16`, `fs98_idiv16`, `fs98_div8`, `fs98_idiv8`; ARCHITECTURE-SPINE AD-18), which returns what the filter writes. The modules moved onto them in Stories 1.10b and 1.10c1; DEMO (1.10b3) and G3D's register-model helpers (1.10c2) are still to move. `tools/ofs dividediff-run` checks them against retail's filter and ours on real faulting instructions. The filter's decode-time quirks (DIVIDE-BYTE-REGISTER, DIVIDE-DISP8-UNSIGNED, DIVIDE-SIB-REGISTER-STEP) are not modelled by the helpers.
 
 ## A wine quirk that is not ours
 

@@ -35,6 +35,7 @@
 #include "fs98/g3d.h"
 #define FS98_DATA_IMAGE window_image.import
 #include "fs98/arena.h"
+#include "fs98/divide.h"
 
 #define WIN_IMAGE_SIZE 0x8ac
 #define WIN_IMPORTS    0x000
@@ -1609,40 +1610,27 @@ static void sar_dxax(void)
 /* div and idiv by a 16-bit register.  Retail's overflow (or divides by
  * zero) and the host's filter (0x4119a0, around the sim's main loop)
  * repairs the fault: div gives ax = dx = 0xffff; idiv ax = 0x7fff, or 0x8001
- * when the divisor and dx differ in sign, and dx = 0x7fff.  Here that is
- * done without the fault. */
+ * when the divisor and dx differ in sign, and dx = 0x7fff.  Here
+ * include/fs98/divide.h gives the same without the fault. */
 static void div16(uint16_t d)
 {
-    /* RETAIL BUG (kept): WIN-1 -- the overflow (or divide by zero) is saturated here in C, as the host's
+    /* RETAIL BUG (kept): WIN-1 -- the overflow (or divide by zero) is saturated by fs98_div16, as the host's
      * filter repairs retail's fault (DIVIDE-DISP8-UNSIGNED).  The bug's callers are the aspect's two divides
      * (marked in aspect); zoom_factor's divide is guarded by DX < BP and cannot overflow. */
-    uint32_t n = ((uint32_t)DX << 16) | AX;
+    uint16_t r, q = fs98_div16(DX, AX, d, &r);
 
-    if (d == 0 || n / d > 0xffff) {
-        SET_AX(0xffff);
-        SET_DX(0xffff);
-        return;
-    }
-    SET_AX(n / d);
-    SET_DX(n % d);
+    SET_AX(q);
+    SET_DX(r);
 }
 
 static void idiv16(uint16_t d)
 {
-    /* RETAIL BUG (kept): WIN-1 -- as div16, signed: saturated to 0x7fff / 0x8001 in C.  Its callers are
+    /* RETAIL BUG (kept): WIN-1 -- as div16, signed: saturated to 0x7fff / 0x8001 by fs98_idiv16.  Its callers are
      * look_vector (.text+0x50fa) and matrix_angles' divides. */
-    int64_t n = (int32_t)(((uint32_t)DX << 16) | AX), q;
+    uint16_t r, q = fs98_idiv16(DX, AX, d, &r);
 
-    if (d != 0) {
-        q = n / (int16_t)d;
-        if (q >= -0x8000 && q <= 0x7fff) {
-            SET_AX(q);
-            SET_DX(n % (int16_t)d);
-            return;
-        }
-    }
-    SET_AX(((int16_t)d < 0) != ((int16_t)DX < 0) ? 0x8001 : 0x7fff);
-    SET_DX(0x7fff);
+    SET_AX(q);
+    SET_DX(r);
 }
 
 /* The 48-bit values are a word and a dword: (edx:ax) against [p], [p+2]. */

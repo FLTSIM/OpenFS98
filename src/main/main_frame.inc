@@ -174,7 +174,7 @@ static void puff_lon(uint32_t p, uint16_t ax)
  * generator. */
 static void puffs_scatter(void)
 {
-    uint32_t gp = G, p, o, n, t;
+    uint32_t gp = G, p, o, n;
     uint16_t ax, cx;
 
     if (M16(gp + 0xe7e) == 0 || M16(gp + 0xe7a) == 0 || M16(V(0x20801e72)) == 0)
@@ -204,8 +204,7 @@ static void puffs_scatter(void)
         M16(V(0x20801b22)) = M16(gp + 0xb46);
     }
     /* 2^32 / the grid's span: past 2^32 - 1 the host's repair gives all ones */
-    t = M32(V(0x20802eb6));
-    M32(V(0x20801e6e)) = t <= 1 ? 0xffffffffu : (uint32_t)(0x100000000ull / t);
+    M32(V(0x20801e6e)) = fs98_div32(1, 0, M32(V(0x20802eb6)), 0);
 
     ax = (uint16_t)(0u - (uint16_t)(M16(gp + 0xe80) >> 2));
     M16(V(0x20803098)) = ax;
@@ -351,7 +350,7 @@ static void grid_follow(void)
     CALL(UTIL, 0x48, f3)(V(0x20802039), G + 0xb38, V(0x20802041));
     d = M32(V(0x20802045));
     /* RETAIL BUG (kept): MAIN-10 (docs/retail-bugs.md). The grid's idiv of 0x1000000 by UTIL +0x48's answer relies on the host's divide repair. */
-    q = idiv32(0x1000000, (int32_t)d);             /* by zero, the repair's largest */
+    q = fs98_idiv32(0, 0x1000000, d, 0);           /* by zero, the repair's largest */
     gp = G;
     M32(gp + 0xb50) = q;
     M32(gp + 0xb4b) = M32(gp + 0x20);
@@ -400,7 +399,8 @@ static void puffs_recentre(void)
             M16(V(0x20802080)) = 1;
             e = M32(V(0x20801e6e)) >> 2;
             /* RETAIL BUG (kept): MAIN-10 (docs/retail-bugs.md). The puff re-centring's idiv by a cell size relies on the host's divide repair. */
-            q = idiv32((int64_t)(int32_t)(M32(G + 0x564) - M32(V(0x20801b00))), (int32_t)e);
+            q = M32(G + 0x564) - M32(V(0x20801b00));
+            q = fs98_idiv32(-(q >> 31), q, e, 0);
             if ((uint16_t)q != M16(V(0x20802082))) {
                 M16(V(0x20802082)) = (uint16_t)q;
                 if (M16(V(0x20801e46)) == 0)
@@ -414,7 +414,8 @@ static void puffs_recentre(void)
             CALL(UTIL, 0x44, f3)(V(0x20802041), G + 0x560, V(0x20802039));
             x = (uint32_t)M16(V(0x2080203f)) << 16 | M16(V(0x2080203d));
             /* RETAIL BUG (kept): MAIN-10 (docs/retail-bugs.md). The puff re-centring's idiv by UTIL +0x44's answer relies on the host's divide repair. */
-            q = idiv32((int64_t)(int32_t)(M32(G + 0x56c) - M32(V(0x20801b08))), (int32_t)x);
+            q = M32(G + 0x56c) - M32(V(0x20801b08));
+            q = fs98_idiv32(-(q >> 31), q, x, 0);
             if ((uint16_t)q != M16(V(0x20802084))) {
                 M16(V(0x20802084)) = (uint16_t)q;
                 if (M16(V(0x20801e46)) == 0)

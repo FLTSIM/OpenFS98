@@ -1,8 +1,8 @@
 /* +0x80, 0x2078aff0: packed-coordinate scanline mapper, nine arguments. */
 static uint32_t blit_divide(int32_t numerator, int32_t denominator)
 {
-    if (!denominator) return numerator < 0 ? 0x80000001u : 0x7fffffffu;
-    return (uint32_t)((int64_t)numerator / denominator);
+    uint32_t value = (uint32_t)numerator;
+    return fs98_idiv32(-(value >> 31), value, (uint32_t)denominator, 0);
 }
 
 static uint8_t blit_sample(const uint8_t *texture, uint32_t coordinate)

@@ -132,7 +132,8 @@ static void palette_copy(uint32_t *source, uint32_t *destination, uint32_t count
 static void palette_pack(uint32_t source, uint32_t destination)
 {
     uint16_t product = (uint16_t)(HALF(0x400a) * 3);
-    uint16_t stride = (uint16_t)(((BYTE(source + 0x5d) << 8) | 0xff) / (uint16_t)(HALF(0x400e) - 1));
+    /* Level 42 has one ramp entry: the divisor is 0 and the host's repair gives 0xffff. */
+    uint16_t stride = fs98_div16(0, (uint16_t)((BYTE(source + 0x5d) << 8) | 0xff), (uint16_t)(HALF(0x400e) - 1), 0);
     uint16_t value = 0;
     uint32_t index, group;
     int16_t level = (int16_t)HALF(0x400a);

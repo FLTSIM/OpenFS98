@@ -451,7 +451,8 @@ Retail details, reproduced:
 - **The minutes-to-hours divide runs into overflow and relies on the host's
   repair.** `div bl` on a count that will not fit after one wrap raises a
   divide fault that retail's host (`0x4119a0`) catches and saturates to all
-  ones; ours models the saturated value in C, and maindiff stands in for the
+  ones; ours gets the saturated value from `fs98_div8`
+  (`include/fs98/divide.h`), and maindiff stands in for the
   host's repair (see below).
 - **The daylight rule indexes a five-entry table**; retail bounds the index at
   5. A rule of 6 would read a sixth entry that is an empty window (start 3, end
@@ -575,8 +576,8 @@ point (`q15`: `imul`, double, keep the high word).
   a mid-range sun and saturate to `0x7fff`, or `0x8001` when the divisor and the
   dividend's top half differ in sign. This is the first MAIN slice to divide
   *signed* into overflow, so it pins down the `idiv` half of `repair_divide`
-  (maindiff.c), which had stood unverified since WINDOW; ours computes each
-  repaired quotient in C and never traps.
+  (maindiff.c), which had stood unverified since WINDOW; ours gets each
+  repaired quotient from `include/fs98/divide.h` and never traps.
 - **UTIL `+0x2c` is modelled, not reproduced.** The real trig is verified in
   UTIL; the harness drives this slice against a deterministic sine/cosine model
   (`util_2c`), identical on both sides, so only MAIN's fixed-point arithmetic
@@ -853,8 +854,8 @@ Retail details, reproduced:
   bit comes round, not ax's.
 - **`+0x9d57`'s two 32-bit divides run into overflow** for an aircraft far
   from the layer's origin and lean on the host's divide repair. This is the
-  first MAIN slice with a repaired 32-bit `idiv` (`idiv32` in
-  `main_clouds.inc`: `0x7fffffff`, or `0x80000001` when the divisor and the
+  first MAIN slice with a repaired 32-bit `idiv` (`fs98_idiv32` in
+  `include/fs98/divide.h`: `0x7fffffff`, or `0x80000001` when the divisor and the
   dividend's high half differ in sign, as maindiff's `repair_divide` does).
   Only the quotients' bits 8 to 31 are used.
 - **The texel index is two quotient bytes less the layer's origin bytes**, as

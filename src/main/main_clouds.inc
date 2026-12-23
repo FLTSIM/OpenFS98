@@ -35,20 +35,6 @@
  *     +0xe76, and the position it compares (.data+0x208c) is the one the
  *     first test stored. */
 
-/* a signed `idiv r32` under the host's divide repair: the quotient, or on
- * overflow or a divisor of 0, 0x7fffffff, or 0x80000001 when the divisor and
- * the dividend's high half differ in sign. */
-static uint32_t idiv32(int64_t num, int32_t den)
-{
-    int64_t q = den != 0 ? num / den : 0x100000000LL;
-
-    if (q > 0x7fffffffLL || q < -0x80000000LL) {
-        int neg = (den < 0) != ((int32_t)(uint32_t)((uint64_t)num >> 32) < 0);
-        return neg ? 0x80000001u : 0x7fffffffu;
-    }
-    return (uint32_t)(int32_t)q;
-}
-
 #define HG2D M32(V(0x20800064))
 #define UTIL M32(V(0x208000a4))
 
@@ -160,6 +146,7 @@ static struct cloud_texel clouds_9d57(uint16_t which)
     uint16_t w0, w1, w2;
     uint32_t a, b, c;
     uint8_t bl, bh;
+    uint64_t n;
 
     M16(V(0x20803474)) = which;
     M32(V(0x208035da)) = V(0x208022f8);
@@ -174,11 +161,11 @@ static struct cloud_texel clouds_9d57(uint16_t which)
     if (M16(gp + 0xcb6) == 0)
         return texel;
 
-    M32(V(0x20803498)) = 0x1000000u / M32(V(0x20803498));
+    M32(V(0x20803498)) = fs98_div32(0, 0x1000000, M32(V(0x20803498)), 0);
     rec = M32(V(0x20803470));
     /* RETAIL BUG (kept): MAIN-10 (docs/retail-bugs.md). +0x9d57's first idiv runs into overflow for an aircraft far from the layer's origin and relies on the host's divide repair. */
-    q1 = idiv32((int64_t)(int32_t)(M32(gp + 0x5b4) - M32(rec + 4)) * 0x10000,
-                (int32_t)M32(V(0x20803498)));
+    n = (uint64_t)((int64_t)(int32_t)(M32(gp + 0x5b4) - M32(rec + 4)) * 0x10000);
+    q1 = fs98_idiv32((uint32_t)(n >> 32), (uint32_t)n, M32(V(0x20803498)), 0);
     M16(V(0x20803438)) = (uint16_t)((int32_t)q1 >> 16);
 
     a = M16(gp + 0x5ba);
@@ -194,9 +181,7 @@ static struct cloud_texel clouds_9d57(uint16_t which)
     CALL(UTIL, 0x48, f3)(V(0x20802039), gp + 0x5b0, V(0x20802041));
 
     /* RETAIL BUG (kept): MAIN-10 (docs/retail-bugs.md). +0x9d57's second idiv relies on the host's divide repair too. */
-    q2 = idiv32((int64_t)(((uint64_t)(uint32_t)(int32_t)(int16_t)M16(V(0x20802047)) << 32) |
-                          M32(V(0x20802043))),
-                (int32_t)M32(V(0x20803498)));
+    q2 = fs98_idiv32((uint32_t)(int32_t)(int16_t)M16(V(0x20802047)), M32(V(0x20802043)), M32(V(0x20803498)), 0);
     M16(V(0x2080343a)) = (uint16_t)((int32_t)q2 >> 16);
 
     /* RETAIL BUG (kept): MAIN-13 (docs/retail-bugs.md). The texel index is two quotient bytes less the layer's origin bytes, each wrapping on its own. */
@@ -255,7 +240,7 @@ static uint16_t clouds_9f39(uint16_t which, uint16_t *dist)
     M16(V(0x208035d2)) = (uint16_t)(M16(V(0x208035d2)) + dx);
     M16(V(0x208035d4)) = (uint16_t)(M16(V(0x208035d4)) + dx);
     M16(V(0x208035d6)) = (uint16_t)(M16(V(0x208035d6)) + dx);
-    ax = (uint16_t)((int16_t)ax / (int16_t)M16(V(0x20803468)));
+    ax = fs98_idiv16((uint16_t)-(ax >> 15), ax, M16(V(0x20803468)), 0);
     M16(V(0x208035d4)) = (uint16_t)(M16(V(0x208035d4)) + ax);
     ax = (uint16_t)(ax << 1);
     M16(V(0x208035d6)) = (uint16_t)(M16(V(0x208035d6)) + ax);
@@ -509,11 +494,9 @@ static uint32_t clouds_texture(uint16_t layer, uint16_t id, uint32_t *edi)
                 al = 0;
                 ah = M8(map + i);
                 if (ah >= bh) {
-                    uint32_t q;
                     ah = (uint8_t)(ah - bh);
                     /* RETAIL BUG (kept): MAIN-10 (docs/retail-bugs.md). The shoulder's div bl overflows just inside the curve, or divides by 0 at the lowest coverages, and relies on the host's divide repair (0xff). */
-                    q = bl != 0 ? ((uint32_t)ah << 8) / bl : 0x100;
-                    al = q > 0xff ? 0xff : (uint8_t)q;     /* the host's divide repair */
+                    al = fs98_div8((uint16_t)(ah << 8), bl, 0);
                 }
                 cl = M8(V(0x20801ff4));
                 al = (uint8_t)((uint8_t)(al >> (cl & 0x1f)) + M8(V(0x20801ff3)));

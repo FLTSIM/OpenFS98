@@ -201,7 +201,7 @@ uint32_t __stdcall sim1_weighted(const uint8_t *list)
         weights += PI16(list, 6);
         sum += (int32_t)((uint32_t)PI16(list, 6) * (uint32_t)PI16(list, 4));
     }
-    quotient = sim1_idiv32(sum < 0 ? 0xffffffffu : 0, (uint32_t)sum, (uint32_t)weights, &remainder);
+    quotient = fs98_idiv32(sum < 0 ? 0xffffffffu : 0, (uint32_t)sum, (uint32_t)weights, &remainder);
     if (result == 0x7fff) result = (uint16_t)quotient;
     return (quotient & 0xffff0000u) | result;
 }
@@ -314,7 +314,7 @@ uint64_t sim1_scale48(uint32_t value)
     uint64_t product;
     if (shift) factor = (factor >> 4) | ((uint32_t)shift << 28);
     product = (uint64_t)magnitude * factor;
-    quotient = sim1_div16(1, 0xa3f7, S16(0x16f8), &remainder);
+    quotient = fs98_div16(1, 0xa3f7, S16(0x16f8), &remainder);
     product_high = (uint32_t)((uint64_t)(uint32_t)(product >> 32) * quotient);
     product = (uint64_t)(uint32_t)product * quotient;
     high = (uint32_t)(product >> 32) + product_high;
@@ -927,7 +927,7 @@ void sim1_climb_history(uint8_t *global, uint16_t rate)
     int32_t value = (int16_t)rate, sum = 0, slot;
     int64_t shifted = (int64_t)(int32_t)((uint32_t)value - sim1_u32(0xa6b)) * 0x8000;
     uint32_t remainder, inserted;
-    inserted = sim1_idiv32((uint32_t)((uint64_t)shifted >> 32), (uint32_t)shifted, sim1_u32(0x16fc), &remainder);
+    inserted = fs98_idiv32((uint32_t)((uint64_t)shifted >> 32), (uint32_t)shifted, sim1_u32(0x16fc), &remainder);
     sim1_set_u32(0xa6b, (uint32_t)value);
     for (slot = 0; slot < 8; ++slot) {
         uint32_t old = sim1_u32(0xa4b + slot * 4);
@@ -1283,9 +1283,9 @@ void sim1_part_slip(uint8_t *part)
     if (!((int32_t)largest > (int32_t)other)) largest = other;
     divisor = (largest >> 15) + 1;
     forward = SI32(0x1718) = sim1_fistp32((long double)PF64(part, 0x58) * SF64(0x728) * SF64(0x6d8));
-    y = (int16_t)sim1_idiv32(forward < 0 ? 0xffffffffu : 0, (uint32_t)forward, divisor, &remainder);
+    y = (int16_t)fs98_idiv32(forward < 0 ? 0xffffffffu : 0, (uint32_t)forward, divisor, &remainder);
     side = SI32(0x1718) = sim1_fistp32((long double)PF64(part, 0x48) * SF64(0x728) * SF64(0x6d8));
-    x = (int16_t)sim1_idiv32(side < 0 ? 0xffffffffu : 0, (uint32_t)side, divisor, &remainder);
+    x = (int16_t)fs98_idiv32(side < 0 ? 0xffffffffu : 0, (uint32_t)side, divisor, &remainder);
     if (y >= 0) { if (y <= 0x64) y = 0x64; }
     else if (y >= -0x64) y = -0x64;
     angle = (uint16_t)(P16(part, 0x14) - sim1_bearing(y, x));
@@ -1601,7 +1601,7 @@ void sim1_structure(void)
             int32_t fifth = (int32_t)(((int64_t)(uint32_t)P16(global, 0xc44) * 0x66666667) >> 32) >> 1;
             uint32_t remainder;
             divisor = (uint32_t)fifth + ((uint32_t)fifth >> 31) + 1;
-            if (S32(0x18e8) > sim1_div32(0, 0x9ffec, divisor, &remainder)) P16(global, 0x832) = 0xc;
+            if (S32(0x18e8) > fs98_div32(0, 0x9ffec, divisor, &remainder)) P16(global, 0x832) = 0xc;
         }
         global = SIM1_GLOBAL;
     } else if (S32(0x1624) == 2 || S32(0x1618)) {
@@ -1625,7 +1625,7 @@ void sim1_engine_ratio(void)
     ratio = (long double)(int32_t)((uint32_t)P16(global, 0x898) * divisor) * SF64(0x690);
     if (!X87_C0C3(ratio, (long double)SF64(0x420))) { PF64(global, 0xb18) = (double)((long double)SF64(0x428) * ratio + SF64(0x430)); goto flag; }
     for (at = 0; at < 3; ++at) {
-        ratio = (long double)(int32_t)sim1_idiv32(0, P16(global, rpms[at]), divisor, &remainder);
+        ratio = (long double)(int32_t)fs98_idiv32(0, P16(global, rpms[at]), divisor, &remainder);
         if (!X87_C0C3(ratio, (long double)SF64(0x420))) { PF64(global, 0xb18) = (double)((long double)SF64(0x428) * ratio + SF64(0x430)); goto flag; }
     }
     P32(global, 0xb18) = 0;
@@ -1728,7 +1728,7 @@ void sim1_glideslope(uint8_t *global)
     if (S8(0xa26) != 1) { sim1_set_u32(0x9f0, 0u - S32(0x1d18) * 0x348u); return; }
     sim1_set_u16(0x9ee, (uint16_t)((uint16_t)-(uint16_t)(S32(0x1550) >> 16) - S16(0x1518)));
     SIM1_CALL(SIM1_UTIL, 0x2c, void (__stdcall *)(int32_t, void *, void *))((uint16_t)-P16(global, 0x872), sim1_data + 0x998, sim1_data + 0x99a);
-    quotient = sim1_idiv32((uint32_t)(int32_t)(int16_t)S16(0x998), 0, (uint32_t)(int32_t)(int16_t)S16(0x99a), &remainder);
+    quotient = fs98_idiv32((uint32_t)(int32_t)(int16_t)S16(0x998), 0, (uint32_t)(int32_t)(int16_t)S16(0x99a), &remainder);
     value = (uint32_t)((int32_t)quotient >> 17);
     value = (uint32_t)((int64_t)(int32_t)value * (int32_t)sim1_u32(0x9f4)) << 1;
     sim1_set_u32(0x99c, value);
@@ -1744,7 +1744,8 @@ void sim1_glideslope(uint8_t *global)
         if (distance <= 0xa) distance = 0xa;
         sim1_set_u16(0x9f8, distance);
     }
-    deviation = (int32_t)sim1_idiv32((uint32_t)((int32_t)sim1_u32(0x9f0) >> 31), sim1_u32(0x9f0), sim1_u32(0x9f4), &remainder);
+    value = sim1_u32(0x9f0);
+    deviation = (int32_t)fs98_idiv32(-(value >> 31), value, sim1_u32(0x9f4), &remainder);
     if (sim1_u16(0xa2b) && (deviation > 0x19 || deviation < -0x19)) return;
     P32(global, 0x7d0) = 0;
     sim1_set_u16(0xa2b, 0);
@@ -1816,7 +1817,7 @@ void sim1_glideslope_capture(uint8_t *global)
     S16(0x9dc) = 0;
     sim1_set_u16(0x9ee, (uint16_t)((uint16_t)-(uint16_t)(S32(0x1550) >> 16) - S16(0x1518)));
     SIM1_CALL(SIM1_UTIL, 0x2c, void (__stdcall *)(int32_t, void *, void *))((uint16_t)-P16(global, 0x872), sim1_data + 0x998, sim1_data + 0x99a);
-    quotient = sim1_idiv32((uint32_t)(int32_t)(int16_t)S16(0x998), 0, (uint32_t)(int32_t)(int16_t)S16(0x99a), &remainder);
+    quotient = fs98_idiv32((uint32_t)(int32_t)(int16_t)S16(0x998), 0, (uint32_t)(int32_t)(int16_t)S16(0x99a), &remainder);
     value = (uint32_t)((int32_t)quotient >> 17);
     value = (uint32_t)((int64_t)(int32_t)value * (int32_t)sim1_u32(0x9f4)) << 1;
     sim1_set_u32(0x99c, value);
@@ -1832,7 +1833,8 @@ void sim1_glideslope_capture(uint8_t *global)
         if (distance <= 0xa) distance = 0xa;
         sim1_set_u16(0x9f8, distance);
     }
-    deviation = (int32_t)sim1_idiv32((uint32_t)((int32_t)sim1_u32(0x9f0) >> 31), sim1_u32(0x9f0), sim1_u32(0x9f4), &remainder);
+    value = sim1_u32(0x9f0);
+    deviation = (int32_t)fs98_idiv32(-(value >> 31), value, sim1_u32(0x9f4), &remainder);
     P32(global, 0x7d0) = 0;
     sim1_set_u16(0xa2b, 0);
     if (deviation >= 0x38e) { S16(0x9de) = 0; S16(0x9e0) = 0; target = 0x38e; }
@@ -2293,7 +2295,7 @@ off:
 void sim1_track_course(uint8_t *global)
 {
     uint16_t wind_angle = (uint16_t)(P16(global, 0xe92) - P16(global, 0x870) + 0x8000), bearing, error, target;
-    uint32_t remainder, divisor;
+    uint32_t remainder, divisor, north, east;
     int32_t speed, y, x;
     int64_t crosswind;
     uint16_t scale_y, scale_x, magnitude;
@@ -2301,7 +2303,7 @@ void sim1_track_course(uint8_t *global)
     crosswind = (int64_t)(int32_t)(uint32_t)((int64_t)(int32_t)(uint32_t)P16(global, 0xe90) * 0x83dd) * (int16_t)sim1_u16(0xa95);
     speed = SI32(0x1718) = sim1_fistp32((long double)SF64(0x1388) * SF64(0x728) * SF64(0x6d8));
     {
-        uint32_t ratio = sim1_idiv32((uint32_t)((uint64_t)crosswind >> 32), (uint32_t)crosswind, (uint32_t)speed, &remainder);
+        uint32_t ratio = fs98_idiv32((uint32_t)((uint64_t)crosswind >> 32), (uint32_t)crosswind, (uint32_t)speed, &remainder);
         sim1_set_u16(0xa99, (uint16_t)SIM1_CALL(SIM1_UTIL, 0x38, uint32_t (__stdcall *)(int32_t, int32_t))((uint16_t)ratio, 0));
     }
     S16(0x9a2) = 0x38e;
@@ -2310,8 +2312,10 @@ void sim1_track_course(uint8_t *global)
     magnitude = (int16_t)scale_y > (int16_t)scale_x ? scale_y : scale_x;
     magnitude = (uint16_t)(magnitude + 1);
     divisor = (uint32_t)(int32_t)(int16_t)magnitude;
-    y = (int32_t)sim1_idiv32((uint32_t)((int32_t)sim1_u32(0x97e) >> 31), sim1_u32(0x97e), divisor, &remainder) >> 1;
-    x = (int32_t)sim1_idiv32((uint32_t)((int32_t)sim1_u32(0x982) >> 31), sim1_u32(0x982), divisor, &remainder) >> 1;
+    north = sim1_u32(0x97e);
+    east = sim1_u32(0x982);
+    y = (int32_t)fs98_idiv32(-(north >> 31), north, divisor, &remainder) >> 1;
+    x = (int32_t)fs98_idiv32(-(east >> 31), east, divisor, &remainder) >> 1;
     bearing = sim1_bearing((int16_t)y, (int16_t)x);
     S16(0x9a8) = bearing;
     error = (uint16_t)(bearing - (uint16_t)(P16(global, 0x870) + 0x8000));
@@ -2761,7 +2765,7 @@ curve:
     sim1_set_u32(0xabf, (uint32_t)step);
     sim1_set_u32(0xacf, 0);
     if ((int32_t)sim1_u32(0xabf) >= 0) {
-        limit = sim1_div32(0, sim1_u32(0xacb) << 16, S16(0x439a), &remainder);
+        limit = fs98_div32(0, sim1_u32(0xacb) << 16, S16(0x439a), &remainder);
         if (P16(global, 0x898) > limit || P16(global, 0x930) > limit || P16(global, 0x9c8) > limit || P16(global, 0xa60) >= limit) {
             sim1_set_u32(0xacf, 1);
             sim1_governor(global);
@@ -3658,8 +3662,9 @@ void sim1_air_motion(uint8_t *global)
     } else {
         uint32_t root = sim1_isqrt64((int64_t)(uint64_t)S32(0x1700));
         uint64_t load = (uint64_t)S32(0x63c) * P32(global, 0xb0c);
-        uint32_t cap = sim1_div32((uint32_t)(load >> 32), (uint32_t)load, 0x52524c, &remainder);
-        limit = sim1_div32(S32(0x3d04) >> 24, S32(0x3d04) << 8, root, &remainder);
+        uint32_t cap = fs98_div32((uint32_t)(load >> 32), (uint32_t)load, 0x52524c, &remainder);
+        limit = S32(0x3d04);
+        limit = fs98_div32(limit >> 24, limit << 8, root, &remainder);
         if (!(limit < cap)) limit = cap;
     }
     P32(global, 0x2c4) = limit;
@@ -3702,7 +3707,7 @@ void sim1_air_motion(uint8_t *global)
     if (!(alpha & 0x8000)) {
         uint32_t wide = 0x5333u * alpha;
         uint16_t rest;
-        word = sim1_div16((uint16_t)(wide >> 16), (uint16_t)wide, S16(0x3802), &rest);
+        word = fs98_div16((uint16_t)(wide >> 16), (uint16_t)wide, S16(0x3802), &rest);
         if (word > 0x7fff) word = 0x7fff;
     }
     P16(global, 0x11be) = (uint16_t)(0x7fff - word);
@@ -3877,11 +3882,11 @@ static uint16_t sim1_spool_step(uint16_t value, uint16_t gain, int16_t low, int1
  * the temperature's share (0xdf4 times +0x468). */
 static uint32_t sim1_thrust_pressure(uint16_t spool)
 {
-    uint32_t remainder, value = sim1_div32(0, 0x8440000, S16(0x476), &remainder);
+    uint32_t remainder, value = fs98_div32(0, 0x8440000, S16(0x476), &remainder);
     uint64_t product;
     value = (value * S32(0x3d50)) << 1;
     product = (uint64_t)value * spool;
-    value = sim1_div32((uint32_t)(product >> 48), (uint32_t)(product >> 16), 0x2800, &remainder);
+    value = fs98_div32((uint32_t)(product >> 48), (uint32_t)(product >> 16), 0x2800, &remainder);
     value = sim1_isqrt(value - 0x844) * 0x1d;
     return value - (uint32_t)(((uint64_t)0xdf4 * S16(0x468)) >> 16);
 }
@@ -3901,7 +3906,7 @@ static uint16_t sim1_thrust_velocity(uint16_t spool, uint16_t flow)
     value -= (uint32_t)(((uint64_t)0xdf4 * S16(0x468)) >> 16);
     if ((int32_t)value < 0) value = 0;
     product = (uint64_t)(flow * value) * 6;
-    value = sim1_div32((uint32_t)(product >> 32), (uint32_t)product, 0xc1, &remainder);
+    value = fs98_div32((uint32_t)(product >> 32), (uint32_t)product, 0xc1, &remainder);
     return (uint16_t)(((uint64_t)value * S32(0x490)) >> 16);
 }
 
@@ -3931,7 +3936,8 @@ void sim1_jet_engine(uint8_t *global, uint8_t *engine)
     if (signed_value < 0) eax = ((uint32_t)-signed_value * S32(0x2d64)) >> 13;
     ax = sim1_sub16_saturated((uint16_t)(S16(0x3622) + MUL16_HIGH(eax, S16(0x43e4))), P16(engine, 0xa));
     dx = sim1_spool_step(ax, S16(0x3df0), (int16_t)0xe890, 0x1770);
-    ax = sim1_div16((uint16_t)(P16(engine, 0xe) >> 8), (uint16_t)(P16(engine, 0xe) << 8), S16(0x2d7a), &cx);
+    ax = P16(engine, 0xe);
+    ax = fs98_div16((uint16_t)(ax >> 8), (uint16_t)(ax << 8), S16(0x2d7a), &cx);
     ax = sim1_add16_saturated(ax, dx);
     if ((int16_t)ax < 0) ax = 0;
     if (P16(engine, 8) != 1) ax = 0;
@@ -3944,7 +3950,7 @@ void sim1_jet_engine(uint8_t *global, uint8_t *engine)
     eax = (uint32_t)(product >> 26);
     P32(engine, 0x10) = (uint32_t)(((uint64_t)S32(0x4104) * eax) >> 8);
     ecx = (uint32_t)(((uint64_t)((int64_t)SI32(0x490) * SI32(0x48c))) >> 16);
-    eax = sim1_div32(S16(0x450), 0, ecx, &remainder);
+    eax = fs98_div32(S16(0x450), 0, ecx, &remainder);
     dx = (uint16_t)(eax >> 16);
     if (dx >= 0x8000) dx = 0x7fff;
     P16(engine, 0x14) = dx;
@@ -3964,7 +3970,7 @@ void sim1_jet_engine(uint8_t *global, uint8_t *engine)
     dx = MUL16_HIGH(sim1_table16(sim1_data + 0x3ba0, (uint16_t)(S16(0x44e) << 1)), 0x280);
     S16(0x454) = dx;
     product = (uint64_t)(uint32_t)(int32_t)(int16_t)dx * S32(0x490);
-    ax = (uint16_t)sim1_idiv32((uint32_t)(product >> 32), (uint32_t)product, S32(0x48c), &remainder);
+    ax = (uint16_t)fs98_idiv32((uint32_t)(product >> 32), (uint32_t)product, S32(0x48c), &remainder);
     if (ax >= 0x8000) ax = 0x7fff;
     S16(0x456) = ax;
     dx = MUL16_HIGH(S16(0x454), S16(0x4154));
@@ -3988,7 +3994,7 @@ void sim1_jet_engine(uint8_t *global, uint8_t *engine)
         S16(0x464) = ax;
         ax = (uint16_t)((uint32_t)(int32_t)(int16_t)ax * S32(0x488) >> 16);
         S16(0x466) = ax;
-        cx = sim1_div16(0x111, 0, S16(0x3582), &dx);
+        cx = fs98_div16(0x111, 0, S16(0x3582), &dx);
         ax = (uint16_t)(S16(0x466) - cx);
         if (!((int16_t)ax > 0)) ax = 0;
     }
@@ -4075,19 +4081,19 @@ void sim1_jets(uint8_t *global)
     eax = (uint32_t)S16(0x440) * S16(0x440);
     S32(0x47c) = (uint32_t)(((uint64_t)eax * 0x20c4a) >> 32) + 0x10000;
     wide = (int64_t)((int32_t)PI16(global, 0xe8c) + 0x11126) * SI32(0x47c);
-    S32(0x488) = sim1_idiv32((uint32_t)((uint64_t)wide >> 32), (uint32_t)wide, 0x12026, &remainder);
+    S32(0x488) = fs98_idiv32((uint32_t)((uint64_t)wide >> 32), (uint32_t)wide, 0x12026, &remainder);
     S32(0x48c) = sim1_isqrt(S32(0x488)) << 8;
     eax = sim1_isqrt(S32(0x47c)) << 8;
     for (at = 0; at < 3; ++at) eax = (uint32_t)(((uint64_t)eax * S32(0x47c)) >> 16);
     S32(0x478) = eax;
     {
         uint64_t product = (uint64_t)eax * P16(global, 0xe8e);
-        S32(0x490) = sim1_idiv32((uint32_t)(product >> 32), (uint32_t)product, 0x3f5b, &remainder);
+        S32(0x490) = fs98_idiv32((uint32_t)(product >> 32), (uint32_t)product, 0x3f5b, &remainder);
     }
     eax = (uint32_t)P16(global, 0xe8e) << 16;
-    S32(0x480) = sim1_idiv32((int32_t)eax < 0 ? 0xffffffffu : 0, eax, 0x3f5b, &remainder);
+    S32(0x480) = fs98_idiv32((int32_t)eax < 0 ? 0xffffffffu : 0, eax, 0x3f5b, &remainder);
     wide = (int64_t)((int32_t)PI16(global, 0xe8c) + 0x11126) * 0x10000;
-    S32(0x484) = sim1_idiv32((uint32_t)((uint64_t)wide >> 32), (uint32_t)wide, 0x12026, &remainder);
+    S32(0x484) = fs98_idiv32((uint32_t)((uint64_t)wide >> 32), (uint32_t)wide, 0x12026, &remainder);
     sim1_jet_engine(global, global + engines[0]);
     for (at = 1; at < 4; ++at) {
         if (P16(global, 0xaec) < at + 1) break;
@@ -4314,7 +4320,7 @@ heated:
         ax = (uint16_t)((S16(0x3cc0) >> 2) + S16(0x38a2));
         eax = (uint32_t)ax * cx;
         saved = (uint16_t)((uint32_t)((uint64_t)eax * 0x14) >> 16);
-        eax = sim1_div32(0, (uint32_t)S16(0x512) << 16, S32(0x3b08), &remainder);
+        eax = fs98_div32(0, (uint32_t)S16(0x512) << 16, S32(0x3b08), &remainder);
         edx = (uint32_t)(((uint64_t)eax * S16(0x508)) >> 16) + saved;
         if (!(edx < S16(0x508))) edx = S16(0x508);
         dx = (uint16_t)edx;
@@ -4322,7 +4328,7 @@ heated:
     }
     dx = (uint16_t)(((int32_t)(int16_t)(uint16_t)(dx - P16(engine, 0x34)) * 0x2800) >> 16);
     if (dx) P16(engine, 0x34) = (uint16_t)(P16(engine, 0x34) + dx);
-    eax = sim1_div32(0, (uint32_t)S16(0x504) << 16, S16(0x514), &remainder);
+    eax = fs98_div32(0, (uint32_t)S16(0x504) << 16, S16(0x514), &remainder);
     P16(extra, 0xc) = (uint16_t)eax;
     ax = (uint16_t)eax;
     if ((int16_t)ax > (int16_t)S16(0x3fe8)) ax = S16(0x3fe8);
@@ -4332,11 +4338,11 @@ heated:
     if (dx < 1) dx = 1;
     if (!P16(engine, 8)) dx = 0;
     S16(0x506) = dx;
-    eax = sim1_div32(0, (uint32_t)S16(0x512) * 0xeb, S32(0x3b08), &remainder) << 16;
+    eax = fs98_div32(0, (uint32_t)S16(0x512) * 0xeb, S32(0x3b08), &remainder) << 16;
     if (!P16(engine, 8)) eax = 0;
     ecx = P16(global, 0x342) ? P16(engine, 4) : 0x3400;
     if (!((int32_t)ecx > 0x32)) ecx = 0x32;
-    eax = sim1_div32(0, eax, ecx, &remainder) >> 1;
+    eax = fs98_div32(0, eax, ecx, &remainder) >> 1;
     eax = (uint32_t)(((uint64_t)eax * S16(0x1704)) >> 16);
     eax = (eax * S32(0x2c14)) >> 8;
     if (!(eax < 0x4000)) eax = 0x4000;
@@ -4344,7 +4350,7 @@ heated:
     if (ax) P16(engine, 0x32) = (uint16_t)(P16(engine, 0x32) + ax);
     ecx = S16(0x16d0);
     if (!((int32_t)ecx > 0x64)) ecx = 0x64;
-    eax = sim1_div32(0, (uint32_t)S16(0x506) * 0x1484, ecx, &remainder);
+    eax = fs98_div32(0, (uint32_t)S16(0x506) * 0x1484, ecx, &remainder);
     if (!(eax < 0x7fff)) eax = 0x7fff;
     P16(engine, 0x16) = (uint16_t)eax;
     ax = (uint16_t)eax;
@@ -4392,7 +4398,7 @@ heated:
     }
     ax = 0;
     if (P16(engine, 8)) {
-        ax = sim1_div16(S16(0x512), 0, (uint16_t)S32(0x3b08), &rest);
+        ax = fs98_div16(S16(0x512), 0, (uint16_t)S32(0x3b08), &rest);
         ax = sim1_add16_saturated(MUL16_HIGH(ax, S16(0x3fd0)), S16(0x4354));
         ax = (uint16_t)(((uint32_t)ax * S16(0x3800)) >> 12);
         if ((int16_t)ax < 0) ax = 0x7fff;
@@ -4424,9 +4430,9 @@ heated:
     dx = (uint16_t)(eax >> 16);
     ax = (uint16_t)eax;
     if ((int16_t)dx < 0) { dx = 0; ax = 0; }
-    ax = sim1_div16(dx, ax, cx, &rest);
+    ax = fs98_div16(dx, ax, cx, &rest);
     eax = (uint32_t)ax * 0x2e8;
-    ax = sim1_div16((uint16_t)(eax >> 16), (uint16_t)eax, (uint16_t)S32(0x4024), &rest);
+    ax = fs98_div16((uint16_t)(eax >> 16), (uint16_t)eax, (uint16_t)S32(0x4024), &rest);
     S16(0x16c8) = ax;
     sim1_set_u16(0x529, (uint16_t)(ax << 1));
     if (P32(global, 0xaf0) == 1) {
@@ -4453,16 +4459,16 @@ heated:
     S16(0x50a) = sim1_table2d(sim1_data + 0x4180);
     S16(0x50c) = sim1_table2d(sim1_data + 0x3440);
     eax = (uint32_t)S16(0x16d0) * S16(0x16d0);
-    ax = sim1_div16((uint16_t)(eax >> 16), (uint16_t)eax, 0xe10, &rest);
+    ax = fs98_div16((uint16_t)(eax >> 16), (uint16_t)eax, 0xe10, &rest);
     {
         uint32_t density = S32(0x4024), low = density * density * density;
         uint64_t power = (uint64_t)low * density * density;
-        eax = sim1_div32((uint32_t)(power >> 32), (uint32_t)power, 0x3cc00, &remainder);
+        eax = fs98_div32((uint32_t)(power >> 32), (uint32_t)power, 0x3cc00, &remainder);
         eax = (uint32_t)(((uint64_t)eax * ax) >> 8);
     }
     eax = (uint32_t)(((uint64_t)eax * S16(0x50a)) >> 8);
     product = (uint64_t)eax * S16(0x1704);
-    eax = sim1_div32((uint32_t)(product >> 48), (uint32_t)(product >> 16), 0x1a5, &remainder);
+    eax = fs98_div32((uint32_t)(product >> 48), (uint32_t)(product >> 16), 0x1a5, &remainder);
     ax = (uint16_t)eax;
     if (!(eax < 0x7fff)) ax = 0x7fff;
     if (!((int16_t)ax > 0xa)) ax = 0xa;
@@ -4471,7 +4477,8 @@ heated:
     ax = (uint16_t)((uint64_t)((int64_t)SI32(0x1718) * 0x1f) >> 20);
     if (!((int16_t)ax > 0xa)) ax = 0xa;
     cx = ax;
-    ax = sim1_div16((int16_t)S16(0x16d0) < 0 ? 0xffff : 0, S16(0x16d0), cx, &rest);
+    ax = S16(0x16d0);
+    ax = fs98_div16((int16_t)ax < 0 ? 0xffff : 0, ax, cx, &rest);
     eax = (uint32_t)ax * P16(engine, 0x18);
     signed_product = (int64_t)(int32_t)eax * (int32_t)(uint32_t)S16(0x50c);
     eax = (uint32_t)((uint64_t)signed_product >> 20);
@@ -4479,7 +4486,7 @@ heated:
     S8(0x516) = 0;
     if (stalled) eax = 0u - eax;
     P32(engine, 0x1c) = eax;
-    ax = sim1_div16(S16(0x16d0), 0, S16(0x2b54), &rest);
+    ax = fs98_div16(S16(0x16d0), 0, S16(0x2b54), &rest);
     if (ax != P16(engine, 0xc)) { P16(engine, 0xc) = ax; P16(engine, 0xa) = ax; }
     sim1_contact_rise(engine);
 }

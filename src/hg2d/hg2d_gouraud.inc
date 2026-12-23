@@ -79,8 +79,7 @@ static void gouraud_span(uint32_t first_x, uint32_t last_x, uint32_t y, uint32_t
     count = (uint16_t)(last - first);
     if ((int16_t)count < 0) { registers[2] = first_x; return; }
     count = (uint16_t)(count + 1);
-    /* Host signed division repair excludes INT32_MIN on faults. */
-    increment = count ? (uint32_t)((int64_t)delta / count) : (delta < 0 ? 0x80000001u : 0x7fffffffu);
+    increment = fs98_idiv32(-((uint32_t)delta >> 31), (uint32_t)delta, count, 0);
     increment *= 2;
     registers[2] = increment;
     one = (uint32_t)HALF(0x45e0) << 16;

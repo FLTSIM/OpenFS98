@@ -2,12 +2,7 @@
  * All 24 ordinary projective targets and the far-depth fill are implemented. */
 static uint32_t matrix_signed_divide(uint32_t value, uint32_t denominator)
 {
-    int64_t quotient;
-    if (denominator) {
-        quotient = (int64_t)(int32_t)value / (int32_t)denominator;
-        if (quotient >= -2147483648LL && quotient <= 2147483647LL) return (uint32_t)quotient;
-    }
-    return (((int32_t)value < 0) != ((int32_t)denominator < 0)) ? 0x80000001u : 0x7fffffffu;
+    return fs98_idiv32(-(value >> 31), value, denominator, 0);
 }
 
 static uint32_t matrix_coordinate(uint32_t position, uint32_t offset, uint32_t scale)
@@ -74,10 +69,7 @@ static void matrix_edge(uint32_t low_x, uint32_t low_y, uint32_t high_x, uint32_
 
 static uint32_t matrix_unsigned_divide(uint64_t value, uint32_t denominator)
 {
-    uint64_t quotient;
-    if (!denominator) return 0xffffffffu;
-    quotient = value / denominator;
-    return quotient > 0xffffffffu ? 0xffffffffu : (uint32_t)quotient;
+    return fs98_div32((uint32_t)(value >> 32), (uint32_t)value, denominator, 0);
 }
 
 static void matrix_setup(void)

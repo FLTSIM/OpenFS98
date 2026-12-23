@@ -44,32 +44,6 @@ static int16_t q15(int16_t a, int16_t b)
     return (int16_t)((p << 1) >> 16);
 }
 
-/* an unsigned `div r16` as the host leaves ax: the quotient, or all ones when
- * it will not fit (the filter's div repair).  The divisor is never zero here.
- * Only the quotient (ax) is consumed by any caller, so the remainder is not
- * modelled. */
-static uint16_t div16u(uint32_t num, uint16_t den)
-{
-    uint32_t q = num / den;
-
-    return q > 0xffff ? 0xffff : (uint16_t)q;
-}
-
-/* a signed `idiv r16` as the host leaves ax: the quotient, or -- on overflow
- * -- the largest value, or the most negative but one when the divisor and the
- * dividend's top half differ in sign (the filter's idiv repair, windowdiff.c's
- * div_fixup and docs/modules/host.md).  Divisor never zero; remainder unused. */
-static int16_t idiv16(int32_t num, int16_t den)
-{
-    int32_t q = num / den;
-
-    if (q > 0x7fff || q < -0x8000) {
-        int neg = (den < 0) != ((int16_t)(num >> 16) < 0);
-        return neg ? (int16_t)0x8001 : (int16_t)0x7fff;
-    }
-    return (int16_t)q;
-}
-
 /* .text+0x9097: the vertical sun into an intensity (+0xcba) and a colour band
  * (+0x116e, +0x12a0).  Reaches GLOBAL through edi, which its one caller holds
  * live, so it takes the pointer. */
@@ -85,7 +59,7 @@ static void sun_light(uint32_t gp)
         if (dx > 0)
             dx = 0;
         dx = (int16_t)(-dx);
-        ax = div16u((uint32_t)(uint16_t)dx << 16, 0x36b0);
+        ax = fs98_div16((uint16_t)dx, 0, 0x36b0, 0);
         bx = M16(gp + 0xb54) != 0 ? 0x1c00 : 0x1000;
         if (ax < bx)
             ax = bx;
@@ -110,7 +84,7 @@ static void sun_light(uint32_t gp)
         bx = 0x1770;
     }
     /* RETAIL BUG (kept): MAIN-10 (docs/retail-bugs.md). The sun's idiv bx overflows for a mid-range sun and relies on the host's divide repair. */
-    ax = (uint16_t)idiv16((int32_t)((uint32_t)(uint16_t)dx << 16), (int16_t)bx);
+    ax = fs98_idiv16((uint16_t)dx, 0, bx, 0);
     M16(gp + 0x12a0) = (uint16_t)(ax >> 5);
 }
 
@@ -127,13 +101,13 @@ static uint32_t FS98_STDCALL nav_sun(void)
     /* the fraction of the day, plus a fixed offset, as the first angle */
     ax = (uint16_t)(M8(gp + 0x23b) * 0x3cu);
     dx = (uint16_t)(M8(gp + 0x23c) + ax);
-    ax = div16u((uint32_t)dx << 16, 0x5a0);
+    ax = fs98_div16(dx, 0, 0x5a0, 0);
     bx = (uint16_t)(ax + M16(gp + 0x56e));
     SUN_2C(bx, SUN_T2B, SUN_T29);
 
     /* the day of the year, as the second angle */
     dx = M16(gp + 0x23e);
-    ax = div16u((uint32_t)dx << 16, 0x16d);
+    ax = fs98_div16(dx, 0, 0x16d, 0);
     ax = (uint16_t)(ax + 0x650);
     bx = (uint16_t)(ax - 0x4000);
     SUN_2C(bx, SUN_T1D, SUN_T1F);
@@ -144,7 +118,7 @@ static uint32_t FS98_STDCALL nav_sun(void)
 
     /* the latitude, as the fourth angle */
     /* RETAIL BUG (kept): MAIN-10 (docs/retail-bugs.md). The sun's idiv bx overflows for a mid-range sun and relies on the host's divide repair. */
-    ax = (uint16_t)idiv16((int32_t)(((uint32_t)M16(gp + 0x566) << 16) | M16(gp + 0x564)), 0x131);
+    ax = fs98_idiv16(M16(gp + 0x566), M16(gp + 0x564), 0x131, 0);
     ax = (uint16_t)((int16_t)ax >> 1);
     bx = (uint16_t)(ax + 0xc000);
     SUN_2C(bx, SUN_T27, SUN_T25);

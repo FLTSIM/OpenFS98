@@ -2,19 +2,8 @@
  * 0x207329dc. Matrix edges are in hg2d_matrix.inc; filling is in hg2d_fill.inc. */
 static uint32_t polygon_project(uint32_t coordinate, uint32_t scale, uint32_t depth, uint32_t *remainder)
 {
-    int64_t product = (int64_t)(int32_t)coordinate * (int32_t)(scale << 16);
-    int64_t quotient;
-    /* Host filter 0x4119a0 repairs signed DIV32 to +/-INT32_MAX.
-     * INT64_MIN / -1 cannot occur: both multiplicands are signed dwords. */
-    if (depth) {
-        quotient = product / (int32_t)depth;
-        if (quotient >= -2147483648LL && quotient <= 2147483647LL) {
-            if (remainder) *remainder = (uint32_t)(product % (int32_t)depth);
-            return (uint32_t)quotient;
-        }
-    }
-    if (remainder) *remainder = 0x7fffffff;
-    return ((product < 0) != ((int32_t)depth < 0)) ? 0x80000001u : 0x7fffffffu;
+    uint64_t product = (uint64_t)((int64_t)(int32_t)coordinate * (int32_t)(scale << 16));
+    return fs98_idiv32((uint32_t)(product >> 32), (uint32_t)product, depth, remainder);
 }
 
 static void polygon_edge(uint32_t low_x, uint32_t low_y, uint32_t high_x, uint32_t high_y)

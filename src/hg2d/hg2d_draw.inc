@@ -25,11 +25,7 @@ static uint8_t draw_colour(void)
 /* 0x207880ac: depth-scaled colour for +0x24, signed word comparisons. */
 static uint16_t draw_divide_word(uint32_t numerator, uint16_t denominator)
 {
-    uint32_t quotient;
-    /* The host's 0x4119a0 repairs unsigned DIV16 to AX=DX=0xffff. */
-    if (!denominator) return 0xffff;
-    quotient = numerator / denominator;
-    return (uint16_t)(quotient > 0xffff ? 0xffff : quotient);
+    return fs98_div16((uint16_t)(numerator >> 16), (uint16_t)numerator, denominator, 0);
 }
 
 #if defined(FS98_RETAIL_ABI)
@@ -69,7 +65,7 @@ static uint8_t draw_distance(uint8_t colour)
     uint32_t distance = GLOBAL_WORD(0xd4c) >> 8;
     if (threshold < 0x7d00 && !GLOBAL_HALF(0xdce) && distance >= threshold) {
         uint32_t scale = GLOBAL_HALF(0x30c), maximum = GLOBAL_HALF(0xcd4);
-        value = threshold ? distance / threshold : 0xffffffffu;
+        value = fs98_div32(0, distance, threshold, 0);
         if (scale > maximum)
             value = (uint32_t)(((uint64_t)value * maximum) / scale);
         if (value > 15) value = 15;

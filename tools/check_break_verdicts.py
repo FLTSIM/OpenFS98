@@ -18,6 +18,7 @@ Exit 0 only when every check passes.
 import sys
 sys.dont_write_bytecode = True
 import ast
+import hashlib
 import json
 import os
 import re
@@ -783,8 +784,69 @@ ADDED['tools/g3d_breaks.py'] += ('G2O_TYPED', '_G2O_SHARED', 'G2O_CANDIDATE_EDIT
                                  'G2O_UNSCORED')
 CHANGED_FUNCTIONS['tools/g3d_breaks.py'] += ('position_entries',)
 CHANGED_ENTRIES = {'tools/g3d_breaks.py': {'SURFACE_WITNESSES': ('facet-gate-word',)}}
+# Story 1.10c1: the rows re-aimed from the private divide helpers onto their divide.h calls, as {elements that may change: {name:
+# (pin of the base's, pin of the approved)}}. Every other element (name, order, reason, scenario count) and every other row is
+# still compared; a row whose text matches neither pin is refused (reaimed_control). follow-repair's file moved with its helper.
+REAIMED = {
+    'tools/sim1r_breaks.py': {
+        (1, 3): {
+            'scale-divisor': ('84440a5e081345af', 'e5122a0d88032df7'),
+            'gs-shift': ('514188d53ab35395', '8d224ffc0ccd1175'),
+            'air-fixed': ('cc283aa629f888de', '976cb59230cb06e4'),
+            'jet-idiv': ('c21e7964af52ff53', 'e1520373b15a8783'),
+            'jets-signed': ('9ced97cbe8bd9c23', '6d99060912ef667a'),
+            'pist-torque': ('ff04bfdd651eec1e', '1a74f9ca4fc16cb9'),
+        },
+    },
+    'tools/main_breaks.py': {
+        (2, 4): {
+            'hm-mod': ('31762fdc2b70a5cd', '9646ad2cdc090fef'),
+            'div-repair': ('b5b2685baf2f3e2b', 'ffcb83305ad810f7'),
+            'idiv-sat': ('cda98edde9915337', 'a6aa29a55059de09'),
+            'idiv-neg': ('0d6bffb71eda11d2', 'c7b9d0e13f2efbcd'),
+            '9d57-shift': ('d1a749b8d2188b92', '60ad7ebed95b3890'),
+            '9d57-sat': ('53fe7e8043d1ef25', '58bca991237c7a63'),
+            '9d57-sat-sign': ('60d20848065babd1', '23797cae413c8c9a'),
+            '9f39-third': ('af6ab93503bca547', 'c6086fa6a5f6bdbc'),
+            'curve-repair': ('93600f13eaf4d137', '1c7c35f0da1be7a9'),
+            'curve-zero': ('6ced6f4b48dcb992', '5a84819ae22f80a8'),
+            'scatter-div': ('127b48e9c2df0d25', '37adba8e56f59a7e'),
+            'follow-div': ('3a3269b27755aea2', 'f3e6292c2a549f22'),
+        },
+        (1, 4): {
+            'follow-repair': ('9698693766dd190d', '5dc167970bb260a3'),
+        },
+    },
+    'tools/hg2d_breaks.py': {
+        (1, 3): {
+            'depth divide saturation': ('dbcc3189f8b61635', '58f76bef333f46ca'),
+            'depth zero divide': ('8e220dd26bba2c7e', '71352453b4aacf38'),
+            'distance zero divide': ('7d138b01ae8512c6', '6a5dc8634174d941'),
+            'projection signed depth': ('4f147bce86ee384e', 'faadb3ac27d6a5a2'),
+            'projection zero repair sign': ('636f2bd4dd99a0e9', '5982ea3a4f02eb67'),
+            'projection minimum quotient': ('195146d048f6483c', '99fdbb8af32c2c3a'),
+            'projection positive saturation': ('5f8e1de3a66b459b', '1491f99fd5680d17'),
+            'textured projection remainder': ('f4e46c422cb9ee24', 'dec71f107c778bf2'),
+            'textured repaired remainder': ('726014d46697f181', '8438a5dbdd1a05ed'),
+            'matrix signed quotient': ('22c63382287cb507', '75ba53d876319cd4'),
+            'matrix repaired sign': ('d99d6bce3703c0c9', '2dc8dd7f02f9f924'),
+            'projective signed denominator': ('d3d6fe917323f1af', '583e1be03b499a2a'),
+            'projective valid minimum quotient': ('195146d048f6483c', 'cfc76d77f453c667'),
+            'projective repaired sign': ('715129f9ad45ee4d', 'b3db7bb5d6c7546d'),
+            'resource haze divisor': ('8e3b46b4ca652a63', 'e8d32a61a6d82d6d'),
+            'affine low dividend shift': ('b0005b6229ad6276', '9cf14c1938a32174'),
+            'affine signed high dividend': ('c7d9df0ca93784bd', 'ab08419a0fd748cf'),
+            'affine quotient doubling': ('2829a498714e57b5', '997bfe6f4deeaa1b'),
+            'blit zero divisor': ('7ba676e31d7c5605', '08b3c0feb4c687e6'),
+        },
+    },
+}
+# The rows hg2d_breaks.py builds from re-aimed ones (its perspective loop), pinned the same way on the table as built
+REAIMED_GENERATED = {'tools/hg2d_breaks.py': {(1, 3): {
+    'perspective projection remainder': ('f4e46c422cb9ee24', 'dec71f107c778bf2'),
+    'perspective repaired remainder': ('726014d46697f181', '8438a5dbdd1a05ed')}}}
 # Story 1.9g2i, this gate itself: CHANGED_ENTRIES, added-table subscripts, and the preservation base moved to ca40f7e
-ADDED['tools/check_break_verdicts.py'] = ('CHANGED_ENTRIES', 'ADDED', 'CHANGED_FUNCTIONS', 'RETIRED_FUNCTIONS')  # allowlists grow per story by design
+ADDED['tools/check_break_verdicts.py'] = ('CHANGED_ENTRIES', 'REAIMED', 'REAIMED_GENERATED', 'ADDED', 'CHANGED_FUNCTIONS', 'RETIRED_FUNCTIONS')  # allowlists grow per story by design
 CHANGED_FUNCTIONS['tools/check_break_verdicts.py'] = ('main', 'preservation', 'tables_of')
 CHANGED_FUNCTIONS['tools/break_pool.py'] = ('go',)
 CHANGED_FUNCTIONS['tools/check_break_selectors.py'] = ('runners',)
@@ -817,6 +879,76 @@ CHANGED_FUNCTIONS['tools/gen_suction_data.py'] = ('main',)
 CHANGED_FUNCTIONS['tools/gen_warning_data.py'] = ('extract', 'main')
 
 
+def reaim(name, tree, side):
+    """Take the pinned elements out of name's REAIMED rows in tree (side 0 the base, 1 the approved); the rows not found as pinned."""
+    missing = []
+    for (first, last), rows in REAIMED.get(name, {}).items():
+        for row_name, pins in rows.items():
+            hits = [row for row in ast.walk(tree) if isinstance(row, ast.Tuple) and row.elts and all(isinstance(e, ast.Constant) for e in row.elts)
+                    and row.elts[0].value == row_name
+                    and hashlib.sha256(repr([e.value for e in row.elts[first:last]]).encode()).hexdigest()[:16] == pins[side]]
+            if len(hits) != 1:
+                missing.append(row_name)
+            else:
+                del hits[0].elts[first:last]
+    return missing
+
+
+def effective(name, text, tamper=''):
+    """The runner's rows as its own code builds them, each with its suite last; tamper runs after the construction."""
+    if name == 'tools/hg2d_breaks.py':
+        text = text[:text.index('\n_SEL = ')]      # it has no main guard: the table is complete here, the run starts
+    argv, sys.argv = sys.argv, [name]
+    try:
+        space = {'__file__': str(ROOT / name), '__name__': 'effective_rows'}
+        exec(compile(text + '\n' + tamper, name, 'exec'), space)
+    finally:
+        sys.argv = argv
+    if 'mutations' in space:
+        return [tuple(row) for row in space['mutations']]
+    return [(*row, suite) for suite, rows in space['BREAKS'].items() for row in rows]
+
+
+def effective_changes(name, before, after):
+    """The names of the rows that differ between two effective tables, other than from a pinned base text to its approved one."""
+    if [row[0] for row in before] != [row[0] for row in after]:
+        return ['a row was added, dropped or moved']
+    pinned = {}
+    for table in (REAIMED, REAIMED_GENERATED):
+        for (first, last), rows in table.get(name, {}).items():
+            pinned.update({row_name: (first, last, pins) for row_name, pins in rows.items()})
+    bad, met = [], set()
+    for old, new in zip(before, after):
+        if old == new:
+            continue
+        first, last, pins = pinned.get(old[0], (0, 0, None))
+        found = tuple(hashlib.sha256(repr(list(row[first:last])).encode()).hexdigest()[:16] for row in (old, new))
+        if found != pins or old[:first] + old[last:] != new[:first] + new[last:]:
+            bad.append(old[0])
+        met.add(old[0])
+    return bad + sorted(set(pinned) - met)
+
+
+def reaimed_control():
+    """Every pinned row, its old or its new text replaced by an unrelated mutation, must be refused."""
+    for name, slices in REAIMED.items():
+        text = (ROOT / name).read_text()
+        if missing := reaim(name, ast.parse(text), 1):
+            fail('%s: re-aimed rows are not as pinned: %s' % (name, missing))
+            continue
+        wanted = [row_name for rows in slices.values() for row_name in rows]
+        for column in (-2, -1):
+            tree = ast.parse(text)
+            for (first, last), rows in slices.items():
+                for row in ast.walk(tree):
+                    if isinstance(row, ast.Tuple) and len(row.elts) >= last and isinstance(row.elts[0], ast.Constant) and row.elts[0].value in rows:
+                        row.elts[last + column] = ast.Constant('return 0;')
+            refused = reaim(name, tree, 1)
+            COUNTS['re-aimed rows refused'] = COUNTS.get('re-aimed rows refused', 0) + len(refused)
+            if refused != wanted:
+                fail('%s: an unrelated replacement is accepted: %s' % (name, sorted(set(wanted) - set(refused))))
+
+
 def preservation(base):
     try:
         names = subprocess.run(['git', 'diff', '--name-only', base, '--', 'tools'], cwd=ROOT, capture_output=True, text=True,
@@ -831,6 +963,20 @@ def preservation(base):
         if old.returncode:
             continue
         before, after = ast.parse(old.stdout), ast.parse((ROOT / name).read_text())
+        if name in REAIMED:
+            rows, current = effective(name, old.stdout), (ROOT / name).read_text()
+            if changed := effective_changes(name, rows, effective(name, current)):
+                notes.append('%s: a module-level table or constant changed, as built: %s' % (name, ', '.join(changed)))
+            for row_name in [n for part in REAIMED_GENERATED.get(name, {}).values() for n in part]:      # negative control: each made a no-op
+                tamper = 'mutations = [(m[0], m[1], m[1], *m[3:]) if m[0] == %r else m for m in mutations]' % row_name
+                if row_name not in effective_changes(name, rows, effective(name, current, tamper)):
+                    fail('%s: a no-op is accepted for the generated row %s' % (name, row_name))
+                else:
+                    print('generated row made a no-op, refused: %s' % row_name)
+        for side, tree in enumerate((before, after)):
+            if missing := reaim(name, tree, side):
+                notes.append('%s: a module-level table or constant changed: %s of the re-aimed rows not as pinned: %s' % (
+                    name, ('the base', 'the approved text')[side], ', '.join(missing)))
 
         def tables_of(tree):
             def literal(value):       # list() and friends are tables too: a call must not hide one
@@ -882,6 +1028,7 @@ def main():
     g3d_live_paths()
     g3d_serial_baseline()
     consistency()
+    reaimed_control()
     for key, value in sorted(COUNTS.items()):
         print('%-28s %d' % (key, value))
     total, summary, changed = (0, {}, [])

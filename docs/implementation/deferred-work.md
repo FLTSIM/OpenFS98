@@ -116,8 +116,12 @@
   evidence: `--build-only` on the HEAD tree without the repair reports both as not unique; slice 4 repaired its anchors the same way.
 
 - source_spec: `docs/implementation/spec-1-10a-divide-helpers-match-the-host-filter.md`
-  summary: Story 1.10c: the six modules with private C saturating divides move onto `include/fs98/divide.h`: SIM1 (`sim1_internal.h:53-100`, about 25 uses), HG2D (7 `.inc` sites, keep `hg2d_affine`'s `*2`), G3D, WINDOW (WIN-1), CONTROLS and MAIN (MAIN-10 sites). The proof is byte identity where the code is unchanged and difftests elsewhere; break anchors inside replaced helpers are repaired.
-  evidence: as above, split on 2026-11-25.
+  summary: Story 1.10c2: G3D's private C saturating divides move onto `include/fs98/divide.h`, after 1.9g2p (SIM1, HG2D, WINDOW, CONTROLS and MAIN went in 1.10c1; `deferred-work-resolved.md`). The proof is byte identity where the code is unchanged and difftests elsewhere; break anchors inside replaced helpers are repaired and named in `check_break_verdicts.py`'s `REAIMED`.
+  evidence: split from Story 1.10c, itself split on 2026-11-25.
+
+- source_spec: `docs/implementation/spec-1-10c1-private-saturating-divides.md`
+  summary: Pre-existing defect: six break rows match nothing at 2744ad4, so they cannot be applied: `main_breaks.py` `natives/t-map`, `natives/t-a04a` (the table now uses `NATIVE_CELL(...)`) and `band/g3d1c-block`; `hg2d_breaks.py` `projected G3D argument`, `vertex distance argument` and `device point depth colour`. A full `hg2d_breaks.py` run, and its `HG2D_AUDIT_ONLY=1`, stop at the first with an assertion. Their anchors need repair, the mutations unchanged.
+  evidence: anchor count over every row of the three runners on 2744ad4 and on 1.10c1's tree, 2026-12-21: the same six on both, left alone by 1.10c1.
 
 - source_spec: `docs/implementation/spec-1-10a-divide-helpers-match-the-host-filter.md`
   summary: The divide filter (`0x4119a0`, ours in `src/host/runtime/host_rt_divide.c`) reads a narrow (byte or word) memory divisor as a whole dword, so a divisor at the end of a readable page makes the filter itself fault; this is not in `docs/retail-bugs.md` and dividediff pads it away.

@@ -420,7 +420,7 @@ static void faces_draw(void)
         scaled = face_scale(v);
         eax = v - scaled;
         M32(V(0x208033c6) + at) = scaled;
-        q = idiv32((int64_t)(int32_t)eax, (int32_t)M32(V(0x20803468)));
+        q = fs98_idiv32(-(eax >> 31), eax, M32(V(0x20803468)), 0);
         M32(V(0x208033ea) + at) -= q;
         M32(V(0x208033de) + at) -= q << 1;
         eax = q << 1;
@@ -435,7 +435,7 @@ static void faces_draw(void)
         scaled = face_scale(ebx);
         eax = M32(V(0x20803458)) - scaled;
         M32(V(0x20803458)) = scaled;
-        q = idiv32((int64_t)(int32_t)eax, (int32_t)M32(V(0x20803468)));
+        q = fs98_idiv32(-(eax >> 31), eax, M32(V(0x20803468)), 0);
         M32(V(0x20803460)) -= q;
         M32(V(0x2080345c)) -= q << 1;
         eax = q << 1;

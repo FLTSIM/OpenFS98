@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
+#include "../../include/fs98/divide.h"     /* retail divides into overflow and by zero; the host repairs it */
 
 extern uint8_t *sim1_data;
 extern uint8_t *sim1_base;      /* the image: .rdata constants by rva (0x15000..) */
@@ -49,51 +50,6 @@ static inline double sim1_x87(double value)
 #define X87_C0(a, b) (!((a) >= (b)))
 #define X87_C3(a, b) (!((a) < (b)) && !((a) > (b)))
 #define X87_C0C3(a, b) (!((a) > (b)))
-
-/* Integer divides as the game runs them: retail divides into overflow and by zero, and the
- * host's filter (0x4119a0, docs/modules/host.md) repairs the fault: div gives quotient and
- * remainder all ones; idiv the largest quotient, or the most negative but one when divisor
- * and the dividend's top half differ in sign, and the largest remainder. */
-static inline uint32_t sim1_div32(uint32_t high, uint32_t low, uint32_t divisor, uint32_t *remainder)
-{
-    uint64_t dividend = (uint64_t)high << 32 | low;
-    if (!divisor || dividend / divisor > 0xffffffffu) { *remainder = 0xffffffffu; return 0xffffffffu; }
-    *remainder = (uint32_t)(dividend % divisor);
-    return (uint32_t)(dividend / divisor);
-}
-static inline uint32_t sim1_idiv32(uint32_t high, uint32_t low, uint32_t divisor, uint32_t *remainder)
-{
-    int64_t dividend = (int64_t)((uint64_t)high << 32 | low), quotient;
-    if (divisor && !(dividend == INT64_MIN && (int32_t)divisor == -1)) {
-        quotient = dividend / (int32_t)divisor;
-        if (quotient >= INT32_MIN && quotient <= INT32_MAX) {
-            *remainder = (uint32_t)(int32_t)(dividend % (int32_t)divisor);
-            return (uint32_t)(int32_t)quotient;
-        }
-    }
-    *remainder = 0x7fffffffu;
-    return ((int32_t)divisor < 0) != ((int32_t)high < 0) ? 0x80000001u : 0x7fffffffu;
-}
-static inline uint16_t sim1_div16(uint16_t high, uint16_t low, uint16_t divisor, uint16_t *remainder)
-{
-    uint32_t dividend = (uint32_t)high << 16 | low;
-    if (!divisor || dividend / divisor > 0xffffu) { *remainder = 0xffff; return 0xffff; }
-    *remainder = (uint16_t)(dividend % divisor);
-    return (uint16_t)(dividend / divisor);
-}
-static inline uint16_t sim1_idiv16(uint16_t high, uint16_t low, uint16_t divisor, uint16_t *remainder)
-{
-    int32_t dividend = (int32_t)((uint32_t)high << 16 | low), quotient;
-    if (divisor) {
-        quotient = dividend / (int16_t)divisor;
-        if (quotient >= -0x8000 && quotient <= 0x7fff) {
-            *remainder = (uint16_t)(int16_t)(dividend % (int16_t)divisor);
-            return (uint16_t)(int16_t)quotient;
-        }
-    }
-    *remainder = 0x7fff;
-    return ((int16_t)divisor < 0) != ((int16_t)high < 0) ? 0x8001 : 0x7fff;
-}
 
 /* .data words at odd offsets (retail's hand-written code packs them) */
 static inline uint32_t sim1_u32(uint32_t offset) { uint32_t value; memcpy(&value, sim1_data + offset, 4); return value; }

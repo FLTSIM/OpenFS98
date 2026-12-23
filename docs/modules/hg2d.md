@@ -290,8 +290,9 @@ Depth comparisons and rescaling tests are signed words; distance rescaling
 uses zero-extended words. Dithering examines only the low byte of GLOBAL
 +0x127e, then conditionally writes the right pixel and the pixel above it.
 The host's `0x4119a0` repairs unsigned division faults with an all-ones
-quotient and remainder. The implementation computes that saturation without
-trapping, and the harness repairs the four retail division sites before
+quotient and remainder. The implementation gets that saturation from
+`include/fs98/divide.h`, as every HG2D divide that can fault does (Story 1.10c1),
+without trapping, and the harness repairs the four retail division sites before
 resuming them. Zero thresholds, overflowing word quotients, negative scales,
 and the distance cutoff 0x7d00 are checked through the resulting pixels.
 

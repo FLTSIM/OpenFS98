@@ -60,7 +60,7 @@ static uint32_t resource_neutral_maps(void)
 
 static uint32_t resource_haze_refresh(void)
 {
-    uint16_t divisor = HALF(0xd4e), quotient = divisor ? GLOBAL_HALF(0xe88) / divisor : 0xffff;
+    uint16_t divisor = HALF(0xd4e), quotient = fs98_div16(0, GLOBAL_HALF(0xe88), divisor, 0);
     uint32_t row;
     if ((int16_t)quotient > 6) quotient = 6;
     uint16_t source = (uint16_t)(0xa00 - ((quotient & 255) << 8));

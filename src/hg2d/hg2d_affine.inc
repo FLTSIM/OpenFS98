@@ -1,16 +1,8 @@
 /* +0x4c, 0x20787bbe: affine textured closing and both rasterization backends. */
 static uint32_t affine_divide(uint32_t delta, uint32_t count)
 {
-    /* CDQ precedes SHL EAX,7: only the low dividend dword is shifted. */
-    int64_t dividend;
-    int64_t quotient;
-    /* Only the sign of delta belongs in the high dword. */
-    dividend = (delta & 0x80000000u ? -0x100000000LL : 0) + (uint32_t)(delta << 7);
-    if (!count) return (delta & 0x80000000u ? 0x80000001u : 0x7fffffffu) * 2;
-    quotient = dividend / count;
-    if (quotient < -2147483648LL || quotient > 2147483647LL)
-        return (delta & 0x80000000u ? 0x80000001u : 0x7fffffffu) * 2;
-    return (uint32_t)quotient * 2;
+    /* CDQ precedes SHL EAX,7: the high dword is the sign of delta itself, only the low one is shifted. */
+    return fs98_idiv32(-(delta >> 31), delta << 7, count, 0) * 2;
 }
 
 static uint8_t affine_texel(uint32_t first, uint32_t second, uint32_t bias)

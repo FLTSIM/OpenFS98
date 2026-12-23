@@ -145,19 +145,19 @@ draw_mutations = [
 draw_mutations += [
     ('span zero fill count', 'do { *pixel++ = BYTE(0x90c); } while (--count);', 'while (count--) *pixel++ = BYTE(0x90c);'),
     ('span zero map count', 'int short_span = count < 16;', 'int short_span = count && count < 16;'),
-    ('depth divide saturation', 'quotient > 0xffff ? 0xffff : quotient', 'quotient > 0xffff ? 0 : quotient'),
-    ('depth zero divide', 'if (!denominator) return 0xffff;', 'if (!denominator) return 0;'),
-    ('distance zero divide', 'threshold ? distance / threshold : 0xffffffffu', 'threshold ? distance / threshold : 0'),
+    ('depth divide saturation', 'return fs98_div16((uint16_t)(numerator >> 16), (uint16_t)numerator, denominator, 0);', 'uint16_t r, q = fs98_div16((uint16_t)(numerator >> 16), (uint16_t)numerator, denominator, &r); return denominator && r == 0xffff ? 0 : q;'),
+    ('depth zero divide', 'return fs98_div16((uint16_t)(numerator >> 16), (uint16_t)numerator, denominator, 0);', 'return denominator ? fs98_div16((uint16_t)(numerator >> 16), (uint16_t)numerator, denominator, 0) : 0;'),
+    ('distance zero divide', 'value = fs98_div32(0, distance, threshold, 0);', 'value = threshold ? fs98_div32(0, distance, threshold, 0) : 0;'),
     ('distance threshold boundary', 'threshold < 0x7d00 &&', 'threshold <= 0x7d00 &&'),
 ]
 mutations += [(*mutation, 'drawing') for mutation in draw_mutations]
 polygon_mutations = [
     ('projection view load order', 'polygon_project(x, scale_x, depth, 0) + (offset_x << 16)', 'polygon_project(x, view[0], depth, 0) + (view[1] << 16)'),
     ('projection scale shift', '(int32_t)(scale << 16)', '(int32_t)(scale << 15)'),
-    ('projection signed depth', 'product / (int32_t)depth', 'product / depth'),
-    ('projection zero repair sign', '((product < 0) != ((int32_t)depth < 0))', '((product < 0) == ((int32_t)depth < 0))'),
-    ('projection minimum quotient', 'quotient >= -2147483648LL', 'quotient > -2147483648LL'),
-    ('projection positive saturation', '? 0x80000001u : 0x7fffffffu', '? 0x80000001u : 0x7ffffffeu'),
+    ('projection signed depth', 'return fs98_idiv32((uint32_t)(product >> 32), (uint32_t)product, depth, remainder);', 'int64_t n = (int64_t)product, q = depth ? n / depth : 0x80000000LL; int fits = q >= -2147483648LL && q <= 2147483647LL; if (remainder) *remainder = fits ? (uint32_t)(n % (int32_t)depth) : 0x7fffffff; return fits ? (uint32_t)q : (n < 0) != ((int32_t)depth < 0) ? 0x80000001u : 0x7fffffffu;'),
+    ('projection zero repair sign', 'return fs98_idiv32((uint32_t)(product >> 32), (uint32_t)product, depth, remainder);', 'uint32_t r, q = fs98_idiv32((uint32_t)(product >> 32), (uint32_t)product, depth, &r); if (remainder) *remainder = r; return r == 0x7fffffffu ? q ^ 0xfffffffeu : q;'),
+    ('projection minimum quotient', 'return fs98_idiv32((uint32_t)(product >> 32), (uint32_t)product, depth, remainder);', 'uint32_t q = fs98_idiv32((uint32_t)(product >> 32), (uint32_t)product, depth, remainder); if (q != 0x80000000u) return q; if (remainder) *remainder = 0x7fffffff; return 0x80000001u;'),
+    ('projection positive saturation', 'return fs98_idiv32((uint32_t)(product >> 32), (uint32_t)product, depth, remainder);', 'uint32_t r, q = fs98_idiv32((uint32_t)(product >> 32), (uint32_t)product, depth, &r); if (remainder) *remainder = r; return r == 0x7fffffffu && q == 0x7fffffffu ? 0x7ffffffeu : q;'),
     ('projection x offset', '(offset_x << 16)', '(offset_x << 15)'),
     ('projection y offset', '(offset_y << 16)', '(offset_y << 15)'),
     ('vertex count', 'GLOBAL_WORD(0x2f0)++;', 'GLOBAL_WORD(0x2f0) += 2;'),
@@ -230,8 +230,8 @@ textured_mutations = [
     ('textured second attribute order', 'WORD(0x918) = WORD(0x930) = first_attribute;', 'WORD(0x918) = WORD(0x930) = second_attribute;'),
     ('textured first eax', 'registers[2] = screen_y;', 'registers[2] = screen_x;'),
     ('textured first ecx', 'registers[1] = WORD(0x8dc) << 16;', 'registers[1] = WORD(0x8d8) << 16;'),
-    ('textured projection remainder', '*remainder = (uint32_t)(product % (int32_t)depth);', '*remainder = 0;'),
-    ('textured repaired remainder', '*remainder = 0x7fffffff;', '*remainder = 0xffffffff;'),
+    ('textured projection remainder', 'return fs98_idiv32((uint32_t)(product >> 32), (uint32_t)product, depth, remainder);', 'uint32_t r, q = fs98_idiv32((uint32_t)(product >> 32), (uint32_t)product, depth, &r); if (remainder) *remainder = r == 0x7fffffffu ? r : 0; return q;'),
+    ('textured repaired remainder', 'return fs98_idiv32((uint32_t)(product >> 32), (uint32_t)product, depth, remainder);', 'uint32_t r, q = fs98_idiv32((uint32_t)(product >> 32), (uint32_t)product, depth, &r); if (remainder) *remainder = r == 0x7fffffffu ? 0xffffffffu : r; return q;'),
     ('textured counter', 'GLOBAL_WORD(0x2f0) += 1;', 'GLOBAL_WORD(0x2f0) += 2;'),
     ('textured capacity no-op', 'if (screen_y < WORD(0x8c8))', 'if (GLOBAL_WORD(0xc14) + 0x60 >= ADDRESS(hg2d_image + 0x884)) return; if (screen_y < WORD(0x8c8))'),
     ('textured minimum unsigned', 'screen_y < WORD(0x8c8)', '(int32_t)screen_y < (int32_t)WORD(0x8c8)'),
@@ -346,8 +346,8 @@ mutations += [(*mutation, 'perspective_fill') for mutation in perspective_fill_m
 matrix_vertex_mutations = [
     ('matrix normalization offset', 'position - (offset << 16)', 'position - (offset << 15)'),
     ('matrix normalization divisor', 'scale << 1', 'scale << 2'),
-    ('matrix signed quotient', '(int64_t)(int32_t)value / (int32_t)denominator', '(int64_t)value / denominator'),
-    ('matrix repaired sign', '(((int32_t)value < 0) != ((int32_t)denominator < 0))', '(((int32_t)value < 0) == ((int32_t)denominator < 0))'),
+    ('matrix signed quotient', 'return fs98_idiv32(-(value >> 31), value, denominator, 0);', 'uint32_t q = fs98_div32(0, value, denominator, 0); return (int32_t)q >= 0 ? q : (value ^ denominator) >> 31 ? 0x80000001u : 0x7fffffffu;'),
+    ('matrix repaired sign', 'return fs98_idiv32(-(value >> 31), value, denominator, 0);', 'int64_t q, r; return fs98_divide_signed((int32_t)value, (int32_t)denominator, -2147483647LL - 1, 2147483647LL, &q, &r) ? (uint32_t)q : ((int32_t)value < 0) == ((int32_t)denominator < 0) ? 0x80000001u : 0x7fffffffu;'),
     ('matrix negative normalization restore', 'return value ^ sign;', 'return (value ^ sign) - sign;'),
     ('matrix normalization clamp', 'if (value > 0x7fff) value = 0x7fff;', 'if (value > 0x7ffe) value = 0x7ffe;'),
     ('matrix signed x coefficient', '(int16_t)GLOBAL_HALF(0xcfa + component * 2)', '(uint16_t)GLOBAL_HALF(0xcfa + component * 2)'),
@@ -411,9 +411,9 @@ matrix_fill_mutations = [
 ]
 mutations += [(*mutation, 'matrix_fills') for mutation in matrix_fill_mutations]
 projective_mutations = [
-    ('projective signed denominator', 'quotient = dividend / (int32_t)denominator;', 'quotient = dividend / denominator;'),
-    ('projective valid minimum quotient', 'quotient >= -2147483648LL', 'quotient > -2147483648LL'),
-    ('projective repaired sign', '((dividend < 0) != ((int32_t)denominator < 0))', '((dividend < 0) == ((int32_t)denominator < 0))'),
+    ('projective signed denominator', 'return fs98_idiv32((uint32_t)((uint64_t)dividend >> 32), (uint32_t)dividend, denominator, 0);', 'int64_t q = denominator ? dividend / denominator : 0x80000000LL; return q >= -2147483648LL && q <= 2147483647LL ? (uint32_t)q : (dividend < 0) != ((int32_t)denominator < 0) ? 0x80000001u : 0x7fffffffu;'),
+    ('projective valid minimum quotient', 'return fs98_idiv32((uint32_t)((uint64_t)dividend >> 32), (uint32_t)dividend, denominator, 0);', 'uint32_t q = fs98_idiv32((uint32_t)((uint64_t)dividend >> 32), (uint32_t)dividend, denominator, 0); return q == 0x80000000u ? 0x80000001u : q;'),
+    ('projective repaired sign', 'return fs98_idiv32((uint32_t)((uint64_t)dividend >> 32), (uint32_t)dividend, denominator, 0);', 'int64_t q, r; return fs98_divide_signed(dividend, (int32_t)denominator, -2147483647LL - 1, 2147483647LL, &q, &r) ? (uint32_t)q : (dividend < 0) == ((int32_t)denominator < 0) ? 0x80000001u : 0x7fffffffu;'),
     ('projective product high bits', '(uint32_t)(((int64_t)(int32_t)attribute * (int32_t)factor) >> 16)', '((uint32_t)((int64_t)(int32_t)attribute * (int32_t)factor) >> 16)'),
     ('projective first base row', 'WORD(0x41c8 + axis * 8)', 'WORD(0x41c8 + axis * 4)'),
     ('projective second base row', 'WORD(0x41d4 + axis * 8)', 'WORD(0x41d4 + axis * 4)'),
@@ -1569,7 +1569,7 @@ resource_mutations = [
     ('resource neutral secondary source', 'index < 8 ? 0xd70 : 0xe70', 'index < 8 ? 0xd70 : 0xd70'),
     ('resource neutral secondary tolerance', 'index < 8 ? 256 : 130', 'index < 8 ? 256 : 129'),
     ('resource haze clamp', 'if ((int16_t)quotient > 6) quotient = 6;', 'if ((int16_t)quotient > 5) quotient = 5;'),
-    ('resource haze divisor', 'GLOBAL_HALF(0xe88) / divisor', 'GLOBAL_HALF(0xe88) / (divisor + 1)'),
+    ('resource haze divisor', 'fs98_div16(0, GLOBAL_HALF(0xe88), divisor, 0)', '(uint16_t)fs98_div32(0, GLOBAL_HALF(0xe88), divisor ? divisor + 1u : 0, 0)'),
     ('resource haze source row', '0xa00 - ((quotient & 255) << 8)', '0x900 - ((quotient & 255) << 8)'),
     ('resource haze final row', 'row < 0xf00;', 'row < 0xe00;'),
     ('resource haze final colour', 'colour < 0x150;', 'colour < 0x14e;'),
@@ -1696,9 +1696,9 @@ plane_mutations = [
 ]
 mutations += [(*mutation, 'projective_plane') for mutation in plane_mutations]
 affine_mutations = [
-    ('affine low dividend shift', '(uint32_t)(delta << 7)', '(uint32_t)(delta << 6)'),
-    ('affine signed high dividend', 'delta & 0x80000000u ? -0x100000000LL : 0', 'delta & 0x80000000u ? 0 : 0'),
-    ('affine quotient doubling', 'return (uint32_t)quotient * 2;', 'return (uint32_t)quotient;'),
+    ('affine low dividend shift', 'delta << 7, count', 'delta << 6, count'),
+    ('affine signed high dividend', 'return fs98_idiv32(-(delta >> 31), delta << 7, count, 0) * 2;', 'uint32_t r, q = fs98_idiv32(0, delta << 7, count, &r); return (r == 0x7fffffffu && delta >> 31 ? 0x80000001u : q) * 2;'),
+    ('affine quotient doubling', 'return fs98_idiv32(-(delta >> 31), delta << 7, count, 0) * 2;', 'uint32_t r, q = fs98_idiv32(-(delta >> 31), delta << 7, count, &r); return r == 0x7fffffffu ? q * 2 : q;'),
     ('affine texel channel order', '(((first + bias) >> 24) << 8) | ((second + bias) >> 24)', '(((second + bias) >> 24) << 8) | ((first + bias) >> 24)'),
     ('affine key equality', 'value < BYTE(0x946)', 'value <= BYTE(0x946)'),
     ('affine key shade order', 'if ((selector & 2) && value < BYTE(0x946))', 'if ((selector & 2) && BYTE(0xd70 + WORD(0x100) * 256 + value) < BYTE(0x946))'),
@@ -1766,7 +1766,7 @@ blit_mutations = [
     ('blit packed initial', '(first_u << 16) + first_v', '(first_u << 15) + first_v'),
     ('blit packed step', '(blit_divide((int32_t)last_u - first_u, count) << 16)', '(blit_divide((int32_t)last_u - first_u, count) << 15)'),
     ('blit inclusive count', '(int32_t)last_x - first_x + 1', '(int32_t)last_x - first_x'),
-    ('blit zero divisor', 'if (!denominator) return numerator < 0 ? 0x80000001u : 0x7fffffffu;', 'if (!denominator) return 0;'),
+    ('blit zero divisor', 'return fs98_idiv32(-(value >> 31), value, (uint32_t)denominator, 0);', 'return denominator ? fs98_idiv32(-(value >> 31), value, (uint32_t)denominator, 0) : 0;'),
     ('blit solid full word', 'colour = HALF(0x34ca)', 'colour = BYTE(0x34ca)'),
     ('blit solid eax', 'registers[2] = value * 0x1010101u;', 'registers[2] = value;'),
     ('blit band threshold', '(int32_t)first_v <= 0x7f00', '(int32_t)first_v < 0x7f00'),

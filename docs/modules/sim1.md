@@ -511,8 +511,8 @@ values SIM1 gets back are real; MAIN's nav read-out (+0x78) writes a scripted wo
 fixture's heap; CONTROLS' force feedback (+0x5c) answers its three axes and logs the forces it
 is given; MAIN's record write (+0x60) logs a hash of the record. Retail's
 integer-divide faults are repaired as the host's filter repairs them in the
-game; ours does the same arithmetic in C (`sim1_div32`, `sim1_idiv32`, `sim1_div16`,
-`sim1_idiv16` in `src/sim1/sim1_internal.h`, without the fault). Faults are compared coarsely
+game; ours gets the same values from `include/fs98/divide.h` (`fs98_div32`, `fs98_idiv32`,
+`fs98_div16`; Story 1.10c1), without the fault. Faults are compared coarsely
 (code, and whether the address was low, in the fixture or wild).
 
 Each operation's adapter in `tools/difftest/sim1r_operations.inc` calls the C as a C caller will

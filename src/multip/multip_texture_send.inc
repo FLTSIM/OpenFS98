@@ -135,7 +135,7 @@ static uint32_t __attribute__((used, noinline)) multip_texture_send_callback_imp
     }
     return result;
 }
-#if defined(__i386__)
+#if defined(MULTIP_RETAIL_SHIMS)
 __attribute__((naked)) uint32_t FS98_STDCALL multip_texture_send_callback(
     uint32_t code __attribute__((unused)), uint32_t argument __attribute__((unused)))
 { __asm__ volatile("pushl %eax\n\tcall _multip_texture_send_callback_impl\n\taddl $4, %esp\n\tret $8"); }

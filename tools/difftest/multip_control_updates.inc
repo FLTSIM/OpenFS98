@@ -43,7 +43,8 @@ __attribute__((naked)) static int32_t control_callback_painted(
 {
     __asm__ volatile("pushl %ebx\n\tpushl %esi\n\tpushl %edi\n\tmovl 16(%esp), %ebx\n\t"
         "movl 20(%esp), %eax\n\tsubl $0x800, %esp\n\tleal 0xf4(%esp), %edi\n\t"
-        "movl $250, %ecx\n\t1: stosl\n\taddl $0x193751, %eax\n\tloop 1b\n\t"
+        "movl $250, %ecx\n\t" RESIDUE("", "xorl %eax, %eax\n\t")
+        "1: stosl\n\t" RESIDUE("addl $0x193751, %eax\n\t", "") "loop 1b\n\t"
         "addl $0x500, %esp\n\tpushl $0x654321\n\tpushl $1\n\tcall *%ebx\n\t"
         "addl $0x300, %esp\n\tpopl %edi\n\tpopl %esi\n\tpopl %ebx\n\tret");
 }
@@ -61,7 +62,8 @@ __attribute__((naked)) static int32_t control_publish_painted(
 {
     __asm__ volatile("pushl %ebx\n\tpushl %esi\n\tpushl %edi\n\tmovl 16(%esp), %ebx\n\t"
         "movl 20(%esp), %eax\n\tsubl $0x800, %esp\n\tleal 8(%esp), %edi\n\t"
-        "movl $250, %ecx\n\t1: stosl\n\taddl $0x193751, %eax\n\tloop 1b\n\t"
+        "movl $250, %ecx\n\t" RESIDUE("", "xorl %eax, %eax\n\t")
+        "1: stosl\n\t" RESIDUE("addl $0x193751, %eax\n\t", "") "loop 1b\n\t"
         "addl $0x400, %esp\n\tcall *%ebx\n\taddl $0x400, %esp\n\tpopl %edi\n\tpopl %esi\n\tpopl %ebx\n\tret");
 }
 static void run_control_updates(const struct multip_module *module, uint32_t number,
@@ -80,7 +82,7 @@ static void run_control_updates(const struct multip_module *module, uint32_t num
     memset(&s_control_update, 0, sizeof(s_control_update)); memset(&s_weather, 0, sizeof(s_weather));
     memset(queues, 0, sizeof(queues)); memset(s_transfer_aircraft, 0, sizeof(s_transfer_aircraft));
     s_weather.number = number; s_weather.fail_call = number % 3 == 0 ? 1 + number / 3 % 45 : 0;
-    s_control_module = module; s_control_padding = number ^ 0x6359;
+    s_control_module = module; s_control_padding = RESIDUE(number ^ 0x6359, 0);
     s_weather.fail_free = number % 7 == 0 ? 1 : 0;
     for (index = 0; index < sizeof(s_weather.global); index++) s_weather.global[index] = random_u32(&random_state);
     for (index = 0; index < sizeof(model); index++) model[index] = random_u32(&random_state);
@@ -154,6 +156,7 @@ static void run_control_updates(const struct multip_module *module, uint32_t num
         put_u32(module->data, 0x984, number & 1);
         put_u32(module->data, 0xadc, s_weather.ticks - number % 7);
         put_u32(module->data, 0x194, (const uint32_t[]){0, 1, 7, 0xffffffffu}[number % 4]);
+        if (number % 12 == 1) put_u32(module->data, 0x194, number % 7 + 2 * (1 + number % 5)); /* elapsed == period */
         put_u32(module->data, 0x1a4, number % 5);
     }
     __asm__ volatile("fnstcw %0" : "=m"(original_control));

@@ -217,7 +217,7 @@ static int32_t __attribute__((used, noinline)) multip_player_start_impl(uint32_t
     return 0;
 }
 
-#if defined(__i386__)
+#if defined(MULTIP_RETAIL_SHIMS)
 /* Retail allocates 0x404 bytes and leaves DPNAME+4 unwritten. Its caller
  * at +0x8700 contributes one more return address. Read those slots before
  * compiler frames or nested calls can overwrite them.

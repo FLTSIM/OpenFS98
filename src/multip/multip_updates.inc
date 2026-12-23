@@ -120,7 +120,9 @@ static int32_t __attribute__((used, noinline)) multip_handle_1019_impl(uint32_t 
     }
     return 0;
 }
-#if defined(__i386__)
+/* RETAIL BUG (kept): MULTI-6 -- the received position's three padding words (-0x24, -0x1c and -0x14, 20852b30) are never
+ * written and reach the player record and the model; the native body uses 0. */
+#if defined(MULTIP_RETAIL_SHIMS)
 __attribute__((naked)) int32_t FS98_STDCALL multip_handle_1019(uint32_t id __attribute__((unused)),
     const void *packet __attribute__((unused)), uint32_t size __attribute__((unused)))
 {

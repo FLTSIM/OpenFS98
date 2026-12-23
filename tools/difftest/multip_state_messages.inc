@@ -6,7 +6,8 @@ __attribute__((naked)) static int32_t state_call_painted(
 {
     __asm__ volatile("pushl %ebx\n\tpushl %esi\n\tpushl %edi\n\tmovl 16(%esp), %ebx\n\t"
         "movl 20(%esp), %esi\n\tmovl 24(%esp), %eax\n\tsubl $0x800, %esp\n\t"
-        "leal 0x10(%esp), %edi\n\tmovl $250, %ecx\n\t1: stosl\n\taddl $0x193751, %eax\n\tloop 1b\n\t"
+        "leal 0x10(%esp), %edi\n\tmovl $250, %ecx\n\t" RESIDUE("", "xorl %eax, %eax\n\t")
+        "1: stosl\n\t" RESIDUE("addl $0x193751, %eax\n\t", "") "loop 1b\n\t"
         "addl $0x400, %esp\n\tpushl %esi\n\tcall *%ebx\n\taddl $0x400, %esp\n\t"
         "popl %edi\n\tpopl %esi\n\tpopl %ebx\n\tret");
 }

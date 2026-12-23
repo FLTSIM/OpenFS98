@@ -20,9 +20,9 @@ __attribute__((naked)) static int32_t updates_call_painted(
 {
     __asm__ volatile("pushl %ebx\n\tpushl %esi\n\tpushl %edi\n\tmovl 16(%esp), %ebx\n\t"
         "movl 20(%esp), %esi\n\tmovl 24(%esp), %edi\n\tmovl 28(%esp), %edx\n\tsubl $0x400, %esp\n\t"
-        "movl 0x420(%esp), %eax\n\tmovl %eax, 0x2cc(%esp)\n\tnotl %eax\n\tmovl %eax, 0x2c8(%esp)\n\t"
-        "movl 0x424(%esp), %eax\n\tmovl %eax, 0x2d4(%esp)\n\tnotl %eax\n\tmovl %eax, 0x2d0(%esp)\n\t"
-        "movl 0x428(%esp), %eax\n\tmovl %eax, 0x2dc(%esp)\n\tnotl %eax\n\tmovl %eax, 0x2d8(%esp)\n\t"
+        RESIDUE("movl 0x420(%esp), %eax\n\t", "xorl %eax, %eax\n\t") "movl %eax, 0x2cc(%esp)\n\t" RESIDUE("notl %eax\n\t", "") "movl %eax, 0x2c8(%esp)\n\t"
+        RESIDUE("movl 0x424(%esp), %eax\n\t", "xorl %eax, %eax\n\t") "movl %eax, 0x2d4(%esp)\n\t" RESIDUE("notl %eax\n\t", "") "movl %eax, 0x2d0(%esp)\n\t"
+        RESIDUE("movl 0x428(%esp), %eax\n\t", "xorl %eax, %eax\n\t") "movl %eax, 0x2dc(%esp)\n\t" RESIDUE("notl %eax\n\t", "") "movl %eax, 0x2d8(%esp)\n\t"
         "addl $0x300, %esp\n\tpushl %edx\n\tpushl %edi\n\tpushl %esi\n\tcall *%ebx\n\t"
         "addl $0x100, %esp\n\tpopl %edi\n\tpopl %esi\n\tpopl %ebx\n\tret");
 }

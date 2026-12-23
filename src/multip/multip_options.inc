@@ -31,7 +31,7 @@ static int32_t FS98_STDCALL multip_options_accept(void *dialog)
 }
 static int32_t FS98_STDCALL multip_options_weather(void *dialog)
 { (void)dialog; return multip_message_1013() != 0 ? -1 : 0; }
-#if defined(__i386__)
+#if defined(MULTIP_RETAIL_SHIMS)
 /* Keep the weather packet's caller-stack tail at the retail nesting depth. */
 __attribute__((naked)) static int32_t FS98_STDCALL multip_options_sync(void *dialog __attribute__((unused)))
 {

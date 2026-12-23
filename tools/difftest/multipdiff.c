@@ -37,6 +37,15 @@ static LONG WINAPI multip_test_fault(EXCEPTION_POINTERS *exception)
 
 #define STDCALL __attribute__((stdcall))
 
+/* What retail leaves uninitialised (caller-stack words, incoming EAX) is painted per scenario. multipdiff_zero.exe gives both
+ * sides 0 instead: MULTIP's native bodies use a fixed 0 there. Only these inputs change, never a comparison. */
+#ifdef MULTIPDIFF_ZERO_RESIDUE
+#define RESIDUE(painted, zero) zero
+#else
+#define RESIDUE(painted, zero) painted
+#endif
+#define RESERVED_WORD RESIDUE(0x89abcdefu, 0u)
+
 #define MULTIP_LINKAGE          0x0058
 #define MULTIP_PLAYER_SIZE      0x0100
 #define MULTIP_MAX_PLAYERS      8

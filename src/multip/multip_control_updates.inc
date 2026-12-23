@@ -20,7 +20,7 @@ static int32_t __attribute__((used, noinline)) multip_control_changes_impl(void)
     }
     return 0;
 }
-#if defined(__i386__)
+#if defined(MULTIP_RETAIL_SHIMS)
 /* The retail helper leaves entry ESP-0x12 untouched. The next publisher's
  * 1019 packet transmits that word, so retain it across the C helper frame. */
 __attribute__((naked)) int32_t multip_control_changes(void)
@@ -118,7 +118,7 @@ static int32_t __attribute__((used, noinline)) multip_state_publish_impl(const u
     }
     return 0;
 }
-#if defined(__i386__)
+#if defined(MULTIP_RETAIL_SHIMS)
 /* RETAIL BUG (kept): MULTI-6 -- the x86 capture of the stack the publication's three packets read (the
  * 1000-byte copy from -0x3f4). */
 __attribute__((naked)) int32_t multip_state_publish(void)
@@ -135,7 +135,7 @@ int32_t multip_state_publish(void)
 #endif
 
 /* .text+0x2bb0 -- preserve the nested publication stack depth. */
-#if defined(__i386__)
+#if defined(MULTIP_RETAIL_SHIMS)
 __attribute__((naked)) int32_t multip_control_publish(void)
 { __asm__ volatile("call _multip_state_publish\n\tnegl %eax\n\tsbbl %eax, %eax\n\tret"); }
 

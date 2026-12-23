@@ -110,7 +110,7 @@ static uint32_t __attribute__((used, noinline)) multip_maintenance_callback_impl
     return (uint32_t)(M32(0xaa8) != 0 ? multip_message_1014_impl(0, padding) : multip_message_1013());
 }
 
-#if defined(__i386__)
+#if defined(MULTIP_RETAIL_SHIMS)
 #define MULTIP_TICK_SHIM(name, expression) \
     __attribute__((naked)) uint32_t FS98_STDCALL name( \
         uint32_t code __attribute__((unused)), uint32_t argument __attribute__((unused))) \

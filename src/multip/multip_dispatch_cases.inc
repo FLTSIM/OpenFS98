@@ -20,7 +20,7 @@
     case 0x1012: return multip_handle_1012(id, packet, size);
     case 0x1013: return multip_handle_1013(id, packet, size);
     case 0x1014: return multip_handle_1014(id, packet, size);
-    case 0x1015: return multip_handle_1015(id, packet, size);
+    case 0x1015: return multip_handle_1015(id, (void *)(uintptr_t)packet, size); /* consumes the count in place */
     case 0x1016: return multip_handle_1016(id, packet, size);
     case 0x1017: return multip_handle_1017(id, packet, size, timestamp);
     case 0x1018: return multip_handle_1018(id, packet, size);

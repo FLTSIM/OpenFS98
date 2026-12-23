@@ -39,8 +39,8 @@ immediately; a separate checkout also needs the uncommitted changes.
   the harness, isolated mutation selectors, and `tools/multip_smoke.sh`.
   Private entries 0–269 remain unchanged; init/deinit and their two callbacks
   occupy 266–269, mapping retail RVAs `0x1020/0x1070/0x1090/0x1220`.
-- **Mutation status:** all 456 targets match exactly once and all 456 are caught
-  at 1,200 scenarios. The command slice also passes all 14 checks with the
+- **Mutation status:** all 535 targets match exactly once and all 535 are caught
+  at 1,200 scenarios (456 before Story 1.9i1, 74 on the native lane). The command slice also passes all 14 checks with the
   compiler idle during watchdog measurements. Interrupted attempts and fixture
   failures were excluded from the completed-result ledger.
 - **Smoke/build:** forced `make -B all` is warning-free. Startup with the exact
@@ -49,8 +49,11 @@ immediately; a separate checkout also needs the uncommitted changes.
   `MULTIPLAYER.DLL` mapping.
 - **Next:** MPCHAT is the next module. Further MULTIP validation can cover real
   provider interoperability, live multiplayer sessions and non-x86 fallbacks.
-- **Limits:** scripted x86 comparisons and startup smoke do not validate native
-  non-x86 behavior, real network providers or OS thread scheduling races.
+- **Native bodies (Story 1.9i1):** the 32 stack and register shims build with the
+  retail ABI only; every other build takes their C bodies, compared with retail in
+  [the native lane](#native-bodies).
+- **Limits:** scripted x86 comparisons and startup smoke do not validate a 64-bit
+  build, real network providers or OS thread scheduling races.
 
 Build with `tools/ofs multipdiff`; run `tools/ofs multipdiff-run N=20000` for the full
 checkpoint. From `bin/difftest`, run `WINEDEBUG=-all wine multipdiff.exe 1200
@@ -367,7 +370,7 @@ deliberate errors are caught by `--slice control_callback`; the serial rerun
 completed after an earlier concurrent Wine timeout.
 
 The x86 callback has the retail stack layout needed for packet padding;
-the non-x86 C callback is implemented but is not covered by this x86 fixture.
+the C callback that other builds use is compared in [the native lane](#native-bodies).
 
 The full mutation sweep remains incomplete: the 324-case run stopped on a
 Wine timeout in the drawing slice. The current 427 mutation targets all
@@ -1016,7 +1019,7 @@ through their real switches. `--slice dispatch` catches all four mutations;
 checks. The full 382-target mutation sweep remains pending.
 
 The private test entries 206–220 cover these owners, handlers and switches.
-The non-x86 C fallbacks are implemented but are not validated by the x86 fixture.
+The C bodies behind the shims are compared in [the native lane](#native-bodies).
 This receive checkpoint is internal integration, not whole-module acceptance.
 The later dialog checkpoint enables public `+0x18/+0x1c`; the init checkpoint
 enables `+0x04/+0x08`.
@@ -1247,8 +1250,7 @@ Faults caused by retained partial records are compared as outcomes. A failed
 local CreatePlayer can leave `+0x0c` clear and its name pointing at `.data+0x9a8`;
 disconnect then tries to free module memory. That exact invalid-free boundary is
 modeled without calling the process allocator. Other invalid fixture frees
-remain harness errors. These x86 comparisons do not validate native fallbacks,
-real DirectPlay providers, Windows dialog rendering, or OS thread scheduling.
+remain harness errors. These x86 comparisons do not validate real DirectPlay providers, Windows dialog rendering, or OS thread scheduling.
 
 `tools/ofs multipdiff-run N=20000` passes all **40 top-level suites**, zero
 differences. The new dialog suite observes 19,219 configuration dialogs,
@@ -1301,8 +1303,8 @@ The second callback handles `0x37` by disconnecting, saving the profile,
 deleting catalogued texture files and tearing down workers, stopping at the
 first failure. Other events preserve incoming EAX. The x86 wrappers retain
 the retail frame depth and use the first callback's caller-owned code cell
-as allocation scratch. The portable fallback cannot express incoming EAX
-and is not validated by these x86 comparisons.
+as allocation scratch. The C bodies return 0 for the incoming EAX; they are
+compared in [the native lane](#native-bodies).
 
 The `init` fixture drives registration, repeated startup, compound connections,
 unrecognized events and repeated shutdown. It compares returns, ordered calls,
@@ -1391,7 +1393,7 @@ instead of claiming the installed DLL must be retail.
 the full 20,000-case harness, all mutation checks, whitespace checks and the
 temporary game smoke test in sequence. Focused selectors are `whole` and
 `bounds`; their new mutation slices contain four and two checks respectively.
-Run Wine serially. These checks do not validate non-x86 fallbacks, real provider
+Run Wine serially. These checks do not validate real provider
 interoperability or OS thread scheduling races.
 
 The complete **456-target mutation sweep passes**, with each target matched
@@ -1418,3 +1420,43 @@ confirmed and the original game DLL's SHA-256 verified after restoration.
 Production exports remain only ImportTable and Linkage. The 14 quiet command
 rechecks reproduce the same differing-scenario counts as the full sweep.
 `git diff --check` passes. Changes remain uncommitted.
+
+## Native bodies
+
+Story 1.9i1 (`docs/implementation/spec-1-9i1-multip-retail-abi-gates-and-native-bodies.md`).
+MULTIP has 32 naked shims. They keep retail's stack depth, so that the words retail never
+initialises match, or hand incoming EAX back. They are built under `MULTIP_RETAIL_SHIMS`, which is
+`FS98_RETAIL_ABI` without `MULTIP_NATIVE_BODIES`. All other builds take the C bodies beside them.
+`tools/check_multip_gates.py` lists the naked functions of the three builds, each as shipped and with
+`MULTIP_DIFFTEST`: 32, 0 and 0.
+
+What retail leaves undefined is a fixed 0 in the C bodies:
+
+- **sent:** the padding words of 1018 and 1019, message 1000's tail, the DPNAME reserved word
+  (MULTI-6), and the last four bytes of 1014 and of 1013's reply (MULTI-15);
+- **received or local:** message 1019's three position padding words, the command callback's two
+  (MULTI-6), and `multip_lobby_start`'s output cell for the lobby factory;
+- **incoming EAX** in the interval, sync, model-send, texture-send and shutdown callbacks. CHAIN
+  overwrites it.
+
+Two lobby cells look alike but are defined. Retail passes the address of its own argument as the
+output cell, so the cell starts with that argument: the lobby pointer for Connect (`2085abd4`) and the
+connection block for the factory in an explicit start (`2085aa3f`). Ours starts both the same way. The
+Connect cell was uninitialised in every build before this story.
+
+**The native lane.** `tools/ofs multipdiff-native-run` builds MULTIP with `-DMULTIP_NATIVE_BODIES`,
+which keeps stdcall, and runs `multipdiff_zero.exe` against retail. That program is `multipdiff.c` with
+`-DMULTIPDIFF_ZERO_RESIDUE`: the painted stack words, the seeded EAX and the planted reserved word are
+0, and the comparisons are the same code. The retail shims pass it too, so its inputs are fair. Use at
+least N=1200: below scenario 625 the `updates` suite never copies message 1019. The mutations named
+`native-*` in `tools/multip_breaks.py` run on this lane.
+
+**With the retail ABI off** MULTIP and CHAIN are plain cdecl on i686. A probe outside the repository
+(`/media/steve/Data/openfs98/p19i1/probe`) runs both with stand-ins for everything they call. It checks
+the saved registers and ESP around every call into MULTIP, and covers the eleven Linkage entries, the 31
+dispatch cases and every DirectPlay and lobby method, with who each message is sent to and what each
+EnumPlayers call asks for. All fifteen CHAIN callbacks are added, run and removed; the probe itself removes
+the two that MULTIP leaves to CHAIN's deinit, `init_callback` and `shutdown_callback`. That build is a
+test build: it must not load the real `dplayx.dll`, whose methods are stdcall.
+
+Not compared: ECX and EDX at the exits (no reader is known).

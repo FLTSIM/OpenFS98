@@ -36,7 +36,7 @@ static int32_t STDCALL init_add(uint32_t code, void *callback)
         if (id == 269) { s_init_starting = result == 0; s_init_start_alloc = 0; }
         return result;
     }
-    if (code == 0x13 && s_lobby_reserved_word != NULL) *s_lobby_reserved_word = 0x89abcdef;
+    if (code == 0x13 && s_lobby_reserved_word != NULL) *s_lobby_reserved_word = RESERVED_WORD;
     return dialog_fail() ? -1 : 0;
 }
 static int32_t STDCALL init_load_exports(void *table)
@@ -256,7 +256,7 @@ static uint32_t test_init(const struct multip_module *retail, const struct multi
             startups += entry[0] == 45 && entry[2] == 269;
             shutdowns += entry[0] == 75;
             copies += entry[0] == 3 && entry[2] == 0x200;
-            padded += entry[0] == 52 && entry[3] == 0x89abcdef;
+            padded += entry[0] == 52 && entry[3] == RESERVED_WORD;
             queue_failures += entry[0] == 1 && entry[2] == 36 && entry[5] != 0;
         }
         faults += s_retail.returns[63] != 0;

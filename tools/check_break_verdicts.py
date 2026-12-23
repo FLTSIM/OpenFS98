@@ -849,6 +849,9 @@ REAIMED = {
 REAIMED_GENERATED = {'tools/hg2d_breaks.py': {(1, 3): {
     'perspective projection remainder': ('f4e46c422cb9ee24', 'dec71f107c778bf2'),
     'perspective repaired remainder': ('726014d46697f181', '8438a5dbdd1a05ed')}}}
+# Story 1.9i1: the native lane and the shim rows; the 456 inherited rows are unchanged
+ADDED['tools/multip_breaks.py'] = ('SHIM_MUTATIONS', 'NATIVE_MUTATIONS')
+CHANGED_FUNCTIONS['tools/multip_breaks.py'] = ('build_variant', 'check_variant', 'main')
 # Story 1.9g2i, this gate itself: CHANGED_ENTRIES, added-table subscripts, and the preservation base moved to ca40f7e
 ADDED['tools/check_break_verdicts.py'] = ('CHANGED_ENTRIES', 'REAIMED', 'REAIMED_GENERATED', 'ADDED', 'CHANGED_FUNCTIONS', 'RETIRED_FUNCTIONS')  # allowlists grow per story by design
 CHANGED_FUNCTIONS['tools/check_break_verdicts.py'] = ('main', 'preservation', 'tables_of')

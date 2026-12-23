@@ -26,7 +26,7 @@ static int32_t __attribute__((used, noinline)) multip_message_1014_impl(uint32_t
     return multip_send(id, packet, sizeof(packet), 1) != 0 ? -1 : 0;
 }
 
-#if defined(__i386__)
+#if defined(MULTIP_RETAIL_SHIMS)
 /* Four trailing bytes are not initialized in retail's 0x300-byte frame.
  * RETAIL BUG (kept): MULTI-15 -- the weather-button entry's capture of that word (-0xa8). */
 __attribute__((naked)) int32_t FS98_STDCALL multip_message_1014(uint32_t id __attribute__((unused)))
@@ -84,7 +84,7 @@ static int32_t __attribute__((used, noinline)) multip_handle_1013_impl(uint32_t 
         return -1;
     return 0;
 }
-#if defined(__i386__)
+#if defined(MULTIP_RETAIL_SHIMS)
 __attribute__((naked)) int32_t FS98_STDCALL multip_handle_1013(
     uint32_t id __attribute__((unused)), const void *packet __attribute__((unused)), uint32_t size __attribute__((unused)))
 {

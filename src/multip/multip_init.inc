@@ -29,7 +29,7 @@ static int32_t multip_deinit(void)
     return HOST_FN(0x29c, multip_module_unregister_fn)(M32(0xa34));
 }
 
-#if defined(__i386__)
+#if defined(MULTIP_RETAIL_SHIMS)
 /* Preserve the two saved registers and the caller's code cell used as the
  * allocation output. Lobby completion reads an unwritten deep stack word. */
 __attribute__((naked, used)) static int32_t FS98_STDCALL multip_init_callback(

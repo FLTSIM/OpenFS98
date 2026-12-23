@@ -142,7 +142,9 @@ static uint32_t __attribute__((used, noinline)) multip_command_callback_impl(
     }
 }
 
-#if defined(__i386__)
+/* RETAIL BUG (kept): MULTI-6 -- the position's two padding words (-0x28 and -0x20 of 20853ef0) are never written and reach
+ * GLOBAL +0x560 and +0x568; the native bodies use 0. */
+#if defined(MULTIP_RETAIL_SHIMS)
 __attribute__((naked)) int32_t multip_selection_follow(void)
 {
     __asm__ volatile("movzwl -0x1c(%esp), %edx\n\tmovzwl -0x24(%esp), %eax\n\t"

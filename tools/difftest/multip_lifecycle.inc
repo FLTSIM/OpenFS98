@@ -24,7 +24,7 @@ static int32_t lifecycle_register(uint32_t tag, uint32_t code, void *callback)
     entry[1] = code; entry[2] = lifecycle_callback_id(callback);
     entry[3] = get_u32(s_players_module->data, 0x950);
     if (tag == 40 && code == 0x13 && s_lifecycle_reserved_word != NULL)
-        *s_lifecycle_reserved_word = 0x89abcdefu;
+        *s_lifecycle_reserved_word = RESERVED_WORD;
     return player_fail() ? (int32_t)0x81234567u : 0;
 }
 static int32_t STDCALL lifecycle_add(uint32_t code, void *callback)
@@ -160,9 +160,9 @@ static void lifecycle_seed_receive(struct send_queue *queue, uint32_t sender, ui
 __attribute__((naked)) static int32_t lifecycle_complete_painted(void *function __attribute__((unused)))
 {
     __asm__ volatile("movl 4(%esp), %eax\n\tsubl $0x1000, %esp\n\t"
-        "movl $0x6739c15a, 0x3f4(%esp)\n\tleal 0x3f4(%esp), %edx\n\t"
-        "movl %edx, _s_lifecycle_reserved_word\n\tmovl $0x12345678, 0x3f0(%esp)\n\t"
-        "movl $0xabcdef01, 0x3f8(%esp)\n\taddl $0x800, %esp\n\tcall *%eax\n\t"
+        "movl $" RESIDUE("0x6739c15a", "0") ", 0x3f4(%esp)\n\tleal 0x3f4(%esp), %edx\n\t"
+        "movl %edx, _s_lifecycle_reserved_word\n\tmovl $" RESIDUE("0x12345678", "0") ", 0x3f0(%esp)\n\t"
+        "movl $" RESIDUE("0xabcdef01", "0") ", 0x3f8(%esp)\n\taddl $0x800, %esp\n\tcall *%eax\n\t"
         "movl $0, _s_lifecycle_reserved_word\n\taddl $0x800, %esp\n\tret");
 }
 static void run_lifecycle(const struct multip_module *module, uint32_t number, struct lifecycle_results *results)

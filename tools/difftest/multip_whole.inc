@@ -16,7 +16,7 @@ static int32_t STDCALL whole_add(uint32_t code, void *callback)
         s_init_callbacks[id - 268] = callback;
         if (id == 269) { s_init_starting = 1; s_init_start_alloc = 0; }
     }
-    if (code == 0x13 && s_lobby_reserved_word != NULL) *s_lobby_reserved_word = 0x89abcdef;
+    if (code == 0x13 && s_lobby_reserved_word != NULL) *s_lobby_reserved_word = RESERVED_WORD;
     return 0;
 }
 static void STDCALL whole_range(const void *a, const void *b, int32_t flags,

@@ -176,6 +176,13 @@ ofs_step(difftests
   )
 
 ofs_step(difftests
+  OUTPUTS bin/difftest/multipdiff_zero.exe
+  COMMANDS
+    [==[mkdir -p bin/difftest]==]
+    [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O1 -Wall -Wextra -Iinclude -DMULTIPDIFF_ZERO_RESIDUE -o bin/difftest/multipdiff_zero.exe tools/difftest/multipdiff.c]==]
+  )
+
+ofs_step(difftests
   OUTPUTS bin/difftest/numericdiff.exe
   COMMANDS
     [==[mkdir -p bin/difftest]==]

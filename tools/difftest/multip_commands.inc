@@ -46,9 +46,9 @@ __attribute__((naked)) static uint32_t command_call_painted(
 {
     __asm__ volatile("pushl %ebx\n\tpushl %esi\n\tpushl %edi\n\t"
         "movl 16(%esp), %esi\n\tmovl 20(%esp), %edi\n\tmovl 24(%esp), %edx\n\tmovl 28(%esp), %ebx\n\t"
-        "subl $0x200, %esp\n\tmovl %ebx, 0xcc(%esp)\n\tmovl %ebx, 0xd8(%esp)\n\t"
-        "notl %ebx\n\tmovl %ebx, 0xd4(%esp)\n\tmovl %ebx, 0xe0(%esp)\n\t"
-        "movl $0x12345678, 0xd0(%esp)\n\tmovl $0xabcdef98, 0xdc(%esp)\n\t"
+        "subl $0x200, %esp\n\t" RESIDUE("", "xorl %ebx, %ebx\n\t") "movl %ebx, 0xcc(%esp)\n\tmovl %ebx, 0xd8(%esp)\n\t"
+        RESIDUE("notl %ebx\n\t", "") "movl %ebx, 0xd4(%esp)\n\tmovl %ebx, 0xe0(%esp)\n\t"
+        "movl $" RESIDUE("0x12345678", "0") ", 0xd0(%esp)\n\tmovl $" RESIDUE("0xabcdef98", "0") ", 0xdc(%esp)\n\t"
         "addl $0x100, %esp\n\ttestl %edi, %edi\n\tjz 1f\n\tpushl %edx\n\tpushl %edi\n\t"
         "call *%esi\n\tjmp 2f\n1:\tcall *%esi\n2:\taddl $0x100, %esp\n\t"
         "popl %edi\n\tpopl %esi\n\tpopl %ebx\n\tret");

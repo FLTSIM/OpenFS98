@@ -47,7 +47,7 @@ __attribute__((naked)) static uint32_t tick_call_painted(void *function __attrib
 {
     __asm__ volatile("pushl %ebx\n\tpushl %esi\n\tpushl %edi\n\tmovl 16(%esp), %ebx\n\t"
         "movl 20(%esp), %esi\n\tmovl 24(%esp), %edi\n\tmovl 28(%esp), %edx\n\tmovl 32(%esp), %ecx\n\t"
-        "subl $0x400, %esp\n\tmovl %ecx, 0x244(%esp)\n\tnotl %ecx\n\t"
+        "subl $0x400, %esp\n\t" RESIDUE("", "xorl %ecx, %ecx\n\txorl %edx, %edx\n\t") "movl %ecx, 0x244(%esp)\n\t" RESIDUE("notl %ecx\n\t", "")
         "movl %ecx, 0x240(%esp)\n\tmovl %ecx, 0x248(%esp)\n\taddl $0x300, %esp\n\t"
         "pushl %edi\n\tpushl %esi\n\tmovl %edx, %eax\n\tcall *%ebx\n\taddl $0x100, %esp\n\t"
         "popl %edi\n\tpopl %esi\n\tpopl %ebx\n\tret");

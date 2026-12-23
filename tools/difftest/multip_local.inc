@@ -4,9 +4,9 @@ __attribute__((naked)) static int32_t local_call_painted(void *function __attrib
     uint32_t flags __attribute__((unused)), uint32_t start __attribute__((unused)))
 {
     __asm__ volatile("movl 4(%esp), %eax\n\tmovl 8(%esp), %edx\n\tmovl 12(%esp), %ecx\n\t"
-        "subl $0x900, %esp\n\tmovl %edx, 0xfc(%esp)\n\tnotl %edx\n\t"
+        "subl $0x900, %esp\n\t" RESIDUE("", "xorl %edx, %edx\n\t") "movl %edx, 0xfc(%esp)\n\t" RESIDUE("notl %edx\n\t", "")
         "movl %edx, 0xf8(%esp)\n\tmovl %edx, 0x100(%esp)\n\ttestl %ecx, %ecx\n\tjz 1f\n\t"
-        "movl %edx, 0xfc(%esp)\n\tnotl %edx\n\tmovl %edx, 0xf8(%esp)\n1:\t"
+        "movl %edx, 0xfc(%esp)\n\t" RESIDUE("notl %edx\n\t", "") "movl %edx, 0xf8(%esp)\n1:\t"
         "addl $0x500, %esp\n\tcall *%eax\n\taddl $0x400, %esp\n\tret");
 }
 

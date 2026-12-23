@@ -6,26 +6,40 @@ static uint8_t s_lobby_session[80];
 static void *s_lobby_vtable[16];
 static void **s_lobby_object = s_lobby_vtable;
 static uint32_t s_lobby_threads, s_lobby_models;
+/* Retail passes its own argument cell as the factory's (explicit start only) and Connect's output, so the cell starts as that
+ * argument. s_lobby_no_write leaves it unwritten: bit 0 the factory, bit 1 Connect. */
+static uint32_t s_lobby_no_write, s_lobby_start_cell;
+static uint32_t lobby_which(const void *object)
+{ return object == &s_lobby_object ? 1 : object == s_lobby_connection ? 2 : object == NULL ? 3 : 0; }
+static int32_t STDCALL lobby_query(void *object, const void *iid, void **out)
+{
+    uint32_t *entry = dialog_log(65);
+    entry[1] = lobby_which(object); entry[2] = iid != NULL;
+    *out = &s_dialog_object; return 0;
+}
 static uint32_t *volatile s_lobby_reserved_word;
 static int32_t STDCALL lobby_settings(void *object, uint32_t flags, uint32_t id, void *connection)
 {
     uint32_t *entry = dialog_log(40);
-    entry[1] = object == &s_lobby_object; entry[2] = flags; entry[3] = id;
+    entry[1] = lobby_which(object); entry[2] = flags; entry[3] = id;
     entry[4] = dialog_hash(connection, 32); entry[5] = dialog_hash((void *)(uintptr_t)get_u32(connection, 8), 80);
     return dialog_fail() ? -1 : 0;
 }
 static int32_t STDCALL lobby_connect(void *object, uint32_t flags, void **out, void *outer)
 {
     uint32_t *entry = dialog_log(41);
-    entry[1] = object == &s_lobby_object; entry[2] = flags; entry[3] = outer != NULL;
+    entry[1] = lobby_which(object); entry[2] = flags; entry[3] = outer != NULL; entry[4] = lobby_which(*out);
+    if (s_lobby_no_write & 2) return 0;
     *out = &s_dialog_connected_object; return dialog_fail() ? -1 : 0;
 }
 static uint32_t STDCALL lobby_release(void *object)
-{ dialog_log(42)[1] = object == &s_lobby_object; return 0x76543210; }
+{ dialog_log(42)[1] = lobby_which(object); return 0x76543210; }
 static int32_t STDCALL lobby_factory(void *guid, void **out, void *outer, void *reserved, uint32_t flags)
 {
     uint32_t *entry = dialog_log(43);
     entry[1] = guid != NULL; entry[2] = outer != NULL; entry[3] = reserved != NULL; entry[4] = flags;
+    if (s_lobby_start_cell) entry[5] = lobby_which(*out);
+    if (s_lobby_no_write & 1) return -1;
     *out = &s_lobby_object; return dialog_fail() ? -1 : 0;
 }
 static int32_t STDCALL lobby_get_connection(void **out, uint32_t *size, uint32_t flags)
@@ -39,7 +53,7 @@ static int32_t lobby_registration(uint32_t tag, uint32_t code, void *callback)
 {
     uint32_t *entry = dialog_log(tag);
     entry[1] = code; entry[2] = dialog_code_id(callback);
-    if (tag == 45 && code == 0x13 && s_lobby_reserved_word != NULL) *s_lobby_reserved_word = 0x89abcdef;
+    if (tag == 45 && code == 0x13 && s_lobby_reserved_word != NULL) *s_lobby_reserved_word = RESERVED_WORD;
     return dialog_fail() ? -1 : 0;
 }
 static int32_t STDCALL lobby_add(uint32_t code, void *callback) { return lobby_registration(45, code, callback); }
@@ -165,7 +179,8 @@ static void lobby_setup(const struct multip_module *module, uint32_t number)
     s_dialog_vtable[0x60/4] = lobby_open; s_dialog_vtable[0x14/4] = lobby_create_group; s_dialog_vtable[0x2c/4] = lobby_enum_groups;
     s_dialog_vtable[0x18/4] = lobby_create_player; s_dialog_vtable[0x10/4] = lobby_close;
     s_dialog_vtable[0x24/4] = lobby_destroy; s_dialog_vtable[0x68/4] = lobby_send;
-    s_lobby_vtable[2] = lobby_release; s_lobby_vtable[3] = lobby_connect; s_lobby_vtable[12] = lobby_settings;
+    s_lobby_no_write = 0; s_lobby_start_cell = 0;
+    s_lobby_vtable[0] = lobby_query; s_lobby_vtable[2] = lobby_release; s_lobby_vtable[3] = lobby_connect; s_lobby_vtable[12] = lobby_settings;
     put_u32(module->data, 0x1c, (uint32_t)(uintptr_t)s_lobby_chain);
     put_u32(module->data, 0x14, (uint32_t)(uintptr_t)s_lobby_aircraft);
     put_u32(module->data, 0x980, (uint32_t)(uintptr_t)lobby_factory);
@@ -184,8 +199,9 @@ __attribute__((naked)) static int32_t lobby_call_painted(void *function __attrib
 {
     __asm__ volatile("pushl %esi\n\tpushl %edi\n\tpushl %ebx\n\tmovl 16(%esp), %esi\n\tmovl 20(%esp), %ebx\n\t"
         "movl 24(%esp), %edx\n\tmovl 28(%esp), %ecx\n\tsubl $0x1000, %esp\n\txorl %eax, %eax\n\t"
-        "1: leal 0x45670000(%eax), %edi\n\tmovl %edi, (%esp,%eax)\n\taddl $4, %eax\n\tcmpl $0x800, %eax\n\tjb 1b\n\t"
-        "addl $0x800, %esp\n\tmovl %esp, %edi\n\tsubl 0x820(%esp), %edi\n\tmovl %edi, _s_lobby_reserved_word\n\tcmpl $2, %ebx\n\tjne 2f\n\tpushl %ecx\n\t2: testl %ebx, %ebx\n\tjz 3f\n\tpushl %edx\n\t"
+        "1: " RESIDUE("leal 0x45670000(%eax), %edi", "xorl %edi, %edi") "\n\tmovl %edi, (%esp,%eax)\n\taddl $4, %eax\n\tcmpl $0x800, %eax\n\tjb 1b\n\t"
+        "addl $0x800, %esp\n\tmovl %esp, %edi\n\tsubl 0x820(%esp), %edi\n\tmovl %edi, _s_lobby_reserved_word\n\t" RESIDUE("", "xorl %eax, %eax\n\t")
+        "cmpl $2, %ebx\n\tjne 2f\n\tpushl %ecx\n\t2: testl %ebx, %ebx\n\tjz 3f\n\tpushl %edx\n\t"
         "3: call *%esi\n\tmovl $0, _s_lobby_reserved_word\n\taddl $0x800, %esp\n\tpopl %ebx\n\tpopl %edi\n\tpopl %esi\n\tret");
 }
 static void run_lobby(const struct multip_module *module, uint32_t number, struct dialog_results *results)
@@ -193,6 +209,9 @@ static void run_lobby(const struct multip_module *module, uint32_t number, struc
     uint32_t index, offset, kind = number % 7, entry = 259 + kind;
     uint32_t reserved_offset;
     lobby_setup(module, number);
+    s_lobby_start_cell = kind == 5;
+    s_lobby_no_write = kind == 5 && number % 11 == 3 ? 1 : number % 11 == 7 ? 2 : 0;
+    if (s_lobby_no_write & 1) s_lobby_connection[0] = (uint32_t)(uintptr_t)s_lobby_vtable; /* the connection serves as the lobby */
     if (__builtin_setjmp(s_dialog_jump) != 0) {
         s_dialogs.returns[63] = s_dialog_outcome; dialog_snapshot(-1); goto finish;
     }
@@ -242,8 +261,8 @@ static uint32_t test_lobby(const struct multip_module *retail, const struct mult
             for (index = 0; index < s_retail.calls; index++) {
                 uint32_t tag = s_retail.log[index][0];
                 creates += tag == 43; releases += tag == 42;
-                padded += tag == 52 && s_retail.log[index][3] == 0x89abcdef;
-                toggle_padded += number % 7 == 6 && tag == 52 && s_retail.log[index][3] == 0x89abcdef;
+                padded += tag == 52 && s_retail.log[index][3] == RESERVED_WORD;
+                toggle_padded += number % 7 == 6 && tag == 52 && s_retail.log[index][3] == RESERVED_WORD;
                 switches += tag == 38 && s_retail.log[index][1] == 0x110a;
             }
         }

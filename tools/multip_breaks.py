@@ -709,15 +709,180 @@ WHOLE_MUTATIONS = [
     ("integrated receive signal", "    *received = 1;\n    record->timestamp", "    *received = 0;\n    record->timestamp"),
 ]
 
+# The retail shims, on vectors added with the native lane.
+SHIM_MUTATIONS = [
+    ("control_callback", 'control callback retry boundary', 'cmpl _s_multip_image+0x194, %eax\\n\\tjbe 8f', 'cmpl _s_multip_image+0x194, %eax\\n\\tjb 8f'),
+    ("control_callback", 'control publish normalise', 'negl %eax\\n\\tsbbl %eax, %eax\\n\\tret"); }\n\n/* .text+0x2870', 'negl %eax\\n\\tret"); }\n\n/* .text+0x2870'),
+    ("dispatch", "dispatch 1013 bypass", "call _multip_handle_1013@12", "call _multip_handle_1012@12"),
+    ("dispatch", "dispatch 1014 bypass", "call _multip_handle_1014@12", "call _multip_handle_1012@12"),
+    ("dispatch", "dispatch 1015 bypass", "call _multip_handle_1015@12", "call _multip_handle_1012@12"),
+]
 
-def build_variant(directory, source):
+
+# The C bodies native builds use: built with MULTIP_NATIVE_BODIES, compared with every undefined word set to 0.
+NATIVE_MUTATIONS = [
+    ("tick", "native-interval-eax",
+     "return multip_interval_callback_impl(0);",
+     "return multip_interval_callback_impl(0x10000);"),
+    ("tick", "native-sync-eax",
+     "return multip_sync_callback_impl(0);",
+     "return multip_sync_callback_impl(1);"),
+    ("tick", "native-maintenance-word",
+     "return multip_maintenance_callback_impl(0);",
+     "return multip_maintenance_callback_impl(1);"),
+    ("commands", "native-command-pad-lat",
+     "multip_command_callback_impl(code, argument, 0, 0)",
+     "multip_command_callback_impl(code, argument, 1, 0)"),
+    ("commands", "native-command-pad-lon",
+     "multip_command_callback_impl(code, argument, 0, 0)",
+     "multip_command_callback_impl(code, argument, 0, 1)"),
+    ("control_updates", "native-publish-1018-pad",
+     "uint8_t stack[1000] = {0}; return multip_state_publish_impl",
+     "uint8_t stack[1000] = {0}; stack[0x26] = 1; return multip_state_publish_impl"),
+    ("control_updates", "native-publish-1019-pad",
+     "uint8_t stack[1000] = {0}; return multip_state_publish_impl",
+     "uint8_t stack[1000] = {0}; stack[0x3e6] = 1; return multip_state_publish_impl"),
+    ("control_updates", "native-publish-1000-tail",
+     "uint8_t stack[1000] = {0}; return multip_state_publish_impl",
+     "uint8_t stack[1000] = {0}; stack[0x60] = 1; return multip_state_publish_impl"),
+    ("control_callback", "native-publish-normalise",
+     "return multip_state_publish() != 0 ? -1 : 0;",
+     "return multip_state_publish() != 0 ? 1 : 0;"),
+    ("control_callback", "native-control-elapsed",
+     "if (elapsed <= M32(0x194)) return elapsed;",
+     "if (elapsed < M32(0x194)) return elapsed;"),
+    ("control_callback", "native-control-velocity-raw",
+     "&MD(0xa90), &MD(0xa98));\n"
+     "    if (result != 0) return (uint32_t)result;",
+     "&MD(0xa90), &MD(0xa98));\n"
+     "    if (result != 0) return (uint32_t)-1;"),
+    ("dispatch", "native-dispatch-1008",
+     "case 0x1008: return multip_handle_1008(id, packet, size);",
+     "case 0x1008: return multip_handle_1009(id, packet, size);"),
+    ("dispatch", "native-dispatch-1017-time",
+     "return multip_handle_1017(id, packet, size, timestamp);",
+     "return multip_handle_1017(id, packet, size, 0);"),
+    ("lifecycle", "native-dispatch-unknown",
+     "arguments[0] = id; arguments[1] = ADDR(packet); arguments[2] = size;",
+     "arguments[0] = id; arguments[1] = ADDR(packet); arguments[2] = 0;"),
+    ("lifecycle", "native-receive-normalise",
+     "multip_app_dispatch(id, packet, size, timestamp)) != 0 ? -1 : 0;",
+     "multip_app_dispatch(id, packet, size, timestamp)) != 0 ? 1 : 0;"),
+    ("lifecycle", "native-receive-null-payload",
+     "if (received != 0 && record->payload != NULL) {",
+     "if (received != 0) {"),
+    ("lifecycle", "native-complete-flag",
+     "    M32(0xa40) = 1;\n"
+     "    if (multip_player_enumerate() != 0) return -1;",
+     "    if (multip_player_enumerate() != 0) return -1;"),
+    ("lobby", "native-host-order",
+     "M32(0xaa8) = 1; M32(M_CONNECTED) = 1; M32(0x1a4) = 1;",
+     "M32(0xaa8) = 1; M32(M_CONNECTED) = 1; M32(0x1a4) = 2;"),
+    ("lobby", "native-host-store-order",
+     "    M32(0xaa8) = 1; M32(M_CONNECTED) = 1; M32(0x1a4) = 1;\n    if (multip_session_create_groups() != 0) return -1;\n",
+     "    if (multip_session_create_groups() != 0) return -1;\n    M32(0xaa8) = 1; M32(M_CONNECTED) = 1; M32(0x1a4) = 1;\n"),
+    ("lobby", "native-join-flag",
+     "M32(0xaa8) = 0; M32(M_CONNECTED) = 1;",
+     "M32(0xaa8) = 1; M32(M_CONNECTED) = 1;"),
+    ("lobby", "native-apply-flags",
+     "if (flags & 2) result = multip_lobby_host",
+     "if (flags & 4) result = multip_lobby_host"),
+    ("lobby", "native-lobby-release",
+     "if (multip_lobby_apply(lobby, connection) != 0) return -1;\n"
+     "        LOBBY_FN(lobby, 8, multip_dp_release_fn)(lobby);",
+     "if (multip_lobby_apply(lobby, connection) != 0) return -1;"),
+    ("lobby", "native-start-connection",
+     "            if (multip_lobby_apply(lobby, connection) == 0) LOBBY_FN(lobby, 8, multip_dp_release_fn)(lobby);\n"
+     "        }\n"
+     "    }\n"
+     "    return -1;",
+     "            if (multip_lobby_apply(lobby, connection) == 0) LOBBY_FN(lobby, 8, multip_dp_release_fn)(lobby);\n"
+     "        }\n"
+     "    }\n"
+     "    return 0;"),
+    ("lobby", "native-toggle-observer",
+     "return multip_session_complete() != 0 ? 0 : 1;",
+     "return multip_session_complete() != 0 ? 1 : 0;"),
+    ("init", "native-init-ignored",
+     "if (code != 0x3a) return code;",
+     "if (code != 0x3a) return 0;"),
+    ("init", "native-init-reloc",
+     "A32(connection, 0x20) += ADDR(connection);",
+     "A32(connection, 0x20) += 0;"),
+    ("init", "native-shutdown-ignored",
+     "if (code != 0x37) return 0;",
+     "if (code != 0x37) return 1;"),
+    ("model_send", "native-model-send-eax",
+     "return multip_model_send_callback_impl(0);",
+     "return multip_model_send_callback_impl(0x10000);"),
+    ("texture_send", "native-texture-send-eax",
+     "return multip_texture_send_callback_impl(0);",
+     "return multip_texture_send_callback_impl(0x10000);"),
+    ("dialogs", "native-options-sync",
+     "return multip_message_1014(0) != 0 ? -1 : 0;",
+     "return multip_message_1014(0) != 0 ? 1 : 0;"),
+    ("local", "native-create-local-word",
+     "return multip_player_create_local_impl(0);",
+     "return multip_player_create_local_impl(1);"),
+    ("local", "native-start-word",
+     "return multip_player_start_impl(0);",
+     "return multip_player_start_impl(1);"),
+    ("state_messages", "native-1000-tail",
+     "uint8_t stack[1000] = {0}; return multip_message_1000_impl",
+     "uint8_t stack[1000] = {0}; stack[0x60] = 1; return multip_message_1000_impl"),
+    ("state_messages", "native-1018-pad",
+     "return multip_message_1018_impl(id, 0);",
+     "return multip_message_1018_impl(id, 1);"),
+    ("state_messages", "native-1019-pad",
+     "return multip_message_1019_impl(id, 0);",
+     "return multip_message_1019_impl(id, 1);"),
+    ("updates", "native-1019-lat",
+     "multip_handle_1019_impl(id, packet, size, 0, 0, 0)",
+     "multip_handle_1019_impl(id, packet, size, 1, 0, 0)"),
+    ("updates", "native-1019-lon",
+     "multip_handle_1019_impl(id, packet, size, 0, 0, 0)",
+     "multip_handle_1019_impl(id, packet, size, 0, 1, 0)"),
+    ("updates", "native-1019-alt",
+     "multip_handle_1019_impl(id, packet, size, 0, 0, 0)",
+     "multip_handle_1019_impl(id, packet, size, 0, 0, 1)"),
+    ("weather", "native-1014-word",
+     "return multip_message_1014_impl(id, 0);",
+     "return multip_message_1014_impl(id, 1);"),
+    ("weather", "native-1013-word",
+     "return multip_handle_1013_impl(id, 0);",
+     "return multip_handle_1013_impl(id, 1);"),
+    ("control_updates", "native-changes-skipped",
+     "int32_t multip_control_changes(void) { return multip_control_changes_impl(); }",
+     "int32_t multip_control_changes(void) { return 0; }"),
+    ("control_callback", "native-changes-skipped-callback",
+     "int32_t multip_control_changes(void) { return multip_control_changes_impl(); }",
+     "int32_t multip_control_changes(void) { return 0; }"),
+    ("lobby", "native-start-lobby-cell",
+     "void *lobby = connection;",
+     "void *lobby = NULL;"),
+    ("lobby", "native-connect-cell",
+     "void *connected = lobby;",
+     "void *connected = NULL;"),
+] + [
+    # retail's 1012 handler only returns 0, so skipping it changes nothing
+    ("lifecycle" if tag in (0x1005, 0x1006, 0x1016) else "dispatch", f"native-dispatch-skip-{tag:x}",
+     f"case 0x{tag:x}: return multip_handle_{tag:x}(", f"case 0x{tag:x}: return 0; return multip_handle_{tag:x}(")
+    for tag in range(0x1000, 0x1020) if tag not in (0x100b, 0x1012)
+]
+
+
+def is_native(variant):
+    return variant[1].startswith("native-")
+
+
+def build_variant(directory, source, native=False):
     source_path = directory / "multip.c"
     source_path.write_text(source)
     command = [
         "i686-w64-mingw32-gcc", *module_flags.FLAGS, "-std=c99", "-Os", "-Wall", "-Wextra",
         "-I" + str(ROOT / "include"), "-I" + str(ROOT / "src/multip"), "-ffreestanding", "-fno-builtin",
         "-fno-asynchronous-unwind-tables", "-fomit-frame-pointer",
-        "-DMULTIP_DIFFTEST", "-shared", "-nostdlib",
+        "-DMULTIP_DIFFTEST", *(["-DMULTIP_NATIVE_BODIES"] if native else []), "-shared", "-nostdlib",
         "-Wl,--enable-stdcall-fixup", "-Wl,--entry=_DllMain@12",
         "-Wl,--disable-dynamicbase", "-Wl,--disable-nxcompat",
         "-Wl,--image-base=0x20850000", "-o", str(directory / "MULTIP_ours.dll"),
@@ -727,11 +892,11 @@ def build_variant(directory, source):
     subprocess.run(command, check=True, capture_output=True, text=True)
 
 
-def check_variant(directory, source, slice_name, build=True, mutant=False):
+def check_variant(directory, source, slice_name, build=True, mutant=False, native=False):
     if build:
-        build_variant(directory, source)
+        build_variant(directory, source, native)
     result = subprocess.run(
-        ["wine", "multipdiff.exe", "1200", slice_name], cwd=directory,
+        ["wine", "multipdiff_zero.exe" if native else "multipdiff.exe", "1200", slice_name], cwd=directory,
         env={**os.environ, "WINEDEBUG": "-all"}, capture_output=True,
         text=True, timeout=180 if slice_name == "send" else 60,
     )
@@ -811,6 +976,7 @@ def main():
                                   ("whole", WHOLE_MUTATIONS)):
         if args.slice in (slice_name, "all"):
             variants.extend((slice_name, *mutation) for mutation in mutations)
+    variants.extend(mutation for mutation in SHIM_MUTATIONS + NATIVE_MUTATIONS if args.slice in (mutation[0], "all"))
     if not 0 <= args.start_index < len(variants):      # one past the end would run 0/0
         parser.error("start index is outside the selected mutation list")
     if args.check_selection:
@@ -818,27 +984,34 @@ def main():
         return
     source = (ROOT / "src/multip/multip.c").read_text()
     for include in ("multip_profile.inc", "multip_session.inc",
-                    "multip_aircraft.inc", "multip_records.inc", "multip_tracking.inc", "multip_messages.inc", "multip_players.inc", "multip_callbacks.inc", "multip_motion.inc", "multip_commands.inc", "multip_weather.inc", "multip_tick.inc", "multip_system.inc", "multip_app_players.inc", "multip_updates.inc", "multip_textures.inc", "multip_texture_receive.inc", "multip_transfer_messages.inc", "multip_texture_send.inc", "multip_model_send.inc", "multip_model_cache.inc", "multip_model_receive.inc", "multip_title_receive.inc", "multip_state_messages.inc", "multip_control_updates.inc", "multip_lifecycle.inc", "multip_dispatch.inc", "multip_dispatch_cases.inc", "multip_providers.inc", "multip_browser.inc", "multip_configuration.inc", "multip_details.inc", "multip_options.inc", "multip_lobby.inc", "multip_toggle.inc", "multip_init.inc"):
+                    "multip_aircraft.inc", "multip_records.inc", "multip_tracking.inc", "multip_messages.inc", "multip_players.inc", "multip_callbacks.inc", "multip_motion.inc", "multip_commands.inc", "multip_weather.inc", "multip_tick.inc", "multip_system.inc", "multip_app_players.inc", "multip_updates.inc", "multip_textures.inc", "multip_texture_receive.inc", "multip_transfer_messages.inc", "multip_texture_send.inc", "multip_model_send.inc", "multip_model_cache.inc", "multip_model_receive.inc", "multip_title_receive.inc", "multip_state_messages.inc", "multip_control_updates.inc", "multip_lifecycle.inc", "multip_dispatch.inc", "multip_providers.inc", "multip_browser.inc", "multip_configuration.inc", "multip_details.inc", "multip_options.inc", "multip_lobby.inc", "multip_toggle.inc", "multip_init.inc"):
         source = source.replace('#include "' + include + '"',
                                 (ROOT / "src/multip" / include).read_text())
+    # The cases file is included twice, asm first; give each place its own half, so every text occurs once.
+    c_cases, asm_cases = (ROOT / "src/multip/multip_dispatch_cases.inc").read_text().split("#ifdef MULTIP_DISPATCH_C\n")[1].split("#else\n")
+    for cases in (asm_cases[:asm_cases.rindex("#endif")], c_cases):
+        source = source.replace('#include "multip_dispatch_cases.inc"', cases, 1)
     for slice_name, name, before, after in variants:
         if source.count(before) != 1:
             raise RuntimeError(f"Mutation {name!r} matches {source.count(before)} times; expected one")
     variants = variants[args.start_index:]
     with tempfile.TemporaryDirectory(prefix="multip-breaks-", dir="/tmp") as temp:
         directory = Path(temp)
-        for name in ("multipdiff.exe", "MULTIP_retail.dll", "UTIL_retail.dll", "G3D_retail.dll"):
+        for name in ("multipdiff.exe", "multipdiff_zero.exe", "MULTIP_retail.dll", "UTIL_retail.dll", "G3D_retail.dll"):
             shutil.copy2(ROOT / "bin/difftest" / name, directory / name)
-        build_variant(directory, source)
-        for baseline_slice in dict.fromkeys(variant[0] for variant in variants):
-            if check_variant(directory, source, baseline_slice, build=False) != 0:
-                raise RuntimeError(f"Unmodified {baseline_slice} baseline differs")
-            print(f"{baseline_slice} baseline: 0 differences", flush=True)
+        for native in (False, True):
+            slices = dict.fromkeys(variant[0] for variant in variants if is_native(variant) == native)
+            if slices:
+                build_variant(directory, source, native)
+            for baseline_slice in slices:
+                if check_variant(directory, source, baseline_slice, build=False, native=native) != 0:
+                    raise RuntimeError(f"Unmodified {baseline_slice} baseline differs")
+                print(f"{'native ' if native else ''}{baseline_slice} baseline: 0 differences", flush=True)
         def prepare_variant(index):
             _, _, before, after = variants[index]
             build_directory = directory / f"build-{index}"
             build_directory.mkdir()
-            build_variant(build_directory, source.replace(before, after))
+            build_variant(build_directory, source.replace(before, after), is_native(variants[index]))
             return build_directory
 
         # Only compilation overlaps. Install the next completed DLL after the
@@ -857,7 +1030,8 @@ def main():
                     for build in pending.values():
                         build.result()
                 shutil.copy2(build_directory / "MULTIP_ours.dll", directory / "MULTIP_ours.dll")
-                differences = check_variant(directory, source, slice_name, build=False, mutant=True)
+                differences = check_variant(directory, source, slice_name, build=False, mutant=True,
+                                            native=is_native(variants[index]))
                 shutil.rmtree(build_directory)
                 if differences == 0:
                     raise RuntimeError(f"Mutation {name!r} was not caught")

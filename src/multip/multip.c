@@ -537,6 +537,12 @@ struct multip_data_pointer {
     uint32_t target;
 };
 
+/* The stack and register shims keep retail's caller-stack words and incoming EAX, and name stdcall symbols: retail ABI only.
+ * MULTIP_NATIVE_BODIES (tools/ofs multipdiff-native-run only) builds the native bodies with stdcall kept. */
+#if defined(FS98_RETAIL_ABI) && !defined(MULTIP_NATIVE_BODIES)
+#  define MULTIP_RETAIL_SHIMS 1
+#endif
+
 static const struct multip_data_pointer s_multip_data_pointers[] = {
 #include "multip_pointers.inc"
 };
@@ -651,7 +657,8 @@ static uint32_t multip_queue_count(struct multip_queue *queue)
 }
 
 /* .text+0x79d0 -- only DPERR_BUSY retries. Other HRESULTs are discarded;
- * the result reports queue/free failures, not the DirectPlay send result. */
+ * the result reports queue/free failures, not the DirectPlay send result.
+ * RETAIL BUG (kept): MULTI-16 -- the local player is read without a null check (20858a10). */
 int32_t FS98_STDCALL multip_send_one(struct multip_queue *queue)
 {
     struct multip_send_record *record;

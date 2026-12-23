@@ -8,7 +8,7 @@ __attribute__((naked)) static int32_t dispatch_painted(void *function __attribut
 {
     __asm__ volatile("pushl %ebx\n\tpushl %esi\n\tpushl %edi\n\tmovl %esp, %ebx\n\t"
         "subl $0x1000, %esp\n\tmovl %esp, %edi\n\tmovl $1024, %ecx\n\t"
-        "movl $0x6a39c751, %eax\n\tcld\n\trep stosl\n\taddl $0xf00, %esp\n\t"
+        "movl $" RESIDUE("0x6a39c751", "0") ", %eax\n\tcld\n\trep stosl\n\taddl $0xf00, %esp\n\t"
         "pushl 32(%ebx)\n\tpushl 28(%ebx)\n\tpushl 24(%ebx)\n\tpushl 20(%ebx)\n\t"
         "call *16(%ebx)\n\taddl $0x100, %esp\n\tpopl %edi\n\tpopl %esi\n\tpopl %ebx\n\tret");
 }
@@ -124,6 +124,8 @@ static uint32_t test_dispatch(const struct multip_module *retail, const struct m
     bad += test_model_receive(retail, ours, scenarios);
     bad += test_title_receive(retail, ours, scenarios);
     bad += test_model_send(retail, ours, scenarios);
+    bad += test_texture_send(retail, ours, scenarios);
+    bad += test_weather(retail, ours, scenarios);
     s_dispatch_routes = 0;
     printf("MULTIP application receive dispatch: %lu scenarios, %lu differ\n",
         (unsigned long)scenarios, (unsigned long)bad);

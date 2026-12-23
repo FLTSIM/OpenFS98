@@ -83,7 +83,7 @@ int32_t multip_session_disconnect(void)
 
 /* .text+0x9c70 -- keep retail's nesting until local startup reads the
  * reserved DPNAME word. Earlier worker/CHAIN calls can leave that word behind. */
-#if defined(__i386__)
+#if defined(MULTIP_RETAIL_SHIMS)
 __attribute__((naked)) int32_t multip_session_complete(void)
 {
     __asm__ volatile("movl _s_multip_image+0x1c, %eax\n\tpushl $0\n\tpushl $1\n\tpushl $0x1d\n\t"

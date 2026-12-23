@@ -1,5 +1,5 @@
 /* Public +0x18, .text+0x8e60. Keep the caller's completion stack depth. */
-#if defined(__i386__)
+#if defined(MULTIP_RETAIL_SHIMS)
 __attribute__((naked)) static int32_t multip_session_toggle(void)
 {
     __asm__ volatile("call _multip_directplay_load\n\ttestl %eax, %eax\n\tjz 1f\n\torl $-1, %eax\n\tret\n\t"

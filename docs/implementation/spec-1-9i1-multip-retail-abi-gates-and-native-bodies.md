@@ -2,7 +2,7 @@
 title: 'Story 1.9i: MULTIP''s stack and register shims are retail-only, and its C bodies are proven'
 type: 'refactor'
 created: '2026-12-21'
-status: 'ready-for-dev'
+status: 'done'
 baseline_commit: '2744ad472481b87e1ac08f148b1426b04aedab99'
 route: 'dispatch'
 review_loop_iteration: 1
@@ -133,11 +133,11 @@ Every row is on the native lane except the last three, which edit the retail asm
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] Harness first, on the unchanged tree: the vectors and zero mode. 0 differ in both modes with today's MULTIP, except the suites that log Connect's cell. In the pilot these are `lobby` (846), `init` (229) and `whole` (415). All three must go to 0 in step B.
-- [ ] Step A, `src/multip`: the macro, 19 gates, the 1015 cast, the marker comments if approved. Check identity.
-- [ ] Step B: the two lobby initialisers. `lobby`, `init` and `whole` 0 differ.
-- [ ] The gate inventory, the ABI-off probe, the native lane target and the break rows; refresh the break snapshots and verdict lists if their lints ask for it.
-- [ ] Evidence run and docs.
+- [x] Harness first, on the unchanged tree: the vectors and zero mode. 0 differ in both modes with today's MULTIP, except the suites that log Connect's cell. In the pilot these are `lobby` (846), `init` (229) and `whole` (415). All three must go to 0 in step B.
+- [x] Step A, `src/multip`: the macro, 19 gates, the 1015 cast, the marker comments if approved. Check identity.
+- [x] Step B: the two lobby initialisers. `lobby`, `init` and `whole` 0 differ.
+- [x] The gate inventory, the ABI-off probe, the native lane target and the break rows; refresh the break snapshots and verdict lists if their lints ask for it.
+- [x] Evidence run and docs.
 
 **Acceptance Criteria:**
 - **Identity:** step A's MULTIP DLLs equal the baseline's with the three stamps masked. Step B's compiled assembly differs from step A's by the one instruction in `multip_lobby_connect` (code after it moves in the DLL). Every other module is identical.
@@ -152,6 +152,30 @@ Every row is on the native lane except the last three, which edit the retail asm
 
 - `tools/ofs multipdiff-run`, `tools/ofs multipdiff-native-run`, `tools/ofs multip-breaks`, the ABI-off build, the lints above.
 - **Known limits.** The native lane checks results, not ECX or EDX at the exits; no reader is known. `multip_init_callback`'s allocation cell starts as its code argument in retail (`208510c5`) and is uninitialised in the C twin. The host's allocator always writes it (`host.c:272`), so nothing can see the difference.
+
+**Results (2026-12-22, `/media/steve/Data/openfs98/p19i1`):**
+- `multipdiff` at N=20000: retail bodies painted, retail bodies zero and native bodies zero, 0 differ in all three; 34,958 texture-path faults, as before.
+- Breaks at N=1200: all 535 caught. 534 ran before the code review; the lobby slice, with the added row, ran again after it.
+- The retail-ABI `MULTIP.DLL` differs from the baseline by one instruction, in `multip_lobby_connect`; the other 179 PE files are equal with the stamps masked.
+- `check_multip_gates.py`: 32, 0 and 0, shipped and test builds; its self-test passes.
+- ABI-off probe: 6,406 checked calls direct and 15,963 wrapped, 0 bad; all 14 broken builds are rejected in both modes; the stdcall control crashes in both.
+- Lints: break verdicts, break selectors, build wiring, keep entries, arena, retail bugs, divides, ABI headers, raw dumps, modules/ofs and codegen overrides pass.
+- Game start with the whole build in a private copy of the game: PASS, 27 of 27 modules, 95 gauges.
+- Not run: a flight, the real `dplayx.dll`.
+
+## Implementation Notes
+
+- Evidence: `/media/steve/Data/openfs98/p19i1` (`implementer.md` has the results, `probe/` the ABI-off probe).
+- The five new rows that edit the retail asm are in `SHIM_MUTATIONS` and the native ones in `NATIVE_MUTATIONS`, so that the tables of
+  the 456 inherited rows stay byte-equal for `check_break_verdicts.py`. The manifest says "the last three" for the normal-lane rows; they
+  are five, in its last three lines.
+- `native-changes-skipped` is two rows, one per suite: the second is `native-changes-skipped-callback`.
+- The manifest's `native-host-order` changes a value, not an order. It is kept as the manifest has it, and `native-host-store-order` was added
+  after the code review: it moves the host's three stores past the group creation.
+- `multip_dispatch_cases.inc` is included twice, so each of its texts occurred twice in the runner's joined source. The runner now puts the asm
+  half in the first place and the C half in the second. The joined sources build the same DLLs as the tree, in both lanes.
+- `multipdiff-native-run` builds in its own folder, `bin/difftest/multip-native`, and copies retail UTIL there. `multipdiff-run`,
+  `multip-breaks` and `multip-acceptance` relied on another target to put `UTIL_retail.dll` in `bin/difftest`; they now copy it themselves.
 
 ## Later slice (optional)
 

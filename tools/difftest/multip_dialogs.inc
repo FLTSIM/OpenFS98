@@ -339,8 +339,8 @@ static BOOL WINAPI dialog_signal(HANDLE handle)
 __attribute__((naked)) static int32_t dialog_sync_painted(void *function __attribute__((unused)))
 {
     __asm__ volatile("movl 4(%esp), %eax\n\tsubl $0x400, %esp\n\t"
-        "movl $0x98765432, 0x248(%esp)\n\tmovl $0x12345678, 0x244(%esp)\n\t"
-        "movl $0xabcdef01, 0x24c(%esp)\n\taddl $0x300, %esp\n\tpushl $0\n\t"
+        "movl $" RESIDUE("0x98765432", "0") ", 0x248(%esp)\n\tmovl $" RESIDUE("0x12345678", "0") ", 0x244(%esp)\n\t"
+        "movl $" RESIDUE("0xabcdef01", "0") ", 0x24c(%esp)\n\taddl $0x300, %esp\n\tpushl $0\n\t"
         "call *%eax\n\taddl $0x100, %esp\n\tret");
 }
 static void dialog_queues_init(void)

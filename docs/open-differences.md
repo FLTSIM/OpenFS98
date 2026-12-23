@@ -258,6 +258,12 @@ The consumer of that incoming edx is unconfirmed. WINDOW also forwards
 edx on direct return. Both G3D interpreters restore those registers before
 the next opcode.
 
+**MULTIP message 1000's tail after 1019 (Story 1.9i1, MULTI-6).** When one publication sends 1019 and then
+1000 (`2085a8dc`, `2085a92c`), retail's packet lies on stack that 1019 has just used; ours copies that stack
+before 1019 runs. So the packet's undefined last bytes can differ for aircraft state above about `0x170` bytes,
+and do above about `0x370`. Receivers ignore them. The harness sends at most 236 bytes and cannot see it. Kept by the user's
+decision (2026-12-22).
+
 **ANALYSIS's CHAIN add (Story 1.9d, ANA-3).** After a CHAIN add, ANALYSIS's change test reads ecx's top half,
 which retail's add leaves as the list's new count. Ours sets ecx to 0 after the add. This is exact for a
 successful add whose new count is below 65536; it differs at or above that count, and when a substitute host's

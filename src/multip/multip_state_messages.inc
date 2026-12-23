@@ -87,7 +87,7 @@ static int32_t __attribute__((used, noinline)) multip_message_1019_impl(uint32_t
     *(uint16_t *)(void *)(packet + 0x36) = (uint16_t)padding;
     return multip_send(id, packet, sizeof(packet), 0) != 0 ? -1 : 0;
 }
-#if defined(__i386__)
+#if defined(MULTIP_RETAIL_SHIMS)
 /* RETAIL BUG (kept): MULTI-6 -- the x86 capture of the caller's stack for 1000 (the 1000-byte snapshot whose
  * last 0x6c sent bytes survive), 1018 (the word at -0x3c2) and 1019 (the word at -2). */
 __attribute__((naked)) int32_t FS98_STDCALL multip_message_1000(uint32_t id __attribute__((unused)))

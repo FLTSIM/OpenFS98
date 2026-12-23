@@ -11,7 +11,7 @@ typedef int32_t (FS98_STDCALL *multip_lobby_get_fn)(void **, uint32_t *, uint32_
  * flag), and a later failure of the caller leaks the lobby interface. */
 static int32_t FS98_STDCALL __attribute__((used)) multip_lobby_connect(void *lobby)
 {
-    void *connected;
+    void *connected = lobby;            /* retail's output cell is its lobby argument, 2085abd4 */
     if (LOBBY_FN(lobby, 0xc, multip_lobby_connect_fn)(lobby, 0, &connected, NULL) != 0) return -1;
     if (LOBBY_FN(connected, 0, multip_dp_query_fn)(connected, &s_iid_directplay3a,
         (void **)(uintptr_t)(D + M_DIRECTPLAY)) == 0) M32(M_DIRECTPLAY_QUERIED) = 1;
@@ -39,7 +39,7 @@ static void FS98_STDCALL __attribute__((used, noinline)) multip_lobby_apply_prep
     description = (void *)(uintptr_t)A32(connection, 8);
     A32(description, 4) |= M32(0x190);
 }
-#if defined(__i386__)
+#if defined(MULTIP_RETAIL_SHIMS)
 /* RETAIL BUG (kept): MULTI-13 -- below, the lobby creation result and the SetConnectionSettings result
  * (vtable +0x30) are ignored, and a failed apply returns before releasing the lobby (multip_lobby_start and
  * multip_lobby_start_connection, here and in the C twins). */
@@ -137,7 +137,7 @@ int32_t multip_lobby_start(void)
 }
 int32_t FS98_STDCALL multip_lobby_start_connection(void *connection)
 {
-    void *lobby = NULL;
+    void *lobby = connection;           /* retail's output cell is its argument, 2085aa3f */
     if (connection != NULL) {
         M32(0x1a4) = 1;
         if (multip_directplay_load() == 0) {

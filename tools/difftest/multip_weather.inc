@@ -57,7 +57,7 @@ __attribute__((naked)) static int32_t weather_call_painted(
     void *function __attribute__((unused)), uint32_t id __attribute__((unused)), uint32_t padding __attribute__((unused)))
 {
     __asm__ volatile("movl 4(%esp), %eax\n\tmovl 8(%esp), %edx\n\tmovl 12(%esp), %ecx\n\t"
-        "subl $0x400, %esp\n\tmovl %ecx, 0x250(%esp)\n\tnotl %ecx\n\t"
+        "subl $0x400, %esp\n\t" RESIDUE("", "xorl %ecx, %ecx\n\t") "movl %ecx, 0x250(%esp)\n\t" RESIDUE("notl %ecx\n\t", "")
         "movl %ecx, 0x24c(%esp)\n\tmovl %ecx, 0x254(%esp)\n\t"
         "addl $0x300, %esp\n\tpushl %edx\n\tcall *%eax\n\taddl $0x100, %esp\n\tret");
 }
@@ -70,7 +70,7 @@ __attribute__((naked)) static int32_t weather_request_painted(
     void *function __attribute__((unused)), uint32_t id __attribute__((unused)), uint32_t padding __attribute__((unused)))
 {
     __asm__ volatile("movl 4(%esp), %eax\n\tmovl 8(%esp), %edx\n\tmovl 12(%esp), %ecx\n\t"
-        "subl $0x400, %esp\n\tmovl %ecx, 0x240(%esp)\n\tnotl %ecx\n\t"
+        "subl $0x400, %esp\n\t" RESIDUE("", "xorl %ecx, %ecx\n\t") "movl %ecx, 0x240(%esp)\n\t" RESIDUE("notl %ecx\n\t", "")
         "movl %ecx, 0x23c(%esp)\n\tmovl %ecx, 0x244(%esp)\n\t"
         "addl $0x300, %esp\n\tpushl $0\n\tpushl $0\n\tpushl %edx\n\t"
         "call *%eax\n\taddl $0x100, %esp\n\tret");

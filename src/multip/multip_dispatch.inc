@@ -51,7 +51,7 @@ int32_t FS98_STDCALL multip_system_dispatch(const void *packet, uint32_t size, u
     }
 }
 
-#if defined(__i386__)
+#if defined(MULTIP_RETAIL_SHIMS)
 /* Retain retail's 12-byte frame and exact handler nesting. The 1013 weather
  * reply and 1019 position consume words left below their entry stack. */
 __attribute__((naked)) int32_t FS98_STDCALL multip_app_dispatch(
@@ -118,7 +118,7 @@ int32_t multip_receive_expire(void)
  * owned by nobody. A NULL payload also leaves its record unfreed.
  * RETAIL BUG (kept): MULTI-8 -- the NULL-payload record leak and the partial state after a failed
  * dispatch, payload free or record free, in both the x86 routine below and its C twin. */
-#if defined(__i386__)
+#if defined(MULTIP_RETAIL_SHIMS)
 __attribute__((naked)) static uint32_t FS98_STDCALL multip_receive_callback(
     uint32_t code __attribute__((unused)), uint32_t argument __attribute__((unused)))
 {

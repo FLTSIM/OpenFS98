@@ -589,6 +589,7 @@ ofs_target(multipdiff-run
   COMMANDS
     [==[cp orig/Modules/G3D.DLL bin/difftest/G3D_retail.dll.tmp]==]
     [==[mv -f bin/difftest/G3D_retail.dll.tmp bin/difftest/G3D_retail.dll]==]
+    [==[cp orig/Modules/UTIL.DLL bin/difftest/UTIL_retail.dll]==]
     [==[cp orig/Modules/multip.dll bin/difftest/MULTIP_retail.dll.tmp]==]
     [==[mv -f bin/difftest/MULTIP_retail.dll.tmp bin/difftest/MULTIP_retail.dll]==]
     [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -Os -Wall -Wextra -Iinclude -ffreestanding -fno-builtin -fno-asynchronous-unwind-tables -fomit-frame-pointer -DMULTIP_DIFFTEST -shared -nostdlib -Wl,--enable-stdcall-fixup -Wl,--entry=_DllMain@12 -Wl,--disable-dynamicbase -Wl,--disable-nxcompat -Wl,--image-base=0x20850000 -o bin/difftest/MULTIP_test.dll src/multip/multip.c bin/multip.res src/multip/multip.def -lkernel32 -lshell32 -luser32]==]
@@ -597,12 +598,27 @@ ofs_target(multipdiff-run
     [==[cd bin/difftest && WINEDEBUG=-all wine multipdiff.exe ${N:-20000}]==]
   )
 
+# The C bodies native builds use, with stdcall kept: both sides get zero where retail reads stale stack words.
+ofs_target(multipdiff-native-run
+  DEPENDS openfs98 difftests
+  COMMANDS
+    [==[python3 -B tools/check_multip_gates.py]==]
+    [==[mkdir -p bin/difftest/multip-native]==]
+    [==[cp orig/Modules/G3D.DLL bin/difftest/multip-native/G3D_retail.dll]==]
+    [==[cp orig/Modules/UTIL.DLL bin/difftest/multip-native/UTIL_retail.dll]==]
+    [==[cp orig/Modules/multip.dll bin/difftest/multip-native/MULTIP_retail.dll]==]
+    [==[cp bin/difftest/multipdiff_zero.exe bin/difftest/multip-native/multipdiff_zero.exe]==]
+    [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -Os -Wall -Wextra -Iinclude -ffreestanding -fno-builtin -fno-asynchronous-unwind-tables -fomit-frame-pointer -DMULTIP_DIFFTEST -DMULTIP_NATIVE_BODIES -shared -nostdlib -Wl,--enable-stdcall-fixup -Wl,--entry=_DllMain@12 -Wl,--disable-dynamicbase -Wl,--disable-nxcompat -Wl,--image-base=0x20850000 -o bin/difftest/multip-native/MULTIP_ours.dll src/multip/multip.c bin/multip.res src/multip/multip.def -lkernel32 -lshell32 -luser32]==]
+    [==[cd bin/difftest/multip-native && WINEDEBUG=-all wine multipdiff_zero.exe ${N:-20000}]==]
+  )
+
 ofs_target(multip-breaks
   DEPENDS openfs98 difftests
   COMMANDS
     [==[python3 -B tools/break_select.py --target multip-breaks]==]
     [==[cp orig/Modules/G3D.DLL bin/difftest/G3D_retail.dll.tmp]==]
     [==[mv -f bin/difftest/G3D_retail.dll.tmp bin/difftest/G3D_retail.dll]==]
+    [==[cp orig/Modules/UTIL.DLL bin/difftest/UTIL_retail.dll]==]
     [==[cp orig/Modules/multip.dll bin/difftest/MULTIP_retail.dll.tmp]==]
     [==[mv -f bin/difftest/MULTIP_retail.dll.tmp bin/difftest/MULTIP_retail.dll]==]
     [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -Os -Wall -Wextra -Iinclude -ffreestanding -fno-builtin -fno-asynchronous-unwind-tables -fomit-frame-pointer -DMULTIP_DIFFTEST -shared -nostdlib -Wl,--enable-stdcall-fixup -Wl,--entry=_DllMain@12 -Wl,--disable-dynamicbase -Wl,--disable-nxcompat -Wl,--image-base=0x20850000 -o bin/difftest/MULTIP_test.dll src/multip/multip.c bin/multip.res src/multip/multip.def -lkernel32 -lshell32 -luser32]==]
@@ -622,6 +638,7 @@ ofs_target(multip-acceptance
   COMMANDS
     [==[cp orig/Modules/G3D.DLL bin/difftest/G3D_retail.dll.tmp]==]
     [==[mv -f bin/difftest/G3D_retail.dll.tmp bin/difftest/G3D_retail.dll]==]
+    [==[cp orig/Modules/UTIL.DLL bin/difftest/UTIL_retail.dll]==]
     [==[cp orig/Modules/multip.dll bin/difftest/MULTIP_retail.dll.tmp]==]
     [==[mv -f bin/difftest/MULTIP_retail.dll.tmp bin/difftest/MULTIP_retail.dll]==]
     [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -Os -Wall -Wextra -Iinclude -ffreestanding -fno-builtin -fno-asynchronous-unwind-tables -fomit-frame-pointer -DMULTIP_DIFFTEST -shared -nostdlib -Wl,--enable-stdcall-fixup -Wl,--entry=_DllMain@12 -Wl,--disable-dynamicbase -Wl,--disable-nxcompat -Wl,--image-base=0x20850000 -o bin/difftest/MULTIP_test.dll src/multip/multip.c bin/multip.res src/multip/multip.def -lkernel32 -lshell32 -luser32]==]

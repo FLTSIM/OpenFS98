@@ -818,7 +818,12 @@
       "turn-add-sub",
       "dist-constant",
       "unpack-no-shift",
-      "rel-alt-early"
+      "rel-alt-early",
+      "place-scale-lo",
+      "place-scale-hi",
+      "queue-from-entry",
+      "rel-range-count",
+      "eye-carry"
     ],
     "gauge_breaks.py": [
       "737flaps-install-order",

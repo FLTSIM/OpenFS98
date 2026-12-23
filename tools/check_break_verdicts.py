@@ -777,6 +777,11 @@ CHANGED_FUNCTIONS['tools/g3d_breaks.py'] += ('classify_case', 'harness_spec', 'm
 # Story 1.9g2n: the geographic-position rows (D scored in the walk, L in the companion lane); no inherited verdict changed
 ADDED['tools/g3d_breaks.py'] += ('POSITION_TYPED', '_POSITION_SHARED', 'POSITION_CANDIDATE_EDITS', 'POSITION_BASELINE_EDITS',
                                  'POSITION_ROWS', 'POSITION_UNSCORED')
+# Story 1.9g2o: the object placement and visibility rows (D in the walk, L in the companion lane; three mirror rows are
+# candidate-only); no inherited verdict changed.
+ADDED['tools/g3d_breaks.py'] += ('G2O_TYPED', '_G2O_SHARED', 'G2O_CANDIDATE_EDITS', 'G2O_BASELINE_EDITS', 'G2O_ROWS',
+                                 'G2O_UNSCORED')
+CHANGED_FUNCTIONS['tools/g3d_breaks.py'] += ('position_entries',)
 CHANGED_ENTRIES = {'tools/g3d_breaks.py': {'SURFACE_WITNESSES': ('facet-gate-word',)}}
 # Story 1.9g2i, this gate itself: CHANGED_ENTRIES, added-table subscripts, and the preservation base moved to ca40f7e
 ADDED['tools/check_break_verdicts.py'] = ('CHANGED_ENTRIES', 'ADDED', 'CHANGED_FUNCTIONS', 'RETIRED_FUNCTIONS')  # allowlists grow per story by design

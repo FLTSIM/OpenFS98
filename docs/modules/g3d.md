@@ -216,6 +216,47 @@ at two placements, compared keyed against a frozen inventory by
 `~/openfs98-verify/p19g2n/helpers/position_compare.py`. The default
 `g3ddiff` never includes it.
 
+### Object placement and visibility (Story 1.9g2o)
+
+The six object routines and seven opcode handlers pass their inputs and
+results as C values instead of register-model globals. `eye_row` takes
+GLOBAL explicitly, and the three `eax = object_distance()` publications at
+`op_object_scale`, `place_object` and `object_check` are deleted (`(void)object_distance()`
+keeps the GLOBAL `+0xd4c` store; the value flows through `+0xd4d`, never
+through EAX).
+
+| CD | Ours | Form |
+| --- | --- | --- |
+| `206e6189` | `object_from_queue` | `void object_from_queue(uint32_t offset)` |
+| `206e6286` | `place_object` | `int place_object(fs98_addr position, uint32_t scale)`, 1 = not drawn |
+| `206e62f4` | `object_tests` | `int object_tests(void)`, reading the program at `esi` |
+| `206e6334` | `object_eye` | `int object_eye(void)` |
+| `206e63ee` | `eye_from_offsets` | `uint32_t eye_from_offsets(void)`, returns n |
+| `206e1774` | `sphere_in_eye`, `eye_row` | `uint32_t sphere_in_eye(uint16_t radius)`, returns 0/1/2 |
+| `206e6606` | `op_object_scale` (0x34) | locals; still reads AX from the unconverted `sphere_in_view` |
+| `206e6260`/`6bdf`/`6494`/`6c28` | `op_object`, `op_object_ground`, `op_object_var`, `op_object_again` | locals |
+| `206e64ed`/`658a` | `object_check` (0x3a/0x3c) | locals; the G3D-4 one-shot exchange (kept) stays exactly |
+
+Three register mirrors survive to unconverted callers, each in both ABIs and
+each deleted when its owner converts it:
+
+- `publish_sphere_ax` (in `sphere_in_eye`): AX = 0/1/2, read by `queue_prepare`
+  at 6981. Owner: g2x.
+- `publish_sphere_ecx` (in `sphere_in_eye`): ECX = y (the second `eye_row`
+  word), read by `queue_prepare`'s `+0x38` sphere-reject exit. Owner: g2x.
+- `publish_eye_offsets_cx` (in `eye_from_offsets`): CX = n, read by the tile
+  scatter at `tile_scatter_grid` (`if (CX == 0)`, eb106); `op_tile` (ea9d0)
+  discards it. Owner: g2s.
+
+Every other residue is audited dead, line by line in
+`~/openfs98-verify/p19g2o/implementer.md`, and the three mandatory
+unconverted caller audits (the two tile callers and `queue_prepare` after the
+sphere call) are poisoned. The companion lane grows to 133 vectors (2428 keys)
+covering the six routines, the handlers, the three sphere outcomes, the
+eye_from_offsets loop interiors, both typed returns, and the mirror witnesses
+after the calls at `5f71`, `ea9d5` and `eb10b`; the g2n keys are byte-identical, and the comparison is frozen in
+`~/openfs98-verify/p19g2o/helpers/position_inventory.json`.
+
 ## Retail behaviour worth knowing
 
 - **Three opcodes hang**: `0x01`, `0x4b` and `0x59` are a bare `ret` that

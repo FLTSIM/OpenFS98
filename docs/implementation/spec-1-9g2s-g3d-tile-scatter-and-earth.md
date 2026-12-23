@@ -69,6 +69,8 @@ context: []
 
 **Decided (2026-12-21, user):** approved at Checkpoint 1. Ask First 1: yes, one address rule for every G3D slice.
 
+**Decided (2026-12-22, user):** the last slice, g2ab2, keeps the handling of unexpected addresses and the startup count in typed form, instead of removing them (its Ask First 1).
+
 </frozen-after-approval>
 
 ## Code Map

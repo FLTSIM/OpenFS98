@@ -461,6 +461,11 @@ tools/ofs main-dialogs                    # 47 menu commands and dialog steps in
 # first-difference witness, 9 L rows (8 shared + candidate-only mirror-relative-edx) in the companion lane (-DG3D_POSITION_LANE, 1834 keys, run
 # and compared by ~/openfs98-verify/p19g2n/helpers/position_*.py). With the inherited scored 166/167: baseline 185/186, candidate 186/187
 # (sole miss plane-facet-skip). rel-alt-early runs unscored in D. Mesh and MULTIP used equality records. Standalone mesh and portable smoke ran at 200, both portable breaks caught. Private parity 361 rows, reduced width parity 19.
+# Story 1.9g2o: 18 object-placement rows in tools/g3d_breaks.py (G2O_ROWS). 5 D rows scored in the default walk, 13 L rows (10 shared + 3
+# candidate-only mirrors mirror-sphere-ax/mirror-eye-cx/mirror-sphere-ecx) in the companion lane (2428 keys; the g2n keys are byte-identical).
+# The g2o baseline tree is the g2n candidate, so mirror-relative-edx is caught on both trees: with the inherited scored 166/167, baseline 201/202,
+# candidate 204/205 (sole miss plane-facet-skip). The six lane negatives fail closed on both trees. The lane's 0x3c sphere/entry traps, the
+# eye_from_offsets loop interiors and the three sphere returns are pinned by the frozen inventory (position_compare.py's g2o allow-list).
 tools/ofs hostdiff-run N=20000            # HOST (id 1, FLTSIM98.EXE) slices 1-28, all 194 services, real files in bin/difftest/hostfs -> 0 differ (~11 min)
 tools/ofs host-breaks                     # HOST broken on purpose -> 505 breaks (498 ran until the 2026-11-24 anchor repair), 467 caught, 15 proven equivalent, 21 crash, 2 rare display paths missed at N=2000 (caught at N=3000) (~5 h)
 python3 tools/check_raw_dumps.py  # no raw retail dump in git (`src/`, `include/`, `tools/difftest/`) beyond tools/raw_dumps_allowed.txt (may only shrink, bar an entry newly detected by a stricter rule, with its reason on its line; Story 1.4; the shrink rule is enforced against `git show HEAD:` of the allowlist, pending edits only, skipped with a note when HEAD has none; (c) also follows the `tools/*.sh` wrappers' own `python3 tools/x.py` lines; `--self-test` covers the ratchet and the wrappers) -> raw dumps: 6 allowed dump files, 54 scripts reading orig/ (1 gen, 17 resource, 36 oracle), none new, exit 0

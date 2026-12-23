@@ -2138,14 +2138,96 @@ POSITION_D = frozenset(name for name, lane, _ in POSITION_ROWS if lane == "D")
 POSITION_WITNESS = {name: witness for name, _, witness in POSITION_ROWS}
 
 
+# ---- object placement and visibility (g2o) -----------------------------------------------
+# The six object routines and seven handlers, typed in the candidate (the baseline keeps the
+# register model).  G2O_TYPED marks the candidate (sphere_in_eye is typed only there), so the
+# baseline gets the register-model edits and the candidate the typed ones.  The mirror-* rows are
+# candidate-only: the baseline has no publication.  D rows score in the default walk on their
+# witness; L rows in the companion lane (p19g2o helpers/position_breaks.py) under the same verdict.
+G2O_TYPED = "static uint32_t sphere_in_eye(uint16_t radius)"
+_G2O_SHARED = {
+    "one-shot-xchg": ("    int32_t offset = (int32_t)(int16_t)M16(esi + 8);   /* xchg [esi+8],ax / cwde */",
+                      "    int32_t offset = (int32_t)(int16_t)M16(esi + 8) + 1;   /* xchg [esi+8],ax / cwde */"),
+}
+G2O_CANDIDATE_EDITS = {
+    **_G2O_SHARED,
+    "place-scale-lo": ("    M32(g + 0x320) = scale;", "    M32(g + 0x320) = scale + 1;"),
+    "place-scale-hi": ("    M8(g + 0x31c) = (uint8_t)scale;", "    M8(g + 0x31c) = (uint8_t)scale + 1;"),
+    "queue-from-entry": ("    M16(g + 0x2fe) = M16(entry + 0xe);", "    M16(g + 0x2fe) = M16(entry + 0x10);"),
+    "rel-range-count": ("    M16(G + 0xe04) -= 1;", "    M16(G + 0xe04) -= 2;"),
+    "sphere-out": ("    b = x - z;\n    if ((int32_t)b >= (int32_t)r)\n        return publish_sphere_ax(0);",
+                   "    b = x - z;\n    if ((int32_t)b > (int32_t)r)\n        return publish_sphere_ax(0);"),
+    "sphere-part": ("    b = x - z;\n    if ((int32_t)b >= (int32_t)r)\n        return publish_sphere_ax(0);\n    if ((int32_t)b >= (int32_t)neg_r)\n        return publish_sphere_ax(1);",
+                    "    b = x - z;\n    if ((int32_t)b >= (int32_t)r)\n        return publish_sphere_ax(0);\n    if ((int32_t)b > (int32_t)neg_r)\n        return publish_sphere_ax(1);"),
+    "eye-scale-x": ("    M32(g + to[i]) = (uint32_t)u;", "    M32(g + to[i]) = (uint32_t)u + 1;"),
+    "eye-carry": ("    M32(g + 0x1c) = (uint32_t)ov;", "    M32(g + 0x1c) = (uint32_t)ov ^ 1;"),
+    "eye-from-overflow": ("                n++;", "                n += 2;"),
+    "obj-scale-bsr": ("    bsr = m == 0 ? 0 : 31 - (uint32_t)__builtin_clz(m);   /* bsr leaves ecx when 0 */",
+                      "    bsr = m == 0 ? 1 : 31 - (uint32_t)__builtin_clz(m);   /* bsr leaves ecx when 0 */"),
+    "obj-scale-shift": ("    M32(g + 0x320) >>= M16(V(0x206f9159)) & 31;", "    M32(g + 0x320) >>= (M16(V(0x206f9159)) + 1) & 31;"),
+    "obj-scale-view": ("    view = M32(g + 0x1198);\n    if (M32(view + 0x14) != 0) {",
+                       "    view = M32(g + 0x1198);\n    if (M32(view + 0x14) == 0) {"),
+    "obj-again-flag": ("    M32(g + 0x320) = M32(esi + 8);", "    M32(g + 0x320) = M32(esi + 8) + 1;"),
+    "check-range": ("                uint16_t r4 = M16(p + 4);\n                uint16_t d4d = M16(g + 0xd4d);\n\n                if (r4 < d4d)",
+                    "                uint16_t r4 = M16(p + 4);\n                uint16_t d4d = M16(g + 0xd4d);\n\n                if (r4 <= d4d)"),
+    "mirror-sphere-ax": ("    SET_AX(in);", "    SET_AX(in + 1);"),
+    "mirror-eye-cx": ("    SET_CX(n);\n}", "    SET_CX(n + 1);\n}"),
+    "mirror-sphere-ecx": ("    ecx = y;\n}", "    ecx = y + 1;\n}"),
+}
+G2O_BASELINE_EDITS = {
+    "place-scale-lo": ("    M32(edi + 0x320) = ebx;", "    M32(edi + 0x320) = ebx + 1;"),
+    "place-scale-hi": ("    M16(edi + 0xe04) = 0;\n    M8(edi + 0x31c) = BL;",
+                       "    M16(edi + 0xe04) = 0;\n    M8(edi + 0x31c) = BL + 1;"),
+    "queue-from-entry": ("    M16(ebx + 0x2fe) = AX;", "    M16(ebx + 0x300) = AX;"),
+    "rel-range-count": ("    M16(edi + 0xe04) -= 1;", "    M16(edi + 0xe04) -= 2;"),
+    "sphere-out": ("    b = edx - eax;\n    ebx = b;\n    if ((int32_t)b >= (int32_t)ebp) OUT_",
+                   "    b = edx - eax;\n    ebx = b;\n    if ((int32_t)b > (int32_t)ebp) OUT_"),
+    "sphere-part": ("    b = edx - eax;\n    ebx = b;\n    if ((int32_t)b >= (int32_t)ebp) OUT_\n    if ((int32_t)b >= (int32_t)esi) PART_",
+                    "    b = edx - eax;\n    ebx = b;\n    if ((int32_t)b >= (int32_t)ebp) OUT_\n    if ((int32_t)b > (int32_t)esi) PART_"),
+    "eye-scale-x": ("        M32(edi + to[i]) = eax;", "        M32(edi + to[i]) = eax + 1;"),
+    "eye-carry": ("    M32(edi + 0x1c) = eax;", "    M32(edi + 0x1c) = eax ^ 1;"),
+    "eye-from-overflow": ("                n++;", "                n += 2;"),
+    "obj-scale-bsr": ("    ecx = 0;\n    if (ebx != 0)", "    ecx = 1;\n    if (ebx != 0)"),
+    "obj-scale-shift": ("    M32(eax + 0x320) >>= CL & 31;", "    M32(eax + 0x320) >>= (CL + 1) & 31;"),
+    "obj-scale-view": ("    eax = M32(eax + 0x1198);\n    if (M32(eax + 0x14) != 0) {",
+                       "    eax = M32(eax + 0x1198);\n    if (M32(eax + 0x14) == 0) {"),
+    "obj-again-flag": ("    eax = M32(esi + 8);\n    M32(edi + 0x320) = eax;",
+                       "    eax = M32(esi + 8);\n    M32(edi + 0x320) = eax + 1;"),
+    "check-range": ("        if (AX < M16(edi + 0xd4d))", "        if (AX <= M16(edi + 0xd4d))"),
+    "one-shot-xchg": ("    SET_AX(M16(esi + 8));                       /* xchg [esi+8],ax / cwde */",
+                      "    SET_AX(M16(esi + 8) + 1);                       /* xchg [esi+8],ax / cwde */"),
+}
+G2O_ROWS = [
+    ("place-scale-lo", "D", r"GLOBAL \+0x32[01]:"), ("place-scale-hi", "D", r"GLOBAL \+0x31c:"),
+    ("queue-from-entry", "D", r"GLOBAL \+0x2f[ef]:"), ("rel-range-count", "D", r"GLOBAL \+0xe0[45]:"),
+    ("sphere-out", "L", r"sphere-edge-r 1876 \d+ key:"), ("sphere-part", "L", r"sphere-edge-neg-r 187a \d+ key:"),
+    ("eye-scale-x", "L", r"eyeoffs-\S+ \S+ \d+ gcdc:"), ("eye-carry", "D", r"GLOBAL \+0x1c:"),
+    ("eye-from-overflow", "L", r"tile-\S+ \S+ \d+ ecx:"), ("obj-scale-bsr", "L", r"objscale-\S+ \S+ \d+ i9159:"),
+    ("obj-scale-shift", "L", r"objscale-\S+ \S+ \d+ g320:"), ("obj-scale-view", "L", r"objscale-\S+ \S+ \d+ g320:"),
+    ("obj-again-flag", "L", r"again-\S+ \S+ \d+ g320:"), ("check-range", "L", r"check-\S+ \S+ \d+ i9126:"),
+    ("one-shot-xchg", "L", r"check-\S+ \S+ \d+ g2fc:"), ("mirror-sphere-ax", "L", r"queue-\S+ \S+ \d+ eax:"),
+    ("mirror-eye-cx", "L", r"tile-\S+ \S+ \d+ ecx:"), ("mirror-sphere-ecx", "L", r"queue-\S+ \S+ \d+ ecx:"),
+]
+G2O_UNSCORED = ()
+POSITION_D = frozenset(name for name, lane, _ in POSITION_ROWS + G2O_ROWS if lane == "D")
+POSITION_WITNESS = {name: witness for name, _, witness in POSITION_ROWS + G2O_ROWS}
+
+
 def position_entries(source_text, lane="D"):
-    """The g2n rows of one lane for this source's form (D: scored here, plus the unscored rel-alt-early)."""
+    """The g2n and g2o rows of one lane for this source's form (D: scored here, plus rel-alt-early)."""
     typed = POSITION_TYPED in source_text
     edits = POSITION_CANDIDATE_EDITS if typed else POSITION_BASELINE_EDITS
     names = [name for name, row_lane, _ in POSITION_ROWS if row_lane == lane]
     if lane == "D":
         names += list(POSITION_UNSCORED)
-    return {name: (name, *edits[name]) for name in names if name in edits}
+    rows = {name: (name, *edits[name]) for name in names if name in edits}
+    typed_o = G2O_TYPED in source_text
+    g2o = G2O_CANDIDATE_EDITS if typed_o else G2O_BASELINE_EDITS
+    for name, row_lane, _ in G2O_ROWS:
+        if row_lane != lane or name not in g2o:
+            continue
+        rows[name] = (name, *g2o[name])
+    return rows
 
 
 def position_witness(name, output):

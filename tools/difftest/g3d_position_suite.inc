@@ -7,7 +7,10 @@
 
 enum position_kind {
     POS_REL, POS_UNPACK, POS_DIST, POS_EYE, POS_TURN, POS_TURN_TWICE, POS_BOX, POS_TBOX, POS_BUILD, POS_QUEUE, POS_TILE,
-    POS_REL_TURN   /* relative, then the turned basis: the cache relative clears is the one the basis reads */
+    POS_REL_TURN,  /* relative, then the turned basis: the cache relative clears is the one the basis reads */
+    POS_OBJECT, POS_SCALE, POS_SPHERE, POS_EYE_OFFSETS, POS_CHECK,
+    POS_TILE_GRID, POS_TILE_OP,  /* the tile callers of eye_from_offsets: eb106 (reads CX) and ea9d0 (discards it) */
+    POS_AGAIN                    /* op_object_again (0x83): the tests and eye again at the scale dword at +8 */
 };
 
 struct position_vector {
@@ -23,8 +26,14 @@ struct position_vector {
     double k;                        /* a synthetic fd8c0 (0: the CD's own) */
 };
 
+/* the range-boundary vectors' geometry and measured distance word (see their comment) */
+#define CHECK_LAT 0x000001230000ull
+#define CHECK_LON 0ull
+#define CHECK_ALT 0ull
+#define CHECK_D4D 0x0123u   /* G+d4d for CHECK_LAT: CHECK_LAT >> 16 */
+
 #define POS_ME(x) ((x) & 0xffffffffffffull)
-#define POSITION_MAX_VECTORS 128   /* 97 used; position_add() refuses to overflow */
+#define POSITION_MAX_VECTORS 160   /* g2n's 97 plus the g2o object/placement vectors; position_add() refuses to overflow */
 static struct position_vector position_vectors[POSITION_MAX_VECTORS];
 static unsigned position_count;
 
@@ -265,6 +274,181 @@ static void position_build_vectors(void)
         v->ref[1] = 0x000000ff0000ull;
         v->flags = (uint16_t)i, v->depth = 1, v->heading = 0x2000;
     }
+    {
+        /* POS_OBJECT: the queue entry's three 48-bit offsets and its distance, at several offsets into the queue */
+        static const struct { const char *name; uint64_t lon, alt, lat; uint32_t dist; uint16_t off; } obj[] = {
+            {"object-from-zero", 0x000012340000ull, 0x000056780000ull, 0x00009abc0000ull, 0x12345678, 0},
+            {"object-from-borrow", 0x000000000001ull, 0x000100000000ull, 0x800000000000ull, 0x7fffffff, 0x2c},
+            {"object-from-sign", 0x000000001000ull, 0xfffff0000000ull, 0x000000002000ull, 0, 0x58},
+        };
+
+        for (unsigned i = 0; i < sizeof obj / sizeof *obj; i++) {
+            v = position_add(obj[i].name, POS_OBJECT);
+            v->other[1] = obj[i].lon, v->other[2] = obj[i].alt, v->other[0] = obj[i].lat;
+            v->basis[0] = obj[i].dist;
+            v->words[0] = obj[i].off;
+        }
+    }
+    {
+        /* POS_SPHERE: every outcome 0/1/2 including the b >= +-r edges.  The view rows are the diagonal
+         * (0x4000,0,0 / 0,0x4000,0 / 0,0,0x4000), so x = -ox/2, y = -oy/2, z = -oz/2; r = 0x100*0xb504f334>>32 = 0xb5. */
+        static const struct { const char *name; int32_t ox, oy, oz; uint16_t radius; } sph[] = {
+            {"sphere-out-z", 0, 0, 0x200, 0x100},       /* z = -0x100 behind */
+            {"sphere-out-x", -0x400, 0, 0, 0x100},      /* x = 0x200 far */
+            {"sphere-part-x", -0x160, 0, 0, 0x100},     /* x = 0xb0 in [-r, r) */
+            {"sphere-part-x-neg", 0x160, 0, 0, 0x100},  /* x = -0xb0 */
+            {"sphere-whole", 0, 0, -0x400, 0x100},      /* z = 0x200, x = y = 0 */
+            {"sphere-edge-r", -0x16a, 0, 0, 0x100},     /* x = r exactly -> out */
+            {"sphere-edge-neg-r", 0x16a, 0, 0, 0x100},  /* x = -r exactly -> part */
+        };
+
+        for (unsigned i = 0; i < sizeof sph / sizeof *sph; i++) {
+            v = position_add(sph[i].name, POS_SPHERE);
+            v->other[1] = (uint64_t)(int64_t)sph[i].ox << 16;
+            v->other[2] = (uint64_t)(int64_t)sph[i].oy << 16;
+            v->other[0] = (uint64_t)(int64_t)sph[i].oz << 16;
+            v->words[0] = sph[i].radius;
+            v->words[1] = 0x4000, v->words[2] = 0, v->words[3] = 0;    /* x row */
+            v->words[4] = 0, v->words[5] = 0x4000, v->words[6] = 0;    /* y row */
+            v->words[7] = 0, v->words[8] = 0, v->words[9] = 0x4000;    /* z row */
+        }
+    }
+    {
+        /* POS_EYE_OFFSETS: 48-bit borrow into CX/DX and sign change, at the scale G+320 */
+        static const struct { const char *name; uint64_t lon, alt, lat; uint32_t scale; } eo[] = {
+            {"eyeoffs-plain", 0x000012340000ull, 0x000056780000ull, 0x00009abc0000ull, 0x10000},
+            {"eyeoffs-borrow", 0x000000000001ull, 0x000100000000ull, 0x800000000000ull, 0x10000},
+            {"eyeoffs-sign", 0x000000001000ull, 0xfffff0000000ull, 0x000000002000ull, 0x12345678},
+            {"eyeoffs-zero", 0, 0, 0, 0x10000},
+            {"eyeoffs-overflow", 0x7fffffffffffull, 0x7fffffffffffull, 0x7fffffffffffull, 0xffffffff},
+        };
+
+        for (unsigned i = 0; i < sizeof eo / sizeof *eo; i++) {
+            v = position_add(eo[i].name, POS_EYE_OFFSETS);
+            v->other[1] = eo[i].lon, v->other[2] = eo[i].alt, v->other[0] = eo[i].lat;
+            v->basis[0] = eo[i].scale;
+        }
+    }
+    {
+        /* POS_SCALE: the bsr-zero quirk (all three offset dwords zero), a shift, the +0xd42 >= 8 view branch, and the
+         * +0x14 range/radius paths.  words[4] = shift at +8, words[1] = target, words[2] = range, words[3] = radius. */
+        static const struct { const char *name; uint32_t lo, mid, hi; uint16_t shift, range, radius, view, d4f; } sc[] = {
+            {"objscale-bsr-zero", 0, 0, 0, 0xfffb, 0, 0, 0, 0},
+            {"objscale-shift", 0x12345678, 0x9abcdef0, 0x0fedcba9, 0x10, 0, 0, 0, 0},
+            {"objscale-view", 0x12345678, 0x9abcdef0, 0x0fedcba9, 0x08, 0, 0, 1, 0},
+            {"objscale-range", 0x12345678, 0x9abcdef0, 0x0fedcba9, 0x10, 0x0001, 0, 0, 0},
+            {"objscale-radius", 0x12345678, 0x9abcdef0, 0x0fedcba9, 0x10, 0, 0x0001, 0, 0},
+            {"objscale-target", 0x12345678, 0x9abcdef0, 0x0fedcba9, 0x10, 0, 0, 0, 1},
+        };
+
+        for (unsigned i = 0; i < sizeof sc / sizeof *sc; i++) {
+            v = position_add(sc[i].name, POS_SCALE);
+            v->basis[1] = sc[i].lo, v->basis[2] = sc[i].mid, v->basis[3] = sc[i].hi;
+            v->basis[0] = 0x1234;
+            v->basis[4] = sc[i].view;
+            v->words[4] = sc[i].shift, v->words[1] = 0x0000, v->words[2] = sc[i].range, v->words[3] = sc[i].radius;
+            v->flags = (uint16_t)(sc[i].d4f << 8);
+        }
+    }
+    {
+        /* POS_CHECK: 0x3a (var, unpack 0) and 0x3c (packed, unpack 1), one-shot word at +8 (words[4]) 0 vs nonzero,
+         * the range (words[2]/d4f) and radius (words[3]) paths. */
+        static const struct { const char *name; uint16_t unpack, oneshot, range, radius; } chk[] = {
+            {"check-var-relative", 0, 0, 0, 0},
+            {"check-var-oneshot", 0, 0x0003, 0, 0},
+            {"check-var-range", 0, 0, 0x0001, 0},
+            {"check-var-radius", 0, 0, 0, 0x0001},
+            {"check-packed-relative", 1, 0, 0, 0},
+            {"check-packed-oneshot", 1, 0x0003, 0, 0},
+            {"check-packed-range", 1, 0, 0x0001, 0},
+            {"check-packed-radius", 1, 0, 0, 0x0001},
+        };
+
+        for (unsigned i = 0; i < sizeof chk / sizeof *chk; i++) {
+            v = position_add(chk[i].name, POS_CHECK);
+            v->unpack = chk[i].unpack;
+            v->other[0] = 0x00002d000000ull, v->other[1] = 0x000001000000ull, v->other[2] = 0x000000123456ull;
+            v->words[4] = chk[i].oneshot;
+            v->words[1] = 0x0000, v->words[2] = chk[i].range, v->words[3] = chk[i].radius;
+            v->flags = 0;
+        }
+    }
+    {
+        /* POS_CHECK at the range boundary (var form only: the packed form unpacks a different geometry, and the range
+         * test is one shared statement in the candidate / one site in the baseline).  The routine runs object_distance
+         * on the vector's own record, so the range word is made equal to the result.  G+d4c is the low dword of the
+         * distance, which for other[0] = CHECK_LAT is CHECK_LAT >> 8 (measured on the CD): G+d4d = 0x0123, G+d4f = 0,
+         * so the range test is reached.  The retail `cmp ax,[d4d]; jb` falls through at range == d4d and takes the
+         * target one below it; a `<=` takes the target at the boundary too, which only the PC after the handler
+         * (i9126) shows. */
+        static const struct { const char *name; uint16_t unpack, range; } cb[] = {
+            {"check-var-bound", 0, CHECK_D4D},
+            {"check-var-below", 0, CHECK_D4D - 1},
+        };
+
+        for (unsigned i = 0; i < sizeof cb / sizeof *cb; i++) {
+            v = position_add(cb[i].name, POS_CHECK);
+            v->unpack = cb[i].unpack;
+            v->other[0] = CHECK_LAT, v->other[1] = CHECK_LON, v->other[2] = CHECK_ALT;
+            v->words[4] = 0;
+            v->words[1] = 0x0000, v->words[2] = cb[i].range, v->words[3] = 0;
+            v->flags = 0;
+        }
+    }
+    {
+        /* POS_AGAIN: op_object_again writes G+0x320 from the dword at +8 (words[4], words[5]) and then runs the
+         * object tests.  again-reject leaves through the range test (words[2] != 0 with G+d4f != 0 preset, so the
+         * distance is not recomputed and +0x320 still holds what the handler wrote); again-eye reaches the eye
+         * (the offsets at G+0x2ff.. and the scale read by eye_from_offsets). */
+        static const struct { const char *name; uint16_t range, d4f; } ag[] = {
+            {"again-reject", 0x0001, 1},
+            {"again-eye", 0, 0},
+        };
+
+        for (unsigned i = 0; i < sizeof ag / sizeof *ag; i++) {
+            v = position_add(ag[i].name, POS_AGAIN);
+            v->basis[1] = 0x12345678, v->basis[2] = 0x9abcdef0, v->basis[3] = 0x0fedcba9;
+            v->basis[0] = 0x1234;
+            v->basis[4] = 0;
+            v->words[1] = 0x0000, v->words[2] = ag[i].range, v->words[3] = 0;
+            v->words[4] = 0x2345, v->words[5] = 0x0001;       /* the scale dword at +8 */
+            v->flags = (uint16_t)(ag[i].d4f << 8);
+        }
+    }
+    {
+        /* POS_TILE_GRID: tile_scatter_grid, the tile caller of eye_from_offsets at eb106 that reads CX.  The mode
+         * (words[0]) is 0, so the scale (basis[0]) is used times 16.  Overflowing offsets leave CX != 0 and skip
+         * grid_cells; small ones leave CX == 0 and run it: the detail mask is 0, so every cell seeds the generator at
+         * 0x206fdc06 and returns before the building code, and that state (recorded for this kind) shows the cells ran. */
+        static const struct { const char *name; uint64_t lon, alt, lat; uint32_t scale; uint16_t mode; } tg[] = {
+            {"tile-grid-overflow", 0x7fffffffffffull, 0x7fffffffffffull, 0x7fffffffffffull, 0x10000, 0},
+            {"tile-grid-cells", 0x000000120000ull, 0x000000030000ull, 0x000000050000ull, 0x10000, 0},
+        };
+
+        for (unsigned i = 0; i < sizeof tg / sizeof *tg; i++) {
+            v = position_add(tg[i].name, POS_TILE_GRID);
+            v->other[1] = tg[i].lon, v->other[2] = tg[i].alt, v->other[0] = tg[i].lat;
+            v->basis[0] = tg[i].scale;
+            v->words[0] = tg[i].mode;
+        }
+    }
+    {
+        /* POS_TILE_OP: op_tile, the tile caller of eye_from_offsets at ea9d0 that discards CX.  The program's eleven
+         * operand words live at position_pc+2..+0x16; word[1] (0x206fdc1e) = 0x22 so the mode-22 branch is taken and
+         * the low byte is nonzero (no early return); word[9] (0x206f91e1) = 0 so the detail loop breaks at once. */
+        static const struct { const char *name; uint64_t lon, alt, lat; uint32_t scale; } to[] = {
+            {"tile-op", 0x000012340000ull, 0x000056780000ull, 0x00009abc0000ull, 0x10000},
+        };
+
+        for (unsigned i = 0; i < sizeof to / sizeof *to; i++) {
+            v = position_add(to[i].name, POS_TILE_OP);
+            v->other[1] = to[i].lon, v->other[2] = to[i].alt, v->other[0] = to[i].lat;
+            v->basis[0] = to[i].scale;
+            v->words[0] = 0x0000, v->words[1] = 0x0022, v->words[2] = 0x0300, v->words[3] = 0x0000;
+            v->words[4] = 0x0300, v->words[5] = 0x0000, v->words[6] = 0x0000, v->words[7] = 0x0000;
+            v->words[8] = 0x0000, v->words[9] = 0x0000, v->words[10] = 0x0000;
+        }
+    }
 }
 
 #define POSITION_TRAP(address) {address, 0, 0, 0, 0}
@@ -277,6 +461,18 @@ static struct flat_trap position_traps[] = {
     POSITION_TRAP(0x206f1fb1), POSITION_TRAP(0x206f2005), POSITION_TRAP(0x206f200c), POSITION_TRAP(0x206f200e),
     POSITION_TRAP(0x206f2126), POSITION_TRAP(0x206f2135), POSITION_TRAP(0x206e5eec), POSITION_TRAP(0x206e5f35),
     POSITION_TRAP(0x206e997e), POSITION_TRAP(0x206e99db), POSITION_TRAP(0x206eb553),
+    /* g2o object placement and visibility: entries, interiors, and the mirror call sites */
+    POSITION_TRAP(0x206e6189), POSITION_TRAP(0x206e6286), POSITION_TRAP(0x206e62a1), POSITION_TRAP(0x206e62c3),
+    POSITION_TRAP(0x206e62f4), POSITION_TRAP(0x206e6318), POSITION_TRAP(0x206e631f), POSITION_TRAP(0x206e6334),
+    POSITION_TRAP(0x206e634e), POSITION_TRAP(0x206e639f), POSITION_TRAP(0x206e63a1), POSITION_TRAP(0x206e63df),
+    POSITION_TRAP(0x206e63ee), POSITION_TRAP(0x206e6409), POSITION_TRAP(0x206e642a), POSITION_TRAP(0x206e643b),
+    POSITION_TRAP(0x206e645c), POSITION_TRAP(0x206e646d), POSITION_TRAP(0x206e648e), POSITION_TRAP(0x206e1774),
+    POSITION_TRAP(0x206e17d2), POSITION_TRAP(0x206e1802), POSITION_TRAP(0x206e1832), POSITION_TRAP(0x206e1871),
+    POSITION_TRAP(0x206e1876), POSITION_TRAP(0x206e187a), POSITION_TRAP(0x206e6606), POSITION_TRAP(0x206e666b),
+    POSITION_TRAP(0x206e6715), POSITION_TRAP(0x206e6731), POSITION_TRAP(0x206e6775), POSITION_TRAP(0x206e6260),
+    POSITION_TRAP(0x206e6bdf), POSITION_TRAP(0x206e6494), POSITION_TRAP(0x206e6c28), POSITION_TRAP(0x206e64ed),
+    POSITION_TRAP(0x206e658a), POSITION_TRAP(0x206e632a), POSITION_TRAP(0x206e655f), POSITION_TRAP(0x206e65db),
+    POSITION_TRAP(0x206e5f71), POSITION_TRAP(0x206ea9d5), POSITION_TRAP(0x206eb10b),
     /* UTIL +0x2c, +0x48, +0x4c entries, filled in at setup: keyed by the CD call site their arguments name */
     POSITION_TRAP(0), POSITION_TRAP(0), POSITION_TRAP(0),
 };
@@ -364,6 +560,20 @@ static void position_record_regs(const char *trap, const uint32_t r[7], uint32_t
     position_bytes("g2fc", position_g + 0x2fc, 0x20);
     position_bytes("gd4c", position_g + 0xd4c, 4);
     position_bytes("g5b0", position_g + 0x5b0, 0x18);
+    if (position_vector && position_vector->kind >= POS_OBJECT) {
+        position_bytes("g320", position_g + 0x320, 4);
+        position_bytes("gcdc", position_g + 0xcdc, 0xc);
+        position_bytes("ge04", position_g + 0xe04, 2);
+        position_bytes("g1c", position_g + 0x1c, 4);
+        position_bytes("g1280", position_g + 0x1280, 6);
+        position_bytes("i9159", cur->image + 0x159, 2);
+        position_bytes("i917c", cur->image + 0x17c, 2);
+        position_bytes("id21c", cur->image + 0x121c, 4);
+    }
+    if (position_vector && position_vector->kind == POS_TILE_GRID) {
+        position_bytes("ifdc06", cur->image + 0x4c06, 4);     /* the cells' generator */
+        position_bytes("ifdc61", cur->image + 0x4c61, 0xc);   /* the offsets kept for the cells */
+    }
     printf("\n");
     position_records++;
 #ifdef G3D_POSITION_NEGATIVE
@@ -546,6 +756,99 @@ static void position_setup(const struct position_vector *v)
         w16(position_g + 0xcf2, 0x0100);
         break;
     }
+    case POS_OBJECT: {
+        uint8_t *queue = position_base + 0x6000, *entries = position_base + 0x6200;
+
+        w32(image + 0x487c, program_address(queue));
+        w32(queue, 4), w32(queue + 4, 0), w32(queue + 8, program_address(queue + 0x100));
+        w32(queue + 0x10, program_address(entries));
+        position_put48(entries + v->words[0] + 0xe, v->other[1]);   /* longitude at +0xe/+0x10 */
+        position_put48(entries + v->words[0] + 0x16, v->other[2]);  /* altitude at +0x16/+0x18 */
+        position_put48(entries + v->words[0] + 0x1e, v->other[0]);  /* latitude at +0x1e/+0x20 */
+        w32(entries + v->words[0] + 4, v->basis[0]);                /* distance at +4 */
+        break;
+    }
+    case POS_SCALE:
+    case POS_AGAIN:
+        for (unsigned i = 0; i < 6; i++)
+            w16(position_pc + 2 * i, v->words[i]);   /* target +2, range +4, radius +6, shift +8 */
+        w16(position_g + 0xd44, (uint16_t)v->basis[0]);
+        w32(position_g + 0x2ff, v->basis[1]);
+        w32(position_g + 0x30b, v->basis[2]);
+        w32(position_g + 0x317, v->basis[3]);
+        w32(position_g + 0x1198, program_address(position_base + 0x3000));
+        w32(position_base + 0x3000 + 0x14, v->basis[4]);   /* view +0x14 */
+        w16(position_g + 0xd4d, (uint16_t)v->flags);       /* range against the distance's top word */
+        position_g[0xd4f] = (uint8_t)(v->flags >> 8);
+        break;
+    case POS_SPHERE:
+        position_put48(position_g + 0x2fe, v->other[1]);
+        position_put48(position_g + 0x30a, v->other[2]);
+        position_put48(position_g + 0x316, v->other[0]);
+        w16(position_g + 0x2fc, 0x5a5a);
+        w16(position_g + 0xce8, v->words[1]);    /* the view rows: x m0/m1/m2 */
+        w16(position_g + 0xcee, v->words[2]);
+        w16(position_g + 0xcf4, v->words[3]);
+        w16(position_g + 0xcea, v->words[4]);    /* y m0/m1/m2 */
+        w16(position_g + 0xcf0, v->words[5]);
+        w16(position_g + 0xcf6, v->words[6]);
+        w16(position_g + 0xcec, v->words[7]);    /* z m0/m1/m2 */
+        w16(position_g + 0xcf2, v->words[8]);
+        w16(position_g + 0xcf8, v->words[9]);
+        break;
+    case POS_EYE_OFFSETS:
+        position_put48(position_g + 0x2fe, v->other[1]);
+        position_put48(position_g + 0x30a, v->other[2]);
+        position_put48(position_g + 0x316, v->other[0]);
+        w16(position_g + 0x2fc, 0x5a5a);
+        w32(position_g + 0x320, v->basis[0]);              /* the scale */
+        break;
+    case POS_CHECK:
+        for (unsigned i = 0; i < 6; i++)
+            w16(position_pc + 2 * i, v->words[i]);   /* +2 target, +4 range, +6 radius, +8 one-shot, +0xa index/pos */
+        if (v->unpack) {
+            position_put48(position_pc + 0xa, v->other[0]);   /* the packed position at +0xa (0x3c) */
+            position_put48(position_pc + 0x10, v->other[1]);
+            position_put48(position_pc + 0x16, v->other[2]);
+        } else {
+            w32(image + 0x6950 + (uint32_t)(int32_t)(int16_t)v->words[5] * 4, program_address(position_record));
+        }
+        position_put_point(position_record, v->other);
+        {
+            uint8_t *queue = position_base + 0x6000, *entries = position_base + 0x6200;
+
+            w32(image + 0x487c, program_address(queue));
+            w32(queue, 4), w32(queue + 4, 0), w32(queue + 8, program_address(queue + 0x100));
+            w32(queue + 0x10, program_address(entries));
+            position_put48(entries + v->words[4] + 0xe, v->other[1]);
+            position_put48(entries + v->words[4] + 0x16, v->other[2]);
+            position_put48(entries + v->words[4] + 0x1e, v->other[0]);
+            w32(entries + v->words[4] + 4, v->basis[0]);
+        }
+        w16(position_g + 0xd4d, (uint16_t)v->flags);
+        position_g[0xd4f] = (uint8_t)(v->flags >> 8);
+        break;
+    case POS_TILE_GRID:
+        position_put48(position_g + 0x2fe, v->other[1]);
+        position_put48(position_g + 0x30a, v->other[2]);
+        position_put48(position_g + 0x316, v->other[0]);
+        w16(position_g + 0x2fc, 0x5a5a);
+        w32(position_g + 0x320, v->basis[0]);              /* the scale; tile_scatter_grid replaces it */
+        w16(image + 0x4c1c, v->words[0]);                  /* the mode at 0x206fdc1c */
+        w16(image + 0x4c6d, 0);                            /* the detail mask: no cell builds */
+        break;
+    case POS_TILE_OP:
+        for (unsigned i = 0; i < 11; i++)
+            w16(position_pc + 2 * (i + 1), v->words[i]);   /* the eleven operand words at +2..+0x16 */
+        position_put48(position_g + 0x2fe, v->other[1]);
+        position_put48(position_g + 0x30a, v->other[2]);
+        position_put48(position_g + 0x316, v->other[0]);
+        w16(position_g + 0x2fc, 0x5a5a);
+        w32(position_g + 0x320, v->basis[0]);              /* the scale */
+        w16(image + 0x4c4b, 1);                            /* the detail table's first word: break the loop */
+        w16(image + 0x1d9, 0), w16(image + 0x1db, 0), w16(image + 0x1dd, 0);   /* the ground height words */
+        w16(image + 0x17c, 0);                             /* 0x206f917c off: tile_mode_22 is trivial */
+        break;
     }
     if (v->kind == POS_BUILD) {
         for (unsigned i = 0; i < 12; i++)
@@ -557,6 +860,9 @@ static const uint32_t position_cd[] = {
     [POS_REL] = 0x206e686c, [POS_UNPACK] = 0x206e6816, [POS_DIST] = 0x206e694a, [POS_EYE] = 0x206e69cd,
     [POS_TURN] = 0x206e6aa8, [POS_TURN_TWICE] = 0x206e6aa8, [POS_BOX] = 0x206f1fb0, [POS_TBOX] = 0x206f200d,
     [POS_BUILD] = 0x206e997d, [POS_QUEUE] = 0, [POS_TILE] = 0x206eb552, [POS_REL_TURN] = 0x206e686c,
+    [POS_OBJECT] = 0x206e6189, [POS_SCALE] = 0x206e6606, [POS_SPHERE] = 0x206e1774,
+    [POS_EYE_OFFSETS] = 0x206e63ee, [POS_CHECK] = 0x206e64ed,
+    [POS_TILE_GRID] = 0x206eaffe, [POS_TILE_OP] = 0x206ea8b2, [POS_AGAIN] = 0x206e6c28,
 };
 
 /* Poisoned high halves for every register a routine may leave (0x49 is called with them). */
@@ -583,13 +889,18 @@ static void position_call(const struct position_vector *v, unsigned call)
     call_nargs = 0;
     if (v->kind == POS_REL || v->kind == POS_UNPACK)
         regs_in[0] = program_address(position_record);
-    if (v->kind == POS_BOX || v->kind == POS_TBOX || v->kind == POS_BUILD)
+    if (v->kind == POS_OBJECT || v->kind == POS_SPHERE)
+        regs_in[0] = v->words[0];   /* the queue offset, or the sphere radius */
+    if (v->kind == POS_BOX || v->kind == POS_TBOX || v->kind == POS_BUILD ||
+        v->kind == POS_SCALE || v->kind == POS_CHECK || v->kind == POS_TILE_OP || v->kind == POS_AGAIN)
         regs_in[4] = program_address(position_pc);
     if (v->kind == POS_QUEUE) {
         call_target = r32(cur->link + 0x38);
         call_nargs = 2;
         call_args[0] = program_address(position_model);
         call_args[1] = 0x6b657931u;
+    } else if (v->kind == POS_CHECK) {
+        call_target = v->unpack ? 0x206e658a : 0x206e64ed;
     } else {
         call_target = position_cd[v->kind];
     }
@@ -603,7 +914,8 @@ static void position_call(const struct position_vector *v, unsigned call)
         } else {
             for (unsigned i = 0; i < 7; i++)
                 *position_modeled[i] = regs_in[i];
-            if (v->kind == POS_BOX || v->kind == POS_TBOX || v->kind == POS_BUILD)
+            if (v->kind == POS_BOX || v->kind == POS_TBOX || v->kind == POS_BUILD ||
+                v->kind == POS_SCALE || v->kind == POS_CHECK || v->kind == POS_AGAIN)
                 lookup(call_target)();
             else
                 call_ours(v->kind, regs_in[0]);

@@ -368,6 +368,14 @@
 - Timing: 10:49:13 against the 3–4 h target. The queue reuse plan (T1–T6) records its bindings but skips nothing (`SKIPS_WIRED = False`); T1's binding checks less than the spec lists and must be completed before any skip is wired. A faster queue remains open work.
 - The g2n queue's inherited g2m caller/device/spot/program probes run with masked pairing (user, 2026-12-19). A later slice that relocates G3D code reuses `masked_probes_lib.py`; one that changes those probes' record formats must extend its recognised formats, because unrecognised code addresses fail.
 
+## Story 1.9g2o (2026-12-20)
+
+- source_spec: `docs/implementation/spec-1-9g2o-g3d-object-placement-and-visibility.md`
+- Register mirrors to delete when their callers are converted: `publish_sphere_ax` (AX = 0/1/2) and `publish_sphere_ecx` (ECX = y, the `+0x38` sphere-reject exit) in `sphere_in_eye` (owner g2x), and `publish_eye_offsets_cx` (CX = n) in `eye_from_offsets` (owner g2s; read by `tile_scatter_grid`, discarded by `op_tile`).
+- The three deleted `eax = object_distance()` publications (`op_object_scale`, `place_object`, `object_check`) stay deleted; `object_distance`'s GLOBAL `+0xd4c` store is kept via `(void)object_distance()`.
+- "Dead" register residues are dead in the companion lane, the default walk at N=2000, g2m's stock pass and one N=20000 run, not in every reachable state.
+- Evidence: the lane is 0-differ-verified over 2428 keys (g2n keys byte-identical); the full queue passed 2026-12-22 (`/media/steve/Data/openfs98/p19g2o/run.xSfrN9/queue.done`, seal `2aeb7ef4`); see the spec's Verification section.
+
 ## Deferred from: FRAMELOCK +0x10 flag-word fix (2026-12-18)
 
 - source_spec: `docs/implementation/spec-framelock-linkage-flag-word.md`

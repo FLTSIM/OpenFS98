@@ -276,7 +276,7 @@ STATIC = {
     'host': summary('hostdiff', count=False),
     'window': summary('windowdiff'), 'winmsg': summary('winmsgdiff'), 'reality': summary('realitydiff'),
     'analysis': summary('analysisdiff'), 'mpchat': summary('mpchatdiff'), 'controls': summary('controlsdiff'),
-    'g3d': summary('g3ddiff'),
+    'g3d': summary('g3ddiff'), 'ftol': summary('ftoldiff'),
     'gauges': Lane([r'scenario \d+ op \d+ side 1 callback mismatch',
                     r'scenario \d+ op \d+ \.data\+%s: %s != %s' % (HEXP, HEXP, HEXP),
                     r'clamp mismatch: .*'],

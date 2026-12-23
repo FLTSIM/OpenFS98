@@ -6006,7 +6006,7 @@ uint16_t __stdcall sim1_service_word(uint8_t *out)
 }
 
 /* 0x220117c0, Linkage +0x2c, stdcall: the ticks counted (+0x17a4) as a double, times R152f0
- * (1/2). Returns 0. */
+ * (2^-15). Returns 0. */
 uint32_t __stdcall sim1_service_scaled(double *out)
 {
     *out = (double)((long double)SI32(0x17a4) * RF64(0x152f0));
@@ -6042,3 +6042,64 @@ long double sim1_service_wind(void)
 {
     return sim1_x87(SF64(0x640));
 }
+
+#if defined(FS98_RETAIL_ABI)
+/* Retail's volatile registers at three more exits (CHAIN hands a callback's edx to the next one):
+ * +0x04 init: edx the high dword of the last record word's _ftol (0x22010caf).
+ * +0x08 deinit: edx +0x1760; ecx +0x1764, or +0x1c80 when that was copied to GLOBAL +0x278.
+ * The situation callback with nothing to do: eax the message, ecx and edx kept; a load of another
+ * tag: eax the tag, ecx the event, edx kept. +0x1778 is set first, and the tag read once, before the C's
+ * handler can change it (0x22010dad, 0x22010db7). Its other exits are the C's (docs/open-differences.md). */
+uint32_t sim1_record_words_high(void)
+{
+    return (uint32_t)((uint64_t)sim1_ftol64((long double)SF64(0x13b0) * SF64(0x728)) >> 32);
+}
+__asm__(".text\n"
+        ".globl _sim1_linkage_init\n"
+        "_sim1_linkage_init:\n"
+        "    call _sim1_init_core\n"
+        "    pushl %eax\n"
+        "    pushl %ecx\n"
+        "    call _sim1_record_words_high\n"
+        "    movl %eax, %edx\n"
+        "    popl %ecx\n"
+        "    popl %eax\n"
+        "    ret\n"
+        ".globl _sim1_linkage_deinit\n"
+        "_sim1_linkage_deinit:\n"
+        "    call _sim1_deinit_core\n"
+        "    movl _sim1_data, %ecx\n"
+        "    movl 0x1760(%ecx), %edx\n"
+        "    cmpl $1, 0x604(%eax)\n"
+        "    je 1f\n"
+        "    movl 0x1764(%ecx), %ecx\n"
+        "    ret\n"
+        "1:  movl 0x1c80(%ecx), %ecx\n"
+        "    ret\n"
+        ".globl _sim1_linkage_situation@8\n"
+        "_sim1_linkage_situation@8:\n"
+        "    movl 4(%esp), %eax\n"
+        "    cmpl $0x23, %eax\n"
+        "    je 2f\n"
+        "    cmpl $0x22, %eax\n"
+        "    jne 1f\n"
+        "    movl 8(%esp), %ecx\n"
+        "    movl _sim1_data, %eax\n"
+        "    movl $1, 0x1778(%eax)\n"
+        "    movl (%ecx), %eax\n"
+        "    cmpl $0x5a, %eax\n"
+        "    je 2f\n"
+        "    cmpl $0x38e, %eax\n"
+        "    je 2f\n"
+        "1:  pushl %eax\n"
+        "    pushl %ecx\n"
+        "    pushl %edx\n"
+        "    pushl 20(%esp)\n"
+        "    pushl 20(%esp)\n"
+        "    call _sim1_situation_message@8\n"
+        "    popl %edx\n"
+        "    popl %ecx\n"
+        "    popl %eax\n"
+        "    ret $8\n"
+        "2:  jmp _sim1_situation_message@8\n");
+#endif

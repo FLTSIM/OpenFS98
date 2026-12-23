@@ -2,7 +2,7 @@
 title: 'Story 1.9j1: SIM1''s entries leave retail''s registers, _ftol is explicit, and the register check cannot pass empty'
 type: 'refactor'
 created: '2026-12-21'
-status: 'ready-for-dev'
+status: 'done'
 baseline_commit: 'main after 1.10c1 lands (traced at 2744ad472481b87e1ac08f148b1426b04aedab99)'
 route: 'dispatch'
 review_loop_iteration: 1
@@ -127,16 +127,16 @@ Every row was caught in the pilot, by exit 1 or by a counted difference.
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] Run `sim1diff` on the unchanged `bin/SIM1.sim`, and the new `sim1rdiff` on the unchanged routines. Record the failures. The first is slot `18`, `integer registers/ESP`.
-- [ ] `src/sim1/sim1_native.c`, `sim1_small.c`, `sim1_internal.h`, `sim1_routines.h`: the nine adapters under `FS98_RETAIL_ABI`, direct binding otherwise, and the comments.
-- [ ] `tools/difftest/sim1rdiff.c`: enter init, deinit and the situation callback directly on our side, and compare eax, ecx and edx whole on the paths in the second table. Seed `+0x1760`, `+0x1764` and `+0x1c80` with three different nonzero values in at least half of deinit's cases; the snapshots mostly hold zeros. Fail if a path in the table was not reached.
-- [ ] `tools/difftest/sim1diff.c`: the `native` argument.
-- [ ] `include/fs98/ftol.h`; use it in VIEWS and SIMSUI when the ABI is off. Gate `s_ftol` and its lookup with the asm.
-- [ ] `tools/difftest/ftoldiff.c` and a `ftoldiff-run` target. It compiles the real `views_runtime.c` and `simsui_textart.c`, with the ABI on and off, and calls their adapters with three live x87 values. It fails if no value was negative, or if VIEWS had none past 32 bits or none indefinite.
-- [ ] `tools/reg_contracts.py`, `tools/reg_contracts.sh`, and a small test with the seven broken cases. The pilot only searched for verdicts other than `same`, so a missing one passed; count one `same` per requested flight instead.
-- [ ] `cmake/targets.cmake`: `sim1diff-run` and `sim1-regression-run` also run the shipped `SIM1.sim` in all three orders, and an ABI-off build with `native`.
-- [ ] `tools/sim1_breaks.py`, `tools/sim1r_breaks.py`: the rows above, with an unbroken run first.
-- [ ] Docs:
+- [x] Run `sim1diff` on the unchanged `bin/SIM1.sim`, and the new `sim1rdiff` on the unchanged routines. Record the failures. The first is slot `18`, `integer registers/ESP`.
+- [x] `src/sim1/sim1_native.c`, `sim1_small.c`, `sim1_internal.h`, `sim1_routines.h`: the nine adapters under `FS98_RETAIL_ABI`, direct binding otherwise, and the comments.
+- [x] `tools/difftest/sim1rdiff.c`: enter init, deinit and the situation callback directly on our side, and compare eax, ecx and edx whole on the paths in the second table. Seed `+0x1760`, `+0x1764` and `+0x1c80` with three different nonzero values in at least half of deinit's cases; the snapshots mostly hold zeros. Fail if a path in the table was not reached.
+- [x] `tools/difftest/sim1diff.c`: the `native` argument.
+- [x] `include/fs98/ftol.h`; use it in VIEWS and SIMSUI when the ABI is off. Gate `s_ftol` and its lookup with the asm.
+- [x] `tools/difftest/ftoldiff.c` and a `ftoldiff-run` target. It compiles the real `views_runtime.c` and `simsui_textart.c`, with the ABI on and off, and calls their adapters with three live x87 values. It fails if no value was negative, or if VIEWS had none past 32 bits or none indefinite.
+- [x] `tools/reg_contracts.py`, `tools/reg_contracts.sh`, and a small test with the seven broken cases. The pilot only searched for verdicts other than `same`, so a missing one passed; count one `same` per requested flight instead.
+- [x] `cmake/targets.cmake`: `sim1diff-run` and `sim1-regression-run` also run the shipped `SIM1.sim` in all three orders, and an ABI-off build with `native`.
+- [x] `tools/sim1_breaks.py`, `tools/sim1r_breaks.py`: the rows above, with an unbroken run first.
+- [x] Docs:
   - `docs/modules/sim1.md`: the exits; correct `:590-601`.
   - `docs/open-differences.md`: the remaining SIM1 rows. Also say that the 2026-11-01 register sweep never saw CHAIN, FE or WINDOW.
   - `docs/tools.md`: new counts, and what the register check's exit code means.
@@ -163,6 +163,19 @@ Every row was caught in the pilot, by exit 1 or by a counted difference.
   - The CPU flags at SIM1's exits are not compared. Retail's copies leave them alone and the adapters do not.
   - Init's ecx matches because both sides leave the host copy's leftover there. GCC could change that; the new `sim1rdiff` comparison would then fail.
   - Third-party modules were not searched for a reader of a callback's edx.
+
+**Results (2026-12-23, `SIM1.sim` 2a292908, all evidence in `/media/steve/Data/openfs98/p19j1`):**
+- **In the game:** `sim1native-flights` 74 match, 0 differ, 0 nondeterministic, 0 did not run. `tools/reg_contracts.sh SIM1`: `+0x04` and `+0x38` compared, 0 findings, exit 0 (`ingame/`).
+- **Harnesses:** `sim1diff-run` and `sim1-regression-run` pass at N=20000, shipped and ABI-off, in three orders. `sim1rdiff-run`: 372000 comparisons, 0 differ. `ftoldiff-run`: 0 differ.
+- **`sim1rdiff` at N=20000:** the same 22 of 3,720,000 comparisons differ before and after this story, none in the situation callback (`docs/open-differences.md`).
+- **Breaks:** `sim1-breaks` 36/36, `ftoldiff-breaks` 11/11, `sim1r-breaks` 892 of 893 (`gpass-steer`). The last review then changed `sim1rdiff.c` and added `message-fault`. The 12 added rows and the four `smsg` rows were run on that version, 16/16; the other 878 rows were not run again.
+- **Identity:** `SIM1.sim` is the only shipped file that differs. The register check's test and the lints pass.
+
+## Implementation Notes
+
+- The ABI-off criterion says that none of the three files has asm that names a general register. SIM1's existing `_CIpow`, `_CIasin` and `_CIacos` helpers (`sim1_internal.h`) do name eax, ecx and edx, as clobbers only. GCC needs them, because the C runtime's functions may change those registers; no value passes through them. They are unchanged.
+- `sim1r-breaks` has a tenth row, `message-order`: the event's tag read before `+0x1778` is set. Retail sets it first (`22010dad`, then `22010db7`). `sim1rdiff` puts some events on that word, and some at an address that cannot be read.
+- An eleventh row, `message-reread`: the tag read again after the handler. Retail reads it once, and a load clears or sets memory that the event may lie on. `sim1rdiff` puts some events there. The adapter stores `+0x1778` and picks the exit before it jumps to the C body, which stores the same 1 again. So that the adapter's store cannot hide a C body without its own (row `smsg-mark`), `sim1rdiff` also enters the C body directly and compares its state, services, faults, stack and x87 with retail's. A twelfth row, `message-fault`, is a C body that faults only when entered directly.
 
 ## Later slices
 

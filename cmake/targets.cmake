@@ -101,11 +101,14 @@ ofs_target(sim1
   )
 
 ofs_target(sim1-regression-run
-  DEPENDS difftests
+  DEPENDS openfs98 difftests
   COMMANDS
     [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O2 -Wall -Wextra -Iinclude -Isrc/sim1 -Ibin/sim1-diff -shared -Wl,--disable-dynamicbase -Wl,--image-base,0x22000000 -o bin/sim1-diff/SIM1_PARTIAL.DLL src/sim1/sim1.c src/sim1/sim1_stack.S src/sim1/sim1_state_stack.S src/sim1/sim1_velocity.S src/sim1/sim1.def]==]
     [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O2 -Wall -Wextra -Iinclude -Isrc/sim1 -Ibin/sim1-diff -shared -Wl,--disable-dynamicbase -Wl,--image-base,0x22000000 -o bin/sim1-diff/SIM1_STATE_TEST.DLL src/sim1/sim1.c src/sim1/sim1_stack.S src/sim1/sim1_state_stack.S src/sim1/sim1_velocity.S tools/sim1_state_test.def]==]
     [==[for order in retail-first ours-first relocate@SEMI@ do WINEPREFIX="$PWD/bin/sim1-diff/wineprefix" WINEARCH=win32 WINEDEBUG=-all flock bin/sim1-diff/wine.lock timeout 180s wine bin/sim1-diff/sim1diff.exe ${N:-20000} $order bin/sim1-diff/SIM1_PARTIAL.DLL || exit $?@SEMI@ WINEPREFIX="$PWD/bin/sim1-diff/wineprefix" WINEARCH=win32 WINEDEBUG=-all flock bin/sim1-diff/wine.lock timeout 180s wine bin/sim1-diff/sim1statediff.exe ${N:-20000} $order bin/sim1-diff/SIM1_STATE_TEST.DLL || exit $?@SEMI@ done]==]
+    [==[python3 -B tools/check_sim1_bindings.py bin/SIM1.sim on]==]
+    [==[python3 -B tools/check_sim1_bindings.py bin/sim1-diff/SIM1_abi_off.sim off]==]
+    [==[for order in retail-first ours-first relocate@SEMI@ do WINEPREFIX="$PWD/bin/sim1-diff/wineprefix" WINEARCH=win32 WINEDEBUG=-all flock bin/sim1-diff/wine.lock timeout 180s wine bin/sim1-diff/sim1diff.exe ${N:-20000} $order bin/SIM1.sim || exit $?@SEMI@ WINEPREFIX="$PWD/bin/sim1-diff/wineprefix" WINEARCH=win32 WINEDEBUG=-all flock bin/sim1-diff/wine.lock timeout 180s wine bin/sim1-diff/sim1diff.exe ${N:-20000} $order bin/sim1-diff/SIM1_abi_off.sim native || exit $?@SEMI@ done]==]
   )
 
 ofs_target(sim1rdiff-run
@@ -1975,12 +1978,15 @@ ofs_target(sim1air-run
   )
 
 ofs_target(sim1diff-run
-  DEPENDS difftests
+  DEPENDS openfs98 difftests
   COMMANDS
     [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O2 -Wall -Wextra -Iinclude -Isrc/sim1 -Ibin/sim1-diff -shared -Wl,--disable-dynamicbase -Wl,--image-base,0x22000000 -o bin/sim1-diff/SIM1_PARTIAL.DLL src/sim1/sim1.c src/sim1/sim1_stack.S src/sim1/sim1_state_stack.S src/sim1/sim1_velocity.S src/sim1/sim1.def]==]
     [==[WINEPREFIX="$PWD/bin/sim1-diff/wineprefix" WINEARCH=win32 WINEDEBUG=-all flock bin/sim1-diff/wine.lock timeout 180s wine bin/sim1-diff/sim1diff.exe ${N:-20000} retail-first]==]
     [==[WINEPREFIX="$PWD/bin/sim1-diff/wineprefix" WINEARCH=win32 WINEDEBUG=-all flock bin/sim1-diff/wine.lock timeout 180s wine bin/sim1-diff/sim1diff.exe ${N:-20000} ours-first]==]
     [==[WINEPREFIX="$PWD/bin/sim1-diff/wineprefix" WINEARCH=win32 WINEDEBUG=-all flock bin/sim1-diff/wine.lock timeout 180s wine bin/sim1-diff/sim1diff.exe ${N:-20000} relocate]==]
+    [==[python3 -B tools/check_sim1_bindings.py bin/SIM1.sim on]==]
+    [==[python3 -B tools/check_sim1_bindings.py bin/sim1-diff/SIM1_abi_off.sim off]==]
+    [==[for order in retail-first ours-first relocate@SEMI@ do WINEPREFIX="$PWD/bin/sim1-diff/wineprefix" WINEARCH=win32 WINEDEBUG=-all flock bin/sim1-diff/wine.lock timeout 180s wine bin/sim1-diff/sim1diff.exe ${N:-20000} $order bin/SIM1.sim || exit $?@SEMI@ WINEPREFIX="$PWD/bin/sim1-diff/wineprefix" WINEARCH=win32 WINEDEBUG=-all flock bin/sim1-diff/wine.lock timeout 180s wine bin/sim1-diff/sim1diff.exe ${N:-20000} $order bin/sim1-diff/SIM1_abi_off.sim native || exit $?@SEMI@ done]==]
   )
 
 ofs_target(sim1rdiff
@@ -2161,6 +2167,20 @@ ofs_target(views-smoke
   DEPENDS openfs98
   COMMANDS
     [==[bash tools/run_viewsdiff.sh --smoke]==]
+  )
+
+ofs_target(ftoldiff-run
+  DEPENDS
+  COMMANDS
+    [==[python3 -B tools/build_ftoldiff.py]==]
+    [==[for build in views-on views-off simsui-on simsui-off@SEMI@ do WINEDEBUG=-all timeout 600 wine bin/ftol-diff/$build.exe ${N:-20000} || exit $?@SEMI@ done]==]
+  )
+
+ofs_target(ftoldiff-breaks
+  DEPENDS
+  COMMANDS
+    [==[python3 -B tools/break_select.py --target ftoldiff-breaks]==]
+    [==[python3 -B tools/ftol_breaks.py]==]
   )
 
 ofs_target(views-ui-breaks

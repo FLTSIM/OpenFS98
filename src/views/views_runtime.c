@@ -5,6 +5,8 @@
 #include <string.h>
 #include "views_objects.h"
 #include "views_unwind.h"
+#include "../../include/fs98/retail_abi.h"
+#include "../../include/fs98/ftol.h"
 
 #define TC FS98_VIEWS_THISCALL
 #define SC FS98_VIEWS_STDCALL
@@ -24,7 +26,10 @@ static void *s_import_functions[sizeof(s_import_bindings) / sizeof(s_import_bind
 static void *s_vtable[60];
 static uint8_t s_extension[0x14];
 static uint32_t s_module, s_resource_module;
-static void *s_ftol, *s_scan, *s_compare;
+#if defined(FS98_RETAIL_ABI)
+static void *s_ftol;
+#endif
+static void *s_scan, *s_compare;
 struct fs98_views_import { uint32_t id; void *link; };
 struct fs98_views_linkage {
     uint32_t id; void (*init)(void), (*deinit)(void); void *reserved;
@@ -109,9 +114,13 @@ static int32_t rt_scan_float(const char *text, float *value)
 { return ((int32_t (*)(const char *, const char *, ...))s_scan)(text, "%f", value); }
 static int64_t rt_float_to_integer(long double value)
 {
+#if defined(FS98_RETAIL_ABI)
     uint32_t low, high;
     __asm__ volatile("fldt %3\n\tcall *%2" : "=a"(low), "=d"(high) : "r"(s_ftol), "m"(value) : "ecx", "cc", "memory", "st");
     return (int64_t)(((uint64_t)high << 32) | low);
+#else
+    return fs98_ftol(value);
+#endif
 }
 static int32_t rt_compare(const char *left, const char *right)
 { return ((int32_t (*)(const char *, const char *))s_compare)(left, right); }
@@ -195,10 +204,15 @@ static int views_bind(void)
         const struct fs98_views_virtual_binding *binding = &s_virtual_bindings[index];
         s_vtable[binding->slot] = binding->import_index < 0 ? binding->local : s_import_functions[binding->import_index];
     }
+#if defined(FS98_RETAIL_ABI)
     s_ftol = (void *)GetProcAddress(GetModuleHandleA("msvcrt.dll"), "_ftol");
+#endif
     s_scan = (void *)GetProcAddress(GetModuleHandleA("msvcrt.dll"), "sscanf");
     s_compare = (void *)GetProcAddress(GetModuleHandleA("msvcrt.dll"), "_mbscmp");
-    if (!s_ftol || !s_scan || !s_compare) return 0;
+#if defined(FS98_RETAIL_ABI)
+    if (!s_ftol) return 0;
+#endif
+    if (!s_scan || !s_compare) return 0;
     fs98_views_set_services(&s_services);
     fs98_views_set_object_services(&s_object_services, s_vtable, rt_slot(0x745c));
     return 1;

@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
+#include "../../include/fs98/retail_abi.h"
 #include "../../include/fs98/divide.h"     /* retail divides into overflow and by zero; the host repairs it */
 
 extern uint8_t *sim1_data;
@@ -95,8 +96,8 @@ static inline int16_t sim1_fistp16(long double value)
     __asm__("fistps %0" : "=m"(result) : "t"(value) : "st");
     return result;
 }
-/* MSVCRT's _ftol: truncated (fistp qword under round-to-zero), the low 32 bits */
-static inline int32_t sim1_ftol(long double value)
+/* MSVCRT's _ftol: truncated (fistp qword under round-to-zero) */
+static inline int64_t sim1_ftol64(long double value)
 {
     uint16_t control, chop;
     int64_t result;
@@ -107,8 +108,10 @@ static inline int32_t sim1_ftol(long double value)
     __asm__ volatile("fldcw %0" : : "m"(chop));
     __asm__ volatile("fistpll %0" : "=m"(result) : "t"(value) : "st");
     __asm__ volatile("fldcw %0" : : "m"(control));
-    return (int32_t)result;
+    return result;
 }
+/* its low 32 bits, all that SIM1 uses */
+static inline int32_t sim1_ftol(long double value) { return (int32_t)sim1_ftol64(value); }
 /* MSVCRT's x87 helpers, the same routines retail imports (set at load: sim1_crt_*) */
 extern void *sim1_crt_cipow, *sim1_crt_ciacos, *sim1_crt_ciasin;
 /* _CIpow: st1 to the power st0, both popped, the result in st0 */

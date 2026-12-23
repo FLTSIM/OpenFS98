@@ -141,6 +141,11 @@ struct operation {
 #define OPS(rva, name, shape, x87_in, extra, edi_global, esi_kind, ...) {rva, name, #name, x87_in, extra, 0, edi_global, esi_kind, ARG_ANY, {__VA_ARGS__}, shape}
 #define OPN(rva, name, shape, x87_in, extra, narrow, edi_global, esi_kind, ...) {rva, name, #name, x87_in, extra, narrow, edi_global, esi_kind, ARG_ANY, {__VA_ARGS__}, shape}
 #define OPB(rva, name, shape, x87_in, extra, edi_global, ebx_kind, ...) {rva, name, #name, x87_in, extra, 0, edi_global, ARG_ANY, ebx_kind, {__VA_ARGS__}, shape}
+/* an entry the host or CHAIN calls: ours is entered as retail's is, with no adapter between, so the
+ * registers compared are the ones it leaves */
+#define DIRECT 0x100u
+#define OPD(rva, entry, shape, ...) {rva, (void *)entry, #entry, 0, DIRECT, 0, 1, ARG_ANY, ARG_ANY, {__VA_ARGS__}, shape}
+#define IN_DATA(offset) (BASE + DATA_RVA + (offset))
 /* for the operations' shapers: the fixture's .data and GLOBAL, the entry state */
 #define FD8(offset) (*(uint8_t *)(s_fixture.data + (offset)))
 #define FD16(offset) (*(uint16_t *)(s_fixture.data + (offset)))
@@ -802,6 +807,7 @@ static DWORD WINAPI watchdog(void *unused)
     }
     return 0;
 }
+static void *s_plain;           /* set: our side enters this C function, not the operation's adapter */
 static __attribute__((noinline)) void run(void)
 {
     const struct routine_info *info = routine(CURRENT.rva);
@@ -823,7 +829,8 @@ static __attribute__((noinline)) void run(void)
     __asm__ volatile("movl %%fs:0, %0" : "=r"(s_saved_seh));
     if (__builtin_setjmp(s_jump) == 0) {
         s_running = 1;
-        sim1r_invoke(s_side ? (void *)sim1r_ours_entry : (void *)(uintptr_t)(BASE + CURRENT.rva), &in);
+        sim1r_invoke(!s_side ? (void *)(uintptr_t)(BASE + CURRENT.rva) :
+                     s_plain ? s_plain : CURRENT.extra_outputs & DIRECT ? (void *)CURRENT.ours : (void *)sim1r_ours_entry, &in);
         s_running = 0;
         s_results[s_side].esp_delta = s_exit_esp - s_entry_esp;
         put("returned esp+%x\n", s_results[s_side].esp_delta);
@@ -858,10 +865,37 @@ static void x87_log(const struct x87 *state, int condition_codes)
     }
     put("\n");
 }
+/* The exits where retail's eax, ecx and edx are definite (docs/modules/sim1.md): the three are compared
+ * whole there, and a run must reach each. The entries' other exits keep the callers' registers alone. */
+static const struct { uint32_t rva; const char *name; } s_exits[] = {
+    {0x1060, "init"}, {0x10a0, "deinit"}, {0x10a0, "deinit with +0x604 1"},
+    {0x10da0, "other message"}, {0x10da0, "load of another tag"},
+};
+#define EXITS (sizeof(s_exits) / sizeof(s_exits[0]))
+static uint32_t s_exit_counts[EXITS];
+_Static_assert(OP_COUNT == 186, "an operation was added or lost: change this count and docs/tools.md");
+static uint32_t whole_exit(void)        /* the current scenario's, or EXITS */
+{
+    uint32_t word;
+    switch (CURRENT.rva) {
+    case 0x1060: return 0;
+    case 0x10a0: memcpy(&word, s_initial.global + 0x604, 4); return word == 1 ? 2 : 1;
+    case 0x10da0:
+        if (s_arguments[0] == 0x23) return EXITS;
+        if (s_arguments[0] != 0x22) return 3;
+        if (!s_arguments[1]) return EXITS;              /* it faults */
+        if (s_arguments[1] == IN_DATA(0x1778)) return 4;        /* the tag read is the 1 just stored */
+        memcpy(&word, s_arguments[1] - IN_DATA(0) < DATA_SIZE ? s_initial.data + (s_arguments[1] - IN_DATA(0)) :
+               (const uint8_t *)&s_initial + (s_arguments[1] - (uint32_t)(uintptr_t)s_live), 4);
+        return word == 0x5a || word == 0x38e ? EXITS : 4;
+    default: return EXITS;
+    }
+}
 static void result_log(void)
 {
     const struct routine_info *info = routine(CURRENT.rva);
-    uint32_t outputs = (info ? info->outputs : 0xed) | CURRENT.extra_outputs;
+    int whole = whole_exit() < EXITS;
+    uint32_t outputs = (info ? info->outputs : 0xed) | CURRENT.extra_outputs | (whole ? 7 : 0);
     const uint32_t *values = (const uint32_t *)&s_results[s_side].regs;
     static const char *const names[8] = {"eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi"};
     uint32_t at;
@@ -869,7 +903,8 @@ static void result_log(void)
     for (at = 0; at < 8; ++at)
         if (at != 4 && outputs & (1u << at)) {
             put("%s", names[at]);
-            if (CURRENT.narrow & (1u << at)) put(" low %04x", values[at] & 0xffff);   /* callers use the low word */
+            if (whole && at < 3) put(" %x", values[at]);
+            else if (CURRENT.narrow & (1u << at)) put(" low %04x", values[at] & 0xffff);   /* callers use the low word */
             else describe(values[at]);
             put("\n");
         }
@@ -896,6 +931,24 @@ static int quiet_nans_only(void)
     }
     return 1;
 }
+/* The situation callback's C body, which native builds bind: entered directly it leaves the state and the log (services,
+ * faults, stack, x87) retail does. eax, ecx and edx are the adapter's where retail's are definite, and else the C's own. */
+static int plain_body(void)
+{
+    struct regs adapter = s_results[1].regs;
+    const struct regs *plain = &s_results[1].regs;
+    int same, whole = whole_exit() < EXITS;
+    s_plain = (void *)sim1_situation_message; run(); s_plain = 0;
+    if (whole) memcpy(&s_results[1].regs, &s_results[0].regs, 12);      /* not the C body's to leave: eax, ecx, edx */
+    result_log();
+    same = !memcmp(&s_retail_result, &s_fixture, sizeof(s_fixture)) && !strcmp(s_logs[0], s_logs[1]);
+    put("the C body entered directly\n");
+    if (!whole && !strstr(s_logs[1], "fault ") && (adapter.eax != plain->eax || adapter.ecx != plain->ecx || adapter.edx != plain->edx)) {
+        put("eax %x ecx %x edx %x, by the adapter %x %x %x\n", plain->eax, plain->ecx, plain->edx, adapter.eax, adapter.ecx, adapter.edx);
+        same = 0;
+    }
+    return same;
+}
 static int compare(void)
 {
     uint32_t at;
@@ -906,8 +959,11 @@ static int compare(void)
     s_side = 1; s_ours_timed_out = 0; run(); result_log();
     if (s_ours_timed_out && retail_took > 300) { ++s_unresolved; return 0; }
     ++s_comparisons;
+    at = whole_exit();
+    if (at < EXITS && strstr(s_logs[0], "\nedx") && strstr(s_logs[1], "\nedx")) ++s_exit_counts[at];     /* both returned */
     show();
-    if (!memcmp(&s_retail_result, &s_fixture, sizeof(s_fixture)) && !strcmp(s_logs[0], s_logs[1])) return 0;
+    if (!memcmp(&s_retail_result, &s_fixture, sizeof(s_fixture)) && !strcmp(s_logs[0], s_logs[1]) &&
+        (CURRENT.rva != 0x10da0 || plain_body())) return 0;
     if (s_injected_snan && !strcmp(s_logs[0], s_logs[1]) && quiet_nans_only()) { ++s_nan_collisions; return 0; }
     fprintf(stderr, "DIFFER scenario=%u op=%u (%s, %#x) seed=%x\n", s_scenario, s_operation, CURRENT.name, CURRENT.rva, s_seed);
     for (at = 0; at < sizeof(s_fixture); ++at)
@@ -1035,5 +1091,15 @@ int main(int argc, char **argv)
     printf("SIM1: %u scenarios, %u operations, %u comparisons, 0 differ; seed=%x snapshots=%u faults=%u timeouts=%u "
            "(retail's, not compared) max_calls=%u nan_collisions=%u\n",
         count, last - first + 1, s_comparisons, initial_seed, s_snapshot_count, s_faults, s_unresolved, s_max_calls, s_nan_collisions);
+    for (rng = 0; rng < EXITS; ++rng) {
+        for (s_operation = first; s_operation <= last && CURRENT.rva != s_exits[rng].rva; ++s_operation) {}
+        if (s_operation > last) {
+            if (first || last != OP_COUNT - 1) continue;    /* only a chosen range may lack an exit's operation */
+            fprintf(stderr, "SIM1 exit %s has no operation\n", s_exits[rng].name);
+            return 2;
+        }
+        printf("SIM1 exit %s: %u compared in eax, ecx and edx\n", s_exits[rng].name, s_exit_counts[rng]);
+        if (!s_exit_counts[rng]) { fprintf(stderr, "SIM1 exit %s was not reached\n", s_exits[rng].name); return 2; }
+    }
     return 0;
 }

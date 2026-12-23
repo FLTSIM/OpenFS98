@@ -261,6 +261,8 @@ def main_run():
         case("touch fe_library.c", lambda: b.touch("src/fe/fe_library.c"), ["bin/FE.DLL"])
         gau = sorted(f for f in os.listdir(b.p("src/gauges")) if f.endswith(".c"))[0]
         case("touch src/gauges/" + gau, lambda: b.touch("src/gauges/" + gau), [GAUGES] + HARNESSES)
+        case("touch sim1_small.c", lambda: b.touch("src/sim1/sim1_small.c"),
+             ["bin/SIM1.sim", "bin/sim1-diff/SIM1_abi_off.sim", "bin/sim1-diff/sim1rdiff.exe"])
         case("delete all_panels.inc", lambda: b.remove("bin/gauges-all/all_panels.inc"), [GAUGES] + HARNESSES)
         case("remove bin/gauges-all", lambda: b.remove("bin/gauges-all"), [GAUGES] + HARNESSES)
 

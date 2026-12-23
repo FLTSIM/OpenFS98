@@ -1007,13 +1007,42 @@ BREAKS = {
     ],
 }
 
+# Story 1.9j1: the adapters at the end of sim1_small.c that leave retail's eax, ecx and edx
+LINKAGE = [
+    ('deinit-edx', '    movl 0x1760(%ecx), %edx\\n', '    movl 0x1764(%ecx), %edx\\n', 400, 0x10a0),
+    ('deinit-ecx-branch', '0x604(%eax)\\n"\n        "    je 1f', '0x604(%eax)\\n"\n        "    jne 1f', 400, 0x10a0),
+    ('deinit-ecx-1764', '    movl 0x1764(%ecx), %ecx\\n', '    movl 0x1760(%ecx), %ecx\\n', 400, 0x10a0),
+    ('deinit-ecx-1c80', 'movl 0x1c80(%ecx), %ecx\\n', 'movl 0x1764(%ecx), %ecx\\n', 400, 0x10a0),
+    ('init-edx', '    movl %eax, %edx\\n', '', 400, 0x1060),
+    ('message-edx', '"    popl %edx\\n"\n        "    popl %ecx\\n"\n        "    popl %eax\\n"\n        "    ret $8',
+     '"    addl $4, %esp\\n"\n        "    popl %ecx\\n"\n        "    popl %eax\\n"\n        "    ret $8', 400, 0x10da0),
+    ('message-ecx', '"    popl %edx\\n"\n        "    popl %ecx\\n"\n        "    popl %eax\\n"\n        "    ret $8',
+     '"    popl %ecx\\n"\n        "    popl %edx\\n"\n        "    popl %eax\\n"\n        "    ret $8', 400, 0x10da0),
+    ('message-event', '    movl 8(%esp), %ecx\\n"\n        "    movl _sim1_data, %eax\\n"\n        "    movl $1, 0x1778(%eax)\\n"\n        "    movl (%ecx), %eax',
+     '    movl _sim1_data, %eax\\n"\n        "    movl $1, 0x1778(%eax)\\n"\n        "    movl 8(%esp), %eax\\n"\n        "    movl (%eax), %eax', 400, 0x10da0),
+    ('message-tag', '1:  pushl %eax\\n', '1:  pushl 4(%esp)\\n', 400, 0x10da0),
+    ('message-order', '"    movl $1, 0x1778(%eax)\\n"\n        "    movl (%ecx), %eax\\n"',
+     '"    pushl (%ecx)\\n"\n        "    movl $1, 0x1778(%eax)\\n"\n        "    popl %eax\\n"', 400, 0x10da0),
+    ('message-reread', '"    movl 8(%esp), %ecx\\n"\n        "    movl _sim1_data, %eax\\n"\n        "    movl $1, 0x1778(%eax)\\n"\n        "    movl (%ecx), %eax\\n"\n'
+     '        "    cmpl $0x5a, %eax\\n"\n        "    je 2f\\n"\n        "    cmpl $0x38e, %eax\\n"\n        "    je 2f\\n"',
+     '"    pushl %edx\\n    pushl 12(%esp)\\n    pushl 12(%esp)\\n    call _sim1_situation_message@8\\n"\n'
+     '        "    pushl %eax\\n    movl 16(%esp), %eax\\n    movl (%eax), %eax\\n"\n'
+     '        "    cmpl $0x5a, %eax\\n    je 3f\\n    cmpl $0x38e, %eax\\n    je 3f\\n"\n'
+     '        "    movl 16(%esp), %ecx\\n    addl $4, %esp\\n    popl %edx\\n    ret $8\\n"\n'
+     '        "3:  popl %eax\\n    addl $4, %esp\\n    ret $8\\n"', 400, 0x10da0),
+    # only the C body entered directly faults: the adapter has already stored the 1
+    ('message-fault', '        S32(0x1778) = 1;\n', '        uint32_t was = S32(0x1778);\n        S32(0x1778) = 1;\n'
+     '        if (was != 1 && event == sim1_data + 0x1778) __builtin_trap();\n', 400, 0x10da0),
+]
+BREAKS['sim1_small.c'] += LINKAGE
+
 
 def operation_index(root, rva):
     """The harness's index of the operation for a routine (its order in s_operations)."""
     import re
     text = (root / 'tools/difftest/sim1r_operations.inc').read_text()
     table = text[text.index('static struct operation s_operations[] = {'):]
-    rvas = [int(found, 16) for found in re.findall(r'OP[SNB]?\(0x([0-9a-f]+),', table)]
+    rvas = [int(found, 16) for found in re.findall(r'OP[SNBD]?\(0x([0-9a-f]+),', table)]
     return rvas.index(rva)
 
 
@@ -1028,16 +1057,32 @@ def prepare(w):
     w.run(['cmake', '--build', w.env['OFS_BUILD'], '--target', 'openfs98', 'difftests'], env=w.env, cwd=w.root)
 
 
+def harness_args(root, entry):
+    """sim1rdiff's arguments for a row: a rare edge's own scenario count, and the one routine it names"""
+    scenarios = os.environ.get('N', '400')
+    wanted = str(max(int(scenarios), entry[3])) if len(entry) > 3 else scenarios
+    op = str(operation_index(root, entry[4])) if len(entry) > 4 else None
+    return (wanted, '0x51e1', op, op) if op else (wanted,)
+
+
+def baseline(entries, w):
+    """The unbroken harness, on every argument list the rows use, or the run stops: no row counts against one that differs."""
+    subprocess.run(['tools/ofs', 'sim1rdiff'], cwd=w.root, env=w.env, check=True, stdout=subprocess.DEVNULL)
+    for args in sorted({harness_args(Path(w.root), entry) for _, entry in entries}):
+        run = subprocess.run(['wine', 'bin/sim1-diff/sim1rdiff.exe', *args], cwd=w.root, capture_output=True, text=True,
+                             env={**w.env, 'WINEDEBUG': '-all'})
+        if not bv.lane('sim1r').clean(run.returncode, run.stdout, run.stderr):
+            raise SystemExit(f'unbroken, {" ".join(args)}: exit {run.returncode}\n{run.stdout}{run.stderr}')
+    print('unbroken: clean', flush=True)
+
+
 def one(item, w):
     """One break rooted at w.root -> (caught, text); the suite's source is restored after it, whatever happens."""
     suite, entry = item
     name, before, after = entry[:3]
-    scenarios = os.environ.get('N', '400')
     root = Path(w.root)
     path = root / 'src/sim1' / suite
     original = ORIGINALS[suite]
-    wanted = str(max(int(scenarios), entry[3])) if len(entry) > 3 else scenarios   # a rare edge's own count
-    only_op = [str(operation_index(root, entry[4])), str(operation_index(root, entry[4]))] if len(entry) > 4 else []
     rec = dict(name=name, unit=suite, build_exit=None, exit=None, summary=None, differ=None)
     w.rec = rec
     if original.count(before) != 1:
@@ -1049,7 +1094,7 @@ def one(item, w):
         rec['build_exit'] = build.returncode
         if build.returncode:
             return False, f'{suite} {name}: does not build\n'
-        run = subprocess.run(['wine', 'bin/sim1-diff/sim1rdiff.exe', wanted] + (['0x51e1'] + only_op if only_op else []), cwd=w.root,
+        run = subprocess.run(['wine', 'bin/sim1-diff/sim1rdiff.exe', *harness_args(root, entry)], cwd=w.root,
                              capture_output=True, text=True, env={**w.env, 'WINEDEBUG': '-all'})
     finally:
         path.write_text(original)
@@ -1076,6 +1121,7 @@ def main():
     root = Path.cwd()
     for suite in suites:
         ORIGINALS[suite] = (root / 'src/sim1' / suite).read_text()
+    baseline(entries, break_pool.Serial())
     results = break_pool.go('sim1r', entries, one, pool_link=POOL_LINK, prereq=PREREQ, prepare=prepare)
     caught, total = sum(results), len(results)
     subprocess.run(['tools/ofs', 'sim1rdiff'], cwd=root)

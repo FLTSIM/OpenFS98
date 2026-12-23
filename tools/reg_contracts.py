@@ -13,12 +13,16 @@ retail game the callers are retail's, so the same call must leave the same thing
            pointer into the module's own data differs without meaning anything.
   x87      the depth of the x87 stack changed differently.
   CARRY    the carry flag came back differently; some assembly services return it.
+  not called in ours   retail called the slot and ours never did, so nothing was compared.
 
-Both are only meaningful while the run has not diverged, which tools/reg_contracts.sh reports.
+LEAVES and BREAKS are only meaningful while the run has not diverged, which tools/reg_contracts.sh reports.
 Registers holding unrelated leftovers reach a function without mattering, so differing input
 registers are not held against it.
+
+Exits 1 on a malformed, repeated or never called record, on a BREAKS, on a slot not called in ours, and when no slot was compared.
 """
 import collections
+import re
 import sys
 
 NAMES = ("eax", "ecx", "edx", "ebx", "esi", "edi", "ebp", "x87", "carry")
@@ -29,16 +33,22 @@ INTERNAL_FROM = {"DYNAMIC": 0x20}
 
 def read(path):
     table = {}
-    for line in open(path):
+    for number, line in enumerate(open(path), 1):
         field = line.split()
-        if len(field) != 4 + 2 * len(NAMES):
-            continue
-        table[(field[0], int(field[1], 16))] = {
-            "calls": int(field[2], 16),
-            "in": field[3],
-            "out": field[4::2],
-            "kept": [int(k, 16) for k in field[5::2]],
-        }
+        try:
+            if len(field) != 4 + 2 * len(NAMES) or not line.endswith("\n"):
+                raise ValueError("not a whole record")
+            if not all(re.fullmatch("[0-9a-f]{8}", f) for f in field[1:]):      # framelock.c's put_hex
+                raise ValueError("not eight hex digits")
+            key, calls = (field[0], int(field[1], 16)), int(field[2], 16)
+            kept = [int(k, 16) for k in field[5::2]]
+            if key in table:
+                raise ValueError("a second record of the slot")
+            if not calls or max(kept) > calls:
+                raise ValueError("no calls, or more kept than called")
+        except ValueError as error:
+            sys.exit("BAD RECORD %s:%d: %s" % (path, number, error))
+        table[key] = {"calls": calls, "in": field[3], "out": field[4::2], "kept": kept}
     return table
 
 
@@ -49,6 +59,8 @@ def main():
         at = args.index("--module")
         module = args[at + 1].upper()
         del args[at:at + 2]
+    if module == "" or not args or len(args) % 2:
+        sys.exit("reg_contracts.py: needs pairs of logs, and a name after --module")
     found = collections.defaultdict(set)
     calls = collections.Counter()
     for retail_path, ours_path in zip(args[0::2], args[1::2]):
@@ -75,7 +87,11 @@ def main():
         order = sorted(found[key], key=lambda s: (not s.startswith("BREAKS"), s))
         print("%s +0x%02x (%d calls): %s" % (key[0], key[1], calls[key], ", ".join(order)))
     print("%d of %d slots called have a finding" % (len(found), len(calls) + len([k for k in found if k not in calls])))
-    return 1 if any(s.startswith("BREAKS") for v in found.values() for s in v) else 0
+    print("compared: " + " ".join("%s+0x%02x" % key for key in sorted(calls)))
+    if not calls:
+        print("NOTHING COMPARED: no slot%s was called on both sides" % (" of " + module if module else ""))
+        return 1
+    return 1 if any(s.startswith(("BREAKS", "not called")) for v in found.values() for s in v) else 0
 
 
 if __name__ == "__main__":

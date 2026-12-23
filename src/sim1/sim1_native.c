@@ -9,10 +9,9 @@
  * constants. Retail's MSVCRT imports (_CIpow, _CIacos, _CIasin; _ftol is sim1_ftol) are
  * found at attach, as retail's import table has them.
  *
- * Linkage entries leave the registers retail leaves for their callers (sim1_tables.inc: eax and
- * the callee-saved). Three leave the caller's eax, or its upper half, which C cannot say: the
- * descriptor (+0x18), the word (+0x28, its ax) and the wind (+0x38, its result in st0). They
- * go through the thunks below, which keep eax around the C. */
+ * In the retail build the six services, init, deinit and the situation callback go through
+ * adapters that leave retail's ecx and edx as well (below, and at the end of sim1_small.c);
+ * native builds bind the C functions themselves. */
 #include <windows.h>
 #include "fs98/image_end.h"
 #include <stdint.h>
@@ -30,11 +29,20 @@ struct sim1_native_image {
     uint8_t data[SIM1_DATA_SIZE - 0x94];
 };
 
-uint32_t __cdecl sim1_linkage_init(void);
-uint32_t __cdecl sim1_linkage_deinit(void);
-void __stdcall sim1_linkage_descriptor(uint8_t *out);
-uint32_t __stdcall sim1_linkage_word(uint8_t *out);
-void __cdecl sim1_linkage_wind(void);
+#if defined(FS98_RETAIL_ABI)
+void sim1_linkage_descriptor(void), sim1_linkage_word(void), sim1_linkage_scaled(void);
+void sim1_linkage_vector(void), sim1_linkage_reset(void), sim1_linkage_wind(void);
+#else
+#define sim1_linkage_init sim1_init_core
+#define sim1_linkage_deinit sim1_deinit_core
+#define sim1_linkage_situation sim1_situation_message
+#define sim1_linkage_descriptor sim1_service_descriptor
+#define sim1_linkage_word sim1_service_word
+#define sim1_linkage_scaled sim1_service_scaled
+#define sim1_linkage_vector sim1_service_vector
+#define sim1_linkage_reset sim1_service_reset
+#define sim1_linkage_wind sim1_service_wind
+#endif
 
 struct sim1_native_image sim1_native_image __attribute__((aligned(16))) = {
     {1, 0, 2, 0, 23, 0, 4, 0, 16, 0, 3, 0, 32, 0, 39, 0, 20, 0, 10, 0, 0, 0},
@@ -42,8 +50,8 @@ struct sim1_native_image sim1_native_image __attribute__((aligned(16))) = {
      (uintptr_t)sim1_linkage_descriptor, (uintptr_t)sim1_aircraft_setup,
      (uintptr_t)((uint8_t *)&sim1_native_image + 0x1150),
      (uintptr_t)((uint8_t *)&sim1_native_image + 0x1158),
-     (uintptr_t)sim1_linkage_word, (uintptr_t)sim1_service_scaled, (uintptr_t)sim1_service_vector,
-     (uintptr_t)sim1_service_reset, (uintptr_t)sim1_linkage_wind},
+     (uintptr_t)sim1_linkage_word, (uintptr_t)sim1_linkage_scaled, (uintptr_t)sim1_linkage_vector,
+     (uintptr_t)sim1_linkage_reset, (uintptr_t)sim1_linkage_wind},
     {
 #include "sim1_data.inc"
     }
@@ -64,35 +72,51 @@ uint8_t *sim1_data = (uint8_t *)&sim1_native_image;
 uint8_t *sim1_base = (uint8_t *)sim1_rdata - SIM1_RDATA_RVA;
 void *sim1_crt_cipow, *sim1_crt_ciacos, *sim1_crt_ciasin;
 uint32_t sim1_callbacks[3] = {(uint32_t)(uintptr_t)sim1_chain_tick, (uint32_t)(uintptr_t)sim1_engines_frame,
-                              (uint32_t)(uintptr_t)sim1_situation_message};
+                              (uint32_t)(uintptr_t)sim1_linkage_situation};
 
-/* +0x04 and +0x08: the C, as retail's entries are plain calls returning eax */
-uint32_t __cdecl sim1_linkage_init(void) { return sim1_init_core(); }
-uint32_t __cdecl sim1_linkage_deinit(void) { return sim1_deinit_core(); }
-
-/* +0x18 keeps the caller's eax; +0x28 sets only ax; +0x38 keeps eax, its result in st0 */
+#if defined(FS98_RETAIL_ABI)
+/* The services' exits, every register as retail's: +0x18 and +0x38 keep them all (+0x38's result is
+ * in st0), +0x28 sets only ax; +0x2c returns 0 with its pointer in ecx, +0x30 with its second in ecx
+ * and its third in edx; +0x34 sets only eax. */
+#define KEEP "    pushl %eax\n    pushl %ecx\n    pushl %edx\n"
+#define BACK "    popl %edx\n    popl %ecx\n    popl %eax\n"
 __asm__(".text\n"
-        ".globl _sim1_linkage_descriptor@4\n"
-        "_sim1_linkage_descriptor@4:\n"
-        "    pushl %eax\n"
-        "    pushl 8(%esp)\n"
-        "    call _sim1_service_descriptor@4\n"
-        "    popl %eax\n"
+        "_sim1_linkage_descriptor:\n" KEEP
+        "    pushl 16(%esp)\n"
+        "    call _sim1_service_descriptor@4\n" BACK
         "    ret $4\n"
-        ".globl _sim1_linkage_word@4\n"
-        "_sim1_linkage_word@4:\n"
-        "    pushl %eax\n"
-        "    pushl 8(%esp)\n"
+        "_sim1_linkage_word:\n" KEEP
+        "    pushl 16(%esp)\n"
         "    call _sim1_service_word@4\n"
-        "    movw %ax, (%esp)\n"
-        "    popl %eax\n"
+        "    movw %ax, 8(%esp)\n" BACK
         "    ret $4\n"
-        ".globl _sim1_linkage_wind\n"
-        "_sim1_linkage_wind:\n"
-        "    pushl %eax\n"
-        "    call _sim1_service_wind\n"
-        "    popl %eax\n"
+        "_sim1_linkage_scaled:\n"
+        "    pushl %edx\n"
+        "    pushl 8(%esp)\n"
+        "    call _sim1_service_scaled@4\n"
+        "    popl %edx\n"
+        "    movl 4(%esp), %ecx\n"
+        "    ret $4\n"
+        "_sim1_linkage_vector:\n"
+        "    pushl 12(%esp)\n"
+        "    pushl 12(%esp)\n"
+        "    pushl 12(%esp)\n"
+        "    call _sim1_service_vector@12\n"
+        "    movl 8(%esp), %ecx\n"
+        "    movl 12(%esp), %edx\n"
+        "    ret $12\n"
+        "_sim1_linkage_reset:\n"
+        "    pushl %ecx\n"
+        "    pushl %edx\n"
+        "    pushl 12(%esp)\n"
+        "    call _sim1_service_reset@4\n"
+        "    popl %edx\n"
+        "    popl %ecx\n"
+        "    ret $4\n"
+        "_sim1_linkage_wind:\n" KEEP
+        "    call _sim1_service_wind\n" BACK
         "    ret\n");
+#endif
 
 /* retail's entry (0x22001000): on attach, DisableThreadLibraryCalls; always TRUE */
 BOOL WINAPI sim1_native_entry(HINSTANCE instance, DWORD reason, LPVOID reserved)

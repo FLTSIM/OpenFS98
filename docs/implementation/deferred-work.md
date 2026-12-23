@@ -230,7 +230,7 @@
   send_race (MULTI-16 in `docs/retail-bugs.md`): latent only, not reachable through the dialogs. Retail reads the local player's id in the send thread without a null check (`20858a10`), and ours does too, so a packet queued before a session starts could make the new thread fault before the local player is created. Weather, Sync and Kick queue without a connected check, but MPDIALOG disables the first two while MULTIP's connected flag, block `+0x18`, is 0 (`2234422a`), and never enables Remove in the browser's details, whose mode is 0. The ABI-off probe met it because its stand-in pressed Kick there.
   evidence: `/media/steve/Data/openfs98/p19i1/implementer.md`; split from 1.9e on 2026-11-28 (user chose "Split, DYNAMIC first").
 - source_spec: none
-  summary: Story 1.9j: SIM1's inline wrappers (`sim1_native.c:73`), VIEWS' ftol (`views_runtime.c`), and the harness stubs and difftest assertions that still expect register values, become explicit.
+  summary: Story 1.9j (split on 2026-12-22 into 1.9j1 to 1.9j4, see the end of this file): SIM1's inline wrappers (`sim1_native.c:73`), VIEWS' ftol (`views_runtime.c`), and the harness stubs and difftest assertions that still expect register values, become explicit.
   evidence: split from 1.9e on 2026-11-28 (user chose "Split, DYNAMIC first").
 - source_spec: `docs/implementation/spec-1-9f2-hg2d-device-registers-explicit.md`
   summary: Story 1.9f2 implementation resolved. HG2D calls G3D for the quotient and derives the shift and remainder explicitly. Device output adapters are retail-only and the ABI-off exports use stdcall C entries.
@@ -405,3 +405,21 @@
 - source_spec: `docs/implementation/spec-1-10b3-demo-divides.md`
   summary: The repo's in-game scripts accept some incomplete runs. `tools/main_dialogs.sh` does not require the number of pictures, or fail when both sides miss a dialog. `tools/flights_play.sh` would pass two saved flights cut short in the same way. Both ignore the game's own exit status. `tools/drive/fsdialogs.c` counts the windows a fixed 2.5 s after each button, so a busy machine can give a false difference.
   evidence: code review 3 (`/media/steve/Data/openfs98/p110b3/codereview3/review.md`). The first dialogs run on 2026-12-21 failed on one extra `after cancel: 1 dialogs` in retail (`ingame/dialogs-run1.log`); the rerun of the same files passed. For 1.10b3 these points were checked by hand against the 2026-11-07 runs.
+
+## Deferred from: Story 1.9j1 (2026-12-22)
+
+- source_spec: `docs/implementation/spec-1-9j1-sim1-linkage-registers-and-ftol-explicit.md`
+  summary: Story 1.9j1 implemented. SIM1's six services, init, deinit and the situation callback's two plain exits leave retail's registers; VIEWS and SIMSUI use `include/fs98/ftol.h` with the ABI off; `tools/reg_contracts.sh` fails when it compared nothing.
+  evidence: `/media/steve/Data/openfs98/p19j1/implementer.md`.
+- source_spec: `docs/implementation/spec-1-9j1-sim1-linkage-registers-and-ftol-explicit.md`
+  summary: Story 1.9j2: FE's, CHAIN's and WINDOW's register findings, on which the default `tools/reg_contracts.sh` exits 1, and the functions of theirs that the flights do not call (`docs/implementation/spec-1-9j2-fe-chain-window-register-contracts.md`).
+  evidence: `~/openfs98-verify/framelock-fix/`.
+- source_spec: `docs/implementation/spec-1-9j1-sim1-linkage-registers-and-ftol-explicit.md`
+  summary: Story 1.9j3: native bodies for the last register entries (the crash and normal MDL entries, VIEWS' and HELP's stack entries, MAIN's `menu_listener`, `main_call_edi1` and `aircraft_box_entry`, the turn gauges' thunk, HG2D's `module_deinit`), and the ABI-off build of every shipped image as a check. FACIL and SOUND stay known failures there (`FS98_RETAIL_PTR`; Story 4.3).
+  evidence: `/media/steve/Data/openfs98/p19j/trace.md`.
+- source_spec: `docs/implementation/spec-1-9j1-sim1-linkage-registers-and-ftol-explicit.md`
+  summary: Story 1.9j4: register cover for the modules that the register check cannot reach (ADVDRV, WORLD, ALERTS, HELP, SIM, VIEWS, MP_DIALOG, OPTIONS). The passes of ALERTS, HELP, SIM and VIEWS in `bin/reg-contracts-dialogs.log` are withdrawn: no slot of theirs was called, so nothing was compared.
+  evidence: `/media/steve/Data/openfs98/p19j/trace.md`; `docs/implementation/spec-1-9j2-fe-chain-window-register-contracts.md`.
+- source_spec: `docs/implementation/spec-1-9j1-sim1-linkage-registers-and-ftol-explicit.md`
+  summary: `fs98_ftol` promises `_ftol`'s number, x87 stack and control word, not its exception flags. Whether the native build needs those belongs to the x87 policy, AD-20.
+  evidence: `tools/difftest/ftoldiff.c` leaves them out.

@@ -59,6 +59,7 @@ set(OFS_TOOLCHAIN win32-retail)
 #@ -fno-ipa-icf | cmake/targets.cmake | bin/difftest/WINDOW_ours.dll | - | 1 | difftest and break build of the module
 #@ -fno-tree-loop-distribute-patterns,-fno-tree-vectorize | cmake/steps/all.cmake | bin/simsui-native/*.o | src/simsui/*.c | 26 | the 24 loop-generated units and the two explicit compiles
 #@ -fno-tree-loop-distribute-patterns,-fno-tree-vectorize,-fno-math-errno | cmake/steps/all.cmake | bin/sim1-native/SIM1_ours.sim | src/sim1/sim1_native.c | 1 | SIM1 build
+#@ -fno-tree-loop-distribute-patterns,-fno-tree-vectorize,-fno-math-errno | cmake/steps/difftests.cmake | bin/sim1-diff/SIM1_abi_off.sim | bin/sim1-diff/abi-off/src/sim1/sim1_native.c | 1 | SIM1 without the retail ABI
 #@ -fno-tree-loop-distribute-patterns,-fno-tree-vectorize,-fno-math-errno | cmake/steps/difftests.cmake | bin/sim1-diff/sim1rdiff.exe | tools/difftest/sim1rdiff.c | 1 | SIM1R harness
 #@ -fno-tree-loop-distribute-patterns,-fno-tree-vectorize | cmake/steps/difftests.cmake | bin/simsui-diff/simsuidiff.exe | tools/difftest/simsuidiff.c | 1 | SIMSUI harness
 #@ -fno-tree-loop-distribute-patterns,-fno-tree-vectorize | tools/simsui_breaks.py | * | tools/difftest/simsuidiff.c | 1 | SIMSUI break runner compiles the unit itself

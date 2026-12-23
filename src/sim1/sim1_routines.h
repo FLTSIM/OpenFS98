@@ -189,4 +189,11 @@ uint32_t __stdcall sim1_service_vector(double *a, double *b, double *c);        
 uint32_t __stdcall sim1_service_reset(uint32_t value);                             /* 0x22011750, Linkage +0x34 */
 long double sim1_service_wind(void);                                               /* 0x220096b8, Linkage +0x38 */
 
+#if defined(FS98_RETAIL_ABI)
+/* the entries that leave retail's volatile registers too: asm at the end of sim1_small.c */
+void sim1_linkage_init(void);                                                      /* over sim1_init_core */
+void sim1_linkage_deinit(void);                                                    /* over sim1_deinit_core */
+void __stdcall sim1_linkage_situation(uint32_t message, const uint8_t *event);     /* over sim1_situation_message */
+#endif
+
 #endif

@@ -215,7 +215,6 @@ VOID_OP(op_rotor_mixing, sim1_rotor_mixing)
 
 ADAPTER(op_prop_pitch) { UNUSED_ARGS; sim1_prop_pitch(GLOBAL_IN); }
 ADAPTER(op_part_pass) { UNUSED_ARGS; sim1_part_pass(GLOBAL_IN, (uint8_t *)(uintptr_t)r->esi, (uint16_t)r->eax); }
-ADAPTER(op_deinit) { UNUSED_ARGS; r->eax = sim1_deinit_core(); }
 
 ADAPTER(op_rotate16) { UNUSED_ARGS; r->edi = (r->edi & 0xffff0000u) | sim1_rotate16((uint16_t)r->ecx, (uint16_t)r->edi, (uint16_t)r->esi, 0, 0); }
 ADAPTER(op_situation_restore) { (void)r; sim1_situation_restore((const uint8_t *)(uintptr_t)arguments[0]); }
@@ -305,10 +304,8 @@ ADAPTER(op_service_reset) { r->eax = sim1_service_reset(arguments[0]); }
 ADAPTER(op_service_wind) { (void)r; UNUSED_ARGS; X87_PUSH(sim1_service_wind()); }
 ADAPTER(op_tick_step) { UNUSED_ARGS; r->edi = (uint32_t)(uintptr_t)sim1_tick_step(GLOBAL_IN); }
 ADAPTER(op_chain_tick) { (void)r; sim1_chain_tick(arguments[0], arguments[1]); }
-ADAPTER(op_init) { UNUSED_ARGS; r->eax = sim1_init_core(); }
 ADAPTER(op_simulation_step) { UNUSED_ARGS; r->edi = (uint32_t)(uintptr_t)sim1_simulation_step(GLOBAL_IN); }
 
-ADAPTER(op_situation_message) { (void)r; sim1_situation_message(arguments[0], (const uint8_t *)(uintptr_t)arguments[1]); }
 
 VOID_OP(op_situation_start, sim1_situation_start)
 
@@ -918,6 +915,10 @@ static void shape_deinit(void)
     if (RANDOM() % 2) FG32(0x604) = RANDOM() % 2;
     if (RANDOM() % 2) { FG8(0x609) = (uint8_t)(RANDOM() % 2); FD32(0x1778) = RANDOM() % 2; }
     if (RANDOM() % 2) FG32(0x11d8) = 0;
+    if (RANDOM() % 4) {   /* the three words it can leave in ecx and edx: told apart, and not 0 */
+        uint32_t value = RANDOM() | 1;
+        FD32(0x1760) = value; FD32(0x1764) = value ^ 0x100; FD32(0x1c80) = value ^ 0x200;
+    }
 }
 
 static void shape_rotate16(void)
@@ -964,6 +965,15 @@ static void shape_situation_message(void)
     memcpy(event, &tags[RANDOM() % 5], 4);
     memcpy(event + 8, &sizes[RANDOM() % 4], 4);
     memcpy(event + 0xc, &record, 4);
+    /* +0x1778 is set before the event's tag is read: an event lying on it, and one that cannot be read. The tag is
+     * read once: events lying on what a load clears (+0x1358) or sets (+0x1538) */
+    if (RANDOM() % 4 == 0) { s_arguments[1] = IN_DATA(0x1778); FD32(0x1778) = tags[RANDOM() % 5]; }
+    else if (RANDOM() % 6 == 0) { s_arguments[1] = 0; FD32(0x1778) = 0; }
+    else if (RANDOM() % 4 == 0) {
+        uint32_t on = RANDOM() % 2 ? 0x1358 : 0x1538;
+        s_arguments[1] = IN_DATA(on);
+        FD32(on) = tags[RANDOM() % 5]; FD32(on + 8) = 0xc0; FD32(on + 0xc) = record;
+    }
 }
 
 static void shape_situation_start(void)
@@ -1806,12 +1816,12 @@ static struct operation s_operations[] = {
     OPS(0x125c0, op_rotor_mixing, shape_rotor, 0, 0, 1, ARG_ANY, 0),
     OPS(0xe9d3, op_prop_pitch, shape_prop_pitch, 0, 0, 1, ARG_ANY, 0),
     OPS(0x9cd9, op_part_pass, shape_part_pass, 0, 0, 1, ARG_BLOCK, 0),
-    OPS(0x10a0, op_deinit, shape_deinit, 0, 0, 1, ARG_ANY, 0),
+    OPD(0x10a0, sim1_linkage_deinit, shape_deinit, 0),
     OPN(0x24e0, op_rotate16, shape_rotate16, 0, 0, 0x80, 0, ARG_ANY, 0),
     OP(0x10df0, op_situation_restore, 0, 0, 1, ARG_ANY, ARG_BLOCK, 0),
     OPS(0x11290, op_situation_set, shape_situation_set, 0, 0, 1, ARG_ANY, ARG_BLOCK, ARG_ANY, 0),
     OPS(0x5e20, op_roll_moment, shape_throttle_records, 0, 0, 1, ARG_ANY, 0),
-    OPS(0x10da0, op_situation_message, shape_situation_message, 0, 0, 1, ARG_ANY, ARG_ANY, ARG_ANY, 0),
+    OPD(0x10da0, sim1_linkage_situation, shape_situation_message, ARG_ANY, ARG_ANY, 0),
     OPS(0x10cc0, op_situation_start, shape_situation_start, 0, 0, 1, ARG_ANY, 0),
     OPS(0xe744, op_governor_pass, shape_governor_pass, 0, 0, 1, ARG_ANY, 0),
     OPS(0x97e5, op_contacts_below, shape_contacts_below, 0, 0, 1, ARG_ANY, 0),
@@ -1856,7 +1866,7 @@ static struct operation s_operations[] = {
     OPS(0xa84b, op_chain_tick, shape_chain_tick, 0, 0, 1, ARG_ANY, ARG_ANY, ARG_ANY, 0),
     OPS(0x1020, op_chain_tick, shape_chain_tick, 0, 0, 1, ARG_ANY, ARG_ANY, ARG_ANY, 0),
     OPS(0x1040, op_engines_frame, shape_engines_frame, 0, 0, 1, ARG_ANY, ARG_ANY, ARG_ANY, 0),
-    OPS(0x1060, op_init, shape_init, 0, 0, 1, ARG_ANY, 0),
+    OPD(0x1060, sim1_linkage_init, shape_init, 0),
     OPS(0xac0d, op_service_descriptor, shape_service_descriptor, 0, 0, 1, ARG_ANY, ARG_BLOCK, 0),
     OP(0xac2f, op_service_word, 0, 0, 1, ARG_ANY, ARG_BLOCK, 0),
     OP(0x117c0, op_service_scaled, 0, 0, 1, ARG_ANY, ARG_BLOCK, 0),

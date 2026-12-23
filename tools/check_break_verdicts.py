@@ -331,28 +331,40 @@ def runner_paths():
         # SIM1R: the process status of main() through the real `sys.exit(main())`
         import sim1r_breaks
         suite, entry = next((su, e) for su, es in sim1r_breaks.BREAKS.items() for e in es if len(e) <= 4)
+        rare = next(e for e in sim1r_breaks.BREAKS[suite] if len(e) == 4 and e[3] > 400 and e is not entry)     # its own argument list
+        CLEAN_OUT = 'SIM1: 400 scenarios, 12 operations, 800 comparisons, 0 differ; seed=51e1 snapshots=3 faults=1 timeouts=0\n'
         base = RVA_TEXT = mf.RVA_OP + '\nbyte data+4 retail=00 ours=01 initial=00\nRETAIL:\nok\nOURS:\n'
         for label, err, want in (('valid mismatch', base + 'ok\n', 0), ('timeout in OURS', base + 'timeout\n', 1),
-                                 ('fault beside a mismatch', mf.HOST_FAULT + '\n' + base, 1)):
+                                 ('fault beside a mismatch', mf.HOST_FAULT + '\n' + base, 1),
+                                 ('unbroken differs', base + 'ok\n', (True, 1)),
+                                 ('second unbroken differs', base + 'ok\n', (True, 2))):
             with tempfile.TemporaryDirectory() as tmp:
                 (Path(tmp) / 'src/sim1').mkdir(parents=True)
-                (Path(tmp) / 'src/sim1' / suite).write_text(entry[1])
+                (Path(tmp) / 'src/sim1' / suite).write_text(entry[1] + rare[1])
                 os.chdir(tmp)
                 worker = type('W', (), {'root': tmp, 'env': {}, 'rec': {}})()
 
                 def go(tool, entries, one, **kw):
                     return [one(item, worker)[0] for item in entries]
 
-                def fake(cmd, **kw):
-                    return CP(cmd, 1 if cmd[0] == 'wine' and 'differ' not in err and False else (1 if cmd[0] == 'wine' else 0), '', err if cmd[0] == 'wine' else '')
+                runs = []
+
+                def fake(cmd, **kw):            # the first harness run is the runner's unbroken one
+                    if cmd[0] != 'wine':
+                        return CP(cmd, 0, '', '')
+                    runs.append(cmd)
+                    return CP(cmd, 0, CLEAN_OUT, '') if len(runs) == 1 and label != 'unbroken differs' else CP(cmd, 1, '', err)
                 sys.argv = ['sim1r_breaks.py', suite]
                 with mock.patch.object(sim1r_breaks.break_pool, 'go', go), mock.patch('subprocess.run', fake), \
-                        mock.patch.dict(os.environ, {'ONLY': entry[0]}), contextlib.redirect_stdout(io.StringIO()):
+                        mock.patch.dict(os.environ, {'ONLY': ','.join([entry[0]] + [rare[0]] * label.startswith('second'))}), contextlib.redirect_stdout(io.StringIO()):
                     try:
                         runpy.run_path(str(TOOLS / 'sim1r_breaks.py'), run_name='__main__')
                         status = 'returned'
                     except SystemExit as stop:
                         status = stop.code
+                if 'unbroken' in label:             # the runner stops there: a message, and no row is run
+                    lists = [['400']] if want[1] == 1 else [[str(rare[3])], ['400']]     # each argument list once, as strings sort
+                    status = (isinstance(status, str) and status.startswith('unbroken, ') and [r[2:] for r in runs] == lists, len(runs))
                 eq('SIM1R sys.exit status, %s' % label, status, want)
                 os.chdir(here)
 
@@ -787,7 +799,9 @@ CHANGED_FUNCTIONS['tools/g3d_breaks.py'] += ('position_entries',)
 CHANGED_ENTRIES = {'tools/g3d_breaks.py': {'SURFACE_WITNESSES': ('facet-gate-word',)},
                    # Story 1.9h2b2: callback-edx-result without CONTROLS_EDX=1, and the new axis-reset-edx row's witness
                    'tools/controls_breaks.py': {'WITNESS': ('callback-edx-result', 'axis-reset-edx')},
-                   'tools/check_break_verdicts.py': {'RETIRED': ('tools/controls_breaks.py',)}}
+                   'tools/check_break_verdicts.py': {'RETIRED': ('tools/controls_breaks.py',)},
+                   # Story 1.9j1: ftoldiff's lane
+                   'tools/break_verdict.py': {'STATIC': ('ftol',)}}
 # Story 1.10c1: the rows re-aimed from the private divide helpers onto their divide.h calls, as {elements that may change: {name:
 # (pin of the base's, pin of the approved)}}. Every other element (name, order, reason, scenario count) and every other row is
 # still compared; a row whose text matches neither pin is refused (reaimed_control). follow-repair's file moved with its helper.
@@ -852,9 +866,17 @@ REAIMED_GENERATED = {'tools/hg2d_breaks.py': {(1, 3): {
 # Story 1.9i1: the native lane and the shim rows; the 456 inherited rows are unchanged
 ADDED['tools/multip_breaks.py'] = ('SHIM_MUTATIONS', 'NATIVE_MUTATIONS')
 CHANGED_FUNCTIONS['tools/multip_breaks.py'] = ('build_variant', 'check_variant', 'main')
+# Story 1.9j1: the shipped SIM1's rows, and the rows added to a REAIMED runner's suite: their names, in order, and
+# the pin of their contents (the runner's other rows, as built, are compared)
+ADDED['tools/sim1_breaks.py'] = ('REGISTERS', 'SHIPPED')
+CHANGED_FUNCTIONS['tools/sim1_breaks.py'] = ('main',)
+ADDED['tools/sim1r_breaks.py'] = ('LINKAGE',)
+ADDED_ROWS = {'tools/sim1r_breaks.py': (('deinit-edx', 'deinit-ecx-branch', 'deinit-ecx-1764', 'deinit-ecx-1c80', 'init-edx', 'message-edx',
+                                         'message-ecx', 'message-event', 'message-tag', 'message-order', 'message-reread', 'message-fault'), 'c1989e213cf175ad')}
+CHANGED_FUNCTIONS['tools/sim1r_breaks.py'] = ('main', 'one', 'operation_index')
 # Story 1.9g2i, this gate itself: CHANGED_ENTRIES, added-table subscripts, and the preservation base moved to ca40f7e
-ADDED['tools/check_break_verdicts.py'] = ('CHANGED_ENTRIES', 'REAIMED', 'REAIMED_GENERATED', 'ADDED', 'CHANGED_FUNCTIONS', 'RETIRED_FUNCTIONS')  # allowlists grow per story by design
-CHANGED_FUNCTIONS['tools/check_break_verdicts.py'] = ('main', 'preservation', 'tables_of')
+ADDED['tools/check_break_verdicts.py'] = ('CHANGED_ENTRIES', 'REAIMED', 'REAIMED_GENERATED', 'ADDED_ROWS', 'ADDED', 'CHANGED_FUNCTIONS', 'RETIRED_FUNCTIONS')  # allowlists grow per story by design
+CHANGED_FUNCTIONS['tools/check_break_verdicts.py'] = ('main', 'preservation', 'tables_of', 'effective_changes', 'runner_paths')
 CHANGED_FUNCTIONS['tools/break_pool.py'] = ('go',)
 CHANGED_FUNCTIONS['tools/controls_breaks.py'] = ('witness_change',)     # Story 1.9h2b2: no pinned variants, the calibrate witness
 CHANGED_FUNCTIONS['tools/check_break_selectors.py'] = ('runners',)
@@ -919,6 +941,11 @@ def effective(name, text, tamper=''):
 
 def effective_changes(name, before, after):
     """The names of the rows that differ between two effective tables, other than from a pinned base text to its approved one."""
+    added, pin = ADDED_ROWS.get(name, ((), None))
+    rows = [row for row in after if row[0] in added]
+    if tuple(row[0] for row in rows) != added or added and hashlib.sha256(repr(rows).encode()).hexdigest()[:16] != pin:
+        return ['the rows of ADDED_ROWS are not as pinned']
+    after = [row for row in after if row[0] not in added]
     if [row[0] for row in before] != [row[0] for row in after]:
         return ['a row was added, dropped or moved']
     pinned = {}

@@ -585,20 +585,40 @@ retail's `.rdata`, so every `SF64`/`RF64` offset is retail's. The bytes are comm
 the resources from the CD's SIM1 into `bin/sim1-native`, and checks retail's
 relocations: the only pointers in `.data` are the Linkage's, and `.rdata` has none, so nothing
 else needs relocating. MSVCRT's `_CIpow`, `_CIacos` and `_CIasin` are found at attach;
-`_ftol` is `sim1_ftol`. Three Linkage entries go through small thunks that keep the caller's eax,
-which C cannot express: +0x18 (eax untouched), +0x28 (only ax set) and +0x38 (eax untouched, the
-result in st0). CHAIN registers the C functions themselves.
+`_ftol` is `sim1_ftol`.
+
+With the retail ABI, nine entries go through adapters that leave retail's registers, which C cannot
+express (Story 1.9j1; the six services in `sim1_native.c`, the other three at the end of `sim1_small.c`).
+Without it the tables hold the C functions themselves; `tools/check_sim1_bindings.py` reads both builds.
+
+| entry | exit |
+| --- | --- |
+| `+0x18` descriptor | all kept |
+| `+0x28` word | ax = the word; eax's high half and the rest kept |
+| `+0x2c` scaled | eax 0, ecx = the pointer; the rest kept |
+| `+0x30` vector | eax 0, ecx = the second pointer, edx = the third; the rest kept |
+| `+0x34` reset | eax = the value; the rest kept |
+| `+0x38` wind | all kept, the result in st0 |
+| `+0x04` init | edx = the high dword of the last `_ftol` (`0x22010caf`) |
+| `+0x08` deinit | eax = GLOBAL, edx = `+0x1760`, ecx = `+0x1764`, or `+0x1c80` when GLOBAL `+0x604` is 1 |
+| situation callback, message not `0x22` or `0x23` | eax = the message; ecx, edx kept |
+| situation callback, `0x22` with a tag not `0x5a` or `0x38e` | eax = the tag, ecx = the event; edx kept. `+0x1778` is set first (`0x22010dad`) and the tag read once (`0x22010db7`), before the handler, which may change it |
+
+`sim1diff` compares the shipped `SIM1.sim`'s services in every register, and `sim1rdiff` enters the other
+three as the host and CHAIN do and compares eax, ecx and edx whole on those paths, failing if one was not
+reached. Init's ecx is the host copy's leftover on both sides; that is how GCC compiles it today, and
+`sim1rdiff` fails if it changes. The CPU flags are not compared: retail's copies leave them alone and the
+adapters do not. The exits that stay different are in [open-differences.md](../open-differences.md).
 
 Its acceptance was the lifted build's: `tools/ofs sim1native-flights`, the 74
 scripted flights of `tools/fly_scripts.py`, retail SIM1 twice against ours, 1,200 passes each,
 compared frame for frame and on SIM1's numeric state every pass: **74 match, 0 differ** (the first
 build, 2026-11-08; STGEORGE alone matched first). With every other module ours too (`frames_many.sh` without
-`HG2D_FRAMES_ONLY`), the whole game matches retail on the same 74 flights, no faults on either side. The register check (`tools/reg_contracts.sh SIM1` with
-`HG2D_FRAMES_SIM1` set) needed FRAMELOCK to wrap SIM1's Linkage when the host loads it (it is
-loaded per aircraft, after FRAMELOCK's first wrap); it reports one leftover, no breaks: init
-(+0x04) leaves edx differently. Retail's init ends in the record words' `_ftol`, which leaves the
-conversion's high dword in edx; no caller of a Linkage entry reads edx (`sim1_tables.inc`), and
-the games run identical.
+`HG2D_FRAMES_ONLY`), the whole game matches retail on the same 74 flights, no faults on either side. The register check (`tools/reg_contracts.sh SIM1`)
+needed FRAMELOCK to wrap SIM1's Linkage when the host loads it (it is
+loaded per aircraft, after FRAMELOCK's first wrap). Its flights call only init (`+0x04`) and wind (`+0x38`), so
+its 2026-11-08 result, one leftover (init's edx) and no breaks, said nothing of the other services, whose
+registers did differ until Story 1.9j1.
 
 **Open.** Nothing of SIM1 is lifted, installed or not. The remaining portability work is
 SIM1's x87 dependence (`sim1_fsin` and the other instruction helpers, the `X87_C*` comparisons,
@@ -609,8 +629,8 @@ dead code, left out; so are 0x220022a0 and 0x22002468 (16-bit attitude code afte
 limiter). 0x22002260 is init's tail (a jmp from 0x22001352) and 0x22004d80 the tail of
 0x22004260 (a jmp from 0x2200437a); each goes with its routine. CHAIN passes a callback's edx
 on to the next callback and returns its ecx/edx (chain.md); the contract treats SIM1's
-callbacks as leaving only the callee-saved registers, which the game-level register check
-(`tools/reg_contracts.sh` with FRAMELOCK_REGS) confirms (above). Harness notes from the last routines: the
+callbacks as leaving only the callee-saved registers. The game-level register check cannot confirm that, since
+it wraps Linkage entries and not callbacks; what differs is listed in open-differences.md. Harness notes from the last routines: the
 snapshots hold the game's own pointers (+0x1fd0's four engine records), so an operation that
 reaches code using them points them into the fixture first; a service called with words pushed
 over stack garbage (`sub esp,2; push dx`) is logged by its low words (UTIL +0x2c/+0x38, WINDOW

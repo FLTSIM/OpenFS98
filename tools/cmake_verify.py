@@ -210,7 +210,7 @@ TARGET_FORM = dict(
     {t + '-breaks': 'F1' for t in (
         'options', 'simsui', 'sim1r', 'gauges', 'all-gauges', 'alerts-events', 'alerts-object', 'alerts-ui', 'flights', 'help',
         'help-ui', 'mpchat-ui', 'multip', 'multip-directplay', 'multip-receive', 'multip-send', 'multip-worker', 'sim', 'sim-ui',
-        'views', 'views-ui')},
+        'views', 'views-ui', 'ftoldiff')},
     **{t + '-breaks': 'F4' for t in ('sim1', 'sim1air', 'sim1state')},
     **{t + '-breaks': 'F5' for t in ('window', 'mpchat', 'winmsg', 'reality', 'analysis', 'g3d', 'main', 'host')},
     **{t + '-breaks': 'F3' for t in ('world-advanced-core', 'world-advanced-life', 'world-advanced-native', 'world-weather', 'world-time')},
@@ -236,7 +236,7 @@ SCRIPT_FORM = {    # a plain line (python3 tools/x_breaks.py) names its runner
     'multip_breaks.py': 'F1', 'mdl_breaks.py': 'none', 'mdl_module_breaks.py': 'none', 'mpdialog_ui_breaks.py': 'nonem',
     'mpdialog_exception_breaks.py': 'nonem',
     **{t + '_breaks.py': 'F1' for t in ('alerts', 'alerts_object', 'alerts_ui', 'flights', 'help', 'help_ui', 'mpchat_ui', 'options',
-                                        'simsui', 'sim', 'sim_ui', 'views', 'views_ui')}}
+                                        'simsui', 'sim', 'sim_ui', 'views', 'views_ui', 'ftol')}}
 # runners that print no summary: the pattern of one case line each (MDL: `name: caught (...)`, MPDIALOG: `MUTATION CAUGHT name: ...`)
 CASE_RX = {'none': re.compile(r'[^\s:][^:]*: caught\b'), 'nonem': re.compile(r'MUTATION CAUGHT \S')}
 _L = r'(?:(?P<label>.*?): )?'    # the label of a summary line is free text
@@ -1231,7 +1231,7 @@ if '--self-test' in sys.argv:
     names = {}
     for m in re.finditer(r'^ofs_target\((\S+-breaks)\n(.*?)^  \)', targets, re.S | re.M):
         names[m[1]] = re.findall(r'\[==\[(.*?)\]==\]', m[2], re.S)
-    assert len(names) == 91, len(names)
+    assert len(names) == 92, len(names)
     assert set(names) == set(TARGET_FORM), (sorted(set(names) - set(TARGET_FORM)), sorted(set(TARGET_FORM) - set(names)))
     for t, cs in names.items():
         assert len(cs) > 1 and cs[0].startswith('python3 -B tools/break_select.py --target %s' % t) and 'break_select' not in cs[-1], t

@@ -1,6 +1,9 @@
 /* Six SIM1 exports only. No lifecycle calls, live-game writes or shared prefix.
  * Each case restores both independent images and compares every byte of their
  * seeded state, output guards, register results and meaningful x87 environment.
+ *   sim1diff [scenarios [retail-first|ours-first|relocate [our image [native]]]]
+ * native is for our image built without the retail ABI: of ours, ecx, edx and an eax that is no result
+ * are not compared. Retail's are, always.
  */
 #include "argcount.h"
 #include <windows.h>
@@ -28,7 +31,7 @@ struct side {
 static struct side sides[2];
 static uint8_t seeded[DATA_SIZE], initial_output[256], output[256], expected_output[256];
 static uint8_t expected_image[DATA_SIZE], expected_fp[108];
-static uint32_t vector, slot, mode, role, seed = 0x53494d31;
+static uint32_t native, vector, slot, mode, role, seed = 0x53494d31;
 static uint32_t coverage[6], aliases[6];
 static const uint32_t slots[6] = {0x18, 0x28, 0x2c, 0x30, 0x34, 0x38};
 
@@ -146,6 +149,12 @@ static void run_case(uint32_t index)
         if (slot == 0x34) expected_registers[0] = scalar();
         call_target = side->link[slot / 4];
         sim1_call();
+        if (native && role) {
+            if (slot == 0x18 || slot == 0x38) expected_registers[0] = call_registers[0];
+            if (slot == 0x28) expected_registers[0] = (call_registers[0] & 0xffff0000) | (expected_registers[0] & 0xffff);
+            expected_registers[2] = call_registers[2];
+            expected_registers[3] = call_registers[3];
+        }
         compare(expected_registers, call_registers, sizeof call_registers, "integer registers/ESP");
         compare(side->pristine, side->image, HEADER_SIZE, "ImportTable/Linkage changed");
         if (!role) {
@@ -198,7 +207,8 @@ int main(int argc, char **argv)
     const char *paths[2] = {"orig/Sim/SIM1.sim", ours};
     uint32_t first = !strcmp(order, "ours-first"), i;
     void *reservation = NULL;
-    if (!count || (strcmp(order, "retail-first") && strcmp(order, "ours-first") && strcmp(order, "relocate")))
+    native = argc > 4 && !strcmp(argv[4], "native");
+    if (argc > 5 || (argc > 4 && !native) || !count || (strcmp(order, "retail-first") && strcmp(order, "ours-first") && strcmp(order, "relocate")))
         return 2;
     SetUnhandledExceptionFilter(fault);
     if (!strcmp(order, "relocate")) {
@@ -237,7 +247,8 @@ int main(int argc, char **argv)
     }
     for (i = 0; i < 6; ++i)
         printf("SIM1 +%02x: %u cases (%u alias layouts), 0 differences\n", slots[i], coverage[i], aliases[i]);
-    printf("PASS: %u seeded scenarios, 12 x87 modes, exhaustive words (%s)\n", count, order);
+    printf("PASS: %u seeded scenarios, 12 x87 modes, exhaustive words (%s%s)\n", count, order,
+           native ? ", native: without ecx, edx and an unused eax" : "");
     FreeLibrary(sides[1].module);
     FreeLibrary(sides[0].module);
     if (reservation) VirtualFree(reservation, 0, MEM_RELEASE);

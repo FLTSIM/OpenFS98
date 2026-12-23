@@ -375,6 +375,15 @@ ofs_step(difftests
   )
 
 ofs_step(difftests
+  OUTPUTS bin/sim1-diff/SIM1_abi_off.sim
+  DEPENDS_GLOB "src/sim1/*"     # compiled from a copy, so no command names them
+  COMMANDS
+    # SIM1 without the retail ABI: a copy of its sources, where fs98/retail_abi.h is empty
+    [==[rm -rf bin/sim1-diff/abi-off && mkdir -p bin/sim1-diff/abi-off/include bin/sim1-diff/abi-off/src && cp -r include/fs98 bin/sim1-diff/abi-off/include/ && cp -r src/sim1 bin/sim1-diff/abi-off/src/ && : > bin/sim1-diff/abi-off/include/fs98/retail_abi.h]==]
+    [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O2 -Wall -Wextra -Werror -fno-math-errno -fno-tree-loop-distribute-patterns -fno-tree-vectorize -Ibin/sim1-diff/abi-off/include -Ibin/sim1-diff/abi-off/src/sim1 -shared -nostdlib -Wl,--entry=_sim1_native_entry@12 -Wl,--disable-dynamicbase -Wl,--disable-nxcompat -Wl,--image-base,0x22000000 -o bin/sim1-diff/SIM1_abi_off.sim bin/sim1-diff/abi-off/src/sim1/sim1_native.c bin/sim1-diff/abi-off/src/sim1/sim1_small.c bin/sim1-diff/abi-off/src/sim1/sim1.def -lmsvcrt -lkernel32 -lgcc]==]
+  )
+
+ofs_step(difftests
   OUTPUTS bin/sim1-diff/sim1rdiff.exe
   COMMANDS
     [==[mkdir -p bin/sim1-diff]==]

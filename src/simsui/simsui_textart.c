@@ -7,6 +7,8 @@
  * the flat colour +0x4c, the face colour +0x50; its rectangle +0x54; the CDIBSection +0x64
  * (CBitmap +0xc0, bits +0xc8); a CFont +0xd4; the CDIBPal +0xdc; flags +0xe4. */
 #include "simsui_internal.h"
+#include "fs98/ftol.h"
+#include "fs98/retail_abi.h"
 
 #define VTABLE_STATIC_BASE 0x16328
 #define VTABLE_TEXT_ART 0x174c0
@@ -51,10 +53,14 @@ const void *TC fs98_simsui_text_art_message_map(const void *art) { (void)art; re
 /* MSVCRT's _ftol, which takes its value in st(0) */
 static int32_t call_ftol(long double value)
 {
+#if defined(FS98_RETAIL_ABI)
     int32_t result;
     __asm__ volatile("fldt %1\n\tcall *%2" : "=a"(result) : "m"(value), "r"(fs98_simsui_imports[SIMSUI_IMPORT__ftol])
                      : "ecx", "edx", "memory");
     return result;
+#else
+    return (int32_t)fs98_ftol(value);
+#endif
 }
 /* a GDI object on the stack torn down */
 static void gdi_destroy(void *object)

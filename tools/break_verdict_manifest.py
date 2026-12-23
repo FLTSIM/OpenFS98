@@ -55,6 +55,7 @@ entry('MPDIALOG review', 'mpdialog_review_breaks.py', [('mpdialog', {'marker': '
 entry('MPDIALOG UI', 'mpdialog_ui_breaks.py', [('fn:mpdialog_group', {}), ('fn:mpdialog_render', {}), ('fn:mpdialog_help', {})])
 entry('MULTIP', 'multip_breaks.py', [('multip', {'label': 'send-one/drain/flush'})])
 entry('OPTIONS', 'options_breaks.py', [('options', {})])
+entry('FTOL', 'ftol_breaks.py', [('ftol', {}), ('fn:runner_exit', {})])
 entry('SIM1', 'sim1_breaks.py', [('sim1', {'slot': 'slot=18', 'reasons': 'output/guards'})])
 entry('SIM1 AIR', 'sim1_air_breaks.py', [('sim1', {})])
 entry('SIM1 state', 'sim1_state_breaks.py', [('sim1', {})])
@@ -149,7 +150,8 @@ lane('sim1r', RVA_OP + '\nbyte data+4 retail=00 ours=01 initial=00\nRETAIL:\nfau
      clean=('out', 'SIM1: 400 scenarios, 12 operations, 800 comparisons, 0 differ; seed=51e1 snapshots=3 faults=1 timeouts=0'),
      wrong=('err', EVENTS_OP))
 for site, text in (('host', 'hostdiff'), ('window', 'windowdiff'), ('winmsg', 'winmsgdiff'), ('reality', 'realitydiff'),
-                   ('analysis', 'analysisdiff'), ('mpchat', 'mpchatdiff'), ('controls', 'controlsdiff'), ('g3d', 'g3ddiff')):
+                   ('analysis', 'analysisdiff'), ('mpchat', 'mpchatdiff'), ('controls', 'controlsdiff'), ('g3d', 'g3ddiff'),
+                   ('ftol', 'ftoldiff')):
     if site == 'host':
         lane(site, 'hostdiff: 3 differ', 'out', zero=('out', 'hostdiff: 0 differ'), clean=('out', 'hostdiff: 0 differ'),
              wrong=('out', 'windowdiff: 2000 scenarios, 3 differ'))

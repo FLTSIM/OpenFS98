@@ -50,7 +50,9 @@ one module, and it is where one module's expectations of another's registers sho
 `tools/reg_contracts.sh` runs that and compares, slot by slot, what every Linkage function
 received and left in all seven registers (FRAMELOCK wraps them; `tools/reg_contracts.py` says
 how to read it). With retail callers, a slot that retail leaves a register alone in and ours
-does not is a broken contract. On 2026-11-01 it found 18, now fixed with entries from
+does not is a broken contract. The sweep of 2026-11-01 never saw a slot of
+CHAIN, FE or WINDOW, and a module without one passed; since Story 1.9j1 that fails, and those three
+modules' findings of 2026-12-18 are Story 1.9j2's. The sweep found 18 broken contracts, now fixed with entries from
 `include/fs98/keep.h`:
 
 | module | slots | what retail keeps | class | seen in the game |
@@ -111,6 +113,17 @@ differed (`JOYSTICK_CALIBRATE`, CTL-9). ABI-off CONTROLS `+0x24` has no EDX
 result. Retail returns NUMERIC's leftover EDX there,
 with no known reader. The ABI-off zoom fallback AX is zero (CTL-10), yielding
 `.00` and DEMO event `0xc` with value zero while recording.
+
+SIM1's callbacks leave other volatile registers than retail on these exits (Story 1.9j1; the callee-saved ones and
+the state are equal). CHAIN's dispatch reloads eax and ecx after each callback, so it discards both. It passes edx
+on, but no reader of it was found in retail's modules (34 callback registrations, 29 dispatch sites); third-party
+modules were not searched.
+
+| callback | exit | retail leaves | why it stays |
+| --- | --- | --- | --- |
+| tick `0x2200a84b` | ends at SOUND `+0x28` | eax = `+0x838` or'd with `+0x268` and `+0x270`; ecx, edx as SOUND left them | needs asm in the middle of a C function |
+| engines `0x2200d790` | every exit: early, pistons, jets, other type | leftovers of the pitch schedule and the last 16-bit multiplies; al = the type for another type | needs retail's register use in the piston and jet code |
+| situation `0x22010da0` | restore and set (`0x22` with tag `0x5a` or `0x38e`; `0x23`) | restore: halves of what UTIL `+0x3c` left; set: what MAIN's service left, equal today only by how GCC compiles it | the same |
 
 FE's four rows (Story 1.9h1) are retail-ABI adapters outside the keep table. ABI-off builds bind plain C entries
 with retail's arity: no rotation from `+0x18` or `+0x40`. `+0x40`'s too-big path reads the caller's byte count into
@@ -391,6 +404,14 @@ The `radios` suite's stand-in now logs edi, and catches the old call.
 
 ## Unsettled questions
 
+- **SIM1 passes 0 where retail passes a leftover stack word** to HOST `+0x3c`, when the read of AIR record `0x315`
+  is refused. Retail's value is undefined. Seen once with `sim1rdiff 6000 0x51e1 179 179`, before and after Story
+  1.9j1; the default N=2000 does not show it.
+- **`sim1rdiff` at N=20000 differs in 22 of 3,720,000 comparisons**, in the same scenarios before and after Story 1.9j1.
+  14 are the AIR `0x315` word above (init and the AIR load). 7 are the carburettor (`0x22011a90`): its power `+0x1488`
+  takes the value of a signalling NaN, which retail keeps and ours quiets; the game's doubles never hold one. 1 is the
+  autopilot's pass (`0x2200daf1`, scenario 18742): retail and ours both fault on a low address, retail after one more
+  service call (`39+24`). The run stops at the first difference (scenario 2789).
 - **`KENNEDY`'s frames depend on the test directory's name (found 2026-12-22, unsolved).** From pass 514
   to 522 of 901, depending on the setup, one red pixel (probably a light) in the 3D view is drawn or not,
   and later frames differ too: 56 to 159 log lines. Retail repeats itself in one directory but gives four

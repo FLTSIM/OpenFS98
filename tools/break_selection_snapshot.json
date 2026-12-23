@@ -6433,7 +6433,19 @@
       "sim1_small.c:hp-yaw",
       "sim1_small.c:hp-g918",
       "sim1_small.c:hp-l8",
-      "sim1_small.c:hp-l18unr"
+      "sim1_small.c:hp-l18unr",
+      "sim1_small.c:deinit-edx",
+      "sim1_small.c:deinit-ecx-branch",
+      "sim1_small.c:deinit-ecx-1764",
+      "sim1_small.c:deinit-ecx-1c80",
+      "sim1_small.c:init-edx",
+      "sim1_small.c:message-edx",
+      "sim1_small.c:message-ecx",
+      "sim1_small.c:message-event",
+      "sim1_small.c:message-tag",
+      "sim1_small.c:message-order",
+      "sim1_small.c:message-reread",
+      "sim1_small.c:message-fault"
     ],
     "sim_breaks.py": [
       "factory-size",

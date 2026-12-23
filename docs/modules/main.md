@@ -1451,3 +1451,34 @@ stack arity. Cloud texel coordinates and the map index are returned together,
 face columns carry an explicit position across G3D `+0x40`, and tile
 submissions take the coordinate high words explicitly. DME and both NAV
 needles use the shared divide repair for MAIN-10.
+
+## What 6.10.446 changed
+
+Patch Set 1 (`docs/building.md`, "Which CD") links it at `0x207f0000` instead of `0x207e0000`. This is static reading of both binaries: no 446 code has been run
+against ours (Story 3.1b). Functions not listed have the same instructions. The table comes from
+`tools/delta_446.tsv`, which also has the evidence for each row; do not edit it here.
+
+- `radio_mask` and FE's `gate` no longer agree on one slope. In the lowest class (record +0x20 from 1 to 0x19), above the height
+  `0xb50` (418: `0x7be`), the outer edge starts at `0x1458c` in both, with slope `0xfffe7cc1` here and `0xfffcf621` in FE. At 418
+  both had `0xfd34` and `0xfff0cf49`. The next class still agrees (418 `0x169b8`, `0xfff27f5e`; 446 `0x1d5f6`, `0xfffe7cc1`).
+  MAIN-20 is still there.
+- The word at `0x20804201` is the build number in the version the saved flight carries (6, 10, 418).
+- MAIN imports one more function, `__p__pctype`; no other patched module's imports change.
+
+<!-- delta-446 begin: tools/check_delta_446.py --docs -->
+| Kind | 418 | 446 | Name | What 446 does | Readme |
+| --- | --- | --- | --- | --- | --- |
+| code | `0x207e1a80` | `0x207f1ad0` | main_kb_trim | Copies through 0x207f1a80, so a two-byte character is copied whole; 418 copied only its first byte | none |
+| code | `0x207e1af0` | `0x207f1b60` | kneeboard field split | Copies through 0x207f1a80, so a two-byte character in front of the separator is copied whole; 418 copied only its first byte | none |
+| code | `0x207e1b80` | `0x207f1bf0` | kneeboard window routine | Operands of two reads commuted; no effect | none |
+| code | `0x207e2b60` | `0x207f2bd0` | clock_load | Season moved by 2 (mod 4) when the latitude, GLOBAL +0x564, is negative | southern-hemisphere season |
+| code | `0x207e2c80` | `0x207f2d10` | clock_apply | The same | southern-hemisphere season |
+| code | `0x207e4ef0` | `0x207f4fa0` | en_apply | Keeps GLOBAL +0xaf0 across the exchange unless .data+0xb50 is set | fixed or variable prop |
+| code | `0x207f0eb0` | `0x20800f80` | lb_write | Drops a lead byte that lost its second byte | none |
+| code | `0x207f75b0` | `0x208076a0` | main_start | When string 0xc000 begins with "1", copies .data+0x6466/+0x6468 to +0x6ce2/+0x6ce4 and zeroes +0x6cec; the rest is register order | none |
+| code | `0x207fa7b1` | `0x2080a8e1` | radio_mask | New reception volumes. In the lowest class (record +0x20 up to 0x19) above height 0xb50 the outer edge 0x1458c has slope 0xfffe7cc1, in FE's gate 0xfffcf621; at 418 the two agreed (0xfd34, 0xfff0cf49). MAIN-20 is still there | VOR and ILS volumes |
+| added | - | `0x207f1a80` | kneeboard character copy | Copies one character, two bytes after a lead byte, and moves both pointers past it | none |
+| data | `0x20804201` | `0x20814201` | build number in the saved-flight version (0x1 bytes) | 6,10,418 becomes 6,10,446 (0x1a2 to 0x1be) | none |
+
+Only in `tools/delta_446.tsv`: 1 rows of the export and import tables, 6 artefacts of the matching tools.
+<!-- delta-446 end -->

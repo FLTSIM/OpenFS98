@@ -8,6 +8,7 @@ int32_t FS98_STDCALL multip_model_cache_prepare(const char *title)
     char root[264], path[264], folder[264];
     HOST_FN(0x2a0, multip_string_resource_fn)(0x9010, root, 260);
     if (HOST_FN(0x184, multip_make_path_fn)(path, root, title, NULL) != 0) return 0;
+    /* RETAIL BUG (kept): MULTI-19 -- MP_CACHE itself is never created, and the host makes one level only. */
     if (HOST_FN(0x11c, multip_directory_create_fn)(path) != 0) return -1;
     HOST_FN(0x2a0, multip_string_resource_fn)(0x9006, folder, 260);
     if (HOST_FN(0x184, multip_make_path_fn)(path, NULL, path, folder) != 0) return -1;
@@ -65,6 +66,8 @@ int32_t FS98_STDCALL multip_model_cache_read(void *aircraft, const char *title)
     if (HOST_FN(0x13c, multip_file_close_fn)(file) != 0) return -1;
     if (HOST_FN(0x20c, multip_alloc_fn)(1, 261,
         (void **)(uintptr_t)(A32(aircraft, 0x18) + 0x64), 0) != 0) return -1;
+    /* RETAIL BUG (kept): MULTI-17 -- `path` is the cache file here, so the texture folder is named under a
+     * file (20851717..20851733); multip_model_cache_prepare makes it beside the file. */
     HOST_FN(0x2a0, multip_string_resource_fn)(0x9006, folder, 260);
     return HOST_FN(0x184, multip_make_path_fn)((char *)(uintptr_t)A32((void *)(uintptr_t)A32(aircraft, 0x18), 0x64),
         NULL, path, folder) != 0 ? -1 : 0;

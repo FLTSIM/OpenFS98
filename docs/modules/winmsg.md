@@ -250,3 +250,21 @@ mutations to a copy of `winmsg.c`, builds it as the harness's "ours" and runs
 byte unless at the terminator, which is what a native build should do; in a
 multibyte one it steps over a lead byte's pair, and a native build would need
 the same table to scroll such text as retail does.
+
+## What 6.10.446 changed
+
+Patch Set 1 (`docs/building.md`, "Which CD") links it at `0x20920000` instead of `0x20910000`. This is static reading of both binaries: no 446 code has been run
+against ours (Story 3.1b). Functions not listed have the same instructions. The table comes from
+`tools/delta_446.tsv`, which also has the evidence for each row; do not edit it here.
+
+The two CHAIN callbacks are registered as before: list 2 and list 0x14 lead to the same functions in both files.
+
+<!-- delta-446 begin: tools/check_delta_446.py --docs -->
+| Kind | 418 | 446 | Name | What 446 does | Readme |
+| --- | --- | --- | --- | --- | --- |
+| code | `0x20911240` | `0x20921240` | module init | The message window's height is the height of "W" from host +0x318, plus 9, not the constant 0x16. The callbacks are registered as before | ATIS window with large fonts |
+| data | `0x20914078` | `0x20924080` | array indexed by window | The new string "W" stands in front (by +0x8 against the base) | none |
+| data | - | `0x20924078` | string "W" (0x1 bytes) | New: the character whose height is measured | ATIS window with large fonts |
+
+Only in `tools/delta_446.tsv`: 1 rows of the export and import tables, 1 artefacts of the matching tools.
+<!-- delta-446 end -->

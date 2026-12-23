@@ -310,3 +310,22 @@ by hand, since at exactly 400 m both ways truncate to the same integer).
 
 `tools/ofs ofs_install` and `tools/ofs smoke`: PASS, 27/27 modules, 95 gauges, with all nine
 OpenFS98 modules installed.
+
+## What 6.10.446 changed
+
+Patch Set 1 (`docs/building.md`, "Which CD") links it at `0x208e0000` instead of `0x208d0000`. This is static reading of both binaries: no 446 code has been run
+against ours (Story 3.1b). Functions not listed have the same instructions. The table comes from
+`tools/delta_446.tsv`, which also has the evidence for each row; do not edit it here.
+
+The readme's flaps and gear volume is not here; the likely place is the host's +0x2d0 (inferred).
+
+<!-- delta-446 begin: tools/check_delta_446.py --docs -->
+| Kind | 418 | 446 | Name | What 446 does | Readme |
+| --- | --- | --- | --- | --- | --- |
+| code | `0x208d2190` | `0x208e2190` | snd_frame | Returns at once while the word GLOBAL +0x2a8 is unchanged since its last call (kept in 0x208e7230) | garbled sound above about 30 fps |
+| code | `0x208d30b0` | `0x208e30d0` | snd_crash | When the voice cannot be loaded it now calls snd_crash_done (0x208e30a0) instead of skipping it | crash sounds |
+| data | `0x208d7230` | `0x208e7238` | default sound record | New word 0x208e7230 in front: the last GLOBAL +0x2a8 (by +0x8 against the base) | none |
+| data | `0x208d7600` | `0x208e7600` | listener record | Not moved: its place against the base is the same, but what stands before it moved | none |
+
+Only in `tools/delta_446.tsv`: 1 rows of the export and import tables, 2 artefacts of the matching tools.
+<!-- delta-446 end -->

@@ -1789,6 +1789,7 @@ static int32_t FS98_STDCALL snd_crash(int32_t splash)
         S_CRASHING = 1;
         if (r->voice == 0)
             snd_load(r);
+        /* RETAIL BUG (kept): SND-7 -- with no voice after the load, snd_crash_done is never called. */
         if (r->voice != 0)
             r->playing = H_VOICE_PLAY(r->voice, 0, 0.0, snd_crash_done) == 0;
     } else {

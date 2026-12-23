@@ -332,3 +332,20 @@ the build system (the frozen Makefile tree misses three of them at N=800 alike),
 still missed at N=800), and not the harness (changed since only in `GAUGES_DIFF` blocks and its
 count parsing). Some are the known equivalents above (`smooth_8`'s centre case); the rest are not
 yet analysed, so treat PANELS's break coverage as open.
+
+## What 6.10.446 changed
+
+Patch Set 1 (`docs/building.md`, "Which CD") links it at `0x20890000` instead of `0x10000000`. The distance is not that of the other modules. This is static reading of both binaries: no 446 code has been run
+against ours (Story 3.1b). Functions not listed have the same instructions. The table comes from
+`tools/delta_446.tsv`, which also has the evidence for each row; do not edit it here.
+
+No other change.
+
+<!-- delta-446 begin: tools/check_delta_446.py --docs -->
+| Kind | 418 | 446 | Name | What 446 does | Readme |
+| --- | --- | --- | --- | --- | --- |
+| code | `0x100034c0` | `0x208934c0` | gauge_load | Refuses and unloads a gauge whose Linkage version is above 0x262; the rest is reordered | none |
+| code | `0x100098d0` | `0x208998e0` | panel_walk_redraw | Calls HG2D +0x64 before it redraws | panel starting in night mode (inferred) |
+
+Only in `tools/delta_446.tsv`: 1 rows of the export and import tables.
+<!-- delta-446 end -->

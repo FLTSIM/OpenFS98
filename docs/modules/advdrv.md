@@ -215,3 +215,30 @@ Pure logic over host files, GLOBAL and the x87, with MSVCRT's `sprintf` and
 three transcendental calls. The x87 path needs the same treatment as UTIL's
 for a native build, and the precision control matters: the expression machine
 keeps intermediates at 80 bits and rounds to 64 on the operand stack.
+
+## What 6.10.446 changed
+
+Patch Set 1 (`docs/building.md`, "Which CD") keeps its base, `0x20610000`. This is static reading of both binaries: no 446 code has been run
+against ours (Story 3.1b). Functions not listed have the same instructions. The table comes from
+`tools/delta_446.tsv`, which also has the evidence for each row; do not edit it here.
+
+- The order of the autopilot commands (readme) is fixed in CONTROLS, not here: ADVDRV sends 0x1010f and 0x10110.
+- `w_surface` itself is unchanged; only its scale constant differs.
+
+<!-- delta-446 begin: tools/check_delta_446.py --docs -->
+| Kind | 418 | 446 | Name | What 446 does | Readme |
+| --- | --- | --- | --- | --- | --- |
+| code | `0x20611100` | `0x20611100` | adv_deinit | No longer sets A_DONE and no longer calls stop, free_code or events_free; voices_free stays as the tail jump | GPF at shutdown during an adventure |
+| code | `0x20611890` | `0x20611870` | on_message | New message 0x37: sets A_DONE = 1 and stops the program | GPF at shutdown during an adventure |
+| code | `0x20612390` | `0x20612380` | op_position | The altitude goes to GLOBAL +0x11f8 (was +0x570); +0x366 = 1 when it is zero apart from its low word, else 0; +0x11f0 = 1 | SET_POSITION altitude |
+| code | `0x206127b0` | `0x206127e0` | op_restart | Zeroes the program's variables before it restarts | none |
+| code | `0x20612a70` | `0x20612ad0` | text | When the precision is above 0, strips trailing zeros from a formatted number, at most 0x2061b70c less 0x2061b710 of them, then a trailing point, and ends the string | numeric variables from FSFS adventures |
+| code | `0x206173a0` | `0x20617440` | w_visibility | Limits the value to 50.0 and multiplies it by 100.0 in floating point, then converts it to an integer; 418 converted first, so a fraction was lost | VISIBILITY between 0 and 1 |
+| reference | `0x20612d70` | `0x20612e10` | next expression as an integer | The same code and callers, but w_visibility now calls the floating-point routine behind it, 0x20612da0 | VISIBILITY between 0 and 1 |
+| reference | `0x206173a1` | `0x20617441` | operand in w_visibility 0x206173a0 | 0x20612d70 here becomes 0x20612da0, not its counterpart 0x20612e10, which the function uses once less: changed w_visibility calls the inner function | VISIBILITY between 0 and 1 |
+| data | `0x206192c8` | `0x206192c8` | surface speed scale (double) (0x8 bytes) | About 0.002 becomes 132.0 | WEATHER_CHAR speed |
+| data | `0x206192f8` | `0x20619308` | double 0.0, then the export and import tables | Two new doubles in front (by +0x10 against the base) | none |
+| data | - | `0x206192fe` | visibility limit 50.0 (double at 0x206192f8) and multiplier 100.0 (0x20619300) (0xa bytes) | New constants | VISIBILITY between 0 and 1 |
+
+Only in `tools/delta_446.tsv`: 3 rows of the export and import tables.
+<!-- delta-446 end -->

@@ -2,7 +2,7 @@
 title: 'Story 3.1b: the 446 install, and one reviewed list of what the patch changed'
 type: 'chore'
 created: '2026-12-22'
-status: 'ready-for-dev'
+status: 'done'
 baseline_commit: '7272b5a8b2563baebfe80bbd424c555af47c43e8'
 route: 'dispatch'
 review_loop_iteration: 1
@@ -66,16 +66,16 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/bui
 
 ## Tasks & Acceptance
 
-- [ ] `tools/extract_446.sh ORIG PATCH OUT`: unpack, lay over, rename by the INF. It refuses a patch with another checksum.
-- [ ] The install in the private prefix, and its catalogue entry. Which-CD text with bases.
-- [ ] `tools/delta_446.tsv`: module, kind (*code, reference, data, added, removed, artefact*), 418 address, 446 address, name, evidence, story. And, where they apply:
+- [x] `tools/extract_446.sh ORIG PATCH OUT`: unpack, lay over, rename by the INF. It refuses a patch with another checksum.
+- [x] The install in the private prefix, and its catalogue entry. Which-CD text with bases.
+- [x] `tools/delta_446.tsv`: module, kind (*code, reference, data, added, removed, artefact*), 418 address, 446 address, name, evidence, story. And, where they apply:
   - *entries*: other places where the function is entered (a jump into it, a table entry);
   - *callers*: for a removed function, the functions that called it, and what they do now;
   - *owner*: for a data row, the function that owns or reads the data;
   - *readme*: the item of the patch's readme it belongs to, or "none".
-- [ ] Each rejected pairing of the matcher stays as an *artefact* row, with the right pairing beside it: the 12 pinned pairings and the boundary artefacts above.
-- [ ] Delta maps in `docs/modules/<name>.md`, generated from the table where possible. Gauges in `gauges.md`.
-- [ ] A small checker. **Complete means:** every entry of this union, taken from both binaries, has exactly one row:
+- [x] Each rejected pairing of the matcher stays as an *artefact* row, with the right pairing beside it: the 12 pinned pairings and the boundary artefacts above.
+- [x] Delta maps in `docs/modules/<name>.md`, generated from the table where possible. Gauges in `gauges.md`.
+- [x] A small checker. **Complete means:** every entry of this union, taken from both binaries, has exactly one row:
   1. functions whose code differs, and those where only a reference differs (`fsdelta.py`);
   2. functions in one file only, 418's and 446's;
   3. initialised data that differs after moving (`datadiff.py`), and data that moved alone;
@@ -89,6 +89,35 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/bui
 - The checker passes. It fails when a row of any kind is missing (tried once each for *code*, *reference*, *data*, *added*, *removed*, *artefact*), and when a THROTTLE handler gets its old pair back.
 - A removed function without callers, and a data row without an owner, fail unless the row says "none found".
 - No row has an empty name or evidence, except those marked "not read". Those have an address.
+
+## Implementation Notes
+
+All by static reading; no 446 code has been run against ours.
+
+- **Install.** `fs98pat1.exe` installs nothing under Wine 9.0; `INST.EXE /INF:fs98pat1 /NT`, run by hand in a private prefix, gives the
+  same 5,452 files as `tools/extract_446.sh`, byte for byte. Details and checksums are in `docs/building.md`.
+- **Table.** `tools/delta_446.tsv` has 537 rows: 123 code, 15 reference, 71 data, 242 added, 3 removed, 83 artefact.
+  `tools/check_delta_446.py` derives the wanted rows from both binaries and p32's lists: 537 wanted, 0 errors. Of 8,633 systematic
+  mutations of the table, none passes. **It does not check the wording of a row.**
+- **Texts of the 242 added rows**, all compared with the 446 code. For the 215 command handlers in CONTROLS a script took the table
+  entry, name, engine or axis, step, limits and field from the bytes. No name, id, engine, axis, direction or on/off sense disagreed
+  with the code. 20 handlers read whole confirmed the patterns. The other 27 rows (9 CONTROLS helpers, 18 in MULTIP, HOST, G3D, HG2D
+  and MAIN) were read one by one. 161 texts changed: 8 were wrong or misleading, 153 incomplete or unclear.
+- **Texts of the other 295 rows.** 71 code rows were reread in an earlier round (19 corrected). The other 224 now too: 70 code,
+  reference and removed rows against the instructions of both versions, 154 data and artefact rows by a script that takes the
+  statement or the cited addresses from the bytes. 29 changed: 15 were wrong, 14 incomplete. That includes two names and two owners.
+  This also corrected 8 of the 71 and 2 of the 242: what MULTIP hands on is the aircraft's title, not its directory, and string
+  0x9010 is `MP_CACHE`.
+- **Fact check by Codex** of the 124 code, reference and added rows that rested on one reading (not the command handlers): 12 wrong rows,
+  one wrong owner and 11 misleading omissions. All 24 were confirmed in the bytes and corrected. The same mistakes were then looked for
+  elsewhere: 44 command texts now name the limits of `0x2067a8dc` or the low signed word, 11 more owner columns were incomplete, and
+  `GEAR_SET` was wrong. No other condition was reversed, no other moved data row had users that changed, and 0x101d is the only packet
+  whose length changed. In all, 80 rows changed.
+- **`0x20852cf0` in MULTIP** is a *data* row, not an artefact as p31 had it: it is a G3D program that the patch changed.
+- **Possible new retail bugs, by reading only**, in the module documents, not in `docs/retail-bugs.md`: the EGT limits,
+  `ADF_LOWRANGE_SET`, three `_SET` commands with a value of 0x100 or more, `GEAR_SET` with a value
+  other than 0 or 0x3fff, the endless loop in MULTIP `0x20868550`, and HG2D's
+  restore of a saved 0. None of them exists at 418. They wait for Story 3.9.
 
 ## Verification
 

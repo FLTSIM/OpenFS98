@@ -390,3 +390,67 @@ Nothing in the module. What the verification does not reach:
   has not been opened in-game.
 - **Hands-on input.** `tools/ofs smoke` boots to the panel with CONTROLS
   installed, but no key, stick or force-feedback device was driven in-game.
+
+## What 6.10.446 changed
+
+Patch Set 1 (`docs/building.md`, "Which CD") keeps its base, `0x20670000`. `.rdata` and `.data` move up by `0x4000`. This is static reading of both binaries: no 446 code has been run
+against ours (Story 3.1b). Functions not listed have the same instructions. The table comes from
+`tools/delta_446.tsv`, which also has the evidence for each row; do not edit it here.
+
+- Nearly all of the new code is 215 commands, ids 0x17f to 0x255. They have mask 0, so the dialogs do not list them; they can be bound
+  only in `FLTSIM98.CFG`. That is why the three section functions no longer test the mask.
+- **MAGNETO_LEFT and MAGNETO_RIGHT changed meaning.** Commands 0x62 and 0x63 are now MAGNETO_DECR and MAGNETO_INCR, and the old
+  names belong to the new commands 0x1e9 and 0x1e8. A CFG that binds the old names does something else.
+- The THROTTLE commands go through the axis limits of `0x2067a946` (set) and `0x2067a8dc` (step): while GLOBAL +0x366 is set, the throttle does
+  not go below +0xb00, so THROTTLE_CUT need not give 0.
+- EGT up and down act on every selected engine; 418's acted on engine 1. The old two routines are still there, as EGT1_INC and EGT1_DEC.
+- `EGT_SET` and `EGT1_SET` to `EGT4_SET` clamp to 0x7fff with a signed 16-bit compare, which never applies: a value of 0x8000 or more is
+  stored as it is. Possibly a new retail bug, by reading only.
+- `GEAR_SET` compares the value as it stands with the gear position, 0 or 0x3fff, and calls the toggle when they differ: a value of 1 moves the
+  gear every time. 418 took every value but 0 as down. Possibly a new retail bug, by reading only.
+- Two more of that kind. `ADF_LOWRANGE_SET` ignores values of 0x2000 or less and takes those above; the name suggests the opposite.
+  `LANDING_LIGHTS_SET`, `PITOT_HEAT_SET` and `YAW_DAMPER_SET` clear only the low byte's upper bits before they compare, so a value of
+  0x100 or more always toggles.
+
+<!-- delta-446 begin: tools/check_delta_446.py --docs -->
+| Kind | 418 | 446 | Name | What 446 does | Readme |
+| --- | --- | --- | --- | --- | --- |
+| code | `0x20674f29` | `0x20676d1d` | handler of 0xb3, now XPNDR_SET | Masks the value with 0x7777 and sends event 0xb, through the shared setter 0x2067674b; does nothing while GLOBAL +0xb6f is set | none |
+| code | `0x206754c0` | `0x206772c7` | handler of 0x9c, now SOUND_SET | Toggles only when the wanted state differs, instead of storing ecx | none |
+| code | `0x2067570a` | `0x20677520` | strobe light toggle | and before xor, not after: the same result for every value | none |
+| code | `0x206758b2` | `0x206776c8` | handler of 0xa4, now GEAR_SET | Calls the ordinary gear toggle when GLOBAL +0xbe8 (0 up, 0x3fff down) is not equal to the value as it stands, so any value but 0 and 0x3fff toggles each time; 418 took 0 as up and every other value as down | none |
+| code | `0x20676d64` | `0x20678b66` | engines_by | The engine record comes from 0x20678bd2; adding and clamping moved to 0x2067a8dc | FLTSIM98.CFG and the NT361 control module |
+| code | `0x20676dd3` | `0x20678b9c` | engines_to | The same; setting and clamping moved to 0x2067a946 | FLTSIM98.CFG and the NT361 control module |
+| code | `0x20676e3f` | `0x2067a9ad` | engine field finder | Now only picks field 0, 1 or 2 (throttle, prop pitch, mixture) of an engine record; carry set for another number. The caller finds the engine with 0x20678bd2 (418's 0x20676e81). engines_by and engines_to reach it through 0x2067a8dc and 0x2067a946 | FLTSIM98.CFG and the NT361 control module |
+| code | `0x20676ed8` | `0x20678c29` | magnetos_by | The clamp moved to 0x20678c5c | FLTSIM98.CFG and the NT361 control module |
+| code | `0x20678135` | `0x20679f65` | THROTTLE1_SET | Goes through 0x2067a946, not throttle_set: takes the value's low word, signed, and its lower limit is 0, or GLOBAL +0xb00 instead while +0x366 is set. 418 capped the whole value at 0x3fff and its lower limit was always +0xb00 | FLTSIM98.CFG and the NT361 control module |
+| code | `0x20678142` | `0x2067a03f` | THROTTLE2_SET | Goes through 0x2067a946, not throttle_set: takes the value's low word, signed, and its lower limit is 0, or GLOBAL +0xb00 instead while +0x366 is set. 418 capped the whole value at 0x3fff and its lower limit was always +0xb00 | FLTSIM98.CFG and the NT361 control module |
+| code | `0x2067814f` | `0x2067a119` | THROTTLE3_SET | Goes through 0x2067a946, not throttle_set: takes the value's low word, signed, and its lower limit is 0, or GLOBAL +0xb00 instead while +0x366 is set. 418 capped the whole value at 0x3fff and its lower limit was always +0xb00 | FLTSIM98.CFG and the NT361 control module |
+| code | `0x2067815c` | `0x2067a1f3` | THROTTLE4_SET | Goes through 0x2067a946, not throttle_set: takes the value's low word, signed, and its lower limit is 0, or GLOBAL +0xb00 instead while +0x366 is set. 418 capped the whole value at 0x3fff and its lower limit was always +0xb00 | FLTSIM98.CFG and the NT361 control module |
+| code | `0x20678970` | `0x2067bf30` | section_read | No longer tests a record's mask, so commands with mask 0 are read | FLTSIM98.CFG and the NT361 control module |
+| code | `0x20678a60` | `0x2067c010` | section_read_layout | The same | FLTSIM98.CFG and the NT361 control module |
+| code | `0x20678c20` | `0x2067c1b0` | section_write | The same | FLTSIM98.CFG and the NT361 control module |
+| code | `0x20679e90` | `0x2067d420` | axis_curve | Without a dead zone, scale 1 returns the raw value and scale -1 its negation. CTL-7 is still there | none |
+| reference | `0x20673b25` | `0x2067483b` | handler in the command table record of AP_HDG_HOLD_ON (0x10f) | Now 0x20677bec, which only turns heading hold on; 418 used 0x20675e12, which also takes over the current heading | order of autopilot commands in adventures |
+| reference | `0x20673b39` | `0x2067484f` | handler in the command table record of AP_ALT_HOLD_ON (0x110) | Now 0x20677c85, which only turns altitude hold on; 418 used 0x20675e97, which also takes over the current altitude | order of autopilot commands in adventures |
+| reference | `0x20674b0f` | `0x2067b923` | EGT down, engine 1; now EGT1_DEC (0x222) | The same code (+0x8b6 down by 0x100, not below 0). At 418 the two decrement tables led here; at 446 they lead to 0x206768f1. The matcher glued 418's function to the one before it | FLTSIM98.CFG and the NT361 control module |
+| reference | `0x2067510d` | `0x2067b90e` | EGT up, engine 1; now EGT1_INC (0x221) | The same code (+0x8b6 up by 0x100, not above 0x7fff). At 418 the two increment tables led here; at 446 they lead to 0x20676f02 | FLTSIM98.CFG and the NT361 control module |
+| reference | `0x20675e12` | `0x20677c00` | heading hold with capture | The same code, now called only by the toggle; AP_HDG_HOLD_ON leads to 0x20677bec | order of autopilot commands in adventures |
+| reference | `0x20675e97` | `0x20677c99` | altitude hold with capture | The same code, now called only by the toggle; AP_ALT_HOLD_ON leads to 0x20677c85 | order of autopilot commands in adventures |
+| added | - | `0x206768f1` | EGT down, every selected engine | Field +0x2a of every selected engine down by 0x100, not below 0. Takes the place of 418's 0x20674b0f in 446's tables at 0x20676465 and 0x206764d9; EGT_DEC calls it | FLTSIM98.CFG and the NT361 control module |
+| added | - | `0x20676f02` | EGT up, every selected engine | Field +0x2a of every selected engine up by 0x100, not above 0x7fff. Takes the place of 418's 0x2067510d in 446's tables at 0x20676a51 and 0x20676ac5; EGT_INC calls it | FLTSIM98.CFG and the NT361 control module |
+| added | - | `0x20677bec` | AP_HDG_HOLD_ON | Only sets GLOBAL +0x7c8 = 1 when the autopilot is available; 418 also captured the present heading | order of autopilot commands in adventures |
+| added | - | `0x20677c85` | AP_ALT_HOLD_ON | Only sets GLOBAL +0x7d0 = 1 when the autopilot is available; 418 also captured the present altitude | order of autopilot commands in adventures |
+| added | - | `0x20678c5c` | add to a magneto and clamp | One engine's part of 418's magnetos_by 0x20676ed8: adds w to field +6 and clamps to 0..limit; a jet (GLOBAL +0x609 = 1) steps in the order 2, 0, 1 | FLTSIM98.CFG and the NT361 control module |
+| added | - | `0x2067a8dc` | add to an engine field and clamp | Adds, in 16 bits, to the throttle (axis 0), prop pitch (1) or mixture (2) of an engine, field +0, +2, +4, and clamps the signed result to -0x3fff..0x3fff. The lower limit is then 0, but for the throttle GLOBAL +0xb00 instead while +0x366 is set. 418's engines_by did the same | FLTSIM98.CFG and the NT361 control module |
+| added | - | `0x2067a946` | set an engine field and clamp | Sets the throttle (axis 0), prop pitch (1) or mixture (2) of an engine from a signed word, with the limits of 0x2067a8dc. 418's engines_to did the same | FLTSIM98.CFG and the NT361 control module |
+| added | - | `0x2067a9dc` | step one engine's magneto | Calls 0x20678c5c with limit 4, for a jet (GLOBAL +0x609 not 0) 2 | FLTSIM98.CFG and the NT361 control module |
+| added | - | `0x2067ac98` | set a magneto to the value | The command's value clamped to 0..4, for a jet (GLOBAL +0x609 not 0) to 0..2, into field +6 | FLTSIM98.CFG and the NT361 control module |
+| added | - | `0x2067bccf` | feet to metres | times 0x4e0c / 0x10000, rounded, sign kept; AP_ALT_VAR_SET_ENGLISH calls it | FLTSIM98.CFG and the NT361 control module |
+| added | - | `0x2067bd0a` | metres to feet | times 0x347ae / 0x10000, not rounded; the multiply is unsigned, so of a negative result only the low word is right, which is all AP_VS_VAR_SET_METRIC keeps | FLTSIM98.CFG and the NT361 control module |
+| removed | `0x20678169` | - | throttle_set | Replaced by 0x2067a946 | none |
+| data | `0x206725f1` | `0x20673307` | accelerator table object (pointer and count) | Points to the new 598-record command table (383 records at 418). MAGNETO_LEFT and MAGNETO_RIGHT are now other commands: ids 0x62 and 0x63 became MAGNETO_DECR and MAGNETO_INCR | FLTSIM98.CFG and the NT361 control module |
+| data | `0x206725f5` | `0x2067330b` | command table: count and 20-byte records from 0x206725f9 | 383 records become 598. Ids 0x17f to 0x255 are new; 12 nameless records get names; every new record has mask 0. The matcher decoded the end of the table as code | FLTSIM98.CFG and the NT361 control module |
+
+Only in `tools/delta_446.tsv`: 213 new commands, 2 rows of the export and import tables, 13 artefacts of the matching tools.
+<!-- delta-446 end -->

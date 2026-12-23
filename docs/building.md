@@ -49,6 +49,48 @@ objdump -p orig/Modules/CONTROLS.DLL | grep -E 'Time/Date|ImageBase'
 # reference: Wed Aug  6 21:46:24 1997, ImageBase 20670000
 ```
 
+**6.10.446, Patch Set 1.** The other version the project supports is the reference CD plus the
+English `fs98pat1.exe` (SHA-256 `cd75e73ea8fd209566230b6fa757eef54d93b89e236fd103528347188a420613`).
+The November pressing above is not used: its other files are not the reference's.
+
+```sh
+tools/extract_446.sh orig fs98pat1.exe OUT        # the modules, under their CD names
+tools/extract_446.sh GAME fs98pat1.exe OUT        # a game tree from tools/stage_game.py: all 28 files
+```
+
+The patch replaces 11 binaries, 4 gauges, 10 adventures and 2 lessons, and adds
+`fs98pat1.txt`. Every other file stays the reference's. `orig/` has no adventures or
+lessons, so the first form replaces 16 files (with the readme) and names the 12 it skips.
+
+| File | Base | 418's base | SHA-256 |
+| --- | --- | --- | --- |
+| `FLTSIM98.EXE` | `0x400000` | same | `69cc2d4abfb40a2dc36e24238af5456c57720dc28e5232e3f36527ff4f5b70c0` |
+| `Modules/ADVDRV.DLL` | `0x20610000` | same | `5ecd7d38ae6d7d4cd884c7fe88c92dd1a33e75fbee035caf54a72dc882dac66a` |
+| `Modules/CONTROLS.DLL` | `0x20670000` | same | `378a3aa73cd11ffbfaecfe8a4a52c044876539c79f5d29bb3e029f827bcf0edd` |
+| `Modules/FE.DLL` | `0x206d0000` | `0x206c0000` | `79725809b5af96acb62d33c2fe53f8d887b812690527de365485b9940ce50eb9` |
+| `Modules/G3D.DLL` | `0x206f0000` | `0x206e0000` | `dc4a5d6b458ea68cef92e699e2e9c5ee27aa8de50a6c012132191d67d2a735c1` |
+| `Modules/HG2D.DLL` | `0x20740000` | `0x20730000` | `1953aed86efb88d7ec18e481f90231eb20aa969970f5ae7087541a164e12f220` |
+| `Modules/MAIN.DLL` | `0x207f0000` | `0x207e0000` | `0751f15e4078254e0d5de8c33ebbd848b7780a4edc1f458d2cd2db8575900c8c` |
+| `Modules/MULTIPLAYER.DLL` | `0x20860000` | `0x20850000` | `2da42c4e6f95802fdc3bd335b3d14cce86f1dcc404964e0f9beb0b9afbe59e53` |
+| `Modules/PANELS.DLL` | `0x20890000` | `0x10000000` | `c1ce73caea2ee4ad2b1ead79c1c20e5aa50986e4e82e154cc979c689be0dfa93` |
+| `Modules/SOUND.DLL` | `0x208e0000` | `0x208d0000` | `0bfb44832f23a11c00d536e848b849a2f4572f54d8ee7cef1c136321075c8e86` |
+| `Modules/WINMSG.DLL` | `0x20920000` | `0x20910000` | `a33954465fec22d536872f0dfe06e59de81dd4052c7649cc9bfdd3b1b86163ff` |
+| `Gauges/Bendix_King.ADF.Slaved.gau` | same | same | `0a211be3fe90d44ccd403b865a16656c32609c28e4c51551095043975b1f607f` |
+| `Gauges/Bendix_King_Radio.AP.gau` | same | same | `7a037963c921fb6043af0587949abdbd178cae3e78500ef3364a7c0e08e2ad97` |
+| `Gauges/Bendix_King_Radio.DME.gau` | same | same | `ebafdbe9e6252fdf31d6d2d71380a36ccbe220ccf7da364232ca02f4381a5122` |
+| `Gauges/Cessna_182_RG.Controls.gau` | same | same | `fb80890375e0a5d2045d5686cb196a1612e92cc181a8a9bf8a4840c04c488f5b` |
+
+`pressing_catalogue.py compare` against the reference install shows those 27 files and the
+new readme. Of the resources in each patched binary, only the version resource differs.
+
+**The installer under Wine 9.0.** `fs98pat1.exe` returns 0 and installs nothing: Wine's
+`advpack` ignores the INF's `RunPreSetupCommands`. Unpack it with `7z` and run
+`INST.EXE /INF:fs98pat1 /NT` in that folder instead. That gives the same files as
+`extract_446.sh`, byte for byte (compared 2026-12-22, all 5,452 files).
+
+What the patch changed is in `tools/delta_446.tsv`, one row for each change, and by module in
+`docs/modules/`. No 446 build and no 446 harness exist yet (Stories 3.2 and 3.3).
+
 **Resources from another pressing.** Since Story 1.4, the build scripts listed as
 `resource:` in `tools/raw_dumps_allowed.txt` take resources (dialogs, strings, bitmaps,
 by type and id) from whatever CD is in `orig/`, with no check of the image. The tables

@@ -78,11 +78,13 @@ static long double __stdcall bkraddme_11a0(double value)
     }
     if (GAUGE_TEST(speed, GR64(0x2000), GAUGE_C3)) {
         wsprintfA((char *)(uintptr_t)GD32(0x3280), (const char *)GAUGE_D(0x3514));
+        /* RETAIL BUG (kept): GAUGE-DME-ZERO-RETURN (docs/retail-bugs.md): returns the lower limit, not the speed. */
         return GR64(0x2010);
     }
     if (!GAUGE_TEST(speed, GR64(0x2028), GAUGE_C0C3)) speed = GR64(0x2028);
     else if (GAUGE_TEST(speed, GR64(0x2010), GAUGE_C0)) speed = GR64(0x2010);
     wsprintfA((char *)(uintptr_t)GD32(0x3280), (const char *)GAUGE_D(0x351c), (uint32_t)gauge_ftol(speed));
+    /* RETAIL BUG (kept): GAUGE-DME-ZERO-RETURN (docs/retail-bugs.md): the same. */
     return GR64(0x2010);
 }
 

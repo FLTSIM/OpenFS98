@@ -462,6 +462,7 @@ static struct multip_image s_multip_image = {
     .s_07a0 = "SESSION_LIST_UPDATE_TIME",
     .s_07bc = "MAX_SEGMENTS_PER_SEC",
     .s_07d4 = "MAX_SEGMENT_SIZE",
+    /* RETAIL BUG (kept): MULTI-18 -- the key is spelled without its T, for the read and the write alike. */
     .s_07e8 = "ALLOW_EXTURE_RECEIVE",
     .s_0800 = "ALLOW_TEXTURE_SEND",
     .s_0814 = "ALLOW_PLANE_MODEL_RECEIVE",

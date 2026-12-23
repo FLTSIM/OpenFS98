@@ -477,3 +477,36 @@ No work was lost either time; the needed bytes were already in tool output. The
 user asked to note it and carry on rather than stop. Recorded here so the
 pattern is visible: transliterating an all-assembly module trips the classifier
 on the raw disassembly, independent of intent. `[[fe-engine-verified]]`
+
+## What 6.10.446 changed
+
+Patch Set 1 (`docs/building.md`, "Which CD") links it at `0x206d0000` instead of `0x206c0000`. This is static reading of both binaries: no 446 code has been run
+against ours (Story 3.1b). Functions not listed have the same instructions. The table comes from
+`tools/delta_446.tsv`, which also has the evidence for each row; do not edit it here.
+
+- A new 0x100-byte buffer at `0x206e0734` holds the .VIS file's name. The strings after it are odd-sized, so FE's data moves by
+  five different distances.
+- One of `gate`'s new slopes differs from the one in MAIN's `radio_mask`; at 418 the two were equal (`docs/modules/main.md`).
+
+<!-- delta-446 begin: tools/check_delta_446.py --docs -->
+| Kind | 418 | 446 | Name | What 446 does | Readme |
+| --- | --- | --- | --- | --- | --- |
+| code | `0x206c1020` | `0x206d1020` | module init | Copies GLOBAL +0x446's default to 0x206e0734, takes the name from the option /VIS or from [PREFS] VIS_FILE instead when there is one, and stores the result in +0x446 | saved .VIS file and /VIS switch |
+| code | `0x206c10ed` | `0x206d11f3` | module deinit | Writes [PREFS] VIS_FILE when it changed | saved .VIS file and /VIS switch |
+| code | `0x206c4b0b` | `0x206d4c83` | gate | New reception volumes. MAIN's radio_mask has another slope in one place, where the two agreed at 418 | VOR and ILS volumes |
+| code | `0x206c4dc7` | `0x206d4f3f` | slope_gate | Refuses a distance above 0x12aff; compares the upper edge unsigned; a height below the lower edge now passes from distance 0x5ae0 and height 0x131 up, where 418 refused it | glideslope from farther below |
+| code | `0x206c67a0` | `0x206d6940` | fe_library | [PREFS] SKIP_SCENERY_LIB_WARNING_DIALOG not 0 skips the warning. After the warning it goes on only when the answer is exactly 2; 418 tested the answer & 2 | none |
+| code | `0x206c6910` | `0x206d6ad0` | fe_lib_choose_world | Acts only when the name differs (_strcmpi), then sets +0x444 bit 0x20 and +0x365 = 0xf | Scenery Library .VIS file |
+| data | `0x206cf734` | `0x206e0847` | critical section | New buffer 0x206e0734 and strings in front (by +0x1113 against the base) | none |
+| data | `0x206cf750` | `0x206e0860` | booster list | Only its place changed (by +0x1110 against the base) | none |
+| data | `0x206d0e44` | `0x206e1f54` | string "F1" (0x2 bytes) | Became empty | none |
+| data | `0x206d0e50` | `0x206e1f60` | strings ".SC1", "\", "     (" and ")"; now "PREFS" and "SKIP_SCENERY_LIB_WARNING_DIALOG" (0x20 bytes) | Nothing at 418 points to the old strings. The new ones, for fe_library's warning, are 8 bytes longer; their end is the added row 0x206e1f80 | none |
+| data | `0x206d0e70` | `0x206e1f88` | limit of a library priority | Only its place changed (by +0x1118 against the base) | none |
+| data | `0x206d12e8` | - | zero padding | No 446 counterpart: the objects around it closed the gap | none |
+| data | `0x206d133c` | `0x206e234c` | once flag of the library warning | fe_library now also fills it from [PREFS] SKIP_SCENERY_LIB_WARNING_DIALOG (by +0x1010 against the base) | none |
+| data | `0x206d3cc0` | `0x206e4cc0` | directory from string 0x9006 | Only its place changed (by +0x1000 against the base) | none |
+| data | - | `0x206e0834` | strings "PREFS", "VIS_FILE", "VIS" (0x12 bytes) | New | saved .VIS file and /VIS switch |
+| data | - | `0x206e1f80` | end of string "SKIP_SCENERY_LIB_WARNING_DIALOG" (0x206e1f68) (0x7 bytes) | New | none |
+
+Only in `tools/delta_446.tsv`: 2 rows of the export and import tables, 3 artefacts of the matching tools.
+<!-- delta-446 end -->

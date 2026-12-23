@@ -1051,3 +1051,55 @@ and internal helpers that no slot points at fall inside those gaps.
 **Executable:** implemented as `bin/OPENFS98.EXE`; integration evidence and
 remaining verification limits are recorded above. The retail executable stays
 available for comparisons and the established module install/revert workflow.
+
+## What 6.10.446 changed
+
+Patch Set 1 (`docs/building.md`, "Which CD") keeps its base, `0x400000`. This is static reading of both binaries: no 446 code has been run
+against ours (Story 3.1b). Functions not listed have the same instructions. The table comes from
+`tools/delta_446.tsv`, which also has the evidence for each row; do not edit it here.
+
+- **New retail behaviour with the English files.** Font strings 0x10 and 0x11 carry no weight, and 446's default is 400 for
+  both text kinds, so kind 3 is no longer bold.
+- `full_screen_on` tests the same word as before; only its address moved.
+- HOST-23 is fixed. By reading, HOST-2, HOST-16, HOST-21 and the three DIVIDE entries (now in `0x411a20`) are still there; Story 3.9 rechecks them.
+
+<!-- delta-446 begin: tools/check_delta_446.py --docs -->
+| Kind | 418 | 446 | Name | What 446 does | Readme |
+| --- | --- | --- | --- | --- | --- |
+| code | `0x401150` | `0x401150` | fs98_host_rt_startup | Splits and joins the EXE's path with host functions, not the C runtime; appends a backslash | none |
+| code | `0x401a70` | `0x401a80` | fs98_host_rt_init_instance | Two GetDeviceCaps calls exchanged; no effect | none |
+| code | `0x403950` | `0x403960` | fs98_host_rt_full_screen_on | Same word as before (the driver kind, 0x41a4ec, moved to 0x41a50c). New test: kind bit 1 without bit 2, a named display, skips the move to the primary screen's size | secondary DirectX devices (inferred) |
+| code | `0x40a510` | `0x40a530` | host path join (+0x184) | The cut of a trailing separator moved to 0x40b550, which goes through the string with CharNextA; the rules are the same | none |
+| code | `0x40b590` | `0x40b5a0` | host_1b4 | One multiplication commuted; no effect | none |
+| code | `0x40b8f0` | `0x40b900` | host_1c4 (joystick read) | The axis mask comes from the capability flags (3, plus 4/8/0x10/0x20 per axis, 0x40 for the POV), not from a count. Fixes HOST-23 | joystick (inferred) |
+| code | `0x40ca90` | `0x40ca80` | host_208 (keypad fold) | At its first call looks whether string 0xc001 begins with "1" and keeps the answer; if so, puts the original flags back after folding the key | none |
+| code | `0x40f120` | `0x40f150` | host_2d0 (sound on or off) | When sound comes back on, sets the volume also of the voices that were not playing | flaps and gear volume (inferred) |
+| code | `0x40f320` | `0x40f350` | fs98_host_rt_sound_setup | Defaults: 1 channel, 11025 Hz | joystick against sound card |
+| code | `0x411200` | `0x411230` | host_318 (text) | Font strings 0x10 and 0x11 are face,height,charset,weight. Defaults charset 1 and weight 400 for both kinds; 418 fixed 700 for kind 3, so kind 3 is no longer bold with the English language file. Style bit 2 selects DrawText flags 0x925, not 0x2010 | large fonts (inferred) |
+| code | `0x4119a0` | `0x4121d0` | fs98_host_rt_divide_filter | Now a dispatcher by exception code. The old repair is 0x411a20 | exception 10h |
+| code | `0x4138b0` | `0x413a10` | fs98_host_rt_draw_cursor | Draws nothing while the mouse is captured (0x41882c, 418's 0x41881c) | 3DFX cursor in Mouse As Yoke |
+| code | `0x413f10` | `0x414070` | fs98_host_rt_begin_frame | Does not call move_cursor (0x413860) while the mouse is captured | 3DFX cursor in Mouse As Yoke |
+| reference | `0x412420` | `0x412580` | fs98_host_rt_device_create | Calls 0x4122a0 | secondary DirectX devices |
+| reference | `0x414510` | `0x414680` | fs98_host_rt_read_display | Calls 0x4122a0 | secondary DirectX devices |
+| reference | `0x4149a0` | `0x414b10` | host_display_devices | Calls 0x4122a0 | secondary DirectX devices |
+| added | - | `0x40b550` | path separator cut | Cuts one trailing separator; finds the last character with CharNextA, so the second byte of a two-byte character is not taken for one | none |
+| added | - | `0x411a20` | divide repair | 418's repair 0x4119a0 without its own test of the exception code, which the new filter 0x4121d0 makes before it calls this | exception 10h |
+| added | - | `0x4121b0` | x87 exception repair | fnclex, masks every x87 exception in the saved control word and continues; the new filter 0x4121d0 calls it | exception 10h |
+| added | - | `0x412280` | display enumeration callback | Callback for DirectDrawEnumerateExA: calls the caller's own callback with the same device, without the monitor | secondary DirectX devices |
+| added | - | `0x4122a0` | display enumeration | DirectDrawEnumerateExA with flags 7, looked up in the loaded DDRAW; without it DirectDrawEnumerateA | secondary DirectX devices |
+| data | `0x4170a8` | `0x4170ac` | string "LANGUAGE" and those after it | The string "\" now stands in front (by +0x4 against the base) | none |
+| data | `0x417154` | - | zero padding | No 446 counterpart: the objects around it closed the gap | none |
+| data | `0x417158` | `0x417158` | string "FS98MAIN" and those after it | Not moved: its place against the base is the same, but what stands before it moved | none |
+| data | `0x4180c4` | `0x4170a8` | string "\" | Now stands in front of "LANGUAGE" (by -0x101c against the base) | none |
+| data | `0x4180c8` | `0x4180c4` | string "\\" and those after it | Only its place changed (by -0x4 against the base) | none |
+| data | `0x4180e4` | - | zero padding | No 446 counterpart: the objects around it closed the gap | none |
+| data | `0x4180e8` | `0x4180e0` | image format table | Only its place changed (by -0x8 against the base) | none |
+| data | - | `0x4183b0` | strings "DDRAW" and "DirectDrawEnumerateExA" (0x1e bytes) | New | secondary DirectX devices |
+| data | `0x4183b8` | `0x4183d0` | strings of the display settings | New strings in front (by +0x18 against the base) | none |
+| data | `0x4185b8` | - | zero padding | No 446 counterpart: the objects around it closed the gap | none |
+| data | `0x4185c0` | `0x4185d0` | word read by 0x414ce0, and the application object after it | Only its place changed (by +0x10 against the base) | none |
+| data | `0x41a24c` | `0x41a268` | comparison function of qsort and bsearch | New words 0x41a25c, 0x41a260 and 0x41a264 in front: the string host_208 keeps (by +0x1c against the base) | none |
+| data | `0x41a258` | `0x41a278` | voice list and all that follows | Only its place changed (by +0x20 against the base) | none |
+
+Only in `tools/delta_446.tsv`: 15 artefacts of the matching tools.
+<!-- delta-446 end -->

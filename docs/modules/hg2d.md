@@ -2342,3 +2342,51 @@ the active and fallback close registers, each scratch depth, the row-15
 shortcut and all four HG2D-5 bytes. Paired counters record scratch writes
 observed at close. Wine verification is queued in
 `~/openfs98-verify/p19f3/queue.sh`.
+
+## What 6.10.446 changed
+
+Patch Set 1 (`docs/building.md`, "Which CD") links it at `0x20740000` instead of `0x20730000`. This is static reading of both binaries: no 446 code has been run
+against ours (Story 3.1b). Functions not listed have the same instructions. The table comes from
+`tools/delta_446.tsv`, which also has the evidence for each row; do not edit it here.
+
+- `device_projected`'s third `idiv` divides by ESI (`0x2079d2cf`), not EDI (`0x2078d638`); a harness that repairs the divide must read ESI.
+- The flush and the batch now mask every x87 exception, not only set the precision.
+- The commit that restores GLOBAL +0xe88 and +0xcd4 does so only when the saved +0xe88 is not zero, so a saved 0 stays 0x1c52.
+  Possibly a new retail bug, by reading only.
+- Eight functions the matcher reports as "reference only" did not change: each belongs to a jump table that moved with it.
+
+<!-- delta-446 begin: tools/check_delta_446.py --docs -->
+| Kind | 418 | 446 | Name | What 446 does | Readme |
+| --- | --- | --- | --- | --- | --- |
+| code | `0x20731480` | `0x2079ff80` | packed bitmap text (Linkage +0x28) | No longer draws its own font: calls host +0x318, kind 3, with view GLOBAL +0x1194 and colour 0x207a290c; returns at once for a null or empty string; flag 1 (centred) passes style 2 | none |
+| code | `0x20733b2b` | `0x2074371b` | scan-loop tail | Adds a shared exit at 0x207437ab: add esp,8; ret | none |
+| code | `0x20749d95` | `0x20759989` | projective span target (dither) | A negative span width jumps to the new exit 0x207437ab | none |
+| code | `0x2074e49d` | `0x2075e097` | projective span target (dither, fog) | A negative span width jumps to the new exit 0x207437ab | none |
+| code | `0x207541ee` | `0x20763dee` | projective span target (dither) | A negative span width jumps to the new exit 0x207437ab | none |
+| code | `0x207588f0` | `0x207684f6` | projective span target (dither, fog) | A negative span width jumps to the new exit 0x207437ab | none |
+| code | `0x2075e63f` | `0x2076e24b` | projective span target | A negative span width jumps to the new exit 0x207437ab | none |
+| code | `0x20761af9` | `0x2077170b` | projective span target | A negative span width jumps to the new exit 0x207437ab | none |
+| code | `0x20766058` | `0x20775c70` | projective span target | A negative span width jumps to the new exit 0x207437ab | none |
+| code | `0x20769510` | `0x2077912e` | projective span target | A negative span width jumps to the new exit 0x207437ab | none |
+| code | `0x2076da6d` | `0x2077d691` | projective span target (mip, dither) | A negative span width jumps to the new exit 0x207437ab | none |
+| code | `0x20772c04` | `0x2078282e` | projective span target (mip) | A negative span width jumps to the new exit 0x207437ab | none |
+| code | `0x207793d8` | `0x20789008` | projective span target (mip, dither) | A negative span width jumps to the new exit 0x207437ab | none |
+| code | `0x2077e569` | `0x2078e19f` | projective span target (mip) | A negative span width jumps to the new exit 0x207437ab | none |
+| code | `0x2078c7f0` | `0x2079c8f0` | set control word | Now takes (mask, value) and changes only the masked bits | none |
+| code | `0x2078c800` | `0x2079c410` | hg2d_device_flush | Control word by mask 0x33f, value 0x23f: 53-bit precision and every x87 exception masked. One path sets render states 9 and 0x1b through 0x2079c890 and draws the batch itself | PCI bandwidth or PowerVR (inferred) |
+| code | `0x2078cce0` | `0x2079c920` | hg2d_device_batch | Control word by mask 0x33f, value 0x3f: 24-bit precision and every x87 exception masked | none |
+| code | `0x2078d370` | `0x2079cfb0` | device_projected | At the first vertex of a polygon, unless the colour byte is 0x96 or (GLOBAL +0xe88 &lt; 0x7d00 and +0xcd4 is not 0), saves +0xe88 and +0xcd4 in 0x207a7850 and 0x207a784c and forces 0x1c52 and 0x7fff. The commit 0x2079d440 puts them back only when the saved +0xe88 is not 0 | none |
+| code | `0x2078da30` | `0x2079d730` | hg2d_device_commit | Does nothing when the polygon has fewer than three vertices (0x207aa174, the index of the last one, below 2) | none |
+| code | `0x2078f7d0` | `0x2079f4e0` | hg2d_device_texture | Upload counter 0x207a7864, set to 0 each frame and to -128 when the textures are thrown out: one upload a frame, then up to 129. A texture needed at a finer level is marked for reload, no longer released; one already used in this frame and not marked keeps its level, as before. At a coarser level it stays, also under pressure, except that a level 0 whose wanted level the pressure raised (distance +0x14 not 0, level below 2) is reloaded. When the key changes to 0, 0x207ca410 = 0xf00 reloads too, not only 0x207ca40c = 8 | PCI bandwidth; mesh performance; PowerVR clouds (inferred) |
+| reference | `0x2078c6b0` | `0x2079c2f0` | device function table fill | One entry takes the added 0x2079d440 | none |
+| reference | `0x2078c74a` | `0x2079c38a` | operand in device function table fill 0x2078c6b0 | 0x2078da30 here becomes 0x2079d440, not its counterpart 0x2079d730, which the function uses once less: one of 0x2078da30's table entries is the added 0x2079d440 | none |
+| added | - | `0x2079d440` | device commit with restore | With three vertices or more counts the polygon as the device commit 0x2079d730 does. In any case, when the saved +0xe88 (0x207a7850) is not 0, puts GLOBAL +0xe88 and +0xcd4 back from 0x207a7850 and 0x207a784c and clears 0x207a7850 | none |
+| removed | `0x207315a2` | - | glyph writer | Not needed without the font | none |
+| removed | `0x2078c7d0` | - | read control word | Folded into set control word, which now takes a mask | none |
+| data | `0x207949b0` | - | packed bitmap font (0x6f0 bytes) | Removed with the text routine that drew it | none |
+| data | `0x207950a0` | `0x207a49b0` | palette and all that follows the font | The font in front is gone (by -0x6f0 against the base) | none |
+| data | `0x20797f3c` | `0x207a7854` | last result of a surface call | New words 0x207a784c and 0x207a7850 in front (saved GLOBAL +0xcd4, +0xe88) (by -0x6e8 against the base) | none |
+| data | `0x20797f60` | `0x207a7880` | texture slot list | New word 0x207a7864 (upload counter) and alignment in front (by -0x6e0 against the base) | none |
+
+Only in `tools/delta_446.tsv`: 1 rows of the export and import tables, 21 artefacts of the matching tools.
+<!-- delta-446 end -->

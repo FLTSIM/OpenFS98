@@ -3963,6 +3963,7 @@ static void w_pressure(void)
 /* .text+0x63a0, 0x20: the visibility, in miles, to the nearest table step */
 static void w_visibility(void)
 {
+    /* RETAIL BUG (kept): ADV-8 -- the value becomes an integer before the times 100, so its fraction is lost. */
     uint32_t miles = (uint32_t)eval_int(), i;
     uint16_t want, here, before, mid;
 

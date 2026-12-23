@@ -31,6 +31,7 @@ static void FS98_STDCALL kb_trim(char *s)
         p = CharNextA(p);
     d = s;
     while (*p != 0) {
+        /* RETAIL BUG (kept): MAIN-26 (docs/retail-bugs.md). Copies one byte of a two-byte character; both pointers pass two. */
         *d = *p;
         p = CharNextA(p);
         d = CharNextA(d);
@@ -57,6 +58,7 @@ static char *kb_field(char *s, char *out, uint8_t sep)
     if (out != NULL) {
         d = out;
         while (s != end) {
+            /* RETAIL BUG (kept): MAIN-26 (docs/retail-bugs.md). The same one-byte copy. */
             *d = *s;
             s = CharNextA(s);
             d = CharNextA(d);

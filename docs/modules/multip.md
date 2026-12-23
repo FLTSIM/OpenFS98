@@ -1460,3 +1460,68 @@ the two that MULTIP leaves to CHAIN's deinit, `init_callback` and `shutdown_call
 test build: it must not load the real `dplayx.dll`, whose methods are stdcall.
 
 Not compared: ECX and EDX at the exits (no reader is known).
+
+## What 6.10.446 changed
+
+Patch Set 1 (`docs/building.md`, "Which CD") links it at `0x20860000` instead of `0x20850000`. The patch calls the file `MULTI.DLL`. This is static reading of both binaries: no 446 code has been run
+against ours (Story 3.1b). Functions not listed have the same instructions. The table comes from
+`tools/delta_446.tsv`, which also has the evidence for each row; do not edit it here.
+
+- **The wire format changed.** Message 0x101d has a variable length and ends with the title of the sender's aircraft, so a 418 and a 446 peer do
+  not agree on it (Epic 11). Message 0x101f is not new: 418 handles it, and 446 is the first to send it.
+- MULTI-4 and MULTI-7 are fixed. MULTI-2's leak is repeated in the new sender `0x20868630`.
+- `0x20868550` cancels the first texture transfer until none is left and ignores the result. If the send of 0x101f fails, the transfer
+  stays first and the loop does not end. Possibly a new retail bug, by reading only.
+- A request to become an observer (message 0x100a) is now repeated until it is answered, and a host ignores it from a player who is
+  one already.
+- `0x20852cf0` is data between two functions, a G3D program that really changed.
+- Not found in this module: "host removes players" and "names with extended characters".
+
+<!-- delta-446 begin: tools/check_delta_446.py --docs -->
+| Kind | 418 | 446 | Name | What 446 does | Readme |
+| --- | --- | --- | --- | --- | --- |
+| code | `0x20851410` | `0x20861410` | multip_model_cache_read | The cache file is still MP_CACHE\&lt;title>\MP_CACHE. The texture folder kept at +0x64 is now MP_CACHE\&lt;title>\TEXTURE; 418 put it under the file. Null buffers are allocated, others reallocated | Flight Shop visuals |
+| code | `0x208519d0` | `0x20861a60` | multip_model_cache_prepare | First makes the folder MP_CACHE when it is not there; makes the title's folder and its TEXTURE as before | Flight Shop visuals |
+| code | `0x20851f40` | `0x20862050` | multip_handle_100e | After it takes the model from the cache (0x208612c0) it also asks for the textures (0x20862e70) | Flight Shop visuals |
+| code | `0x208520b0` | `0x208621e0` | multip_handle_1010 | No longer calls 0x20857c70 | Flight Shop visuals |
+| code | `0x20852100` | `0x20862220` | multip_handle_100a | Ignores a sender it does not know or that is already in state 2 (observer) | MULTIPLAYER GPF (inferred) |
+| code | `0x20852180` | `0x208622c0` | multip_handle_100c | Returns 0, not -1, when no request to become an observer is open | none |
+| code | `0x20852d20` | `0x20862ed0` | multip_texture_catalogue | New third argument, the aircraft's title: a texture in that aircraft's cache folder counts as there (0x20862fe0). Removes the spaces from each name first (0x20863670) | Flight Shop visuals |
+| code | `0x20852dc0` | `0x20862e70` | multip_textures_request | New fourth argument, the aircraft's title, which it hands to 0x20862ed0 | Flight Shop visuals |
+| code | `0x20852ed0` | `0x20863130` | multip_texture_read | Reads from the folder of the user's own aircraft (string at +0x64 of the record at GLOBAL +0x11e4); sets the returned size to 0 first | Flight Shop visuals |
+| code | `0x20853000` | `0x20863280` | multip_texture_write | New second argument, the aircraft's title: writes to MP_CACHE\&lt;title>\TEXTURE; leaves a file that exists alone | Flight Shop visuals |
+| code | `0x20853630` | `0x208639b0` | multip_guidance_callback | No longer stops when 0x2085da5c is 0; 418 then cleared GLOBAL +0x389 and the word +0x18 of the guidance record and returned. The reset 0x2086a360 now does that, with +0x389 = 2, while guidance is active | none |
+| code | `0x20853870` | `0x20863bd0` | multip_control_callback | When its other steps succeed and a request to become an observer is open (0x2086ea64), sends it again (message 0x100a) once more than .data+0x194 has passed since the last one, 0x2086e98c, which it sets before the send | none |
+| code | `0x208539f0` | `0x20863da0` | multip_control_collisions | Tests the local player record for null | MULTIPLAYER GPF (inferred) |
+| code | `0x20853c10` | `0x20863fd0` | multip_session_frame_callback | No new case: the existing case that calls 0x2086b5a0 now also calls 0x20868550 and 0x208680a0 | MULTIPLAYER GPF or Flight Shop visuals (inferred) |
+| code | `0x20854250` | `0x20864620` | multip_player_become_observer | Stores the time of its request, message 0x100a, in 0x2086e98c | none |
+| code | `0x208560e0` | `0x208664c0` | multip_handle_101b | Hands the title at +0x38 of the transfer to 0x20862e70 (name inferred from its shape) | Flight Shop visuals |
+| code | `0x20856290` | `0x20866680` | multip_handle_101d | Hands the title in the message (body +0x1c) to 0x20866860 | Flight Shop visuals |
+| code | `0x208562d0` | `0x208666c0` | multip_handle_101e | Hands the title at +0x20 of the record to 0x20863280; calls G3D +0x58 when the texture is complete | Flight Shop visuals |
+| code | `0x208563c0` | `0x208667c0` | multip_texture_receive_file | The record grew from 0x24 to 0x28 bytes: the aircraft's title at +0x20, next at +0x24 | Flight Shop visuals |
+| code | `0x20856460` | `0x20866860` | multip_texture_receive_add | New argument, the aircraft's title: keeps a copy at +0x20 of the record, now 0x28 bytes | Flight Shop visuals |
+| code | `0x20856540` | `0x20866950` | multip_texture_receive_remove | The record of 0x28 bytes; frees the title at +0x20 | Flight Shop visuals |
+| code | `0x208565e0` | `0x20866a10` | multip_texture_receive_remove_owner | Unlinks only the removed node. Fixes MULTI-4 | MULTIPLAYER GPF (inferred) |
+| code | `0x20856640` | `0x20866a90` | multip_texture_receive_clear | The record of 0x28 bytes. It does not free the title at +0x20, but its only caller passes an empty list | Flight Shop visuals |
+| code | `0x20857780` | `0x20867bd0` | multip_message_1016 | No longer sets .data+0x984 | none |
+| code | `0x20858530` | `0x20868ac0` | multip_message_101d | The body is 0x1d plus the length of the title of the user's aircraft, which stands at body +0x1c; the packet is 8 bytes more. 418 always sends a body of 0x1c, a packet of 0x24. A 418 peer does not agree on it | Flight Shop visuals |
+| code | `0x20859b30` | `0x2086a190` | multip_aircraft_copy | Allocates or reallocates | MULTIPLAYER GPF (inferred) |
+| code | `0x20859cb0` | `0x2086a360` | multip_selection_reset | Also, while guidance is active (0x2086eab0), makes the byte GLOBAL +0x389 2 (cleared, then or 2) and zeroes the word +0x18 of the record at +8 of GLOBAL +0x384 | none |
+| code | `0x20859cf0` | `0x2086a3d0` | multip_session_disconnect | First calls 0x20868550 and 0x208680a0 (418's 0x20857c70) | MULTIPLAYER GPF (inferred) |
+| code | `0x2085b6b0` | `0x2086bdb0` | multip_selection_apply | Also returns at once while 0x2086ea5c is 0; clears GLOBAL +0x11dc when it selects by mode 1 | none |
+| reference | `0x20859f30` | `0x2086a630` | multip_profile_load | Checks the field it read (0x2086e178). Fixes MULTI-7 | none |
+| reference | `0x2085a246` | `0x2086a946` | operand in multip_profile_load 0x20859f30 | 0x2085d174 here becomes 0x2086e178, not its counterpart 0x2086e174, which the function uses once less: MULTI-7 fixed: reads the next field | none |
+| added | - | `0x20862fe0` | texture there for an aircraft | Looks in the texture folder (0x20863010), then in the aircraft's cache folder (0x20863060); a path the first cannot build counts as there | Flight Shop visuals |
+| added | - | `0x20863060` | texture there in the aircraft's folder | Builds MP_CACHE\&lt;title>\TEXTURE and the name and tests it; a path it cannot build counts as not there | Flight Shop visuals |
+| added | - | `0x20863670` | remove spaces | Removes every space from a name, in place, from the end | Flight Shop visuals |
+| added | - | `0x20868550` | cancel every texture transfer | Cancels the first transfer in the list until the list is empty; does not look at the result, so a cancel that fails before the unlinking repeats for ever | Flight Shop visuals |
+| added | - | `0x20868570` | cancel one texture transfer | Finds the transfer by the first 15 bytes of its name (memcmp), sends 0x101f with its dword +0x10 to each recipient, frees the recipients, unlinks and frees the transfer; a send or a recipient's free that fails ends it with -1 and the transfer stays in the list | Flight Shop visuals |
+| added | - | `0x20868630` | send message 0x101f | Sends 0x101f with one dword to one player. 418 already handles 0x101f (multip_handle_101f) but never sends it. The packet leaks when the send fails, as in MULTI-2 | Flight Shop visuals |
+| added | - | `0x20868d10` | free a transfer's recipients | Frees the list at +0x20 of the transfer and clears +0x20 after the last; a free that fails ends it with -1 and leaves +0x20 as it was, also when nodes before it are already freed | Flight Shop visuals |
+| data | `0x20852cf0` | `0x20862e30` | model program for a remote player, in .text | Length-prefixed G3D bytecode, 0x2a becomes 0x32 bytes: instruction 5f 00 18 00 3f 02 01 00 inserted at +0x1e, and the lengths that span it grow: 0x26 to 0x2e and 0x1a to 0x22. p31 took it for code | none |
+| data | `0x2085d7ee` | `0x2086e7ee` | "ALLOW_EXTURE_RECEIVE" (0x2085d7e8) (0xf bytes) | Spelled ALLOW_TEXTURE_RECEIVE: 446 reads a key 418 never read | Flight Shop visuals (inferred) |
+| data | `0x2085d98c` | `0x2086e990` | pointer called to create DirectPlay (inferred) | New word 0x2086e98c in front: the time of the last request to become an observer (by +0x1004 against the base) | none |
+| data | `0x2085d998` | `0x2086e998` | session capacity | Only its place changed (by +0x1000 against the base) | none |
+
+Only in `tools/delta_446.tsv`: 2 rows of the export and import tables, 11 artefacts of the matching tools.
+<!-- delta-446 end -->

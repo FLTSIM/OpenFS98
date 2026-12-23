@@ -205,3 +205,27 @@ gives -0, and narrowed constants to floats; GCC hoisted an argument's load to a 
 where retail loads it on one path only (a denormal's DE), so that load is volatile too; and a
 store retail makes before possibly overwriting it is kept with `gauge_fst` (GCC dropped one, and
 its precision flag with it).
+
+## What 6.10.446 changed
+
+Patch Set 1 (`docs/building.md`, "Which CD") replaces four of them; their bases stay. This is static reading of both binaries: no 446 code has been run
+against ours (Story 3.1b). Functions not listed have the same instructions. The table comes from
+`tools/delta_446.tsv`, which also has the evidence for each row; do not edit it here.
+
+The patch's names: `BEN_001` is BKADFSLV, `BEN_002` BKRADAP, `BEN_003` BKRADDME, `CES_001` CRGCNTRL.
+
+<!-- delta-446 begin: tools/check_delta_446.py --docs -->
+| Kind | 418 | 446 | Name | What 446 does | Readme |
+| --- | --- | --- | --- | --- | --- |
+| code | `0x21041020` | `0x21041020` | BKADFSLV: slaved ADF heading | No longer subtracts 90.0 (0x21042000) | slaved ADF |
+| code | `0x211d1020` | `0x211d1020` | BKRADAP: the AP button | No longer sends AP_WING_LEVELER (0xbf) | wing leveler |
+| code | `0x211d10d0` | `0x211d10b0` | BKRADAP: the disconnect | No longer sends AP_WING_LEVELER; keeps AP_PANEL_VS_HOLD (0x162) | wing leveler |
+| code | `0x211d1110` | `0x211d10e0` | BKRADAP: the FD button | No longer sends AP_WING_LEVELER | wing leveler |
+| code | `0x211f11a0` | `0x211f11a0` | BKRADDME: DME display value | Returns the value, clamped to 0..999, or -1 as it is; 418 returned the lower limit 0 (0x211f2010) on every path | DME display |
+| data | `0x215a316c` | `0x215a316c` | CRGCNTRL: element 0x2100, y position (0x1 bytes) | 0x0d becomes 0x0a | control position indicator |
+| data | `0x215a3214` | `0x215a3214` | CRGCNTRL: element 0x2200, y position (0x1 bytes) | 0x34 becomes 0x30 | control position indicator |
+| data | `0x215a3297` | `0x215a3297` | CRGCNTRL: element 0x2200, scale of variable 0x136 (double at 0x215a3290) (0x1 bytes) | The sign changes: +30/16384 becomes -30/16384, so it moves the other way | control position indicator |
+| data | `0x215a32bc` | `0x215a32bc` | CRGCNTRL: element 0x2300, y position (0x1 bytes) | 0x5d becomes 0x57 | control position indicator |
+
+Only in `tools/delta_446.tsv`: 4 rows of the export and import tables, 1 artefacts of the matching tools.
+<!-- delta-446 end -->

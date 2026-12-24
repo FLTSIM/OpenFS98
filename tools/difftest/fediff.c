@@ -21,6 +21,7 @@
  * Build: make fediff     Run: make fediff-run
  */
 #include "argcount.h"
+#include "regslots.h"
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -323,9 +324,17 @@ static void fe_put_blob(const void *data, uint32_t size)
     fe_put("%#x/%08x", size, fe_digest(data, size));
 }
 
+/* What host +0x140 leaves in ecx and edx: retail's are its heap's leftovers, these differ by call and restart for each side. */
+uint32_t close_ecx, close_edx, facil_ecx, facil_edx;
+
 static void fe_reset_handles(void)
 {
     int index;
+
+    close_ecx = 0xc1050000u;
+    close_edx = 0xed050000u;
+    facil_ecx = 0xfac10000u;
+    facil_edx = 0xfad10000u;
 
     for (index = 0; index < MAX_HOST_FILES; index++) {
         if (host_files[index].open)
@@ -671,10 +680,16 @@ static int32_t STDCALL host_close(struct host_file *file)
     return fe_close_file(file, 0);
 }
 
-static int32_t STDCALL host_close_fatal(struct host_file *file)
+int32_t STDCALL host_close_fatal_body(struct host_file *file) __asm__("_host_close_fatal_body@4");
+int32_t STDCALL host_close_fatal_body(struct host_file *file)
 {
+    close_ecx += 1;
+    close_edx += 3;
     return fe_close_file(file, 1);
 }
+void host_close_fatal(void);
+__asm__(".text\n_host_close_fatal:\n\tpushl 4(%esp)\n\tcall _host_close_fatal_body@4\n\t"
+        "movl _close_ecx, %ecx\n\tmovl _close_edx, %edx\n\tret $4\n");
 
 static int32_t fe_seek_file(struct host_file *file, uint32_t offset, int32_t whence,
                           int fatal)
@@ -700,6 +715,11 @@ static int32_t STDCALL host_seek_fatal(struct host_file *file, uint32_t offset, 
     return fe_seek_file(file, offset, whence, 1);
 }
 
+static int scenery_13;                          /* the scene's records of types 10 to 12 read as type 13, for any distance */
+
+static int nested_calls;                        /* each read calls +0x5c and +0x58, as another thread might meanwhile */
+static void fe_nested_calls(void);
+
 static int32_t fe_read_file(struct host_file *file, void *buffer, uint32_t size,
                             uint32_t *out_read, int fatal)
 {
@@ -711,6 +731,17 @@ static int32_t fe_read_file(struct host_file *file, void *buffer, uint32_t size,
     if (file == NULL || !file->open)
         return -1;
     ok = ReadFile(file->file, buffer, size, &bytes_read, NULL);
+    if (nested_calls)
+        fe_nested_calls();
+    if (scenery_13 && size == 0xe && *(uint8_t *)buffer >= 10 && *(uint8_t *)buffer <= 12) {
+        uint8_t *record = buffer;                   /* its own distances at +9 and +0xa, and its size after them */
+
+        record[0] = 13;
+        record[0xb] = record[0xa];
+        record[0xc] = 0;
+        record[9] = 0;
+        record[0xa] = 0xff;
+    }
     if (out_read != NULL)
         *out_read = bytes_read;
     fe_put(" read%s(%#x)=%lu", fatal ? "!" : "", size,
@@ -951,11 +982,20 @@ static uint32_t STDCALL booster_drop(uint32_t area)
     return 0;
 }
 
-static uint32_t STDCALL facil_index(void)
+/* It succeeds or fails; retail's leaves both ways what its last service left, another pair each way. */
+static uint32_t facil_result;
+
+uint32_t STDCALL facil_index_body(void) __asm__("_facil_index_body@0");
+uint32_t STDCALL facil_index_body(void)
 {
+    facil_ecx += facil_result ? 5 : 1;
+    facil_edx += facil_result ? 7 : 3;
     fe_put(" facil.index");
-    return 0;
+    return facil_result;
 }
+void facil_index(void);
+__asm__(".text\n_facil_index:\n\tcall _facil_index_body@0\n\t"
+        "movl _facil_ecx, %ecx\n\tmovl _facil_edx, %edx\n\tret\n");
 
 #define SET_SLOT(table, offset, value) \
     (*(void **)((table) + (offset)) = (void *)(value))
@@ -1142,6 +1182,138 @@ static void fe_set_search(struct fe_side *side, uint8_t *position,
            fe_digest(global + 0x3e4, 0x10));
 }
 
+/* ---- the registers nine services leave (Story 1.9j2) ----
+ *
+ * The transcript carries eax, ecx, edx and carry for +0x18, +0x28, +0x2c, +0x30, +0x40, +0x44, +0x50, +0x54 and +0x5c, each call
+ * seeded through regslots.h (+0x60, +0x68 and +0x6c: fegriddiff).  ecx and edx alone are left out and counted on the
+ * paths from FR_DYN_NO_FILE on, where they are unknown: which path a call took is known from its result and what was
+ * read round it, not from the registers.  +0x18's paths are docs/modules/fe.md's table of its exits. */
+enum {
+    FR_SCENE_OVER, FR_SCENE_NO_GRID, FR_SCENE_NO_AREAS, FR_SCENE_END, FR_SCENE_KEPT, FR_SCENE_WORKED, FR_SCENE_BLOCK_BIG, FR_SCENE_BIG, FR_SCENE_BIG_13,
+    FR_SCENE_RECORD, FR_SCENE_YIELD, FR_SCENE_BLOCK, FR_SCENE_ROW, FR_SCENE_ROWS,
+    FR_ILS, FR_ILS_NONE, FR_BEACON, FR_BEACON_NONE, FR_SEARCH, FR_SEARCH_OVER, FR_BOX_LATITUDE, FR_BOX_OUT, FR_BOX_IN,
+    FR_GROUND, FR_GROUND_NONE, FR_RESET, FR_AT, FR_AT_CLOSED, FR_AT_BOOSTERS, FR_AT_REBUILT, FR_DYN_OVER, FR_DYN_NO_MORE, FR_DYN_AT_COUNT,
+    FR_DYN_BIG, FR_DYN_FITS, FR_DYN_REBUILT, FR_DYN_NO_FILE, FR_COUNT
+};
+static const char *const fr_names[FR_COUNT] = {
+    "+0x18 over already", "+0x18 the end, without a grid", "+0x18 the end, without a grid or areas", "+0x18 the end, the grid freed",
+    "+0x18 no room for a grid block, before any work", "+0x18 no room for a grid block, after other work",
+    "+0x18 no room for the block found", "+0x18 record too big", "+0x18 record of type 13 too big",
+    "+0x18 a record", "+0x18 15 records without one", "+0x18 a grid block", "+0x18 a row offered", "+0x18 15 rows without one",
+    "+0x28", "+0x28 with no areas", "+0x2c", "+0x2c with no areas", "+0x54", "+0x54 with the box over the position, and a borrow only after the store",
+    "+0x5c outside in latitude", "+0x5c outside in longitude", "+0x5c inside", "+0x30", "+0x30 with no areas", "+0x44", "+0x50", "+0x50 with a file to close",
+    "+0x50 after the boosters' reload", "+0x50 after a rebuild",
+    "+0x40 over already (state 0x63)",
+    "+0x40 no more files", "+0x40 no more files, index at the count", "+0x40 block too big", "+0x40 block fits",
+    "+0x40 no more files after a rebuild", "+0x40 no file open (ecx, edx not compared)"
+};
+static uint32_t fr_counts[FR_COUNT][2];
+static struct { uint32_t kind, state, file, area, areas, rebuild, boosters; } dyn_before;
+static int fr_path = FR_SEARCH;                 /* +0x54 and +0x5c: the path the harness asked for */
+static uint32_t scene_state;                    /* +0x922 before a call of +0x18 */
+
+static int fe_put_registers(const struct regs_call *call, int path)
+{
+    fr_counts[path][call->slot >= REGS_MAX]++;
+    if (path >= FR_DYN_NO_FILE) {
+        fe_put("{%08x %u}", call->out[0], call->carry);
+        return REGS_ECX | REGS_EDX;
+    }
+    fe_put("{%d: %08x %08x %08x %u}", path, call->out[0], call->out[1], call->out[2], call->carry);
+    return 0;
+}
+
+static int scene_path(uint32_t result)
+{
+    const uint32_t state = *(uint16_t *)(current->image + 0x922);
+    const int counted_out = *(int16_t *)(current->image + 0x928) > 0xf;
+
+    if (result == 0)
+        return scene_state == 0x63 ? FR_SCENE_OVER : global[0x3e0] & 8 ? FR_SCENE_NO_GRID + (*(uint32_t *)(current->image + 0x2d9) == 0) : FR_SCENE_END;
+    if (result == 0xffffffffu)
+        return state != 5 ? current->image[0xace] == 0xd ? FR_SCENE_BIG_13 : FR_SCENE_BIG :
+               !(global[0x3e0] & 1) ? FR_SCENE_BLOCK_BIG : scene_state == 5 ? FR_SCENE_KEPT : FR_SCENE_WORKED;
+    if (state == 5)
+        return FR_SCENE_BLOCK;
+    return state == 9 ? counted_out ? FR_SCENE_ROWS : FR_SCENE_ROW : counted_out ? FR_SCENE_YIELD : FR_SCENE_RECORD;
+}
+
+static int regs_seen(const struct regs_call *call, uint32_t offset)
+{
+    int none;
+
+    if (current == NULL)
+        return 0;
+    none = *(uint32_t *)(current->image + 0x2d9) == 0;
+    if (offset == 0x28 || offset == 0x2c)
+        return fe_put_registers(call, (offset == 0x28 ? FR_ILS : FR_BEACON) + none);
+    if (offset == 0x30 || offset == 0x44)
+        return fe_put_registers(call, offset == 0x30 ? FR_GROUND + none : FR_RESET);
+    if (offset == 0x18)
+        return fe_put_registers(call, scene_path(call->out[0]));
+    if (offset == 0x54 || offset == 0x5c) {
+        none = fe_put_registers(call, fr_path);
+        fr_path = FR_SEARCH;
+        return none;
+    }
+    if (offset == 0x50)
+        return fe_put_registers(call, dyn_before.rebuild ? FR_AT_REBUILT : dyn_before.boosters ? FR_AT_BOOSTERS : dyn_before.file ? FR_AT_CLOSED : FR_AT);
+    if (offset == 0x40)
+        return fe_put_registers(call,
+            dyn_before.kind != 0 && (dyn_before.state == 2 || dyn_before.state == 3) && !dyn_before.file ? FR_DYN_NO_FILE :
+            call->out[0] == 1 ? FR_DYN_FITS : call->out[0] != 0 ? FR_DYN_BIG :
+            dyn_before.kind == 0 && (dyn_before.rebuild || dyn_before.boosters) ? FR_DYN_REBUILT :
+            dyn_before.kind != 0 && dyn_before.state == 0x63 ? FR_DYN_OVER :
+            dyn_before.kind != 0 && dyn_before.area >= dyn_before.areas ? FR_DYN_AT_COUNT : FR_DYN_NO_MORE);
+    return 0;
+}
+
+/* Before a call of +0x40, or of +0x50 (kind 0: it starts over too). */
+static void fe_dynamic_next(uint32_t kind)
+{
+    const uint8_t *image = current->image;
+
+    dyn_before.kind = (uint16_t)kind;
+    dyn_before.state = *(const uint16_t *)(image + 0x2e5);
+    dyn_before.file = *(const uint32_t *)(image + 0x119);
+    dyn_before.area = *(const uint32_t *)(image + 0x2b5);
+    dyn_before.areas = *(const uint32_t *)(image + 0x2d9);
+    dyn_before.rebuild = (*(const uint16_t *)(global + 0x444) & 0x21) || dyn_before.areas == 0;
+    dyn_before.boosters = *(const uint16_t *)(global + 0x444) & 0x10;
+}
+
+/* +0x5c, by where the point is. */
+static uint32_t fe_in_box(struct fe_side *side, const uint32_t *box, const uint32_t *point)
+{
+    fr_path = (int32_t)(box[0] - point[0]) < 0 || (int32_t)(point[0] - box[1]) < 0 ? FR_BOX_LATITUDE :
+              point[1] - box[3] > box[2] - box[3] ? FR_BOX_OUT : FR_BOX_IN;
+    return ((fe_fn2)fe_slot(side, 0x5c))(fe_ptr(box), fe_ptr(point));
+}
+
+static void fe_nested_calls(void)
+{
+    static const uint32_t a[4] = { 0x2000, 0x1000, 0x500, 0xfffffb00u }, b[4] = { 0x1800, 0x800, 0x600, 0x100 };
+
+    fe_put(" IN=%#x", fe_in_box(current, a, b + 2));
+    fe_put(" IN=%#x", fe_in_box(current, b, (const uint32_t[2]){ 0x1000, 0x200 }));
+    fe_put(" OVER=%#x", ((fe_fn2)fe_slot(current, 0x58))(fe_ptr(a), fe_ptr(b)));
+}
+
+/* Every path hit, alike on both sides. */
+static uint32_t fe_report_registers(void)
+{
+    uint32_t bad = 0, path;
+
+    printf("eax, ecx, edx and carry compared, retail/ours:\n");
+    for (path = 0; path < FR_COUNT; path++) {
+        int missed = fr_counts[path][0] == 0 || fr_counts[path][0] != fr_counts[path][1];
+
+        printf("  %-50s %u/%u%s\n", fr_names[path], fr_counts[path][0], fr_counts[path][1], missed ? "  NOT COVERED" : "");
+        bad += (uint32_t)missed;
+    }
+    return bad;
+}
+
 static uint32_t fe_call4_guarded_regs(fe_fn4 call, uint32_t arg0, uint32_t arg1,
                                     uint32_t arg2, uint32_t arg3, uint32_t ebx,
                                     uint32_t esi, uint32_t edi)
@@ -1154,6 +1326,8 @@ static uint32_t fe_call4_guarded_regs(fe_fn4 call, uint32_t arg0, uint32_t arg1,
     guard_in_ebx = ebx;
     guard_in_esi = esi;
     guard_in_edi = edi;
+    if (call == (fe_fn4)fe_slot(current, 0x40))
+        fe_dynamic_next(arg0);
     fe_guard_call4_asm();
     return guard_result;
 }
@@ -1193,6 +1367,7 @@ static void fe_run_scene(struct fe_side *side, uint8_t *position,
         uint32_t result;
 
         memset(output, 0x5a, sizeof(output));
+        scene_state = *(uint16_t *)(side->image + 0x922);
         result = fe_call4_guarded(scene_call, fe_ptr(output),
                                     OUTPUT_SIZE, fe_ptr(&length),
                                     fe_ptr(&area));
@@ -1310,6 +1485,7 @@ static void fe_run_list(struct fe_side *side)
             break;
     }
     if (first_at != 0) {
+        fe_dynamic_next(0);
         fe_put(" LISTAT=%#x", at(first_at, first_area, first_index));
         for (step = 0; step < 8; step++) {
             uint32_t data = 0;
@@ -1398,7 +1574,6 @@ static void fe_run_box(struct fe_side *side, uint8_t *position,
                        const struct fe_scenario *scenario)
 {
     fe_fn2 overlap = (fe_fn2)fe_slot(side, 0x58);
-    fe_fn2 in_box = (fe_fn2)fe_slot(side, 0x5c);
     uint32_t box[4];
     uint32_t other[4];
     uint32_t point[2];
@@ -1411,7 +1586,7 @@ static void fe_run_box(struct fe_side *side, uint8_t *position,
     point[0] = scenario->latitude;
     point[1] = scenario->longitude;
     fe_put(" OVERLAP=%#x INBOX=%#x", overlap(fe_ptr(box), fe_ptr(other)),
-           in_box(fe_ptr(box), fe_ptr(point)));
+           fe_in_box(side, box, point));
 }
 
 static void fe_run_register(struct fe_side *side)
@@ -1773,6 +1948,7 @@ static void fe_prepare_run(struct fe_side *side, const struct fe_scenario *scena
     transcript_len = 0;
     transcript[0] = 0;
     arena_used = 0;
+    regs_restart(scenario->number);
     memset(arena, 0xa5, sizeof(arena));
     memset(output, 0x5a, sizeof(output));
     fe_reset_handles();
@@ -1943,6 +2119,8 @@ static uint32_t fe_call4_full(void *call, uint32_t a0, uint32_t a1, uint32_t a2,
     guard_in_esi = DV_ESI;
     guard_in_edi = edi;
     guard_in_ebp = DV_EBP;
+    if (call == fe_slot(current, 0x40))
+        fe_dynamic_next(a0);
     fe_guard_full4_asm();
     fe_put(",regs=%08x/%08x/%08x/%08x,delta=%d", guard_ebx, guard_esi,
            guard_edi, guard_out_ebp, guard_stack_delta);
@@ -1981,6 +2159,7 @@ static void fe_directed_scene(struct fe_side *side, uint8_t *position,
             *(uint32_t *)(global + 0x414 + 4 * edge) = 0x5e0e0000u + edge;
         memset(output, 0x5a, 0x1000);
         fe_put(" DSCENE[%u]", step);
+        scene_state = *(uint16_t *)(side->image + 0x922);
         result = fe_call4_full(scene, fe_ptr(output), 0x1000, fe_ptr(&length),
                                fe_ptr(&area), DV_EDI);
         for (edge = 0, state4 = 1; edge < 4; edge++)
@@ -2246,6 +2425,112 @@ static void fe_directed_facil(struct fe_side *side, uint32_t word)
     host_free((void **)&ids);
 }
 
+/* A world file that names no area: the navigation aids' walk ends before its multiplication, and +0x40's too, and so do
+ * +0x30's and +0x18's without a grid, which leave what the rebuild's last service did, FACIL's +0x2c, successful or not. */
+static void fe_directed_no_areas(struct fe_side *side, uint8_t *position)
+{
+    char kept[sizeof(fixture)];
+    uint32_t needed = 0, area, pass;
+
+    memcpy(kept, fixture, sizeof(kept));
+    memcpy(fixture, part3_root, sizeof(fixture));
+    strcpy((char *)global + 0x446, "fediff-none.vis");
+    fe_put(" ILS=%#x", ((fe_fn4)fe_slot(side, 0x28))(0x1130, 0, fe_ptr(position), fe_ptr(output)));
+    fe_put(" BEACON=%#x", ((fe_fn3)fe_slot(side, 0x2c))(0x1130, fe_ptr(position), fe_ptr(output)));
+    fe_put(" DYNAMIC=%#x", fe_call4_full(fe_slot(side, 0x40), 1, fe_ptr(output), OUTPUT_SIZE, fe_ptr(&needed), DV_EDI));
+    *(uint16_t *)(global + 0x3e0) |= 8;
+    for (pass = 0; pass < 2; pass++) {
+        facil_result = 0u - pass;
+        fe_put(" GROUND=%#x", ((fe_fn1)fe_slot(side, 0x30))(fe_ptr(position)));
+        ((fe_fn1)fe_slot(side, 0x48))(8);       /* the scene from its start */
+        scene_state = 0;
+        fe_put(" SCENE=%#x", ((fe_fn4)fe_slot(side, 0x18))(fe_ptr(output), OUTPUT_SIZE, fe_ptr(&needed), fe_ptr(&area)));
+        fe_put(" DYNAMIC=%#x", fe_call4_full(fe_slot(side, 0x40), 0, fe_ptr(output), OUTPUT_SIZE, fe_ptr(&needed), DV_EDI));
+    }
+    facil_result = 0;
+    strcpy((char *)global + 0x446, "fediff-empty.vis");         /* one area, switched off: edx is the walk's, ecx still FACIL's */
+    fe_put(" DYNAMIC=%#x", fe_call4_full(fe_slot(side, 0x40), 0, fe_ptr(output), OUTPUT_SIZE, fe_ptr(&needed), DV_EDI));
+    memcpy(fixture, kept, sizeof(fixture));
+}
+
+/* +0x50 with a file open, and with the areas to rebuild.  Then it leaves the area index at the count, with areas there:
+ * +0x40 stops at once, then is over. */
+static void fe_directed_at_count(struct fe_side *side)
+{
+    uint32_t needed = 0, call, data, length;
+
+    ((fe_fn0)fe_slot(side, 0x4c))();
+    fe_put(" LISTNEXT=%#x", ((fe_fn2)fe_slot(side, 0x34))(fe_ptr(&data), fe_ptr(&length)));
+    for (call = 0; call < 3; call++) {          /* with that file open, then with the boosters to reload, the areas to rebuild */
+        fe_dynamic_next(0);
+        fe_put(" AT=%#x", ((fe_fn3)fe_slot(side, 0x50))(0, 0, 0));
+        *(uint16_t *)(global + 0x444) |= call == 0 ? 0x10 : 1;
+    }
+    *(uint16_t *)(global + 0x444) &= 0xffceu;
+    fe_dynamic_next(0);
+    fe_put(" AT=%#x", ((fe_fn3)fe_slot(side, 0x50))(0, *(uint32_t *)(side->image + 0x2d9), 0));
+    for (call = 0; call < 2; call++)
+        fe_put(" DYNAMIC=%#x", fe_call4_full(fe_slot(side, 0x40), 1, fe_ptr(output), OUTPUT_SIZE, fe_ptr(&needed), DV_EDI));
+}
+
+/* +0x5c's four ways out.  Then +0x54 with its box over the position: the longitude is 3/2 of the half-width, so taking
+ * the half-width borrows only from what +0x54 has just stored there. */
+static void fe_directed_boxes(struct fe_side *side, uint8_t *position)
+{
+    static const uint32_t box[4] = { 0x2000, 0x1000, 0x500, 0xfffffb00u };
+    static const uint32_t points[][2] = { { 0x2001, 0 }, { 0xfff, 0 }, { 0x1800, 0x501 }, { 0x1800, 0xfffffaffu }, { 0x1800, 0x500 } };
+    uint32_t over[4], i;
+
+    for (i = 0; i < sizeof(points) / sizeof(points[0]); i++)
+        fe_put(" INBOX=%#x", fe_in_box(side, box, points[i]));
+    fe_put(" SEARCH=%#x", ((fe_fn3)fe_slot(side, 0x54))(fe_ptr(position), 0x4c830, fe_ptr(over)));
+    i = *(uint32_t *)(position + 0xc) - over[3];
+    memcpy(over, position, sizeof(over));
+    over[3] = i + i / 2;
+    fr_path = FR_SEARCH_OVER;
+    fe_put(" SEARCH=%#x", ((fe_fn3)fe_slot(side, 0x54))(fe_ptr(over), 0x4c830, fe_ptr(over)));
+    fe_put("/%08x", fe_digest(over, sizeof(over)));
+}
+
+/* +0x18 with too little room for anything: GLOBAL +0x3e0 bit 0 clear steps past each record and block, to the end and
+ * one call more; set, it stays on a record until there is room, and on the first block.  Set, it also has a second area,
+ * the first again, so that the exclusion test looks at an earlier one, and cells that only their offset decides. */
+static void fe_directed_scene_big(struct fe_side *side, uint8_t *position, const struct fe_scenario *scenario)
+{
+    uint32_t length, area, step, cell, result = 1, last = 0, room = 4, *areas = NULL;
+
+    fe_set_search(side, position, scenario);
+    fe_put(" LEVEL=%#x", ((fe_fn1)fe_slot(side, 0x48))(scenario->level));
+    scenery_13 = !(global[0x3e0] & 1);
+    for (step = 0; step < MAX_STEPS && last < 2; step++) {
+        scene_state = *(uint16_t *)(side->image + 0x922);
+        room = (global[0x3e0] & 1) && result == 0xffffffffu && scene_state != 5 ? 0x1000 : 4;
+        result = fe_call4_full(fe_slot(side, 0x18), fe_ptr(output), room, fe_ptr(&length), fe_ptr(&area), DV_EDI);
+        if (step == 0 && (global[0x3e0] & 1)) {
+            areas = *(uint32_t **)(side->image + 0x2d1);
+            memcpy(areas + 4, areas, 16);
+            *(uint32_t *)(side->image + 0x2d9) = 2;
+        }
+        for (cell = 0; areas != NULL && *(uint16_t *)(side->image + 0x922) == 9 &&
+             cell < *(uint32_t *)(side->image + 0xa55) * *(uint32_t *)(side->image + 0xa59); cell++) {
+            uint8_t *at = *(uint8_t **)(side->image + 0xa5d) + 8 * cell;
+
+            at[3] = 0x11;
+            at[4] = at[5] = 0;
+            at[6] = 0x40;
+            at[7] = side->image[0xa51];
+        }
+        last += result == 0 || ((global[0x3e0] & 1) && result == 0xffffffffu && *(uint16_t *)(side->image + 0x922) == 5);
+        fe_put(" SCENE=%#x,%#x", result, length);
+    }
+    scenery_13 = 0;
+    fe_put(" RESET=%#x", ((fe_fn1)fe_slot(side, 0x44))(0));       /* with a grid, when it stopped at a block */
+    if (areas != NULL) {
+        memset(areas + 4, 0, 16);
+        *(uint32_t *)(side->image + 0x2d9) = 1;
+    }
+}
+
 /* Run one directed vector on a side, as fe_run_side runs a scenario. */
 static void fe_run_directed_side(struct fe_side *side, const struct fe_scenario *scenario,
                                  uint32_t which, uint8_t *image_out,
@@ -2264,6 +2549,11 @@ static void fe_run_directed_side(struct fe_side *side, const struct fe_scenario 
     case 1: fe_directed_dynamic(side, position, scenario); break;
     case 2: fe_directed_facil(side, 0x13572468u); break;
     case 3: fe_directed_facil(side, 0xfedcba98u); break;
+    case 4: fe_directed_no_areas(side, position); break;
+    case 5: fe_directed_at_count(side); break;
+    case 6: fe_directed_boxes(side, position); break;
+    case 7: fe_directed_scene_big(side, position, scenario); break;
+    case 8: nested_calls = 1; fe_directed_scene(side, position, scenario); nested_calls = 0; break;
     }
     memcpy(image_out, side->image, FE_IMAGE_SIZE);
     memcpy(global_out, global, GLOBAL_SIZE);
@@ -2457,6 +2747,17 @@ static int fe_make_part3_fixture(void)
     }
 
     memset(bgl, 0, sizeof(bgl));
+    bgl[8] = 0x20;                              /* the BGL versions, and the areas: none */
+    bgl[0xa] = 0x40;
+    snprintf(path, sizeof(path), "%s\\fediff-none.vis", part3_root);
+    if (!fe_write_fixture_file(path, bgl, 0x60))
+        return 0;
+    memcpy(bgl + 0x40, "\1\1\0x\0", 6);        /* an area: its layer, off, its path, no name */
+    snprintf(path, sizeof(path), "%s\\fediff-empty.vis", part3_root);
+    if (!fe_write_fixture_file(path, bgl, 0x60))
+        return 0;
+
+    memset(bgl, 0, sizeof(bgl));
     offset = 0x100;
     *(uint32_t *)(bgl + offset) = 0x30001;
     *(uint32_t *)(bgl + offset + 4) = 0x10;
@@ -2501,6 +2802,10 @@ static void fe_remove_part3_fixture(void)
     snprintf(path, sizeof(path), "%s\\fediff-packed.bin", part3_root);
     DeleteFileA(path);
     snprintf(path, sizeof(path), "%s\\fediff-haze.bin", part3_root);
+    DeleteFileA(path);
+    snprintf(path, sizeof(path), "%s\\fediff-none.vis", part3_root);
+    DeleteFileA(path);
+    snprintf(path, sizeof(path), "%s\\fediff-empty.vis", part3_root);
     DeleteFileA(path);
     snprintf(path, sizeof(path), "%s\\Scenery\\fediff_part3.BGL",
              part3_root);
@@ -2569,6 +2874,8 @@ int main(int argc, char **argv)
         return 2;
     }
 
+    retail.link = regs_wrap(retail.link, 0x8c, 0);
+    ours.link = regs_wrap(ours.link, 0x8c, 1);
     for (scenario = 0; scenario < scenarios; scenario++) {
         fe_make_scenario(&scenario_data, scenario);
         counting = 1;
@@ -2628,7 +2935,10 @@ int main(int argc, char **argv)
         static const struct { uint32_t which, op, flags, remote; } runs[] = {
             { 0, FE_OP_SCENE, 0, 0 }, { 1, FE_OP_DYNAMIC, 0, 0 },
             { 1, FE_OP_DYNAMIC, 1, 0 }, { 2, FE_OP_FACIL, 0, 0 }, { 3, FE_OP_FACIL, 0, 0 },
-            { 1, FE_OP_DYNAMIC, 0, 1 }, { 1, FE_OP_DYNAMIC, 1, 1 }
+            { 1, FE_OP_DYNAMIC, 0, 1 }, { 1, FE_OP_DYNAMIC, 1, 1 },
+            { 4, FE_OP_DYNAMIC, 0, 0 }, { 5, FE_OP_DYNAMIC, 0, 0 }, { 6, FE_OP_DYNAMIC, 0, 0 },
+            { 7, FE_OP_SCENE, 0, 0 }, { 7, FE_OP_SCENE, 1, 0 }, { 7, FE_OP_SCENE, 8, 0 },
+            { 8, FE_OP_SCENE, 0, 0 }
         };
         uint32_t run;
         uint32_t vector;
@@ -2636,7 +2946,7 @@ int main(int argc, char **argv)
         for (run = 0; run < sizeof(runs) / sizeof(runs[0]); run++) {
             uint32_t tries;
             for (tries = 0; tries < 64; tries++) {
-                uint32_t before[DV_COUNT];
+                uint32_t before[DV_COUNT], before_record = fr_counts[FR_SCENE_RECORD][1];
                 for (vector = 0; vector < DV_COUNT; vector++)
                     before[vector] = directed_hits[vector][0];
                 fe_make_scenario(&scenario_data, runs[run].op + tries * FE_OP_COUNT);
@@ -2674,9 +2984,10 @@ int main(int argc, char **argv)
                     bad++;
                 }
                 /* the scene and dynamic runs move on until the retail side
-                 * reached their rotating branch */
+                 * reached their rotating branch, and the one with calls inside it until it has read a record */
                 vector = runs[run].which == 0 ? DV_SCENE_STATE4 : DV_DYN_OVER1 + runs[run].flags;
-                if (runs[run].which >= 2 || runs[run].remote ||
+                if (runs[run].which == 8 ? fr_counts[FR_SCENE_RECORD][1] != before_record : runs[run].which == 7 ? runs[run].flags == 0 ? fr_counts[FR_SCENE_BIG_13][1] && fr_counts[FR_SCENE_BLOCK_BIG][1] :
+                    runs[run].flags == 8 || (fr_counts[FR_SCENE_KEPT][1] && fr_counts[FR_SCENE_WORKED][1] && fr_counts[FR_SCENE_BIG][1]) : runs[run].which >= 2 || runs[run].remote ||
                     directed_hits[vector][0] != before[vector])
                     break;
             }
@@ -2720,6 +3031,9 @@ int main(int argc, char **argv)
         printf("dynamic oversized path was not covered\n");
         bad++;
     }
+    bad += fe_report_registers() + regs_report(0x8c, (const uint8_t[]){
+        0x04, 0x08, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x34, 0x38, 0x3c, 0x40, 0x44, 0x48, 0x4c, 0x50,
+        0x54, 0x58, 0x5c, 0x70, 0x74, 0x7c, 0x80, 0x84, 0x88 }, 26);
     printf("%u scenarios, %u differ\n", scenarios, bad);
     if (bad == 0)
         printf("IDENTICAL\n");

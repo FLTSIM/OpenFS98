@@ -38,7 +38,7 @@
  *                      posted to the main window as that pass begins
  *   FRAMELOCK_REGS     nonzero: wrap every module's Linkage functions and write regs.txt
  *                      beside the log, what each slot received and left in the registers.
- *                      tools/reg_contracts.py compares two of them
+ *                      tools/reg_contracts.py compares two of them.  2: regcalls.txt too, each call of FE's
  *
  * It takes module id 12, which the retail set leaves unused, and imports GLOBAL.
  * It is a test tool: nothing installs it into game/.
@@ -260,17 +260,46 @@ struct reg_frame {          /* as pushal and pushfl leave them */
 
 static struct {
     char name[16];
-    uint32_t offset, target, calls, in_hash, out_hash[REG_COUNT], kept[REG_COUNT];
+    uint32_t kind, offset, target, calls, in_hash, out_hash[REG_COUNT], kept[REG_COUNT];
 } reg_slots[REG_SLOTS];
 static unsigned reg_slot_count;
 
 static struct {
-    uint32_t slot, return_address, stack, in[REG_COUNT];
+    uint32_t slot, return_address, stack, in[REG_COUNT], state, id;
 } reg_shadow[REG_DEPTH];
 static unsigned reg_depth;
 static uint32_t reg_thread, reg_wanted, reg_installed;
 
+static HANDLE reg_calls = INVALID_HANDLE_VALUE;
+static const uint8_t *reg_fe;       /* FE's Linkage */
+static uint32_t reg_ids;
+
 void reg_post(void);
+
+/* regcalls.txt: a module's name, base and size; and as each returns, a call of FE's, "C", and one of
+ * the three services whose leftovers FE returns, "I" (host +0x140 close and +0x214 free, FACIL +0x2c): its number, its caller's,
+ * the offset, FE's +0x922 and +0x928 (the scene's
+ * state and count: which way out +0x18 took) before and after, then each register in and out. */
+static void reg_calls_line(const char *name, const uint32_t *words, unsigned count)
+{
+    static uint8_t fpu[512] __attribute__((aligned(16)));       /* the caller's x87 and SSE state, and its last error */
+    char line[300], *at = put_text(line, name);
+    DWORD wrote, error = GetLastError();
+    __asm__ volatile("fxsave %0" : "=m"(fpu));
+    while (count--) {
+        *at++ = ' ';
+        at = put_hex(at, *words++);
+    }
+    *at++ = '\n';
+    WriteFile(reg_calls, line, (DWORD)(at - line), &wrote, 0);
+    __asm__ volatile("fxrstor %0" : : "m"(fpu));
+    SetLastError(error);
+}
+
+static uint32_t reg_fe_state(void)
+{
+    return *(const uint16_t *)(reg_fe + 0x922 - 0x48) << 16 | *(const uint16_t *)(reg_fe + 0x928 - 0x48);
+}
 
 static uint32_t x87_top(void)
 {
@@ -304,6 +333,10 @@ void __attribute__((stdcall, used)) reg_enter(struct reg_frame *f)
     reg_shadow[reg_depth].in[6] = f->ebp;
     reg_shadow[reg_depth].in[7] = x87_top();
     reg_shadow[reg_depth].in[8] = 0;
+    if (reg_fe) {
+        reg_shadow[reg_depth].state = reg_fe_state();
+        reg_shadow[reg_depth].id = ++reg_ids;
+    }
     reg_depth++;
     f->return_address = (uint32_t)(uintptr_t)reg_post;
 }
@@ -324,6 +357,14 @@ void __attribute__((stdcall, used)) reg_leave(struct reg_frame *f)
         unsigned index = reg_shadow[at].slot;
         const uint32_t *in = reg_shadow[at].in;
         reg_slots[index].calls++;
+        if (reg_slots[index].kind) {
+            uint32_t words[5 + 2 * REG_COUNT] = { reg_shadow[at].id, at ? reg_shadow[at - 1].id : 0, reg_slots[index].offset, reg_shadow[at].state, reg_fe_state() };
+            for (r = 0; r < REG_COUNT; r++) {
+                words[5 + 2 * r] = in[r];
+                words[6 + 2 * r] = out[r];
+            }
+            reg_calls_line(reg_slots[index].kind == 1 ? "C" : "I", words, 5 + 2 * REG_COUNT);
+        }
         for (r = 0; r < REG_COUNT; r++) {
             uint32_t seen = r == 7 ? (out[r] - in[r]) & 7u : out[r];
             if (r == 8 && !out[r])
@@ -344,6 +385,37 @@ __asm__(".text\n_reg_common:\n\t"
         "pushfl\n\tpushal\n\tcld\n\tpushl %esp\n\tcall _reg_leave@4\n\t"
         "popal\n\tpopfl\n\tret\n");
 void reg_common(void);
+
+static void wrap_slot(uint32_t *table, unsigned offset, const char *name, uint8_t *thunks)
+{
+    uint32_t value = table[offset];
+    unsigned c, index;
+    DWORD protection;
+    {   /* a module loaded again (SIM1, per aircraft) keeps its slots */
+        char upper[16] = {0};
+        for (c = 0; c < 15 && name[c] && name[c] != '.'; c++)
+            upper[c] = (name[c] >= 'a' && name[c] <= 'z') ? (char)(name[c] - 32) : name[c];
+        for (index = 0; index < reg_slot_count; index++)
+            if (reg_slots[index].offset == offset * 4 && !lstrcmpA(reg_slots[index].name, upper))
+                break;
+        if (index == reg_slot_count) {
+            index = reg_slot_count++;
+            for (c = 0; c < 16; c++)
+                reg_slots[index].name[c] = upper[c];
+            reg_slots[index].offset = offset * 4;
+            reg_slots[index].in_hash = 0x811c9dc5u;
+            for (c = 0; c < REG_COUNT; c++)
+                reg_slots[index].out_hash[c] = 0x811c9dc5u;
+        }
+    }
+    reg_slots[index].target = value;
+    thunks[0] = 0x68;
+    *(uint32_t *)(thunks + 1) = index;
+    thunks[5] = 0xe9;
+    *(int32_t *)(thunks + 6) = (int32_t)((uint8_t *)reg_common - (thunks + THUNK_BYTES));
+    VirtualProtect(&table[offset], 4, PAGE_READWRITE, &protection);
+    table[offset] = (uint32_t)(uintptr_t)thunks;
+}
 
 static void wrap_module(HMODULE module, const char *name)
 {
@@ -373,38 +445,13 @@ static void wrap_module(HMODULE module, const char *name)
      * +0x10 is a flag word in CHAIN, FE and WINDOW (0xe/d/c0000000), not the end. */
     for (offset = 1; offset < 0x400 && reg_slot_count < REG_SLOTS; offset++) {
         uint32_t value = table[offset];
-        unsigned c, index;
-        DWORD protection;
         int flag = offset == 4
             && (value == 0xe0000000u || value == 0xd0000000u || value == 0xc0000000u);
         if (!flag && value && (value < image_low || value >= image_high))
             break;
         if (value < code_low || value >= code_high)
             continue;
-        {   /* a module loaded again (SIM1, per aircraft) keeps its slots */
-            char upper[16] = {0};
-            for (c = 0; c < 15 && name[c] && name[c] != '.'; c++)
-                upper[c] = (name[c] >= 'a' && name[c] <= 'z') ? (char)(name[c] - 32) : name[c];
-            for (index = 0; index < reg_slot_count; index++)
-                if (reg_slots[index].offset == offset * 4 && !lstrcmpA(reg_slots[index].name, upper))
-                    break;
-            if (index == reg_slot_count) {
-                index = reg_slot_count++;
-                for (c = 0; c < 16; c++)
-                    reg_slots[index].name[c] = upper[c];
-                reg_slots[index].offset = offset * 4;
-                reg_slots[index].in_hash = 0x811c9dc5u;
-                for (c = 0; c < REG_COUNT; c++)
-                    reg_slots[index].out_hash[c] = 0x811c9dc5u;
-            }
-        }
-        reg_slots[index].target = value;
-        thunks[0] = 0x68;
-        *(uint32_t *)(thunks + 1) = index;
-        thunks[5] = 0xe9;
-        *(int32_t *)(thunks + 6) = (int32_t)((uint8_t *)reg_common - (thunks + THUNK_BYTES));
-        VirtualProtect(&table[offset], 4, PAGE_READWRITE, &protection);
-        table[offset] = (uint32_t)(uintptr_t)thunks;
+        wrap_slot(table, offset, name, thunks);
         thunks += THUNK_BYTES;
     }
 }
@@ -418,14 +465,39 @@ static void reg_install(void)
     snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, 0);
     if (snapshot == INVALID_HANDLE_VALUE)
         return;
+    if (reg_wanted > 1) {
+        char path[MAX_PATH + 16];
+        put_text(put_text(path, log_dir), "regcalls.txt")[0] = 0;
+        reg_calls = CreateFileA(path, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    }
     entry.dwSize = sizeof entry;
     if (Module32First(snapshot, &entry))
         do {
             const char *n = entry.szModule;
+            if (reg_calls != INVALID_HANDLE_VALUE) {
+                reg_calls_line(n, (const uint32_t[]){ (uint32_t)(uintptr_t)entry.modBaseAddr, entry.modBaseSize }, 2);
+                if (!lstrcmpiA(n, "FE.DLL"))
+                    reg_fe = (const uint8_t *)GetProcAddress(entry.hModule, "Linkage");
+            }
             if (lstrcmpiA(n, "FRAMELOCK.DLL") && lstrcmpiA(n, "SEHFIX.DLL"))
                 wrap_module(entry.hModule, n);
         } while (Module32Next(snapshot, &entry));
     CloseHandle(snapshot);
+    if (reg_fe) {
+        uint32_t *host = *(uint32_t *const *)(reg_fe - 0x48 + 4);      /* FE's first import, and its fifth */
+        const uint32_t *facil = *(const uint32_t *const *)(reg_fe - 0x48 + 4 * 8 + 4);
+        unsigned s;
+        uint8_t *thunks = VirtualAlloc(0, 2 * THUNK_BYTES, MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+        if (thunks) {
+            wrap_slot(host, 0x140 / 4, "HOST", thunks);
+            wrap_slot(host, 0x214 / 4, "HOST", thunks + THUNK_BYTES);
+            reg_slots[*(uint32_t *)(thunks + 1)].kind = reg_slots[*(uint32_t *)(thunks + THUNK_BYTES + 1)].kind = 2;
+            reg_slots[*(const uint32_t *)(uintptr_t)(facil[0x2c / 4] + 1)].kind = 2;       /* a thunk's push */
+        }
+        for (s = 0; s < reg_slot_count; s++)
+            if (!lstrcmpA(reg_slots[s].name, "FE"))
+                reg_slots[s].kind = 1;
+    }
 }
 
 static void reg_write(void)

@@ -1707,6 +1707,7 @@ static void fesl_run_side(struct fe_side *side, uint32_t scenario,
     arena_used = 0;
     fe_reset_handles();
     memset(fesl_finds, 0, sizeof(fesl_finds));
+    regs_restart(scenario);
     fesl_temp_counter = 0;
     fesl_depth = 0;
     frame = NULL;
@@ -1998,6 +1999,8 @@ int main(int argc, char **argv)
         return 2;
     }
 
+    retail.link = regs_wrap(retail.link, 0x8c, 0);
+    ours.link = regs_wrap(ours.link, 0x8c, 1);
     for (scenario = 0; scenario < scenarios && bad < 5; scenario++) {
         counting = 1;
         fesl_counting = 1;
@@ -2014,7 +2017,9 @@ int main(int argc, char **argv)
         if ((scenario + 1) % 25 == 0)
             printf("%u/%u\r", scenario + 1, scenarios);
     }
-    printf("\nLIBRARY %u scenarios: results ok/-1/fault %u/%u/%u; dialogs "
+    printf("\n");
+    bad += (int)regs_report(0x8c, (const uint8_t[]){ 0x04, 0x08, 0x78 }, 3);
+    printf("LIBRARY %u scenarios: results ok/-1/fault %u/%u/%u; dialogs "
            "worlds %u, areas %u, browse %u, add %u, edit %u, priority %u, "
            "caches %u, edit cache %u, new cache %u; accepted %u/%u/%u/%u/%u/"
            "%u/%u/%u/%u; %u refused; %u callbacks; checks passed/failed "

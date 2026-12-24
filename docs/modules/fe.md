@@ -60,8 +60,7 @@ return (as retail's epilogue leaves them), ZF clear after the rotation and set
 otherwise (retail leaves ZF clear there too; no caller reads it, and fediff
 compares CF and SF on every return and ZF on the rotating one).
 `fe_facil_read` and `fe_facil_close` take the leftover word. The register
-globals (`fe_in_*`, `fe_scene_in_*`, `fe_scene_rotation`) exist only under the
-retail ABI, and the leftover globals are gone.
+and leftover globals are gone: the retail adapters keep such values on their stack.
 
 **Where native differs from retail, by decision:**
 - **`+0x40` on the too-big path:** reads the caller's byte count into `buf`
@@ -214,6 +213,66 @@ All of `.text+0x20`..`+0x5792` is in `src/fe/fe.c`. The structure:
   registers. All 2,222 oversized probes of the 20,000-scenario run of that
   time matched (historical; the current run makes 1,818, below).
   A deliberate wrong esi rotation was caught at the first such probe.
+
+### Registers the services leave (Story 1.9j2)
+
+Under `FS98_RETAIL_ABI` these also leave retail's ecx, edx and, where definite,
+carry. With it off the C functions are bound directly.
+
+| Cell | ecx, edx |
+| --- | --- |
+| `+0x18` | by exit, in the table below |
+| `+0x28`, `+0x2c` | 0 and 0 with areas loaded; with none, ecx 0 and edx the third argument (`+0x28`) or the second (`+0x2c`) |
+| `+0x54` | ecx kept, edx the position; carry is the borrow of longitude minus the half-width |
+| `+0x60` | ecx the latitude's magnitude shifted left 7; edx kept; carry clear |
+| `+0x68`, `+0x6c` | cx = 16 - level, ecx's high half and edx kept; carry is the last bit shifted out (`+0x68`), clear (`+0x6c`). `+0x6c` returns the band in eax's high half |
+| `+0x40` | the caller's, then what its own close (host `+0x140`) left, then ecx from the area test and edx 0 once a record's area is computed. With no areas, kind 0 leaves what the rebuild's FACIL `+0x2c` did (`206c1ba7`), successful or not; with areas that hold no file, ecx still does. The boosters' reload never shows: the area walk or the rebuild comes after it |
+| `+0x30` | ecx the caller's, or what the last file close or a reload before the walk left; edx 0, the area walk's `mul` (`206c32c9`), or with no areas as ecx; carry clear |
+| `+0x44` | the caller's, or what freeing the grid (host `+0x214`) or closing the open file left; carry clear |
+| `+0x50` | the caller's, or what closing the open file (host `+0x140`), the boosters' reload (the same service, closing the world file at `206c1873`) or the areas' rebuild (FACIL `+0x2c` at `206c1ba7`, successful or not) left; carry clear |
+| `+0x5c` | ecx kept when the latitude is outside, else the longitude minus the box's west; edx kept; carry set when outside |
+
+`+0x18`'s exits, on the CD. After each, only `pushal`/`popal` round
+`LeaveCriticalSection` follows, so ecx and edx are what that point holds.
+
+| Exit (returns) | Reached | ecx | edx |
+| --- | --- | --- | --- |
+| `206c3bf0` (0) | state 0x63 or any other unknown one | kept | kept |
+| `206c3bf0` (0) | `3c39`: no more files and GLOBAL `+0x3e0` bit 3 | defined: what the last file's box test loaded (`2cf1`), else what ran before: with no areas, FACIL `+0x2c`'s at the end of the rebuild | defined: 0, the high half of the area walk's `mul` (`32c9`); at the area count or with no areas, what ran before |
+| `206c3bf0` (0) | `3fce`: the grid freed | left by the host's free (`11ec`) | the same |
+| `206c3f62` (-1) | `3f60`, entered in state 5 with bit 0 set and under 0x44 bytes | kept | kept |
+| `206c3f62` (-1) | `3f60`, after other work in the call | what the last box test or close left; state 4 does not load it | defined: 0, state 4's last `mul` (`2e37`) |
+| `206c3f62` (-1) | `3fb7`: a block taken, then under 0x44 bytes | defined: 0, the row count run down (`26ce`) | defined: 0, the last row's `mul` (`2e37`) |
+| `206c3e08` (-1) | the record is too big, type 13 | defined: cx the header's size (`2c87`), the high half the longitude distance's (`307b`) | defined: the distance's square's high dword shifted left 16, with the last `div`'s remainder in dx (`30be..30da`). UTIL `+0x18` keeps both |
+| `206c3e08` (-1) | the same, any other type | defined: cx as above, the high half from the exclusion list (`53ca`) | defined: the record's longitude (`5311`), or 0 once an earlier area's files were looked at (`5357`) |
+| `206c3e94` (1) | `3e10`: a record copied | defined: its length | left by the host's read (`3e84`) |
+| `206c3e94` (1) | `3d11`: 15 records without one | defined: 0 | the last record's: the host's read (`209f`), or as in the two rows above |
+| `206c3fc1` (1) | a grid block written | defined: 0x44 | defined: the sign of the block's altitude word in dx, 0 above (`2bc7`, `2bfa`) |
+| `206c4094` (1) | `408f`: a row offered to the grid | defined: the entry's level step (`23e5`), or -1 after a row of several (`2475`) | defined: the last cell's `mul`, 0, with dl the offsets' difference when that cell was compared by offset (`25c7`) |
+| `206c4094` (1) | `40a2`: 15 rows without one | defined: the grid's east column (`2352`, `227b`), or 7 after a row index | 0 (`21c5`), or left by the host's read |
+
+Every one is reproduced: the C body carries ecx and edx along with retail's
+code and takes a leftover from the call itself (`call0`, `call1`, `read_file`).
+With the retail ABI on, `ecx` and `edx` in `fe.c` name the two words `left` points to: a pair for each call, on its entry
+adapter's stack or, in a slot whose pair is not captured, its own. Every step gets the pointer (`STEPPED`, `STEP`), so a call from
+another thread, or one made from inside (the areas' rebuild calls `+0x70` for each file), has another pair. With the ABI off they
+are the two file variables they were. No path on the CD needs a pair shared between calls.
+The adapter hands over what the body ends with, so the caller's come back only
+from the two exits that keep them. `fediff` names the exit of each call from its result and the
+state round it, compares eax, ecx, edx and carry on all thirteen, and fails if one is not reached.
+
+On one path of `+0x40` `fediff` leaves out ecx and edx alone and counts them: a kind other than 0 with no file open, which the
+real host does not survive and `fe.c` does not model. It also runs a scene whose every read
+calls `+0x5c` and `+0x58`. `+0x40`'s rotation takes ebx, esi and ebp from the registers
+themselves, which the C body has kept, so nothing is shared between threads. `tools/ofs fe-chain-breaks` breaks each value.
+
+In the game (`regcalls.txt`, four flights, 900 passes) every call of these cells leaves by retail's exit, and each register keeps
+to what the CD defines of it: the same number, the caller's own, the caller's high half, or what the last import that call made left
+(host `+0x140` or `+0x214`, FACIL `+0x2c`). For `+0x18` and `+0x40` the exits are not told apart further: ecx and edx there are the
+caller's if retail kept them, else the same number. ecx of `+0x18` differs once a flight, in `KAUAI` (`002804e8`, ours `00280570`), `NEWYORK`
+(`002804c8`, ours `00280428`) and `PARIS` (`00247c58`, ours `00247da0`): it is what the host's free (`+0x214`) left for the grid. In a `KAUAI` run it
+was `040c0008` less the grid's address on both sides, and the grids' addresses differ. ecx of `+0x30`, and of `+0x40` in `NEWYORK`, is the
+heap address the last file close left. In `LEARLON` they are equal. ebx and esi of `+0x18` are the caller's own, or state 4's rotation of them.
 
 ### Dead code omitted
 

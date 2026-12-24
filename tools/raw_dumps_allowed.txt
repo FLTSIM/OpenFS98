@@ -10,6 +10,7 @@ resource:gen_flights_runtime.py  # resources by type and id and the SIMSUI ui_ne
 resource:gen_gauges.py  # at build time the gauges' bitmaps by type and id, the header and export layout, the installed name and the resource-view pin (tools/resource_view.py); (--check) the imports, relocation targets and the committed gauge tables against retail; the images are committed C
 oracle:build_gauges.py  # imports check_data_image (an oracle module) only for read_manifest; builds gauges from committed sources and images, compiles no retail data
 oracle:check_sim1_bindings.py  # imports check_data_image (an oracle module) only for its COFF symbol reader; reads the SIM1.sim we built, nothing of retail
+oracle:fe_chain_breaks.py  # a break runner: names orig/ only as the scenery folder it passes to fediff; compiles no retail data
 resource:gen_help_runtime.py  # resources by type and id and the SIMSUI ui_new export by name; the resource-view pin
 resource:gen_host_resources.py  # FLTSIM98.EXE resources, by type and id; the resource-view pin
 resource:gen_main_bitmap.py  # MAIN.DLL bitmap 101, by type and id; the resource-view pin

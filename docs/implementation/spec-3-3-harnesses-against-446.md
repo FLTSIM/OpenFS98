@@ -69,7 +69,7 @@ Trace and inventories: `/media/steve/Data/openfs98/p32/` (`trace.md` section 5, 
 | 3.3c | `maindiff`, `hostdiff`, `hostrtdiff`, `dividediff` | about 200 lines |
 | 3.3d | `g3ddiff`, `g3dmeshdiff`, `hg2ddiff`, `hg2dmodeldiff`, `data-images` and the table checks; gauges: `gauges-check`, `gaugesdiff`; gauges with PANELS: `gauges-panels`, `all-gauges-panels`, `gauges-panels-run`; in the game: `gauges-game-run`, `suction-game-run` | about 350 lines |
 
-3.3a first. Then 3.3b and 3.3c may run together, each from a frozen tree in its own prefix. 3.3d waits for the open G3D slices. Sizes are estimates. `inventory/harness-inputs.md` gives a slice for every target.
+3.3a first, then `gauges-panels`, `all-gauges-panels` and `gauges-panels-run`: they do not load G3D (user, 2026-12-23, with Story 3.4). Then 3.3b and 3.3c may run together, each from a frozen tree in its own prefix. 3.3d waits for the open G3D slices. Sizes are estimates. `inventory/harness-inputs.md` gives a slice for every target.
 
 ## Code Map
 
@@ -95,6 +95,27 @@ Trace and inventories: `/media/steve/Data/openfs98/p32/` (`trace.md` section 5, 
 **3.3b to 3.3d**
 - [ ] Addresses, sizes and bases from the map's header. Baseline of mixed differences. A 446 line in `docs/tools.md`.
 - [ ] One **directed witness** for each stretch of the map that moved differently (about 25 in all): retail 446 writes a value through a known function, and the harness finds it at the mapped address.
+
+**Found while tracing Story 3.4** (`/media/steve/Data/openfs98/p34/for-3-3.md`): what retail 446 calls that the harnesses do not have yet. Read from the sources and the retail files, not run.
+
+**3.3a**
+- [ ] The recorder knows 446 `0x20700324` (G3D, texture ageing, CHAIN list 5) as a function of its own. The matcher does not start one there. Apply `p34/table-fixes.patch` first, which adds its row.
+- [ ] The target list gets `dynamicdiff-run`. It reads no patched retail file, but links our `src/host/runtime/host_rt_divide.c`, as do `advdrvdiff`, `boosterdiff`, `demodiff`, `panelsdiff`, `panelsunit` and the PANELS runs with gauges. So its result can change with Story 3.4's host slice. The list was made from file names in the recipes; linked sources belong in it too.
+- [ ] `gauges-panels`, `all-gauges-panels` and `gauges-panels-run` run directly after 3.3a, not in 3.3d (user, 2026-12-23).
+
+**3.3b**
+- [ ] `fediff.c:965` clears the host table. FE's init at 446 calls `+0xa4`, then `+0x98` or `+0xc8`; its deinit calls `+0xcc`; the Scenery Library calls `+0xa8`. `fediff` has none of the five.
+- [ ] `facildiff.c:457-460` adds `+0xa8`, `+0xc8` and `+0xcc` on top of `fediff`'s table, and `fesldiff` builds on `facildiff`'s. All of them still lack `+0x98` and `+0xa4`. `landmediff` builds on `fediff`'s alone and lacks all five. Best place: `fe_build_stubs` in `fediff.c`, which all four use.
+- [ ] The five return what the host does. `+0xa4`: 0 without the option, 2 for `/VIS:x`, 1 for `/VIS x`. `+0x98` fills the buffer. `+0xc8` keeps the buffer when the key is missing. `+0xa8` keeps the value when the key is missing. `+0xcc` is logged. Default: no option, no key; then the world file's name stays as 418 has it.
+- [ ] `winmsgdiff.c:744-758` has no host `+0x318`. `winmsg_init` calls it at 446 (`0x20921355`), with seven arguments: record, rectangle, -1, -1, "W", 1, 0. The stub logs them and sets the rectangle's bottom.
+- [ ] `multipdiff-native-run` joins the target list. It loads retail G3D and MULTIP like `multipdiff-run`, 20,000 per suite; `harness-inputs.md` was made before it existed.
+
+**3.3c**
+- [ ] `hostrtdiff`: `GetProcAddress` (`hostrt_semantics.inc:175`) does not know `DirectDrawEnumerateExA`, which 446 looks up in the module DDRAW. First it calls `GetModuleHandleA("DDRAW")` (446 `0x4122ad`), which no model answers either: give it a fixed handle, or 0 for "not loaded" (then `GetProcAddress` gets 0 and must answer 0). `GetProcAddress` needs an absent answer (then `DirectDrawEnumerateA` follows, which exists), and a present one: a function that calls back with five arguments, the last one the monitor.
+- [ ] `hostdiff`: the same for `host_display_devices` (`0x4149a0`). It hooks `DirectDrawEnumerateA` (`hostdiff.c:678`, `:3836`); its `GetProcAddress` (`:352`) has no answer for the new name, and `GetModuleHandleA` is not hooked: the same fixed handle or 0.
+- [ ] `dividediff` and `hostrtdiff` test the exception codes 0xc0000094, 0xc0000095 and 0xc0000005. The x87 codes come with Story 3.4; nothing to add here.
+
+**Not a gap for 3.3, only for 3.4** (the harness runs, but does not show the change): `sounddiff` always advances the frame word; `g3ddiff` never writes GLOBAL `+0x2ac`; `advdrvdiff` never sends message 0x37.
 
 **Acceptance Criteria:**
 - **418:** every edited harness gives its documented result at N=20000.

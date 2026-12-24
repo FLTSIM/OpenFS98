@@ -57,6 +57,17 @@ src/util/util_math.c|FS98_ENTRY|fs98_util_double_to_fixed48_entry|"_fs98_util_do
 src/util/util_math.c|FS98_ENTRY|fs98_util_fixed48_to_double_entry|"_fs98_util_fixed48_to_double@8"|8, 0, "", "movl 8(%esp), %eax\n\tmovl 4(%eax), %ecx\n\tmovzwl 2(%eax), %edx\n\tmovl 4(%esp), %eax\n\t"|fs98_util_fixed48_to_double_entry->fs98_util_fixed48_to_double|fs98_util_fixed48_to_double|c|fs98_util_fixed48_to_double|src/util/util.c|0xc0
 src/util/util_math.c|FS98_ENTRY|fs98_util_double_to_fixed48_signed_entry|"_fs98_util_double_to_fixed48_signed@8"|8, 1, "pushl %ecx\n\t", "popl %ecx\n\t"|fs98_util_double_to_fixed48_signed_entry->fs98_util_double_to_fixed48_signed|fs98_util_double_to_fixed48_signed|c|fs98_util_double_to_fixed48_signed|src/util/util.c|0xc4
 src/util/util_math.c|FS98_ENTRY|fs98_util_fixed48_to_double_signed_entry|"_fs98_util_fixed48_to_double_signed@8"|8, 0, "", "movl 8(%esp), %eax\n\tmovl 4(%eax), %edx\n\tmovl 4(%esp), %ecx\n\t"|fs98_util_fixed48_to_double_signed_entry->fs98_util_fixed48_to_double_signed|fs98_util_fixed48_to_double_signed|c|fs98_util_fixed48_to_double_signed|src/util/util.c|0xc8
+src/fe/fe.c|FS98_ENTRY|fe_search_entry|"_fe_search@16"|12, 4, LEFT_IN, LEFT_OUT|fe_search_entry->fe_search|fe_search|c|fe_search||
+src/fe/fe.c|FS98_ENTRY|fe_lat_band_entry|"_fe_lat_band@12"|8, 4, LEFT_IN, LEFT_OUT|fe_lat_band_entry->fe_lat_band|fe_lat_band|c|fe_lat_band||
+src/fe/fe.c|FS98_ENTRY|fe_lon_band_entry|"_fe_lon_band@12"|8, 4, LEFT_IN, LEFT_OUT|fe_lon_band_entry->fe_lon_band|fe_lon_band|c|fe_lon_band||
+src/fe/fe.c|FS98_ENTRY|fe_band_lon_entry|"_fe_band_lon@16"|12, 4, LEFT_IN, LEFT_OUT|fe_band_lon_entry->fe_band_lon|fe_band_lon|c|fe_band_lon||
+src/fe/fe.c|FS98_ENTRY|fe_ils_entry|"_fe_ils@20"|16, 4, LEFT_IN, LEFT_OUT|fe_ils_entry->fe_ils|fe_ils|c|fe_ils||
+src/fe/fe.c|FS98_ENTRY|fe_beacon_entry|"_fe_beacon@16"|12, 4, LEFT_IN, LEFT_OUT|fe_beacon_entry->fe_beacon|fe_beacon|c|fe_beacon||
+src/fe/fe.c|FS98_ENTRY|fe_in_box_entry|"_fe_in_box@12"|8, 4, LEFT_IN, LEFT_OUT|fe_in_box_entry->fe_in_box|fe_in_box|c|fe_in_box||
+src/fe/fe.c|FS98_ENTRY|fe_list_at_entry|"_fe_list_at@16"|12, 4, LEFT_IN, LEFT_OUT|fe_list_at_entry->fe_list_at|fe_list_at|c|fe_list_at||
+src/fe/fe.c|FS98_ENTRY|fe_reset_entry|"_fe_reset@8"|4, 4, LEFT_IN, LEFT_OUT|fe_reset_entry->fe_reset|fe_reset|c|fe_reset||
+src/fe/fe.c|FS98_ENTRY|fe_ground_entry|"_fe_ground@8"|4, 4, LEFT_IN, LEFT_OUT|fe_ground_entry->fe_ground|fe_ground|c|fe_ground||
+src/chain/chain.c|FS98_ENTRY|chain_init_entry|"_chain_init"|0, 1, "pushl %edx\n\t", "popl %edx\n\txorl %ecx, %ecx\n\txorl %eax, %eax\n\t"|chain_init_entry->chain_init|chain_init|c|chain_init||
 asm|fs98_util_sqrt16|1|x87|fildl %1; fsqrt; fistpl %0 : "=m" ( r ) : "m" ( t ) : "st"
 asm|fs98_util_sqrt32|1|image-end|.set %c0_end, %c0 + %c1 : ~ : "i" ( & ( fs98_util_data ) ) , "i" ( sizeof ( fs98_util_data ) ) : ~
 asm|fs98_util_double_to_int|1|x87|fldl %1; fistpl %0 : "=m" ( r ) : "m" ( v ) : "st"

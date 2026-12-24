@@ -35,6 +35,7 @@
 #include "fs98/g3d.h"
 #define FS98_DATA_IMAGE window_image.import
 #include "fs98/arena.h"
+#include "fs98/retail_abi.h"
 #include "fs98/divide.h"
 
 #define WIN_IMAGE_SIZE 0x8ac
@@ -798,10 +799,27 @@ static void FS98_STDCALL toggle_maximised(uint32_t rec)
 }
 
 /* .text+0x17a0 -- +0x5c: the view's kind, 0 a 3D view and 1 the map. */
-static void FS98_STDCALL set_kind(uint32_t rec, uint32_t kind)
+#if defined(FS98_RETAIL_ABI)
+uint32_t FS98_STDCALL set_kind(uint32_t rec, uint32_t kind);
+/* +0x5c keeps edx, and ecx unless it stored the kind. By hand: the keep lint cannot preprocess this file before
+ * window_text_tail.inc is generated. */
+__asm__(".text\n_set_kind_entry:\n\t"
+        "pushl %edx\n\tpushl %ecx\n\tpushl 16(%esp)\n\tpushl 16(%esp)\n\tcall _set_kind@8\n\t"
+        "popl %ecx\n\tpopl %edx\n\ttestl %eax, %eax\n\tje 1f\n\tmovl 8(%esp), %ecx\n1:\n\tret $8\n");
+void set_kind_entry(void);
+#define SET_KIND set_kind_entry
+#else
+#define SET_KIND set_kind
+static
+#endif
+/* Returns the view it set, or 0. */
+uint32_t FS98_STDCALL set_kind(uint32_t rec, uint32_t kind)
 {
-    if (rec != 0 && M32(rec + R_VIEW) != 0)
-        M32(M32(rec + R_VIEW) + 0x10) = kind;
+    uint32_t view = rec != 0 ? M32(rec + R_VIEW) : 0;
+
+    if (view != 0)
+        M32(view + 0x10) = kind;
+    return view;
 }
 
 /* .text+0x1890 -- +0x58: the 3D view's mode (0 cockpit, 1 virtual
@@ -3336,7 +3354,21 @@ static void FS98_STDCALL set_orientation(uint32_t view, uint32_t turn_code)
 
 /* .text+0x53c0 -- +0x20: the cofactors of GLOBAL's view matrix, words at
  * +0xcfa..+0xd0a and three of them as dwords at +0xd0c..+0xd14. */
-static void FS98_STDCALL cofactors(void)
+#if defined(FS98_RETAIL_ABI)
+uint64_t FS98_STDCALL cofactors(void);
+/* +0x20: ax, cx, edx and the carry (the bit sar moves out) as the last block leaves them; the high halves are the caller's. */
+__asm__(".text\n_cofactors_entry:\n\t"
+        "pushl %eax\n\tpushl %ecx\n\tcall _cofactors@0\n\t"
+        "movw %ax, 4(%esp)\n\tshrl $16, %eax\n\tmovw %ax, (%esp)\n\t"
+        "popl %ecx\n\tpopl %eax\n\tbtl $0, %eax\n\tret\n");
+void cofactors_entry(void);
+#define COFACTORS cofactors_entry
+#else
+#define COFACTORS cofactors
+static
+#endif
+/* Returns edx, then cx and ax; only the retail entry reads them. */
+uint64_t FS98_STDCALL cofactors(void)
 {
     SAVE_REGS;
     uint32_t g = G;
@@ -3375,6 +3407,7 @@ static void FS98_STDCALL cofactors(void)
     M32(g + 0xd14) = edx;
 #undef COF
     RESTORE_REGS;
+    return (uint64_t)edx << 32 | (uint32_t)CX << 16 | AX;
 }
 
 /* .text+0x55c0 -- step the active 3D view's mode by eax, round 0..4,
@@ -3901,7 +3934,7 @@ static void window_install(void)
     static void *const services[30] = {
         (void *)destroy_3d_all_jump, /* +0x18 */
         (void *)paint_all,          /* +0x1c */
-        (void *)cofactors,          /* +0x20 */
+        (void *)COFACTORS,          /* +0x20 */
         (void *)set_orientation,    /* +0x24 */
         (void *)matrix_angles,      /* +0x28 */
         (void *)angles_to_matrix,   /* +0x2c */
@@ -3916,7 +3949,7 @@ static void window_install(void)
         (void *)unmaximise,         /* +0x50 */
         (void *)toggle_maximised,   /* +0x54 */
         (void *)set_mode,           /* +0x58 */
-        (void *)set_kind,           /* +0x5c */
+        (void *)SET_KIND,           /* +0x5c */
         (void *)set_active_mode,    /* +0x60 */
         (void *)toggle_shown,       /* +0x64 */
         (void *)show,               /* +0x68 */

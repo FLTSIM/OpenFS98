@@ -30,6 +30,7 @@
 #include "fs98/linkage.h"
 #include "fs98/host.h"
 #include "fs98/divide.h"
+#include "fs98/keep.h"
 
 #define FE_IMAGE_SIZE 0x62e0        /* .data's virtual size */
 #define FE_DATA_START 0xd4          /* the end of the Linkage */
@@ -215,6 +216,26 @@ typedef volatile uint32_t __attribute__((may_alias)) fe_v32;
 #define M32(a)  (*(fe_v32 *)(uintptr_t)(uint32_t)(a))
 #define ADDR(p) ((uint32_t)(uintptr_t)(p))
 
+/* What retail's code leaves in ecx, edx and the carry: left[0] to left[2], one set a call, on the retail entry's stack
+ * (LEFT_IN, below); it starts as the caller's ecx and edx and 0.  With the ABI off there is none of it. */
+#if defined(FS98_RETAIL_ABI)
+#define LEFT , uint32_t *left
+#define PASS , left
+#define LEAVE(which, value) (left[which] = (value))     /* what retail's code has there; the C does not need it */
+#define STEPPED(step) step##_left(uint32_t *left)       /* a step that may change them, */
+#define STEP(step) step##_left(left)                    /* and a call of it */
+#define NOT_LEFT , (uint32_t[3]){ 0 }       /* a slot called from inside FE */
+#define OWN_LEFT uint32_t left[2] = { 0 };  /* a slot whose own are not captured */
+#else
+#define LEFT
+#define PASS
+#define LEAVE(which, value) ((void)0)
+#define STEPPED(step) step(void)
+#define STEP(step) step()
+#define NOT_LEFT
+#define OWN_LEFT
+#endif
+
 /* The image, by retail's offsets (0x206cexxx is D + 0xxxx). */
 #define D           ADDR(&fe_image)
 #define T_BANDS     (D + 0xf20)     /* latitude band edges, 32-bit, rising */
@@ -281,7 +302,7 @@ static uint16_t udiv16(uint16_t hi, uint16_t lo, uint16_t d, uint16_t *rem)
  * 2^7 and found in the table of band edges; each level past 8 halves the band
  * once more.  A southern latitude is found by its magnitude and the band
  * complemented. */
-static uint32_t FS98_STDCALL fe_lat_band(uint32_t p, uint16_t level)
+uint32_t FS98_STDCALL fe_lat_band(uint32_t p, uint16_t level LEFT)
 {
     uint32_t ecx, ebx, esi, eax, half;
     int16_t di;
@@ -313,6 +334,7 @@ static uint32_t FS98_STDCALL fe_lat_band(uint32_t p, uint16_t level)
         else
             ebx++;
     }
+    LEAVE(0, ecx);
     if (south)
         ebx = ~ebx;
     return ebx;
@@ -367,17 +389,25 @@ static void FS98_STDCALL fe_band_lat(uint16_t band, uint16_t level, uint32_t out
 
 /* .text+0x21e9 -- +0x68: the band a longitude falls in at `level`: the top
  * `level` bits of the 48-bit position's fraction-and-low word at p+2. */
-static uint32_t FS98_STDCALL fe_lon_band(uint32_t p, uint16_t level)
+uint32_t FS98_STDCALL fe_lon_band(uint32_t p, uint16_t level LEFT)
 {
-    return shr16(M16(p + 2), (uint8_t)(0x10 - level));
+    uint16_t cx = (uint16_t)(0x10 - level), lon = M16(p + 2);
+
+    LEAVE(0, (left[0] & 0xffff0000u) | cx);
+    LEAVE(2, cx & 31 ? shr16(lon, (cx & 31) - 1) & 1 : level > 0x10);   /* the last bit out, or the sub's borrow */
+    return shr16(lon, cx);
 }
 
 /* .text+0x220a -- +0x6c: the other way: the band's west edge, into the
  * 48-bit position at `out` (+2 cleared, +4 the integer; +0 untouched). */
-static void FS98_STDCALL fe_band_lon(uint16_t band, uint16_t level, uint32_t out)
+uint32_t FS98_STDCALL fe_band_lon(uint16_t band, uint16_t level, uint32_t out LEFT)
 {
-    M32(out + 4) = (uint32_t)shl16(band, (uint8_t)(0x10 - level)) << 16;
+    uint16_t cx = (uint16_t)(0x10 - level);
+
+    LEAVE(0, (left[0] & 0xffff0000u) | cx);
+    M32(out + 4) = (uint32_t)shl16(band, cx) << 16;
     M16(out + 2) = 0;
+    return M32(out + 4);
 }
 
 /* ---- imports ---------------------------------------------------------------------- */
@@ -473,17 +503,12 @@ typedef uint32_t (FS98_STDCALL *fe_f8)(uint32_t, uint32_t, uint32_t, uint32_t,
 
 /* The registers the assembly keeps across routines.  A routine that sets one
  * for its caller, or reads one its caller set, does it through these. */
-static uint32_t eax, ebx, ecx, edx, esi, edi;
-
 #if defined(FS98_RETAIL_ABI)
-/* RETAIL BUG (kept): FE-18-PUSH -- retail leaves a saved-register push on the stack when +0x18 passes through
- * state 4.  The retail-ABI entry adapter (after fe_scene) keeps the caller's registers here and passes
- * fe_scene_rotation to the body, which records whether state 4 ran and the edi it leaves; the adapter then
- * reproduces the EBX/ESI/EDI rotation without corrupting the C implementation's frame. */
-uint32_t fe_scene_in_ebx;
-uint32_t fe_scene_in_esi;
-uint32_t fe_scene_in_edi;
-uint32_t fe_scene_rotation[2];      /* state 4 ran, the edi it leaves */
+static uint32_t eax, ebx, esi, edi;
+#define ecx left[0]     /* the call's own: another thread's, or one made from inside this one, has another pair */
+#define edx left[1]
+#else
+static uint32_t eax, ebx, ecx, edx, esi, edi;
 #endif
 
 /* A slot's prologue and epilogue push and pop these three, so a slot called
@@ -491,28 +516,61 @@ uint32_t fe_scene_rotation[2];      /* state 4 ran, the edi it leaves */
 #define SAVE_REGS    uint32_t saved_ebx = ebx, saved_esi = esi, saved_edi = edi
 #define RESTORE_REGS (ebx = saved_ebx, esi = saved_esi, edi = saved_edi)
 
-/* +0x1a0 and +0x198 on the open BGL. */
+/* +0x1a0 and +0x198 on the open BGL.  With the ABI on, some of retail's exits hold what a service left: in ecx and edx
+ * after call0's and call1's, in edx after a read, round which retail keeps ecx. */
 #define SEEK_FILE(off)       H_SEEK_F(M32(S_FILE), (off), 0)
+#if defined(FS98_RETAIL_ABI)
+static uint32_t call1(fe_f1 service, uint32_t arg LEFT)
+{
+    uint32_t r = ADDR(service);
+
+    __asm__ volatile("pushl %3\n\tcall *%0" : "+a"(r), "+c"(ecx), "+d"(edx) : "r"(arg) : "cc", "memory");
+    return r;
+}
+
+static uint32_t call0(fe_f0 service LEFT)
+{
+    uint32_t r = ADDR(service);
+
+    __asm__ volatile("call *%0" : "+a"(r), "+c"(ecx), "+d"(edx) : : "cc", "memory");
+    return r;
+}
+#define CALL0(service)       call0((service) PASS)
+#define CALL1(service, arg)  call1((service), (arg) PASS)
+
+static uint32_t read_file(uint32_t buf, uint32_t n LEFT)
+{
+    uint32_t r = ADDR(H_READ_F);
+
+    __asm__ volatile("pushl %5\n\tpushl %1\n\tpushl %3\n\tpushl %4\n\tcall *%0" : "+a"(r), "+c"(n), "+d"(edx)
+                     : "r"(buf), "r"(M32(S_FILE)), "ri"(S_GOT) : "cc", "memory");
+    return r;
+}
+#define READ_FILE(buf, n)    read_file((buf), (n) PASS)
+#else
+#define CALL0(service)       (service)()
+#define CALL1(service, arg)  (service)(arg)
 #define READ_FILE(buf, n)    H_READ_F(M32(S_FILE), (buf), (n), S_GOT)
+#endif
 
 /* ---- the world file and the areas ------------------------------------------------- */
 
 /* .text+0x183 -- close the open BGL, fatally. */
-static void close_file(void)
+static void STEPPED(close_file)
 {
     eax = M32(S_FILE);
     if (eax != 0) {
-        eax = H_CLOSE_F(M32(S_FILE));
+        eax = CALL1(H_CLOSE_F, M32(S_FILE));
         M32(S_FILE) = 0;
     }
 }
 
 /* .text+0x1c2 -- free the search grid. */
-static void free_grid(void)
+static void STEPPED(free_grid)
 {
     eax = M32(D + 0xa5d);
     if (eax != 0) {
-        eax = FREE(D + 0xa5d);
+        eax = CALL1(H_FREE, D + 0xa5d);
         M32(D + 0xa5d) = 0;
     }
 }
@@ -536,7 +594,7 @@ static void world_seek(uint16_t off)
 
 /* .text+0x75d -- the world file's word at edx, into cx. */
 static uint16_t world_word_last;
-static void world_word(void)
+static void STEPPED(world_word)
 {
     H_SEEK_F(M32(S_WORLD), edx, 0);
     H_READ_F(M32(S_WORLD), ADDR(&world_word_last), 2, S_GOT);
@@ -597,7 +655,7 @@ static void find_files(void)
  * the host's directory), and a skipped string.  Each path is split, its
  * SCENERY directory found, its BGLs registered.  With no list, the host's own
  * SCENERY directory is the one area.  Stops at a byte that is not 1. */
-static void read_areas(void)
+static void STEPPED(read_areas)
 {
     uint32_t al;
 
@@ -676,7 +734,7 @@ static void rebuild_boosters(uint16_t n);
 /* .text+0x895 -- open the world file if it is not, and its word at +0xc (the
  * booster list's offset) into cx.  Its name is GLOBAL +0x446, in the host's
  * directory; edi is GLOBAL on entry. */
-static void open_world(void)
+static void STEPPED(open_world)
 {
     if (M32(S_WORLD) == 0) {
         H_BASEDIR(D + 0x71e);
@@ -685,25 +743,25 @@ static void open_world(void)
         H_OPEN_F(S_WORLD, D + 0x71e, 0, 0);
     }
     edx = 0xc;
-    world_word();
+    STEP(world_word);
 }
 
 /* .text+0x80f -- GLOBAL +0x444 bit 0x10: the boosters, read again. */
-static void reload_boosters(void)
+static void STEPPED(reload_boosters)
 {
     edi = G;
     if (M32(edi + 0x390) >= 2) {
         if (M32(D + 0x1750) != 0) {
-            open_world();
+            STEP(open_world);
             rebuild_boosters((uint16_t)ecx);
         } else {
-            open_world();
+            STEP(open_world);
             if ((uint16_t)ecx != 0) {
                 build_boosters((uint16_t)ecx);
                 M32(D + 0x1750) = eax;
             }
         }
-        H_CLOSE_F(M32(S_WORLD));
+        CALL1(H_CLOSE_F, M32(S_WORLD));
         M32(S_WORLD) = 0;
     }
     edi = G;
@@ -740,7 +798,7 @@ static void free_areas(void)
 
 /* .text+0x976 -- read the world file afresh: its header, the accepted BGL
  * versions into GLOBAL +0x424, the areas; then FACIL rebuilds its index. */
-static void rebuild_areas(void)
+static void STEPPED(rebuild_areas)
 {
     free_areas();
     edi = G;
@@ -759,22 +817,22 @@ static void rebuild_areas(void)
     edi = G;
     H_READ_F(M32(S_WORLD), edi + 0x424, 0x20, 0);
     ecx = (ecx & 0xffff0000u) | M16(D + 0x2f5);
-    read_areas();
-    H_CLOSE_F(M32(S_WORLD));
+    STEP(read_areas);
+    CALL1(H_CLOSE_F, M32(S_WORLD));
     M32(S_WORLD) = 0;
-    eax = FACIL_INDEX();
+    eax = CALL0(FACIL_INDEX);
 }
 
 /* .text+0xcc1 -- every lookup starts here: the BGL closed, the boosters and
  * areas brought up to date with GLOBAL +0x444, and the iteration rewound. */
-static void begin(void)
+static void STEPPED(begin)
 {
-    close_file();
+    STEP(close_file);
     edi = G;
     if (M16(edi + 0x444) & 0x10)
-        reload_boosters();
+        STEP(reload_boosters);
     if (M32(S_NAREAS) == 0 || (edi = G, M16(edi + 0x444) & 0x21))
-        rebuild_areas();
+        STEP(rebuild_areas);
     M32(S_INDEX) = 0xffffffffu;
     M32(S_AREA) = 0;
     M16(S_SEARCH) = 0;
@@ -783,12 +841,13 @@ static void begin(void)
 
 /* .text+0x32b3 -- step to the next registered file: edi its area, esi its
  * record.  Carry when there are no more. */
-static int next_file(void)
+static int STEPPED(next_file)
 {
     eax = M32(S_AREA);
     if (eax >= M32(S_NAREAS))
         return 1;
     edi = 0x10 * eax + M32(S_AREAS);
+    LEAVE(1, 0);                                    /* its muls' high halves */
     M32(S_INDEX)++;
     for (;;) {
         esi = M32(edi + 8);
@@ -855,6 +914,7 @@ static void open_file(void)
  * BOOSTER calls this from its thread; the file it had open is put back. */
 static uint32_t FS98_STDCALL fe_register(uint32_t area, uint32_t name)
 {
+    OWN_LEFT
     uint32_t saved, entry, rec;
     uint16_t ax;
     SAVE_REGS;
@@ -1022,7 +1082,7 @@ static uint32_t FS98_STDCALL area_by_path(uint32_t name)
 /* .text+0x1db1 -- is the point at edi (latitude, longitude) inside the box at
  * esi (north, south, east, west)?  Carry when it is not.  Longitude is taken
  * as an unsigned distance east of the west edge, so a box across 180 works. */
-static int point_out(void)
+static int STEPPED(point_out)
 {
     if ((int32_t)(M32(esi) - M32(edi)) < 0)
         return 1;
@@ -1035,13 +1095,14 @@ static int point_out(void)
 }
 
 /* .text+0x1d8b -- +0x5c: 1 if the point is in the box, else 0. */
-static uint32_t FS98_STDCALL fe_in_box(uint32_t box, uint32_t point)
+uint32_t FS98_STDCALL fe_in_box(uint32_t box, uint32_t point LEFT)
 {
     uint32_t b = ebx, si = esi, di = edi, r;
 
     esi = box;
     edi = point;
-    r = point_out() ? 0 : 1;
+    r = STEP(point_out) ? 0 : 1;
+    LEAVE(2, !r);
     ebx = b;
     esi = si;
     edi = di;
@@ -1050,7 +1111,7 @@ static uint32_t FS98_STDCALL fe_in_box(uint32_t box, uint32_t point)
 
 /* .text+0x1ce3 -- do the boxes at ebx and edi overlap?  Carry when they do not
  * on latitude; eax is what the last subtraction left, which +0x58 returns. */
-static int boxes_apart(void)
+static int STEPPED(boxes_apart)
 {
     eax = M32(ebx) - M32(edi + 4);
     if ((int32_t)eax < 0)
@@ -1075,11 +1136,12 @@ static int boxes_apart(void)
 /* .text+0x1ccb -- +0x58. */
 static uint32_t FS98_STDCALL fe_overlap(uint32_t a, uint32_t b)
 {
+    OWN_LEFT
     uint32_t bx = ebx, si = esi, di = edi;
 
     ebx = a;
     edi = b;
-    boxes_apart();
+    STEP(boxes_apart);
     ebx = bx;
     esi = si;
     edi = di;
@@ -1088,7 +1150,7 @@ static uint32_t FS98_STDCALL fe_overlap(uint32_t a, uint32_t b)
 
 /* .text+0x1d71 -- does the registered file esi (its bounds at +0x100) lie
  * outside the search box at GLOBAL +0x3e4?  Carry when it does. */
-static int file_out(void)
+static int STEPPED(file_out)
 {
     uint32_t keep = esi;
     int cf;
@@ -1096,7 +1158,7 @@ static int file_out(void)
     edi = G;
     ebx = edi + 0x3e4;
     edi = esi + 0x100;
-    cf = boxes_apart();
+    cf = STEP(boxes_apart);
     esi = keep;
     return cf;
 }
@@ -1269,6 +1331,7 @@ static uint32_t FS98_STDCALL area_by_path(uint32_t name);
  * word, and starts from the low half of the count. */
 static void FS98_STDCALL fe_frame(uint32_t a, uint32_t b)
 {
+    OWN_LEFT
     uint32_t local, text;
     uint16_t cx;
 
@@ -1294,7 +1357,7 @@ static void FS98_STDCALL fe_frame(uint32_t a, uint32_t b)
             drop_booster();
             goto next;
         }
-        if (fe_in_box(esi, D + 0x1a78) != 1) {
+        if (fe_in_box(esi, D + 0x1a78 NOT_LEFT) != 1) {
             drop_booster();
             goto next;
         }
@@ -1367,7 +1430,7 @@ static void dict_init(void)
 /* .text+0x55d1 -- the next code into eax; carry and -1 at the end.  The
  * buffer is topped up 0x100 bytes at a time when under two are left; jcxz
  * tests only cx before the leftovers are moved down. */
-static int next_code(void)
+static int STEPPED(next_code)
 {
     uint32_t cl;
 
@@ -1411,9 +1474,9 @@ static int next_code(void)
 
 /* .text+0x56e1 -- the next code's dictionary entry into eax, defining a new
  * entry from each pair of codes; -1 at the end. */
-static void code_entry(void)
+static void STEPPED(code_entry)
 {
-    if (next_code())
+    if (STEP(next_code))
         return;
     ebx = M32(D + 0x2e12);
     if (ebx == 0xffffffffu) {
@@ -1453,12 +1516,12 @@ static void code_entry(void)
 }
 
 /* .text+0x555b -- expand every code's string into the output. */
-static void expand(void)
+static void STEPPED(expand)
 {
     uint8_t al, st;
 
     for (;;) {
-        code_entry();
+        STEP(code_entry);
         if (eax == 0xffffffffu)
             return;
         edi = M32(D + 0x1cf4);
@@ -1492,13 +1555,14 @@ static void expand(void)
  * past what was used.  Returns where the output ended. */
 static uint32_t FS98_STDCALL decompress(uint32_t out, uint32_t file)
 {
+    OWN_LEFT
     M32(D + 0x1cf4) = out;
     M32(D + 0x1cf0) = file;
     M32(D + 0x1d0a) = 0;
     M32(D + 0x1d06) = 8;
     dict_init();
     M8(D + 0x2e20) = 0;
-    expand();
+    STEP(expand);
     ecx = M32(D + 0x1d0a);
     if (ecx != 0) {
         H_TELL(M32(D + 0x1cf0), D + 0x1cfe);
@@ -1892,7 +1956,7 @@ static uint32_t FS98_STDCALL facil_close_entry(uint32_t id, uint32_t offset, uin
  * esi holds, into +0xace.  A record of type 0x14 is a jump: its dword at +1,
  * from the section base, replaces the offset and the read is made again.
  * Returns the type in eax (0 ends a list); ebx is left at esi. */
-static uint8_t read_rec(void)
+static uint8_t STEPPED(read_rec)
 {
     uint8_t al;
 
@@ -1912,18 +1976,18 @@ static uint8_t read_rec(void)
 }
 
 /* .text+0x115e, +0x116d -- a 9-byte index entry at +0x92a or +0x936. */
-static uint8_t read_index_92a(void)
+static uint8_t STEPPED(read_index_92a)
 {
     ecx = 9;
     esi = D + 0x92a;
-    return read_rec();
+    return STEP(read_rec);
 }
 
-static uint8_t read_index_936(void)
+static uint8_t STEPPED(read_index_936)
 {
     ecx = 9;
     esi = D + 0x936;
-    return read_rec();
+    return STEP(read_rec);
 }
 
 /* .text+0x2b40 -- is the index entry just read (its south and north edges,
@@ -1955,7 +2019,7 @@ static void set_base(void)
 /* .text+0x1c87 -- the size of the record at +0xace into eax, its header's
  * size into cx.  Type 0xd keeps its size at +0xad9; the others at +0xad8, a
  * byte for types that fold to under 5 (10.. less 6, 7.. less 3). */
-static void rec_size(void)
+static void STEPPED(rec_size)
 {
     uint8_t bl;
 
@@ -1984,9 +2048,9 @@ static void rec_size(void)
 }
 
 /* .text+0x35ce -- step +0x92e past the record. */
-static void skip_rec(void)
+static void STEPPED(skip_rec)
 {
-    rec_size();
+    STEP(rec_size);
     M32(D + 0x92e) += eax;
 }
 
@@ -1994,11 +2058,11 @@ static void skip_rec(void)
  * middle of the search box, as a level: under 100 km it is the distance in
  * km, past that 100 + a tenth of the rest, at most 255.  The distance is
  * found in metres through UTIL; past 65,535 km the divide faults. */
-static uint8_t dist_level(void)
+static uint8_t STEPPED(dist_level)
 {
     uint32_t lo, hi, sum[2];
     uint64_t a, b, c;
-    uint16_t ax, dx;
+    uint16_t ax, dx, rest = 0;
     int carry;
 
     edi = G;
@@ -2030,15 +2094,17 @@ static uint8_t dist_level(void)
     c = ((uint64_t)hi << 32) | lo;
     sum[0] = (uint32_t)c;
     sum[1] = (uint32_t)(c >> 32);
-    eax = UTIL_SQRT64(ADDR(sum));
-    ax = udiv16((uint16_t)(eax >> 16), (uint16_t)eax, 0x3e8, NULL);
+    eax = UTIL_SQRT64(ADDR(sum));                   /* it keeps ecx and edx */
+    ax = udiv16((uint16_t)(eax >> 16), (uint16_t)eax, 0x3e8, &rest);
     if (ax > 0x64) {
         ax = (uint16_t)(ax - 0x64);
-        ax = udiv16(0, ax, 0xa, NULL);
+        ax = udiv16(0, ax, 0xa, &rest);
         if (ax > 0x9b)
             ax = 0x9b;
         ax = (uint16_t)((ax & 0xff00) | (uint8_t)(ax + 0x64));
     }
+    LEAVE(0, M32(D + 0x0ec));
+    LEAVE(1, hi << 16 | rest);                      /* the shld's, then the last div's remainder */
     eax = (eax & 0xffff0000u) | ax;
     return (uint8_t)ax;
 }
@@ -2048,7 +2114,7 @@ static uint8_t dist_level(void)
  * file whose mask (+0x19c) shares a bit with ax?  Carry when it is.  The
  * walk starts below the current area's first file, so it never looks at the
  * current area. */
-static int excluded(void)
+static int STEPPED(excluded)
 {
     uint32_t keep = esi, e;
 
@@ -2069,6 +2135,7 @@ static int excluded(void)
                 }
                 eax = 0x1ae;
             } while (M32(e + 8) == 0);
+            LEAVE(1, 0);                            /* the mul's */
             ebx = 0x1ae * M32(e + 8) - 0x1ae + M32(e);
         }
         eax = (eax & 0xffff0000u) | M16(ebx + 0x19c);
@@ -2085,7 +2152,7 @@ static int excluded(void)
         edi = D + 0xa07;
         {
             uint32_t b = ebx, c = e;
-            int out = point_out();
+            int out = STEP(point_out);
             ebx = b;
             ecx = c;
             e = c;
@@ -2097,25 +2164,25 @@ static int excluded(void)
     }
 }
 
-static int excluded_at(void)            /* .text+0x430e */
+static int STEPPED(excluded_at)            /* .text+0x430e */
 {
     ecx = M32(edi);
     edx = M32(edi + 4);
-    return excluded();
+    return STEP(excluded);
 }
 
-static int excluded_mid(void)           /* .text+0x4316 */
+static int STEPPED(excluded_mid)           /* .text+0x4316 */
 {
     ecx = M32(edi + 2);
     edx = M32(edi + 8);
-    return excluded();
+    return STEP(excluded);
 }
 
 /* .text+0x43c2 -- is the record at +0xace (type bl) on the type-4 list at
  * +0x9fb, by its two dwords at +0xacf and +0xad3 and, for its kind, its size?
  * Carry when it is.  rec_size leaves the folded type in bl for the entries
  * after. */
-static int listed(void)
+static int STEPPED(listed)
 {
     uint8_t bl, flags;
 
@@ -2130,19 +2197,19 @@ static int listed(void)
         bl = (uint8_t)ebx;
         flags = M8(esi + 9);
         if ((int8_t)bl >= 0xa && (int8_t)bl <= 0xc && (flags & 4)) {
-            rec_size();
+            STEP(rec_size);
             if ((uint8_t)eax == M8(esi + 0xc))
                 return 1;
             goto next;
         }
         if ((int8_t)bl >= 4 && (int8_t)bl <= 6 && (flags & 1)) {
-            rec_size();
+            STEP(rec_size);
             if ((uint8_t)eax == M8(esi + 0xa))
                 return 1;
             goto next;
         }
         if ((int8_t)bl >= 7 && (int8_t)bl <= 9 && (flags & 2)) {
-            rec_size();
+            STEP(rec_size);
             if ((uint8_t)eax == M8(esi + 0xb))
                 return 1;
         }
@@ -2170,7 +2237,7 @@ next:
 #define S_LVL  (D + 0xa47)
 
 /* .text+0x1e29 -- the cell at row esi, column edi, into ebx. */
-static void cell(void)
+static void STEPPED(cell)
 {
     uint64_t m = (uint64_t)M32(S_COLS) * esi;
     eax = (uint32_t)m + edi;
@@ -2182,15 +2249,15 @@ static void cell(void)
 
 /* .text+0xf05 -- the grid's bounds at the current level.  A grid that would
  * be over 0x7e8 cells is cut to 43 x 43 round the box's middle. */
-static void grid_bounds(void)
+static void STEPPED(grid_bounds)
 {
     uint64_t m;
 
     edi = G;
-    M32(D + 0xa9e) = fe_lat_band(edi + 0x3e4, M16(S_LVL));
-    M32(D + 0xaa2) = fe_lat_band(edi + 0x3e8, M16(S_LVL));
-    M32(D + 0xaa6) = fe_lon_band(edi + 0x3ec, M16(S_LVL));
-    M32(D + 0xaaa) = fe_lon_band(edi + 0x3f0, M16(S_LVL));
+    M32(D + 0xa9e) = fe_lat_band(edi + 0x3e4, M16(S_LVL) NOT_LEFT);
+    M32(D + 0xaa2) = fe_lat_band(edi + 0x3e8, M16(S_LVL) NOT_LEFT);
+    M32(D + 0xaa6) = fe_lon_band(edi + 0x3ec, M16(S_LVL) NOT_LEFT);
+    M32(D + 0xaaa) = fe_lon_band(edi + 0x3f0, M16(S_LVL) NOT_LEFT);
     edi = M16(S_LVL);
     M16(D + 0xa61) = 0;
     ebx = 1u << (edi & 31);
@@ -2216,10 +2283,10 @@ static void grid_bounds(void)
         edi = G;
         M32(D + 0xa67) = sar32(M32(edi + 0x3e4) + M32(edi + 0x3e8), 1);
         M32(D + 0xa6b) = ((M32(edi + 0x3ec) - M32(edi + 0x3f0)) >> 1) + M32(edi + 0x3f0);
-        eax = fe_lat_band(D + 0xa67, M16(S_LVL)) + 0x15;
+        eax = fe_lat_band(D + 0xa67, M16(S_LVL) NOT_LEFT) + 0x15;
         M32(D + 0xa9e) = eax;
         M32(D + 0xaa2) = eax - 0x2a;
-        eax = fe_lon_band(D + 0xa6b, M16(S_LVL)) + 0x15;
+        eax = fe_lon_band(D + 0xa6b, M16(S_LVL) NOT_LEFT) + 0x15;
         ebx = eax;
         if (eax >= M32(D + 0xa6f))
             eax -= M32(D + 0xa6f);
@@ -2235,12 +2302,13 @@ static void grid_bounds(void)
 /* .text+0xdca -- +0x48: the level G3D wants the scene at. */
 static uint32_t FS98_STDCALL fe_level(uint16_t level)
 {
+    OWN_LEFT
     SAVE_REGS;
 
     EnterCriticalSection(CS);
     M16(D + 0x922) = 0;
     M16(S_LVL) = level;
-    grid_bounds();
+    STEP(grid_bounds);
     LeaveCriticalSection(CS);
     RESTORE_REGS;
     return eax;
@@ -2249,14 +2317,14 @@ static uint32_t FS98_STDCALL fe_level(uint16_t level)
 /* .text+0xe37 -- start a scene: the areas brought up to date and, unless
  * GLOBAL +0x3e0 bit 3 says not to, the grid laid out empty -- each cell
  * reference 9 (polar) or 0, flags 0x11, level 8 with the top bit set. */
-static void grid_build(void)
+static void STEPPED(grid_build)
 {
-    begin();
+    STEP(begin);
     M32(D + 0x2cd) = 0;
     edi = G;
     if (M16(edi + 0x3e0) & 8)
         goto out;
-    grid_bounds();
+    STEP(grid_bounds);
     if (M32(S_GRID) == 0)
         ALLOC(0x3f48, S_GRID, 1);
     edi = M32(S_GRID);
@@ -2283,7 +2351,7 @@ out:
 
 /* .text+0x217c -- the grid's bounds at the section's level: shifted right by
  * +0xa51, into +0xabe..+0xaca. */
-static void level_bounds(void)
+static void STEPPED(level_bounds)
 {
     M32(D + 0x92e) = 0xffffffffu;
     ecx = M32(D + 0xa51);
@@ -2294,7 +2362,7 @@ static void level_bounds(void)
 }
 
 /* .text+0x21bd -- step +0x92e past a row of 7-byte entries from eax to edx. */
-static void skip_row(void)
+static void STEPPED(skip_row)
 {
     uint64_t m;
 
@@ -2309,7 +2377,7 @@ static void skip_row(void)
  * (west); carry when they miss.  A grid across the date line is taken in two
  * passes, +0xa65 saying the second is due.  The clipped range is left in esi
  * and edx and as words at +0xace and +0xad0. */
-static int clip(void)
+static int STEPPED(clip)
 {
     if ((int32_t)ecx < (int32_t)ebx) {
         if (M16(D + 0xa65) == 1) {
@@ -2347,14 +2415,14 @@ store:
 /* .text+0x21d1 -- the next row of the section's level index that crosses the
  * grid.  Returns 0 with the row's entries read to +0xad2 (or a single entry,
  * type 4, at +0xab6), 1 at the end, 2 when 15 rows were read without one. */
-static int next_row(void)
+static int STEPPED(next_row)
 {
     M16(D + 0x928) = 0;
     if (M32(D + 0x92e) == 0xffffffffu) {
         for (;;) {
             ecx = 7;
             esi = D + 0x936;
-            if (read_rec() == 0) {
+            if (STEP(read_rec) == 0) {
                 eax = 0;
                 return 1;
             }
@@ -2378,13 +2446,13 @@ static int next_row(void)
         }
         ecx = 0xa;
         esi = D + 0x92e;
-        al = read_rec();
+        al = STEP(read_rec);
         if (al == 0) {
             M32(D + 0x936) += 7;
             for (;;) {
                 ecx = 7;
                 esi = D + 0x936;
-                if (read_rec() == 0) {
+                if (STEP(read_rec) == 0) {
                     eax = 0;
                     return 1;
                 }
@@ -2425,10 +2493,10 @@ static int next_row(void)
             edx = to;
             ebx = M32(D + 0xaca);
             ecx = M32(D + 0xac6);
-            if (clip()) {
+            if (STEP(clip)) {
                 eax = from;
                 edx = to;
-                skip_row();
+                STEP(skip_row);
                 continue;
             }
             edx = edx - esi + 1;
@@ -2446,7 +2514,7 @@ static int next_row(void)
             eax = from;
             edx = to;
             if (M16(D + 0xa65) != 1)
-                skip_row();
+                STEP(skip_row);
             M32(D + 0xab6) = 0xffffffffu;
             return 0;
         }
@@ -2459,7 +2527,7 @@ static int next_row(void)
  * already set this area when both are or are not 0x80-flagged and it is the
  * coarser level, or the same level and a later offset... as retail compares
  * them below. */
-static void offer(void)
+static void STEPPED(offer)
 {
     uint8_t al, ah;
 
@@ -2497,6 +2565,7 @@ static void offer(void)
             uint16_t ax = M16(ebx + 4);
             uint16_t sub = M16(D + 0xa77);
             uint8_t dl = (uint8_t)(M8(ebx + 6) - M8(D + 0xa79) - (ax < sub));
+            LEAVE(1, (edx & 0xffffff00u) | dl);
             if ((int8_t)dl >= 0)
                 return;
         }
@@ -2511,7 +2580,7 @@ static void offer(void)
 /* .text+0x2479 -- offer the entry at +0xa73 to every cell its band (+0xab6
  * row, +0xaae column, at level +0xa51) covers; esi is the band's width less
  * one, in grid bands. */
-static void fill(void)
+static void STEPPED(fill)
 {
     int32_t lon0, lon1, lat0, lat1;
     unsigned cl = M32(D + 0xa51) & 31;
@@ -2556,8 +2625,8 @@ static void fill(void)
     do {
         edi = (uint32_t)lon0;
         do {
-            cell();
-            offer();
+            STEP(cell);
+            STEP(offer);
             edi++;
         } while ((int32_t)edi <= lon1);
         esi++;
@@ -2566,7 +2635,7 @@ static void fill(void)
 
 /* .text+0x23e5 -- offer the row just read: one entry at +0xab6, or each of
  * the row's 7-byte entries from column +0xace. */
-static void offer_row(void)
+static void STEPPED(offer_row)
 {
     uint32_t n, off;
 
@@ -2577,7 +2646,7 @@ static void offer_row(void)
         M32(D + 0xa73) = M32(D + 0xad1);
         M16(D + 0xa77) = M16(D + 0xad5);
         M8(D + 0xa79) = M8(D + 0xad7);
-        fill();
+        STEP(fill);
         return;
     }
     eax = M16(S_BUF);
@@ -2591,7 +2660,7 @@ static void offer_row(void)
             M32(D + 0xa73) = M32(S_BUF + off);
             M16(D + 0xa77) = M16(D + 0xad2 + off);
             M8(D + 0xa79) = M8(D + 0xad4 + off);
-            fill();
+            STEP(fill);
             esi = mask;
             ebx = off;
             M32(D + 0xab6)++;
@@ -2605,11 +2674,11 @@ static void offer_row(void)
 
 /* .text+0x29cf -- does the cell at row esi, column edi hold the reference at
  * +0xa7a?  Carry when it does not.  ebx is left at the cell; edx is kept. */
-static int cell_differs(void)
+static int STEPPED(cell_differs)
 {
     uint32_t dx = edx;
 
-    cell();
+    STEP(cell);
     edx = dx;
     eax = (eax & 0xffff0000u) | M16(D + 0xa7a);
     if (M16(ebx) != (uint16_t)eax)
@@ -2641,17 +2710,17 @@ static uint16_t row_block(void)
 
 /* .text+0x2952 -- for a reference of type 0x22, which of the rows above and
  * below hold it too (4 above, 8 below), within the block. */
-static uint8_t rows_beside(void)
+static uint8_t STEPPED(rows_beside)
 {
     uint32_t bx = ebx;
     uint8_t cl = 0;
 
     if (M8(D + 0xa7c) == 0x22) {
         esi--;
-        if ((int32_t)esi >= 0 && row_block() == 0 && !cell_differs())
+        if ((int32_t)esi >= 0 && row_block() == 0 && !STEP(cell_differs))
             cl |= 4;
         esi += 2;
-        if (esi != M32(S_ROWS) && row_block() == 0 && !cell_differs())
+        if (esi != M32(S_ROWS) && row_block() == 0 && !STEP(cell_differs))
             cl |= 8;
         esi--;
     }
@@ -2662,14 +2731,14 @@ static uint8_t rows_beside(void)
 
 /* .text+0x2991, +0x29b3 -- for type 0x22: is the column after (2) or before
  * (1) the edge of the grid or the same reference? */
-static uint8_t col_after(void)
+static uint8_t STEPPED(col_after)
 {
     uint32_t bx = ebx;
     uint8_t cl = 0;
 
     if (M8(D + 0xa7c) == 0x22) {
         edi++;
-        if (edi == M32(S_COLS) || !cell_differs())
+        if (edi == M32(S_COLS) || !STEP(cell_differs))
             cl |= 2;
         edi--;
     }
@@ -2678,14 +2747,14 @@ static uint8_t col_after(void)
     return cl;
 }
 
-static uint8_t col_before(void)
+static uint8_t STEPPED(col_before)
 {
     uint32_t bx = ebx;
     uint8_t cl = 0;
 
     if (M8(D + 0xa7c) == 0x22) {
         edi--;
-        if ((int32_t)edi < 0 || !cell_differs())
+        if ((int32_t)edi < 0 || !STEP(cell_differs))
             cl |= 1;
         edi++;
     }
@@ -2696,12 +2765,12 @@ static uint8_t col_before(void)
 
 /* .text+0x2a05 -- for a type-0x22 cell, do its rows above and below differ
  * from the run's first?  Carry when they do. */
-static int rows_differ(void)
+static int STEPPED(rows_differ)
 {
     uint32_t cx = ecx;
 
     eax = (eax & 0xffffff00u) | M8(D + 0xa7c);
-    if (M8(ebx + 2) == 0x22 && rows_beside() != M8(D + 0xa85)) {
+    if (M8(ebx + 2) == 0x22 && STEP(rows_beside) != M8(D + 0xa85)) {
         ecx = cx;
         return 1;
     }
@@ -2713,12 +2782,12 @@ static int rows_differ(void)
  * reference in the same coarse block (into ecx), stopping at +0xa8a or
  * +0xa96 cells, the grid's edge, a drawn cell, or a change in the rows
  * beside; and the edge flags of the run (into al) when there is one. */
-static void run_east(void)
+static void STEPPED(run_east)
 {
     uint32_t di = edi;
     uint8_t cl;
 
-    cl = col_before();
+    cl = STEP(col_before);
     M8(D + 0xa89) = cl;
     ecx = 0;
     for (;;) {
@@ -2731,11 +2800,11 @@ static void run_east(void)
             break;
         if (ecx == M32(D + 0xa8a) || ecx == M32(D + 0xa96) || edi == M32(S_COLS))
             break;
-        if (cell_differs())
+        if (STEP(cell_differs))
             break;
         if (M8(ebx + 7) == 0x80)
             break;
-        if (rows_differ())
+        if (STEP(rows_differ))
             break;
         ecx++;
         edi++;
@@ -2743,7 +2812,7 @@ static void run_east(void)
     if (ecx != 0) {
         uint32_t n = ecx;
         edi--;
-        cl = col_after();
+        cl = STEP(col_after);
         eax = (eax & 0xffffff00u) | (uint8_t)(cl | M8(D + 0xa89));
         ecx = n;
     }
@@ -2754,7 +2823,7 @@ static void run_east(void)
  * holding its reference: +0xa96 columns by +0xa9a rows, at most +0xa8a
  * across and +0xa8e down, within a coarse block whose size (+0xa81) grows
  * toward the poles; +0xa88 its edge flags. */
-static void span(void)
+static void STEPPED(span)
 {
     uint16_t ax;
     uint8_t cl, al;
@@ -2780,10 +2849,10 @@ static void span(void)
         ebx += 2;
     }
     M16(D + 0xa81) = (uint16_t)ecx;
-    cl = rows_beside();
+    cl = STEP(rows_beside);
     M8(D + 0xa85) = cl;
     M8(D + 0xa88) = cl;
-    run_east();
+    STEP(run_east);
     al = (uint8_t)eax;
     M8(D + 0xa86) = al;
     M8(D + 0xa88) |= al;
@@ -2794,9 +2863,9 @@ static void span(void)
             return;
         if (row_block() != 0)
             return;
-        cl = rows_beside();
+        cl = STEP(rows_beside);
         M8(D + 0xa85) = cl;
-        run_east();
+        STEP(run_east);
         if (ecx != M32(D + 0xa96))
             return;
         if ((uint8_t)eax != M8(D + 0xa86))
@@ -2815,7 +2884,7 @@ static void span(void)
 /* .text+0x27ec -- for type 0x22, the block's corner flags in +0xa87: each
  * corner (0x80 south-east .. 0x10 north-west) that is the grid's edge or the
  * same reference, where both its sides are. */
-static void corners(void)
+static void STEPPED(corners)
 {
     uint8_t dl;
 
@@ -2831,7 +2900,7 @@ static void corners(void)
         if (edi == M32(S_COLS))
             goto c80;
         edx = (edx & 0xffffff00u) | dl;
-        if (cell_differs())
+        if (STEP(cell_differs))
             goto c40;
 c80:    dl |= 0x80;
     }
@@ -2844,7 +2913,7 @@ c40:
         if ((int32_t)--edi < 0)
             goto s40;
         edx = (edx & 0xffffff00u) | dl;
-        if (cell_differs())
+        if (STEP(cell_differs))
             goto c20;
 s40:    dl |= 0x40;
     }
@@ -2858,7 +2927,7 @@ c20:
         if (edi == M32(S_COLS))
             goto s20;
         edx = (edx & 0xffffff00u) | dl;
-        if (cell_differs())
+        if (STEP(cell_differs))
             goto c10;
 s20:    dl |= 0x20;
     }
@@ -2871,7 +2940,7 @@ c10:
         if ((int32_t)--edi < 0)
             goto s10;
         edx = (edx & 0xffffff00u) | dl;
-        if (cell_differs())
+        if (STEP(cell_differs))
             goto done;
 s10:    dl |= 0x10;
     }
@@ -2885,7 +2954,7 @@ done:
  * single cells; otherwise blocks run to 2 across, or 1 when GLOBAL +0x12a4
  * bit 7 is set, or 0x2e when GLOBAL +0xcb4 is under 2 -- and when the block
  * found is exactly that square, the limit is raised until it is not. */
-static void take_block(void)
+static void STEPPED(take_block)
 {
     M16(D + 0xa7a) = M16(ebx);
     M8(D + 0xa7c) = M8(ebx + 2);
@@ -2910,7 +2979,7 @@ static void take_block(void)
         uint32_t n = ecx;
         M32(D + 0xa8a) = ecx;
         M32(D + 0xa8e) = ecx;
-        span();
+        STEP(span);
         ecx = n;
         if (ecx != M32(D + 0xa96) || ecx != M32(D + 0xa9a))
             break;
@@ -2920,14 +2989,14 @@ static void take_block(void)
 fixed:
     M32(D + 0xa8a) = ecx;
     M32(D + 0xa8e) = ecx;
-    span();
-    corners();
+    STEP(span);
+    STEP(corners);
     esi = M32(D + 0xac2);
     edi = M32(D + 0xaca);
     ecx = M32(D + 0xa9a);
     do {
         uint16_t n;
-        cell();
+        STEP(cell);
         eax = M32(D + 0xa96);
         n = (uint16_t)eax;
         do {
@@ -2942,7 +3011,7 @@ fixed:
 /* .text+0x2c22 -- the block's texture scale: 0x1fffc000 halved once for each
  * step of the band table at +0x1724 the block's latitude passes, divided by
  * the entry of +0x1320 for that latitude; +0xa83 the level it leaves. */
-static uint32_t block_scale(void)
+static uint32_t STEPPED(block_scale)
 {
     uint32_t keep = edi, idx;
 
@@ -2977,7 +3046,7 @@ static uint32_t block_scale(void)
  * header, the scale, the reference and flags, the block's size in texture
  * units, its south-west band, its middle as a latitude and longitude, and
  * its offset as a 48-bit altitude.  +0x20 is not written. */
-static void emit_block(uint32_t buf)
+static void emit_block(uint32_t buf LEFT)
 {
     uint32_t keep_a25, keep_a27, mid_lon;
     uint16_t ax, dx, bx, cx;
@@ -2996,7 +3065,7 @@ static void emit_block(uint32_t buf)
     M16(edi + 0x42) = 0x22;
     M16(edi + 0xe) = 0;
     M16(edi + 0x10) = 0;
-    eax = block_scale();
+    eax = STEP(block_scale);
     M32(edi + 0x14) = eax;
     ax = M16(D + 0xa7a);
     dx = (uint16_t)(M8(D + 0xa7c) | (M8(D + 0xa7d) << 8));
@@ -3032,10 +3101,10 @@ static void emit_block(uint32_t buf)
     M32(edi + 0x1a) = eax;
 
     edx = M32(D + 0xaaa) + M32(D + 0xaca);
-    fe_band_lon((uint16_t)edx, M16(S_LVL), D + 0xa2b);
+    fe_band_lon((uint16_t)edx, M16(S_LVL), D + 0xa2b NOT_LEFT);
     mid_lon = M32(D + 0xa2f) >> 16;
     edx = M32(D + 0xaaa) + M32(D + 0xaca) + M32(D + 0xa96);
-    fe_band_lon((uint16_t)edx, M16(S_LVL), D + 0xa2b);
+    fe_band_lon((uint16_t)edx, M16(S_LVL), D + 0xa2b NOT_LEFT);
     edx = M32(D + 0xa2f) >> 16;
     ebx = mid_lon;
     dx = (uint16_t)((uint16_t)edx - (uint16_t)ebx);
@@ -3058,6 +3127,7 @@ static void emit_block(uint32_t buf)
     M16(edi + 0x26) = ax;
     M16(edi + 0x28) = dx;
     M16(edi + 0x40) = 0;
+    LEAVE(1, dx);
     ecx = 0x44;
 }
 
@@ -3103,7 +3173,7 @@ static uint32_t resume(void)
  *   9     their rows offered to the grid; then the next section (8)
  * Any other state ends the stream (0x63). */
 uint32_t FS98_STDCALL fe_scene(uint32_t buf, int32_t room, uint32_t len, uint32_t area,
-                               uint32_t *rotation)
+                               uint32_t *rotation LEFT)
 {
     uint8_t al;
     int r;
@@ -3113,7 +3183,7 @@ uint32_t FS98_STDCALL fe_scene(uint32_t buf, int32_t room, uint32_t len, uint32_
     for (;;) {
         uint16_t st = M16(D + 0x922);
         if (st == 0) {
-            grid_build();
+            STEP(grid_build);
             goto next_file;
         }
         switch ((uint8_t)st) {
@@ -3125,7 +3195,7 @@ uint32_t FS98_STDCALL fe_scene(uint32_t buf, int32_t room, uint32_t len, uint32_
                 M16(D + 0x928)++;
                 if ((int16_t)M16(D + 0x928) > 0xf)
                     goto yield;
-                if (read_index_936() == 0)
+                if (STEP(read_index_936) == 0)
                     goto textures;
                 if (!index_out())
                     break;
@@ -3142,20 +3212,20 @@ uint32_t FS98_STDCALL fe_scene(uint32_t buf, int32_t room, uint32_t len, uint32_
         case 4:
             esi = 0;
             edi = M32(S_COLS) >> 1;
-            cell();
+            STEP(cell);
             M32(G + 0x418) = M32(ebx);
             /* RETAIL BUG (kept): FE-18-PUSH -- the edi pushed after the south edge read is never popped. */
             rotation[1] = edi;
             rotation[0] = 1;
             esi = M32(S_ROWS) - 1;
-            cell();
+            STEP(cell);
             M32(G + 0x414) = M32(ebx);
             esi = M32(S_ROWS) >> 1;
             edi = 0;
-            cell();
+            STEP(cell);
             M32(G + 0x420) = M32(ebx);
             edi = M32(S_COLS) - 1;
-            cell();
+            STEP(cell);
             edi = G;
             M32(edi + 0x41c) = M32(ebx);
             M16(D + 0x922) = 5;
@@ -3168,10 +3238,10 @@ uint32_t FS98_STDCALL fe_scene(uint32_t buf, int32_t room, uint32_t len, uint32_
             ebx = M32(S_GRID);
             for (;;) {
                 if (M8(ebx + 7) != 0x80) {
-                    take_block();
+                    STEP(take_block);
                     if (room < 0x44)
                         goto too_small_44;
-                    emit_block(buf);
+                    emit_block(buf PASS);
                     M32(len) = ecx;
                     eax = 1;
                     goto done;
@@ -3189,7 +3259,7 @@ uint32_t FS98_STDCALL fe_scene(uint32_t buf, int32_t room, uint32_t len, uint32_
             M16(D + 0x922) = 6;
             continue;
         case 6:
-            free_grid();
+            STEP(free_grid);
             goto end;
         case 7:
             edi = G;
@@ -3209,6 +3279,7 @@ uint32_t FS98_STDCALL fe_scene(uint32_t buf, int32_t room, uint32_t len, uint32_
                     goto close_next;
                 esi = M32(S_REC);
                 eax = M32(ebx + esi);
+                LEAVE(0, eax);
                 if (eax != 0)
                     break;
             }
@@ -3219,15 +3290,15 @@ uint32_t FS98_STDCALL fe_scene(uint32_t buf, int32_t room, uint32_t len, uint32_
             set_base();
             if (M32(S_FILE) == 0)
                 open_file();
-            level_bounds();
+            STEP(level_bounds);
             M16(D + 0x922) = 9;
             continue;
         case 9:
             if (!resume())
                 goto next_file;
-            r = next_row();
+            r = STEP(next_row);
             if (r == 0) {
-                offer_row();
+                STEP(offer_row);
             } else if (r == 1) {
                 M16(D + 0x922) = 8;
                 continue;
@@ -3240,9 +3311,9 @@ uint32_t FS98_STDCALL fe_scene(uint32_t buf, int32_t room, uint32_t len, uint32_
         }
 
 close_next:
-        close_file();
+        STEP(close_file);
 next_file:
-        r = next_file();
+        r = STEP(next_file);
         M32(D + 0x2c5) = M32(S_INDEX);
         M32(D + 0x2c1) = M32(S_AREA);
         M32(D + 0x2c9) = 1;
@@ -3253,7 +3324,8 @@ next_file:
             M16(D + 0x922) = 4;
             continue;
         }
-        if (file_out())
+        r = STEP(file_out);
+        if (r)
             goto next_file;
         eax = M32(esi + 0x138);
         set_base();
@@ -3276,7 +3348,7 @@ records:
                 goto yield;
             ecx = 0xe;
             esi = D + 0x92e;
-            al = read_rec();
+            al = STEP(read_rec);
             if (al == 0) {
                 M32(D + 0x936) += 9;
                 M16(D + 0x922) = 2;
@@ -3285,7 +3357,7 @@ records:
             edi = G;
             esi = edi + 0x3f4;
             edi = D + 0xacf;
-            if (!point_out()) {
+            if (!STEP(point_out)) {
                 al = M8(S_BUF);
                 if ((int8_t)al >= 0xa)
                     goto big;
@@ -3299,7 +3371,7 @@ records:
             edi = D + 0xacf;
             {
                 uint16_t ax = (uint16_t)((uint16_t)(eax & 0xff00) | al);
-                int out = point_out();
+                int out = STEP(point_out);
                 eax = (eax & 0xffff0000u) | ax;
                 if (out)
                     goto skip;
@@ -3312,35 +3384,35 @@ records:
 big:
             if (al != 0xd)
                 goto small;
-            al = dist_level();
+            al = STEP(dist_level);
             if (al < M8(D + 0xad7) || al > M8(D + 0xad8))
                 goto skip;
             goto copy;
 small:
-            al = dist_level();
+            al = STEP(dist_level);
             if (al > M8(D + 0xad7))
                 goto skip;
             edi = D + 0xacf;
             eax = (eax & 0xffff0000u) | 1;
-            if (excluded_at())
+            if (STEP(excluded_at))
                 goto skip;
             ebx = (ebx & 0xffffff00u) | M8(S_BUF);
-            if (listed())
+            if (STEP(listed))
                 goto skip;
 copy:
-            rec_size();
+            STEP(rec_size);
             ebx = (uint32_t)room;
             if ((int32_t)(eax - ebx) >= 0) {
                 edi = G;
                 if (!(M16(edi + 0x3e0) & 1))
-                    skip_rec();
-                rec_size();
+                    STEP(skip_rec);
+                STEP(rec_size);
                 M32(len) = eax;
                 eax = 0xffffffffu;
                 goto done;
             }
             ecx = 0;
-            rec_size();
+            STEP(rec_size);
             M32(D + 0x92e) += ecx;
             {
                 uint16_t n = (uint16_t)(eax - ecx);
@@ -3351,7 +3423,7 @@ copy:
             }
             goto out_len;
 skip:
-            skip_rec();
+            STEP(skip_rec);
         }
         continue;
 
@@ -3382,22 +3454,27 @@ done:
  * saved EDI, so its epilogue returns EBX=old ESI, ESI=old EDI and EDI=columns/2. */
 __asm__(".text\n"
         "_fe_scene_entry:\n\t"
-        "movl %ebx, _fe_scene_in_ebx\n\t"
-        "movl %esi, _fe_scene_in_esi\n\t"
-        "movl %edi, _fe_scene_in_edi\n\t"
-        "movl $0, _fe_scene_rotation\n\t"
-        "pushl $_fe_scene_rotation\n\t"
-        "pushl 20(%esp)\n\t"
-        "pushl 20(%esp)\n\t"
-        "pushl 20(%esp)\n\t"
-        "pushl 20(%esp)\n\t"
-        "call _fe_scene@20\n\t"
-        "cmpl $0, _fe_scene_rotation\n\t"
+        "pushl $0\n\t"                /* rotation[1]: the edi state 4 leaves */
+        "pushl $0\n\t"                /* rotation[0]: state 4 ran */
+        "pushl %edx\n\t"
+        "pushl %ecx\n\t"
+        "pushl %esp\n\t"              /* left */
+        "leal 12(%esp), %ecx\n\t"
+        "pushl %ecx\n\t"
+        "pushl 40(%esp)\n\t"
+        "pushl 40(%esp)\n\t"
+        "pushl 40(%esp)\n\t"
+        "pushl 40(%esp)\n\t"
+        "call _fe_scene@24\n\t"
+        "popl %ecx\n\t"
+        "popl %edx\n\t"
+        "cmpl $0, (%esp)\n\t"
         "je 1f\n\t"
-        "movl _fe_scene_in_esi, %ebx\n\t"
-        "movl _fe_scene_in_edi, %esi\n\t"
-        "movl _fe_scene_rotation+4, %edi\n"
+        "movl %esi, %ebx\n\t"         /* which the call has kept */
+        "movl %edi, %esi\n\t"
+        "movl 4(%esp), %edi\n"
         "1:\n\t"
+        "leal 8(%esp), %esp\n\t"
         "ret $16\n");
 void fe_scene_entry(void);
 #else
@@ -3415,9 +3492,10 @@ static uint32_t FS98_STDCALL scene_entry(uint32_t buf, int32_t room, uint32_t le
 /* .text+0x2238 -- +0x54: the search box `radius` metres round pos (a 48-bit
  * position pair: latitude at +4, longitude at +0xc), into box (north, south,
  * east, west).  The longitude half-width comes from UTIL at pos's latitude. */
-static uint32_t FS98_STDCALL fe_search(uint32_t pos, uint32_t radius, uint32_t box)
+uint32_t FS98_STDCALL fe_search(uint32_t pos, uint32_t radius, uint32_t box LEFT)
 {
     uint8_t in[8];
+    uint32_t half;
     SAVE_REGS;
 
     edi = box;
@@ -3431,7 +3509,9 @@ static uint32_t FS98_STDCALL fe_search(uint32_t pos, uint32_t radius, uint32_t b
     UTIL_TO_LON(ADDR(in), edx, D + 0xa2b);
     eax = M32(esi + 0xc);
     M32(edi + 8) = eax + M32(D + 0xa2f);
-    eax -= M32(D + 0xa2f);
+    half = M32(D + 0xa2f);                          /* one read for the difference and the borrow, after the store */
+    LEAVE(2, eax < half);
+    eax -= half;
     M32(edi + 0xc) = eax;
     RESTORE_REGS;
     return eax;
@@ -3461,7 +3541,7 @@ static void unpack_point(void)
  * over the distance (hypot of the two, in 256 m), capped at 0x7fff.  The
  * distance and the height difference are kept at +0x30a/+0x30e (wide) or
  * +0x312/+0x316. */
-static uint32_t strength(uint32_t wide)
+static uint32_t strength(uint32_t wide LEFT)
 {
     uint8_t in[8];
     uint32_t keep, range;
@@ -3470,7 +3550,7 @@ static uint32_t strength(uint32_t wide)
     SAVE_REGS;
 
     edi = esi;
-    if (excluded_mid()) {
+    if (STEP(excluded_mid)) {
         eax = 0;
         goto out;
     }
@@ -3563,7 +3643,7 @@ static int point48_out(void)
  * +3..5 north... as compared below) inside GLOBAL's search box?  Carry when
  * it is not.  Latitudes against the box's halved, longitudes with the low
  * byte dropped. */
-static int point24_out(void)
+static int STEPPED(point24_out)
 {
     edi = G;
     edx = sar32(M32(edi + 0x3e4), 1);
@@ -3590,7 +3670,7 @@ static int point24_out(void)
 
 /* .text+0x4083 -- a BCD frequency in bx (four digits, the leading 1 implied)
  * to a channel: (digits - 800) / 5, into +0x951 and ax. */
-static uint16_t channel(void)
+static uint16_t STEPPED(channel)
 {
     uint16_t bx = (uint16_t)ebx, dx, ax, cx;
     uint8_t al, ah;
@@ -3685,7 +3765,7 @@ static uint32_t gate(uint16_t w)
 /* .text+0x3dc7 -- a glide slope's gate: keep eax while the height above it
  * (+0x316, from strength(0)) is within 0..0xbe8 and the slope's band at the
  * distance +0x312. */
-static uint32_t slope_gate(void)
+static uint32_t STEPPED(slope_gate)
 {
     uint32_t keep = eax;
     uint64_t m;
@@ -3738,7 +3818,7 @@ static int32_t bearing(uint32_t y_lo, uint32_t y_hi, uint32_t x_lo, uint32_t x_h
  * +0x2c: unpack it, then keep it in +0x952 (0x4c bytes) if it is the best
  * so far by strength through its gate -- a localiser (+0xad2 bit 7) also by
  * how close its course is to the bearing from it to the best so far's. */
-static void consider_beacon(void)
+static void STEPPED(consider_beacon)
 {
     uint16_t ax;
 
@@ -3755,9 +3835,9 @@ static void consider_beacon(void)
     navaid_extra();
     eax = (eax & 0xffff0000u) | 2;
     if (M8(D + 0xad2) & 0x80)
-        eax = strength(0);
+        eax = strength(0 PASS);
     else
-        eax = strength(1);
+        eax = strength(1 PASS);
     if (!(M8(D + 0xad2) & 0x80)) {
         if (eax < 0x8c)
             goto next;
@@ -3769,7 +3849,7 @@ static void consider_beacon(void)
     }
     if (eax < 0x82)
         goto next;
-    eax = slope_gate();
+    eax = STEP(slope_gate);
     ax = (uint16_t)eax;
     if (M16(D + 0x964) < 0x82)
         goto take;
@@ -3851,7 +3931,7 @@ next:
 
 /* .text+0x40dd -- +0x28: the strongest ILS with this frequency and channel:
  * 0x2f bytes into out; returns its strength. */
-static uint32_t FS98_STDCALL fe_ils(uint16_t freq, uint8_t ch, uint32_t pos, uint32_t out)
+uint32_t FS98_STDCALL fe_ils(uint16_t freq, uint8_t ch, uint32_t pos, uint32_t out LEFT)
 {
     SAVE_REGS;
 
@@ -3859,22 +3939,24 @@ static uint32_t FS98_STDCALL fe_ils(uint16_t freq, uint8_t ch, uint32_t pos, uin
     M16(D + 0x94e) = freq;
     M8(D + 0x950) = ch;
     M32(D + 0x94a) = pos;
-    begin();
+    STEP(begin);
     edi = G;
-    fe_search(M32(D + 0x94a), 0x4c830, edi + 0x3e4);
+    fe_search(M32(D + 0x94a), 0x4c830, edi + 0x3e4 NOT_LEFT);
     M16(D + 0x9d2) = 0;
     for (;;) {
         uint16_t st = M16(S_SEARCH);
         if (st == 0) {
-            if (next_file()) {
+            if (STEP(next_file)) {
                 uint32_t k;
                 for (k = 0; k < 0x2f; k++)
                     M8(out + k) = M8(D + 0x9c0 + k);
+                LEAVE(0, 0);                        /* the copy's */
+                LEAVE(1, M32(S_NAREAS) ? 0 : pos);  /* the area walk's mul, or the search box's */
                 esi = D + 0x9c0;
                 eax = (uint32_t)(int32_t)(int16_t)M16(D + 0x9d2);
                 goto done;
             }
-            if (file_out())
+            if (STEP(file_out))
                 continue;
             eax = M32(esi + 0x14c);
             M32(S_BASE) = eax;
@@ -3885,8 +3967,8 @@ static uint32_t FS98_STDCALL fe_ils(uint16_t freq, uint8_t ch, uint32_t pos, uin
             M16(S_SEARCH) = 2;
         } else if ((uint8_t)st == 2) {
             for (;;) {
-                if (read_index_92a() == 0) {
-                    close_file();
+                if (STEP(read_index_92a) == 0) {
+                    STEP(close_file);
                     M16(S_SEARCH) = 0;
                     goto again;
                 }
@@ -3899,7 +3981,7 @@ static uint32_t FS98_STDCALL fe_ils(uint16_t freq, uint8_t ch, uint32_t pos, uin
             for (;;) {
                 ecx = 0x2a;
                 esi = D + 0x932;
-                if (read_rec() == 0) {
+                if (STEP(read_rec) == 0) {
                     M32(D + 0x92a) += 9;
                     M16(S_SEARCH) = 2;
                     break;
@@ -3916,7 +3998,7 @@ static uint32_t FS98_STDCALL fe_ils(uint16_t freq, uint8_t ch, uint32_t pos, uin
                 ebx = (ebx & 0xffffff00u) | M8(D + 0xada);
                 unpack_point();
                 eax = (eax & 0xffff0000u) | 4;
-                eax = strength(0);
+                eax = strength(0 PASS);
                 if (eax >= 0x11a && (int16_t)eax > (int16_t)M16(D + 0x9d2)) {
                     uint32_t k;
                     M16(D + 0x9d2) = (uint16_t)eax;
@@ -3942,24 +4024,25 @@ done:
  * (to +0xb26) into *out; returns its strength. */
 static uint32_t FS98_STDCALL fe_vor(uint16_t freq, uint32_t pos, uint32_t out)
 {
+    OWN_LEFT
     SAVE_REGS;
 
     EnterCriticalSection(CS);
     M16(D + 0x94e) = freq;
     M32(D + 0x94a) = pos;
-    begin();
+    STEP(begin);
     edi = G;
-    fe_search(M32(D + 0x94a), 0x4c830, edi + 0x3e4);
+    fe_search(M32(D + 0x94a), 0x4c830, edi + 0x3e4 NOT_LEFT);
     M32(D + 0x9f1) = 0;
     for (;;) {
         uint16_t st = M16(S_SEARCH);
         if (st == 0) {
-            if (next_file()) {
+            if (STEP(next_file)) {
                 M32(out) = D + 0xb26;
                 eax = M32(D + 0x9f1);
                 goto done;
             }
-            if (file_out())
+            if (STEP(file_out))
                 continue;
             eax = M32(esi + 0x148);
             M32(S_BASE) = eax;
@@ -3970,8 +4053,8 @@ static uint32_t FS98_STDCALL fe_vor(uint16_t freq, uint32_t pos, uint32_t out)
             M16(S_SEARCH) = 2;
         } else if ((uint8_t)st == 2) {
             for (;;) {
-                if (read_index_92a() == 0) {
-                    close_file();
+                if (STEP(read_index_92a) == 0) {
+                    STEP(close_file);
                     M16(S_SEARCH) = 0;
                     goto again;
                 }
@@ -3984,7 +4067,7 @@ static uint32_t FS98_STDCALL fe_vor(uint16_t freq, uint32_t pos, uint32_t out)
             for (;;) {
                 ecx = 0xc;
                 esi = D + 0x932;
-                if (read_rec() == 0) {
+                if (STEP(read_rec) == 0) {
                     M32(D + 0x92a) += 9;
                     M16(S_SEARCH) = 2;
                     break;
@@ -4003,7 +4086,7 @@ static uint32_t FS98_STDCALL fe_vor(uint16_t freq, uint32_t pos, uint32_t out)
                 ebx = (ebx & 0xffffff00u) | M8(D + 0xad7);
                 unpack_point();
                 eax = (eax & 0xffff0000u) | 8;
-                eax = strength(0);
+                eax = strength(0 PASS);
                 if (eax < 0x11a || eax <= M32(D + 0x9f1))
                     continue;
                 M32(D + 0x9f1) = eax;
@@ -4028,21 +4111,21 @@ done:
  * channel (+0x110, channels +0x114..+0x116) pointing at each channel's
  * latitude index.  A best that is a localiser but weaker than 0x9b clears
  * GLOBAL +0x37e and is reported as 0. */
-static uint32_t FS98_STDCALL fe_beacon(uint16_t freq, uint32_t pos, uint32_t out)
+uint32_t FS98_STDCALL fe_beacon(uint16_t freq, uint32_t pos, uint32_t out LEFT)
 {
     SAVE_REGS;
 
     EnterCriticalSection(CS);
     M16(D + 0x94e) = freq;
     M32(D + 0x94a) = pos;
-    begin();
+    STEP(begin);
     edi = G;
-    fe_search(M32(D + 0x94a), 0x4c830, edi + 0x3e4);
+    fe_search(M32(D + 0x94a), 0x4c830, edi + 0x3e4 NOT_LEFT);
     M16(D + 0x964) = 0;
     for (;;) {
         uint16_t ax;
 
-        if (next_file()) {
+        if (STEP(next_file)) {
             uint32_t k;
             ecx = 0x4c;
             if ((M8(D + 0x968) & 0x80) && (int16_t)M16(D + 0x964) < 0x9b) {
@@ -4052,17 +4135,19 @@ static uint32_t FS98_STDCALL fe_beacon(uint16_t freq, uint32_t pos, uint32_t out
             }
             for (k = 0; k < 0x4c; k++)
                 M8(out + k) = M8(D + 0x952 + k);
+            LEAVE(0, 0);                            /* as fe_ils */
+            LEAVE(1, M32(S_NAREAS) ? 0 : pos);
             eax = M16(D + 0x964);
             break;
         }
-        if (file_out())
+        if (STEP(file_out))
             continue;
         ebx = M32(esi + 0x110);
         if (ebx == 0)
             continue;
         M32(S_BASE) = ebx;
         ebx = (ebx & 0xffff0000u) | M16(D + 0x94e);
-        ax = channel();
+        ax = STEP(channel);
         if (ax < M16(esi + 0x114) || ax > M16(esi + 0x116))
             continue;
         open_file();
@@ -4075,13 +4160,13 @@ static uint32_t FS98_STDCALL fe_beacon(uint16_t freq, uint32_t pos, uint32_t out
         READ_FILE(D + 0x92a, 4);
         eax = M32(D + 0x92a);
         if (eax == 0) {
-            close_file();
+            STEP(close_file);
             continue;
         }
         M32(D + 0x92a) = eax + M32(S_BASE);
         for (;;) {
-            if (read_index_92a() == 0) {
-                close_file();
+            if (STEP(read_index_92a) == 0) {
+                STEP(close_file);
                 break;
             }
             edi = G;
@@ -4095,9 +4180,9 @@ static uint32_t FS98_STDCALL fe_beacon(uint16_t freq, uint32_t pos, uint32_t out
                         M8(D + 0xb04) = 0;
                         ecx = 0x47;
                         esi = D + 0x932;
-                        if (read_rec() == 0)
+                        if (STEP(read_rec) == 0)
                             break;
-                        consider_beacon();
+                        STEP(consider_beacon);
                     }
                 }
             }
@@ -4112,7 +4197,7 @@ static uint32_t FS98_STDCALL fe_beacon(uint16_t freq, uint32_t pos, uint32_t out
 /* .text+0x41f2 -- the ground's height at +0x94a from the elevation grid just
  * read (+0xace rows, +0xad0 columns): the nearest sample, by rounded
  * fractions of its latitude (over +0x117) and longitude. */
-static uint16_t height_sample(void)
+static uint16_t STEPPED(height_sample)
 {
     uint32_t v;
     uint16_t ax, dx, di;
@@ -4153,7 +4238,7 @@ static uint16_t height_sample(void)
 /* .text+0x40d0 -- +0x30: the ground's height at pos, from the elevation
  * section (+0x16c) of the file whose section has the highest priority
  * (+0xad2); every file with one is opened, in the box or not. */
-static uint32_t FS98_STDCALL fe_ground(uint32_t pos)
+uint32_t FS98_STDCALL fe_ground(uint32_t pos LEFT)
 {
     SAVE_REGS;
 
@@ -4161,8 +4246,8 @@ static uint32_t FS98_STDCALL fe_ground(uint32_t pos)
     M32(D + 0x94a) = pos;
     M32(D + 0x9f5) = 0;
     M16(D + 0x9f9) = 0;
-    begin();
-    while (!next_file()) {
+    STEP(begin);
+    while (!STEP(next_file)) {
         eax = M32(esi + 0x16c);
         M32(D + 0xa3b) = eax;
         if (eax == 0)
@@ -4173,9 +4258,9 @@ static uint32_t FS98_STDCALL fe_ground(uint32_t pos)
         eax = M32(D + 0xad2);
         if (!((int32_t)M32(D + 0x9f5) > (int32_t)eax)) {
             M32(D + 0x9f5) = eax;
-            M16(D + 0x9f9) = height_sample();
+            M16(D + 0x9f9) = STEP(height_sample);
         }
-        close_file();
+        STEP(close_file);
     }
     eax = (uint32_t)(int32_t)(int16_t)M16(D + 0x9f9);
     LeaveCriticalSection(CS);
@@ -4189,6 +4274,7 @@ static uint32_t FS98_STDCALL fe_ground(uint32_t pos)
  * 0), which lets +0x70 accept version 1000..1999 files. */
 static uint32_t FS98_STDCALL fe_next(uint16_t kind, uint32_t out, uint32_t len)
 {
+    OWN_LEFT
     SAVE_REGS;
 
     EnterCriticalSection(CS);
@@ -4202,13 +4288,13 @@ static uint32_t FS98_STDCALL fe_next(uint16_t kind, uint32_t out, uint32_t len)
         goto done;
     }
     if (kind == 0)
-        begin();
+        STEP(begin);
     for (;;) {
         uint16_t st = M16(S_SEARCH);
         if (st == 0) {
-            if (next_file())
+            if (STEP(next_file))
                 goto end;
-            if (file_out())
+            if (STEP(file_out))
                 continue;
             eax = M32(esi + 0x164);
             M32(S_BASE) = eax;
@@ -4219,8 +4305,8 @@ static uint32_t FS98_STDCALL fe_next(uint16_t kind, uint32_t out, uint32_t len)
             M16(S_SEARCH) = 2;
         } else if ((uint8_t)st == 2) {
             for (;;) {
-                if (read_index_92a() == 0) {
-                    close_file();
+                if (STEP(read_index_92a) == 0) {
+                    STEP(close_file);
                     M16(S_SEARCH) = 0;
                     goto again;
                 }
@@ -4233,7 +4319,7 @@ static uint32_t FS98_STDCALL fe_next(uint16_t kind, uint32_t out, uint32_t len)
             for (;;) {
                 ecx = 0xe;
                 esi = D + 0x932;
-                if (read_rec() == 0) {
+                if (STEP(read_rec) == 0) {
                     M32(D + 0x92a) += 9;
                     M16(S_SEARCH) = 2;
                     goto again;
@@ -4267,7 +4353,7 @@ static uint32_t FS98_STDCALL fe_next(uint16_t kind, uint32_t out, uint32_t len)
                         continue;
                 } else {
                     ebx = D + 0xad0;
-                    if (point24_out())
+                    if (STEP(point24_out))
                         continue;
                 }
                 SEEK_FILE(M32(D + 0xa3b));
@@ -4295,10 +4381,11 @@ done:
 /* .text+0x4452 -- +0x4c: start a listing (FACIL's). */
 static uint32_t FS98_STDCALL fe_list_begin(void)
 {
+    OWN_LEFT
     SAVE_REGS;
 
     EnterCriticalSection(CS);
-    begin();
+    STEP(begin);
     LeaveCriticalSection(CS);
     RESTORE_REGS;
     return eax;
@@ -4306,13 +4393,13 @@ static uint32_t FS98_STDCALL fe_list_begin(void)
 
 /* .text+0x4631 -- +0x50: start at a given point: +0x932, then the area and
  * file index. */
-static uint32_t FS98_STDCALL fe_list_at(uint32_t at, uint32_t area, uint32_t index)
+uint32_t FS98_STDCALL fe_list_at(uint32_t at, uint32_t area, uint32_t index LEFT)
 {
     SAVE_REGS;
 
     EnterCriticalSection(CS);
     M32(D + 0x932) = at;
-    begin();
+    STEP(begin);
     M32(S_AREA) = area;
     M32(S_INDEX) = index;
     eax = index;
@@ -4326,13 +4413,14 @@ static uint32_t FS98_STDCALL fe_list_at(uint32_t at, uint32_t area, uint32_t ind
  * area and index after it; *len what was read. */
 static uint32_t FS98_STDCALL fe_list_next(uint32_t out, uint32_t len)
 {
+    OWN_LEFT
     SAVE_REGS;
 
     EnterCriticalSection(CS);
     for (;;) {
         uint16_t st = M16(S_SEARCH);
         if (st == 0) {
-            if (next_file())
+            if (STEP(next_file))
                 goto end;
             eax = M32(esi + 0x140);
             M32(S_BASE) = eax;
@@ -4345,7 +4433,7 @@ static uint32_t FS98_STDCALL fe_list_next(uint32_t out, uint32_t len)
             uint32_t n;
             ecx = 7;
             esi = D + 0xa43;
-            if (read_rec() == 0)
+            if (STEP(read_rec) == 0)
                 goto close;
             M32(D + 0xa43) += 7;
             SEEK_FILE(M32(D + 0xa43));
@@ -4366,7 +4454,7 @@ static uint32_t FS98_STDCALL fe_list_next(uint32_t out, uint32_t len)
         }
         continue;
 close:
-        close_file();
+        STEP(close_file);
         M16(S_SEARCH) = 0;
     }
 end:
@@ -4382,6 +4470,7 @@ done:
  * *out the record at +0xace, *len what was read. */
 static uint32_t FS98_STDCALL fe_list_read(uint32_t out, uint32_t len)
 {
+    OWN_LEFT
     SAVE_REGS;
 
     EnterCriticalSection(CS);
@@ -4394,8 +4483,8 @@ static uint32_t FS98_STDCALL fe_list_read(uint32_t out, uint32_t len)
             uint32_t n;
             ecx = 0x1b;
             esi = D + 0x932;
-            if (read_rec() == 0) {
-                close_file();
+            if (STEP(read_rec) == 0) {
+                STEP(close_file);
                 M16(S_SEARCH) = 0x63;
                 continue;
             }
@@ -4429,17 +4518,18 @@ static uint32_t FS98_STDCALL fe_list_read(uint32_t out, uint32_t len)
 static uint32_t FS98_STDCALL fe_object(uint32_t id, uint32_t buf, uint16_t more,
                                        uint32_t size, uint32_t got)
 {
+    OWN_LEFT
     SAVE_REGS;
 
     EnterCriticalSection(CS);
     if (more == 0)
-        begin();
+        STEP(begin);
     for (;;) {
         uint16_t st = M16(S_SEARCH);
         if (st == 0) {
             uint32_t lo, hi;
             int cf;
-            if (next_file()) {
+            if (STEP(next_file)) {
                 eax = 0;
                 goto done;
             }
@@ -4469,7 +4559,7 @@ static uint32_t FS98_STDCALL fe_object(uint32_t id, uint32_t buf, uint16_t more,
             M32(D + 0x932) += 0x14;
             ecx = M32(S_BUF);
             if (ecx == 0) {
-                close_file();
+                STEP(close_file);
                 M16(S_SEARCH) = 0;
                 continue;
             }
@@ -4497,13 +4587,13 @@ static uint32_t FS98_STDCALL fe_object(uint32_t id, uint32_t buf, uint16_t more,
                     M32(got) = eax;
                 edi = G;
                 if (!(M16(edi + 0x3e0) & 1))
-                    close_file();
+                    STEP(close_file);
                 eax = 0xffffffffu;
                 goto done;
             }
             ecx = (uint16_t)eax;
             READ_FILE(buf, ecx);
-            close_file();
+            STEP(close_file);
             M32(got) = M32(S_GOT);
             eax = 1;
             goto done;
@@ -4547,17 +4637,11 @@ static void skip_block(void)
 
 /* .text+0x4a81 -- read ecx bytes of the block, from where the file is, into
  * buf. */
-static void read_block(uint32_t buf)
+static void read_block(uint32_t buf LEFT)
 {
     M32(D + 0xa3b) += 0xb;
     READ_FILE(buf, ecx);
 }
-
-#if defined(FS98_RETAIL_ABI)
-/* The caller's registers at +0x40's entry, kept by fe_dynamic_entry (below) for the rotation after the
- * block-too-big path.  RETAIL BUG (kept): FE-40-CONVENTION -- see fe_dynamic. */
-uint32_t fe_in_ebx, fe_in_esi, fe_in_ebp;
-#endif
 
 /* .text+0x4b24 -- +0x40: the next dynamic-scenery block in the box from each
  * file's +0x150 section -- of type 4 for kinds 0 and 1, else 5 (kind 0 starts
@@ -4572,20 +4656,20 @@ uint32_t fe_in_ebx, fe_in_esi, fe_in_ebp;
  * caller's edi and reproduces the registers when the status is -1 (only this
  * path returns it); the native entry passes buf. */
 uint32_t FS98_STDCALL fe_dynamic(uint16_t kind, uint32_t buf, uint32_t size, uint32_t out,
-                                 uint32_t oversize)
+                                 uint32_t oversize LEFT)
 {
     SAVE_REGS;
 
     EnterCriticalSection(CS);
     M8(D + 0xa21) = kind <= 1 ? 4 : 5;
     if (kind == 0)
-        begin();
+        STEP(begin);
     for (;;) {
         uint16_t st = M16(S_SEARCH);
         if (st == 0) {
-            if (next_file())
+            if (STEP(next_file))
                 goto end;
-            if (file_out())
+            if (STEP(file_out))
                 continue;
             eax = M32(esi + 0x150);
             M32(S_BASE) = eax;
@@ -4596,8 +4680,8 @@ uint32_t FS98_STDCALL fe_dynamic(uint16_t kind, uint32_t buf, uint32_t size, uin
             M16(S_SEARCH) = 2;
         } else if ((uint8_t)st == 2) {
             for (;;) {
-                if (read_index_92a() == 0) {
-                    close_file();
+                if (STEP(read_index_92a) == 0) {
+                    STEP(close_file);
                     M16(S_SEARCH) = 0;
                     goto again;
                 }
@@ -4611,7 +4695,7 @@ uint32_t FS98_STDCALL fe_dynamic(uint16_t kind, uint32_t buf, uint32_t size, uin
                 uint8_t al;
                 ecx = 0xb;
                 esi = D + 0x932;
-                al = read_rec();
+                al = STEP(read_rec);
                 if (al == 0) {
                     M32(D + 0x92a) += 9;
                     M16(S_SEARCH) = 2;
@@ -4630,20 +4714,20 @@ uint32_t FS98_STDCALL fe_dynamic(uint16_t kind, uint32_t buf, uint32_t size, uin
                      * caller's edi (`oversize`; buf in native builds), and its length is the caller's byte count
                      * (ecx = size), not the block's, so DYNAMIC's probe reads one byte; the block's full length
                      * goes out through *out. */
-                    read_block(oversize);
+                    read_block(oversize PASS);
                     edi = G;
                     if (!(M16(edi + 0x3e0) & 1))
                         skip_block();
                     eax = M16(D + 0xad7);
                     M32(out) = eax;
-                    close_file();
+                    STEP(close_file);
                     eax = 0xffffffffu;
                     goto done;
                 }
                 skip_block();
                 ecx = (uint32_t)(int32_t)(int16_t)M16(D + 0xad7);
-                read_block(buf);
-                close_file();
+                read_block(buf PASS);
+                STEP(close_file);
                 eax = 1;
                 goto done;
             }
@@ -4663,29 +4747,31 @@ done:
 
 #if defined(FS98_RETAIL_ABI)
 /* +0x40's retail-ABI entry adapter: passes the caller's edi as the too-big
- * path's destination and keeps its ebx, esi and ebp; when fe_dynamic took that
- * path (status -1), returns with them shifted as retail's misaligned epilogue
+ * path's destination; when fe_dynamic took that path (status -1), returns with
+ * its ebx, esi and ebp, which the call has kept, shifted as retail's misaligned epilogue
  * leaves them (RETAIL BUG (kept): FE-40-CONVENTION: edi = old esi, esi = old ebx, ebx = old ebp). */
 __asm__(".text\n"
         "_fe_dynamic_entry:\n\t"
-        "movl %ebx, _fe_in_ebx\n\t"
-        "movl %esi, _fe_in_esi\n\t"
-        "movl %ebp, _fe_in_ebp\n\t"
+        "pushl %edx\n\t"
+        "pushl %ecx\n\t"
+        "pushl %esp\n\t"
         "pushl %edi\n\t"
-        "pushl 20(%esp)\n\t"
-        "pushl 20(%esp)\n\t"
-        "pushl 20(%esp)\n\t"
-        "pushl 20(%esp)\n\t"
-        "call _fe_dynamic@20\n\t"
+        "pushl 32(%esp)\n\t"
+        "pushl 32(%esp)\n\t"
+        "pushl 32(%esp)\n\t"
+        "pushl 32(%esp)\n\t"
+        "call _fe_dynamic@24\n\t"
+        "popl %ecx\n\t"
+        "popl %edx\n\t"
         "cmpl $-1, %eax\n\t"
         "je 1f\n\t"
         /* the flags the old `cmpl $0, fe_shifted` left (CF clear, as retail's epilogue): 0 - 0 here, 1 - 0 below */
         "cmpl %eax, %eax\n\t"
         "ret $16\n"
         "1:\n\t"
-        "movl _fe_in_esi, %edi\n\t"
-        "movl _fe_in_ebx, %esi\n\t"
-        "movl _fe_in_ebp, %ebx\n\t"
+        "movl %esi, %edi\n\t"
+        "movl %ebx, %esi\n\t"
+        "movl %ebp, %ebx\n\t"
         "cmpl $-2, %eax\n\t"
         "ret $16\n");
 void fe_dynamic_entry(void);
@@ -4697,20 +4783,37 @@ static uint32_t FS98_STDCALL dynamic_entry(uint16_t kind, uint32_t buf, uint32_t
 }
 #endif
 
+#if defined(FS98_RETAIL_ABI)
+/* These return left as ecx, edx and the carry. */
+#define LEFT_IN "pushl $0\n\tpushl %edx\n\tpushl %ecx\n\tpushl %esp\n\t"
+#define LEFT_OUT "popl %ecx\n\tpopl %edx\n\tbtl $0, (%esp)\n\tleal 4(%esp), %esp\n\t"
+FS98_ENTRY(fe_ils_entry, "_fe_ils@20", 16, 4, LEFT_IN, LEFT_OUT)
+FS98_ENTRY(fe_beacon_entry, "_fe_beacon@16", 12, 4, LEFT_IN, LEFT_OUT)
+FS98_ENTRY(fe_list_at_entry, "_fe_list_at@16", 12, 4, LEFT_IN, LEFT_OUT)
+FS98_ENTRY(fe_ground_entry, "_fe_ground@8", 4, 4, LEFT_IN, LEFT_OUT)
+FS98_ENTRY(fe_reset_entry, "_fe_reset@8", 4, 4, LEFT_IN, LEFT_OUT)
+FS98_ENTRY(fe_search_entry, "_fe_search@16", 12, 4, LEFT_IN, LEFT_OUT)
+FS98_ENTRY(fe_in_box_entry, "_fe_in_box@12", 8, 4, LEFT_IN, LEFT_OUT)
+FS98_ENTRY(fe_lat_band_entry, "_fe_lat_band@12", 8, 4, LEFT_IN, LEFT_OUT)
+FS98_ENTRY(fe_lon_band_entry, "_fe_lon_band@12", 8, 4, LEFT_IN, LEFT_OUT)
+FS98_ENTRY(fe_band_lon_entry, "_fe_band_lon@16", 12, 4, LEFT_IN, LEFT_OUT)
+void fe_search_entry(void), fe_lat_band_entry(void), fe_lon_band_entry(void), fe_band_lon_entry(void), fe_ils_entry(void), fe_beacon_entry(void), fe_in_box_entry(void), fe_list_at_entry(void), fe_reset_entry(void), fe_ground_entry(void);
+#endif
+
 /* ---- the entries ------------------------------------------------------------------ */
 
 /* .text+0x35da -- +0x44: abandon the scene stream (0) or a lookup (else),
  * closing the BGL. */
-static uint32_t FS98_STDCALL fe_reset(uint16_t which)
+uint32_t FS98_STDCALL fe_reset(uint16_t which LEFT)
 {
     EnterCriticalSection(CS);
     if (which == 0) {
         M16(D + 0x922) = 0x63;
-        free_grid();
+        STEP(free_grid);
     } else {
         M16(S_SEARCH) = 0x63;
     }
-    close_file();
+    STEP(close_file);
     LeaveCriticalSection(CS);
     return eax;
 }
@@ -4744,7 +4847,7 @@ static void fe_init(void)
 static void fe_deinit(void)
 {
     CHAIN_REMOVE(3, ADDR(fe_frame));
-    fe_reset(0);
+    fe_reset(0 NOT_LEFT);
     free_areas();
     DeleteCriticalSection(CS);
     if (M32(S_BST) != 0)
@@ -4781,11 +4884,11 @@ struct fe_image fe_image = {
         FS98_MOD_FE, fe_init, fe_deinit, 0, 0xd0000000u, 0,
         {
             /* +0x18 */ FE_ENTRY(fe_scene_entry, scene_entry), SLOT(fe_texture), SLOT(fe_next), SLOT(fe_vor),
-            /* +0x28 */ SLOT(fe_ils), SLOT(fe_beacon), SLOT(fe_ground), SLOT(fe_list_next),
-            /* +0x38 */ SLOT(fe_list_read), SLOT(fe_object), FE_ENTRY(fe_dynamic_entry, dynamic_entry), SLOT(fe_reset),
-            /* +0x48 */ SLOT(fe_level), SLOT(fe_list_begin), SLOT(fe_list_at), SLOT(fe_search),
-            /* +0x58 */ SLOT(fe_overlap), SLOT(fe_in_box), SLOT(fe_lat_band), SLOT(fe_band_lat),
-            /* +0x68 */ SLOT(fe_lon_band), SLOT(fe_band_lon), SLOT(fe_register), SLOT(fe_unregister),
+            /* +0x28 */ SLOT(FS98_KEPT(fe_ils_entry, fe_ils)), SLOT(FS98_KEPT(fe_beacon_entry, fe_beacon)), SLOT(FS98_KEPT(fe_ground_entry, fe_ground)), SLOT(fe_list_next),
+            /* +0x38 */ SLOT(fe_list_read), SLOT(fe_object), FE_ENTRY(fe_dynamic_entry, dynamic_entry), SLOT(FS98_KEPT(fe_reset_entry, fe_reset)),
+            /* +0x48 */ SLOT(fe_level), SLOT(fe_list_begin), SLOT(FS98_KEPT(fe_list_at_entry, fe_list_at)), SLOT(FS98_KEPT(fe_search_entry, fe_search)),
+            /* +0x58 */ SLOT(fe_overlap), SLOT(FS98_KEPT(fe_in_box_entry, fe_in_box)), SLOT(FS98_KEPT(fe_lat_band_entry, fe_lat_band)), SLOT(fe_band_lat),
+            /* +0x68 */ SLOT(FS98_KEPT(fe_lon_band_entry, fe_lon_band)), SLOT(FS98_KEPT(fe_band_lon_entry, fe_band_lon)), SLOT(fe_register), SLOT(fe_unregister),
             /* +0x78 */ SLOT(fe_library), SLOT(fe_facil_list), SLOT(fe_facil_open),
             /* +0x84 */ FE_ENTRY(fe_facil_read_entry, facil_read_entry),
                         FE_ENTRY(fe_facil_close_entry, facil_close_entry),

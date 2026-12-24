@@ -335,6 +335,14 @@ ofs_target(windowdiff-run
     [==[cd bin/difftest && WINEDEBUG=-all timeout 7200 wine windowdiff.exe ${N:-20000} $(f=${FE_CD-$(test -d ../../cd/Boosters && echo ../../cd)}@SEMI@ echo ${f:-.})]==]
   )
 
+ofs_target(fe-chain-breaks
+  DEPENDS openfs98 difftests
+  COMMANDS
+    [==[python3 -B tools/break_select.py --target fe-chain-breaks]==]
+    [==[for m in FE CHAIN UTIL@SEMI@ do cp orig/Modules/$m.DLL bin/difftest/${m}_retail.dll@SEMI@ done]==]
+    [==[python3 -B tools/fe_chain_breaks.py ${N:-200}]==]
+  )
+
 ofs_target(window-breaks
   DEPENDS openfs98 difftests
   COMMANDS

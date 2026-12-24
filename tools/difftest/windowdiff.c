@@ -42,7 +42,8 @@
  * random matrices and angles; and deinit.
  *
  * Compared after every operation: the transcript of every import call (with
- * the strings and bytes they carry), the registers a service returns,
+ * the strings and bytes they carry), the registers a service returns (eax,
+ * ecx, edx and carry for +0x20 and +0x5c; for the rest regslots.h's rule),
  * WINDOW's whole .data image (code pointers through a pairing learnt as they
  * are first seen, pointers into the image as offsets), the arena (records'
  * paint callbacks through the pairing) and GLOBAL.  Faults inside WINDOW or
@@ -61,7 +62,7 @@
  * Build: make windowdiff     Run: make windowdiff-run
  */
 #include "argcount.h"
-#include <windows.h>
+#include "regslots.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1312,6 +1313,19 @@ static void load_side(struct side *s, const char *path, const char *name)
         }
     }
     memcpy(s->pristine, s->image, IMAGE_SIZE);
+    s->link = regs_wrap(s->link, 0x90, s == &ours);
+}
+
+/* +0x20, and +0x5c with no record, with one that has no view, and with a view */
+static uint32_t registers[4][2], kind_rec, kind_view;
+
+static int regs_seen(const struct regs_call *call, uint32_t offset)
+{
+    if (offset == 0x20 || offset == 0x5c) {
+        registers[offset == 0x20 ? 0 : kind_rec == 0 ? 1 : kind_view == 0 ? 2 : 3][call->slot >= REGS_MAX]++;
+        put("{%08x %08x %08x %u}", call->out[0], call->out[1], call->out[2], call->carry);
+    }
+    return 0;
 }
 
 static uint32_t n_windows(void);
@@ -1569,6 +1583,13 @@ typedef uint32_t (STDCALL *s3)(uint32_t, uint32_t, uint32_t);
 typedef uint32_t (STDCALL *s4)(uint32_t, uint32_t, uint32_t, uint32_t);
 
 #define SVC(off) (*(void **)(cur->link + (off)))
+
+static void set_kind(uint32_t rec, uint32_t kind)
+{
+    kind_rec = rec;
+    kind_view = rec ? *(uint32_t *)(uintptr_t)(rec + 0x1c) : 0;
+    ((s2)SVC(0x5c))(rec, kind);
+}
 
 static void *fault_jb[5];
 static volatile int in_window;
@@ -2014,7 +2035,7 @@ static void op(void)
         put(" kind(");
         put_ptr(rec);
         put(",%u)", b);
-        ((s2)SVC(0x5c))(rec, b);
+        set_kind(rec, b);
         break;
     case 11:
         a = answer() % 3;
@@ -2232,6 +2253,7 @@ static void run_side(struct side *s)
     s->chain14 = NULL;
     memcpy(s->image, s->pristine, IMAGE_SIZE);
     arena_used = 0;
+    regs_restart(scenario);
     memset(arena, 0, 0x100000);
     ngroups = 0;
     loaded = 0;
@@ -2257,6 +2279,15 @@ static void run_side(struct side *s)
         put_state();
     }
     if (!faulted) {
+        static uint32_t view[8], rec[8], bare[8];
+
+        put("\n#kinds:");
+        rec[7] = (uint32_t)(uintptr_t)view;
+        view[4] = 0;
+        set_kind(0, 1);
+        set_kind((uint32_t)(uintptr_t)bare, 1);
+        set_kind((uint32_t)(uintptr_t)rec, 1);
+        put(" %u", view[4]);
         put("\n#deinit:");
         in_window = 1;
         if (__builtin_setjmp(fault_jb) == 0)
@@ -2372,6 +2403,14 @@ int main(int argc, char **argv)
             printf("%u scenarios, %u differ\n", i + 1 - first, differ);
             fflush(stdout);
         }
+    }
+    differ += regs_report(0x90, (const uint8_t[]){ 0x04, 0x08, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x34, 0x38, 0x3c, 0x40, 0x44, 0x48, 0x4c, 0x50, 0x54, 0x58, 0x5c, 0x60, 0x64, 0x68, 0x6c, 0x70, 0x74, 0x78, 0x7c, 0x80, 0x84, 0x88, 0x8c }, 32);
+    printf("eax, ecx, edx and carry compared, retail/ours:");
+    for (i = 0; i < 4; i++) {
+        static const char *const paths[] = { "+0x20", "+0x5c no record", "+0x5c no view", "+0x5c a view" };
+        printf(" %s %u/%u%s", paths[i], registers[i][0], registers[i][1], i < 3 ? "," : "\n");
+        if (registers[i][0] == 0 || registers[i][0] != registers[i][1])
+            differ++;
     }
     printf("windowdiff: %u scenarios, %u differ\n", n, differ);
     printf("  ops:");

@@ -18,7 +18,9 @@
  * log every register they are entered with (retail's ebx points into its own
  * .data, logged as an offset from the ImportTable) and return a scripted edx,
  * which the next callback receives; dispatch's ecx and edx are logged as it
- * returns them.  CHAIN keeps its state in its
+ * returns them.  Every remove, from a callback too, logs the eax, ecx, edx and
+ * carry it returns (regslots.h seeds them); memmove leaves the CD's values, or
+ * in the directed scripts values that vary by call.  CHAIN keeps its state in its
  * own .data, which differs between the two builds, so state is compared
  * through what is observable: blocks, calls and returns.
  *
@@ -31,6 +33,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include "regslots.h"
 
 #define STDCALL __attribute__((stdcall))
 
@@ -132,18 +135,31 @@ static void put_ptr(const void *p)
     put("%p", p);
 }
 
-static int32_t STDCALL h_memmove(void *d, const void *s, uint32_t n)
+/* What the CD's memmove leaves in ecx and edx (7800929e: the dwords if under 8, and 0), or values of this call's own. */
+uint32_t move_ecx, move_edx;
+static unsigned nmoves;
+static int vary;
+int32_t STDCALL h_memmove_body(void *d, const void *s, uint32_t n) __asm__("_h_memmove_body@12");
+int32_t STDCALL h_memmove_body(void *d, const void *s, uint32_t n)
 {
     put("memmove("); put_ptr(d); put(","); put_ptr(s); put(",%#x) ", n);
     memmove(d, s, n);
+    nmoves++;
+    move_ecx = vary ? 0xc0de0000u + nmoves : n / 4 < 8 ? n / 4 : 0;
+    move_edx = vary ? 0xd00d0000u + nmoves * 3 : 0;
     return 0;
 }
+void h_memmove(void);
+__asm__(".text\n_h_memmove:\n\tpushl 12(%esp)\n\tpushl 12(%esp)\n\tpushl 12(%esp)\n\tcall _h_memmove_body@12\n\t"
+        "movl _move_ecx, %ecx\n\tmovl _move_edx, %edx\n\tret $12\n");
 
 static unsigned char host_blob[0x320];
 static unsigned char global_blob[0x1300];
 
 /* ---- calling with registers seen ---------------------------------------------- */
 
+static int fault_where_retail;
+static unsigned fault_scenario;
 static struct chain_linkage *cur;   /* the module being driven */
 static uint32_t cur_imports;         /* its ImportTable, which its .data starts at */
 
@@ -175,6 +191,38 @@ static uint32_t dispatch(uint32_t i, uint32_t a, uint32_t b)
     return r;
 }
 
+/* remove, what it leaves, and which of retail's exits it took: known from the list before the call and the result. */
+enum { R_ABSENT, R_EMPTY, R_DEFERRED, R_LAST, R_MOVED, R_PATHS };
+static unsigned long removes[R_PATHS][2];
+static struct regs_call removed;
+static int regs_seen(const struct regs_call *call, uint32_t offset)
+{
+    if (offset == 0x1c)
+        removed = *call;
+    if (offset == 0x04)
+        put("{init eax %#x ecx %#x edx %#x cf %u}", call->out[0], call->out[1], call->out[2], call->carry);
+    return 0;
+}
+
+static int32_t remove_logged(uint32_t i, cb_fn cb)
+{
+    const uint32_t *l = *(uint32_t **)(uintptr_t)(cur_imports + 0x40 + 4 * i);   /* depth, count, .., entries at +0x10 */
+    uint32_t n = l ? l[1] : 0, at = 0;
+    int path;
+    int32_t r;
+
+    while (at < n && l[4 + 2 * at] != (uint32_t)(uintptr_t)cb)
+        at++;
+    path = n == 0 ? R_EMPTY : at == n ? R_ABSENT : l[0] ? R_DEFERRED : at == n - 1 ? R_LAST : R_MOVED;
+    r = cur->remove(i, cb);
+    removes[path][removed.slot >= REGS_MAX]++;
+    if (removed.out[1] == (uint32_t)(uintptr_t)cb)
+        put("{eax %#x ecx cb edx %#x cf %u}", removed.out[0], removed.out[2], removed.carry);
+    else
+        put("{eax %#x ecx %#x edx %#x cf %u}", removed.out[0], removed.out[1], removed.out[2], removed.carry);
+    return r;
+}
+
 /* ---- callbacks that act on the module under test ---------------------------- */
 
 static unsigned depth, max_depth = 3;
@@ -199,14 +247,14 @@ static void act_on(unsigned k, uint32_t a, uint32_t b)
     budget--;
     switch (x->act) {
     case A_REMOVE_SELF:
-        put("[rm self]=%d ", cur->remove(a, cbs[k]));
+        put("[rm self]=%d ", remove_logged(a, cbs[k]));
         break;
     case A_REMOVE_SELF_TWICE:
-        r = (uint32_t)cur->remove(a, cbs[k]);
-        put("[rm self x2]=%d,%d ", (int)r, cur->remove(a, cbs[k]));
+        r = (uint32_t)remove_logged(a, cbs[k]);
+        put("[rm self x2]=%d,%d ", (int)r, remove_logged(a, cbs[k]));
         break;
     case A_REMOVE_OTHER:
-        put("[rm %u from %u]=%d ", x->other, x->list, cur->remove(x->list, cbs[x->other]));
+        put("[rm %u from %u]=%d ", x->other, x->list, remove_logged(x->list, cbs[x->other]));
         break;
     case A_ADD_OTHER:
         put("[add %u to %u]=%d ", x->other, x->list, cur->add(x->list, cbs[x->other]));
@@ -317,6 +365,30 @@ static void make_scenario(struct scenario *s, unsigned v)
                 s->beh[k].act = A_NONE;
 }
 
+/* The directed scripts: every exit of remove, from an empty list too, and later entries to move down; the memmove's
+ * leftovers vary. */
+static void make_directed(struct scenario *s, unsigned v)
+{
+    static const struct op ops[] = {
+        { OP_ADD, 3, 0, 0 }, { OP_ADD, 3, 1, 0 }, { OP_ADD, 3, 2, 0 }, { OP_ADD, 3, 3, 0 }, { OP_ADD, 3, 4, 0 },
+        { OP_REMOVE, 3, 7, 0 }, { OP_REMOVE, 3, 0, 0 }, { OP_REMOVE, 3, 4, 0 }, { OP_REMOVE, 3, 2, 0 },
+        { OP_DISPATCH, 3, 0, 5 }, { OP_REMOVE, 3, 3, 0 }, { OP_REMOVE, 3, 1, 0 }, { OP_REMOVE, 3, 1, 0 },
+        { OP_ADD, 3, 5, 0 }, { OP_ADD, 3, 6, 0 }, { OP_REMOVE, 3, 5, 0 }, { OP_DISPATCH, 3, 0, 6 }
+    };
+    unsigned k;
+
+    memset(s, 0, sizeof *s);
+    memcpy(s->op, ops, sizeof ops);
+    s->nops = sizeof ops / sizeof ops[0];
+    s->fill = v == 1 ? 0xff : 0;                /* 0xff: a dispatch removes at once */
+    for (k = 0; k < 8; k++) {
+        s->ret_edx[k] = 0x5eed0000u + k;
+        s->beh[k].act = k == 1 && v ? A_REMOVE_OTHER : k == 6 ? A_REMOVE_SELF : A_NONE;
+        s->beh[k].other = 3;
+        s->beh[k].list = 3;
+    }
+}
+
 static void reset_host(const struct scenario *s)
 {
     unsigned i;
@@ -334,7 +406,8 @@ static void run(struct chain_linkage *m, const struct scenario *s)
     reset_host(s);
     memcpy(beh, s->beh, sizeof beh);
     memcpy(ret_edx, s->ret_edx, sizeof ret_edx);
-    cur = m; depth = 0; budget = 40;
+    cur = m; depth = 0; budget = 40; nmoves = 0;
+    regs_restart(fault_scenario);
     m->init();
     for (i = 0; i < s->nops; i++) {
         const struct op *o = &s->op[i];
@@ -344,7 +417,7 @@ static void run(struct chain_linkage *m, const struct scenario *s)
             put("\nADD %u cb%u=%d ", o->list, o->cb, m->add(o->list, cbs[o->cb]));
             break;
         case OP_REMOVE:
-            put("\nREM %u cb%u=%d ", o->list, o->cb, m->remove(o->list, cbs[o->cb]));
+            put("\nREM %u cb%u=%d ", o->list, o->cb, remove_logged(o->list, cbs[o->cb]));
             break;
         case OP_DISPATCH:
             put("\nDISP %u{ ", o->list);
@@ -374,8 +447,6 @@ static void run(struct chain_linkage *m, const struct scenario *s)
 
 /* ---- loading ---------------------------------------------------------------- */
 
-static int fault_where_retail;
-static unsigned fault_scenario;
 static LONG WINAPI on_fault(EXCEPTION_POINTERS *e)
 {
     printf("\nFAULT %#lx at %p in %s, scenario %u\n", e->ExceptionRecord->ExceptionCode,
@@ -436,14 +507,20 @@ int main(int argc, char **argv)
         bad++;
     }
 
-    for (v = 0; v < n; v++) {
-        make_scenario(&s, v);
+    r = regs_wrap(r, 0x24, 0);
+    o = regs_wrap(o, 0x24, 1);
+    for (v = 0; v < n + 3; v++) {
+        vary = v >= n;
+        if (vary)
+            make_directed(&s, v - n);
+        else
+            make_scenario(&s, v);
         fault_scenario = v;
         fault_where_retail = 1;
         cur_imports = imports_of[0];
         run(r, &s);
         memcpy(rlog, tlog, tlen + 1);
-        {
+        if (!vary) {
             unsigned w;
             for (w = 0; w < 9; w++) {
                 const char *p = rlog;
@@ -468,6 +545,16 @@ int main(int argc, char **argv)
            "%lu frees; %lu scenarios with non-zero fill (garbage depth)\n",
            seen[0], seen[1], seen[2], seen[3], seen[4], seen[5], seen[6], seen[7],
            seen[8], garbage_depth);
+    bad += regs_report(0x24, (const uint8_t[]){ 0x04, 0x08, 0x18, 0x1c, 0x20 }, 5);
+    printf("removes compared in eax, ecx, edx and carry, retail/ours:");
+    for (v = 0; v < R_PATHS; v++) {
+        static const char *const paths[] = { "not found", "empty list", "in a dispatch", "last entry", "entries moved" };
+        printf(" %s %lu/%lu%s", paths[v], removes[v][0], removes[v][1], v < R_PATHS - 1 ? "," : "\n");
+        if (removes[v][0] == 0 || removes[v][0] != removes[v][1]) {
+            printf("remove path not covered alike\n");
+            bad++;
+        }
+    }
     printf("%u scenarios, %u differ\n", n, bad);
     if (!bad) printf("IDENTICAL\n");
     return bad != 0;

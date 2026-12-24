@@ -419,7 +419,7 @@
   summary: Story 1.9j1 implemented. SIM1's six services, init, deinit and the situation callback's two plain exits leave retail's registers; VIEWS and SIMSUI use `include/fs98/ftol.h` with the ABI off; `tools/reg_contracts.sh` fails when it compared nothing.
   evidence: `/media/steve/Data/openfs98/p19j1/implementer.md`.
 - source_spec: `docs/implementation/spec-1-9j1-sim1-linkage-registers-and-ftol-explicit.md`
-  summary: Story 1.9j2: FE's, CHAIN's and WINDOW's register findings, on which the default `tools/reg_contracts.sh` exits 1, and the functions of theirs that the flights do not call (`docs/implementation/spec-1-9j2-fe-chain-window-register-contracts.md`).
+  summary: Story 1.9j2 (implemented, see below): FE's, CHAIN's and WINDOW's register findings, on which the default `tools/reg_contracts.sh` exits 1, and the functions of theirs that the flights do not call (`docs/implementation/spec-1-9j2-fe-chain-window-register-contracts.md`).
   evidence: `~/openfs98-verify/framelock-fix/`.
 - source_spec: `docs/implementation/spec-1-9j1-sim1-linkage-registers-and-ftol-explicit.md`
   summary: Story 1.9j3: native bodies for the last register entries (the crash and normal MDL entries, VIEWS' and HELP's stack entries, MAIN's `menu_listener`, `main_call_edi1` and `aircraft_box_entry`, the turn gauges' thunk, HG2D's `module_deinit`), and the ABI-off build of every shipped image as a check. FACIL and SOUND stay known failures there (`FS98_RETAIL_PTR`; Story 4.3).
@@ -439,3 +439,27 @@
 - source_spec: `docs/implementation/spec-2-1-an-mfc42-dll-that-forwards-to-the-cd-s.md`
   summary: The other DLLs' install and revert trust what they find; only MFC42 is checked (code reviews 1 and 3 of 2.1). `do_english` in `cmake/install_run.cmake` (the eight English DLLs and SIMSUI) copies the `.orig` backup straight to its name, so a stop can leave a cut-off backup that later installs accept, and it backs up whatever is there, ours included. Revert, there and in `do_module` (the 27 modules, which have no backup at all), overwrites a file it does not recognise. Install does too in `do_module`: a customised `Modules/WINDOW.DLL` is gone, and revert then puts the reference DLL there. Nor does install check that the `orig/` files a revert needs are there: without `orig/Modules/WINDOW.DLL` it succeeds, and revert later stops at WINDOW with half the modules reverted. The single targets (`simsui-install`, `world-install` and the like in `cmake/targets.cmake`) back up with `cp -p` the same way.
   evidence: `cmake/install_run.cmake` `do_module`, `do_english`; `cmake/targets.cmake` `simsui-install`. For MFC42, `check_known` and `install_mfc42` in the same file refuse unknown files and write the backup under a temporary name; `tools/check_mfc42_install.py` tests it.
+
+## Deferred from: Story 1.9j2 (2026-12-22)
+
+- source_spec: `docs/implementation/spec-1-9j2-fe-chain-window-register-contracts.md`
+  summary: Story 1.9j2 implemented. FE's, CHAIN's and WINDOW's services leave retail's registers under the retail ABI. The difftests also found four losses outside the nine slots, fixed as question 7 says: FE `+0x50` and `+0x5c`, CHAIN `+0x04`, WINDOW `+0x5c`. What stays unreproduced is in `docs/open-differences.md`.
+  evidence: `/media/steve/Data/openfs98/p19j2code/implementer.md`.
+- source_spec: `docs/implementation/spec-1-9j2-fe-chain-window-register-contracts.md`
+  summary: Story 1.9j4 (named above) also takes the dialog factories of FLIGHTS and MPCHAT, whose Linkage table the register check does not follow, and ADVDRV `+0x18`, where retail keeps edx and ours does not (no reader found). Story 1.9 closes only after it.
+  evidence: `/media/steve/Data/openfs98/p19j2/trace.md`, section 10.
+- source_spec: `docs/implementation/spec-1-9j2-fe-chain-window-register-contracts.md`
+  summary: Story 1.9j5a: three registers that retail keeps and ours loses, found by the first default register check at 900 passes: ACONTAIN `+0x3c` edx, DYNAMIC `+0x18` ecx and REALITY `+0x1c` eax. Read each on the CD first: DYNAMIC's ecx is the CHAIN dispatch's through MAIN (DYN-5), lost on 2 of 900 calls in PARIS and in KAUAI, and may be a value that only happens to match. The default `tools/reg_contracts.sh` exits 1 until this is done; no exception was added. Story 1.9 closes only after it.
+  evidence: `/media/steve/Data/openfs98/p19j2code/long/registers/log` and `long/registers/out/{ACONTAIN,DYNAMIC,REALITY}/*/{retail-a,ours}/regs.txt` (ACONTAIN 1 call and REALITY 147 calls, both PARIS; DYNAMIC 900 calls in each flight).
+
+## Decided with Stories 1.9j3 and 1.9j4 (2026-12-22, user)
+
+- source_spec: `docs/implementation/spec-1-9j4-register-cover-for-unseen-modules.md`
+  summary: Story 1.9j5a: every Linkage function of ACONTAIN, ANALYSIS, ATC, BOOSTER, DEMO, DYNAMIC, FACIL, LANDME, MULTIP, REALITY, SLEW, SOUND, WEATHERM and WINMSG compared call by call, called by flights or not, and 38 functions repaired, the three of the 900-pass check included. `boosterdiff`'s nine pinned CRCs contain addresses of the harness's own statics; how to pin them without those is a question for the user in its spec.
+  evidence: `/media/steve/Data/openfs98/p19j34/inventory-j5.md`.
+- source_spec: `docs/implementation/spec-1-9j4-register-cover-for-unseen-modules.md`
+  summary: Story 1.9j5b: the same for MAIN, PANELS, UTIL, HG2D, CONTROLS, NUMERIC, SIM1, GLOBAL and SIMSUI's init and deinit; 18 functions repaired. MAIN `+0x70` keeps the caller's eax as retail does (MAIN-8); the native build goes on returning the bearing.
+  evidence: `/media/steve/Data/openfs98/p19j34/inventory-j5.md`.
+- source_spec: `docs/implementation/spec-1-9j3-last-register-entries-native-bodies.md`
+  summary: Story 4.3 takes the hard-coded `stdcall` of the ABI-off build, and Story 4.4 the seven C-runtime thunks of ADVDRV and SIM1.
+  evidence: `/media/steve/Data/openfs98/p19j34/trace-j3.md`.

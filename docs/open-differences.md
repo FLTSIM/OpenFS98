@@ -52,7 +52,7 @@ received and left in all seven registers (FRAMELOCK wraps them; `tools/reg_contr
 how to read it). With retail callers, a slot that retail leaves a register alone in and ours
 does not is a broken contract. The sweep of 2026-11-01 never saw a slot of
 CHAIN, FE or WINDOW, and a module without one passed; since Story 1.9j1 that fails, and those three
-modules' findings of 2026-12-18 are Story 1.9j2's. The sweep found 18 broken contracts, now fixed with entries from
+modules' findings of 2026-12-18 are fixed since Story 1.9j2 (below). The check now flies 900 passes. The sweep found 18 broken contracts, now fixed with entries from
 `include/fs98/keep.h`:
 
 | module | slots | what retail keeps | class | seen in the game |
@@ -80,9 +80,50 @@ modules' findings of 2026-12-18 are Story 1.9j2's. The sweep found 18 broken con
 | FE | `+0x18` | ebx, esi, edi rotated after scene state 4 (FE-18-PUSH) | retail ABI output adapter | G3D forwards the rotation |
 | FE | `+0x40` | the caller's edi as the too-big block's destination (input); ebx, esi, edi rotated on status -1 (FE-40-CONVENTION) | retail ABI adapter; native reads into `buf` | DYNAMIC's probe |
 | FE | `+0x84`, `+0x88` | the stack words at entry `esp - 0x120`, `- 0x11c` (input: FE-84/88-LEFTOVER) | retail ABI adapter; native word 1 | FACIL's runway rows (FACIL-8) |
+| FE | `+0x28`, `+0x2c`, `+0x54`, `+0x60`, `+0x68`, `+0x6c` | path-dependent ecx and edx, `+0x6c`'s whole eax, and the carry of `+0x54`, `+0x68` | retail ABI output adapter | no reader found |
+| FE | `+0x40` | ecx and edx of the caller, of its own file close, of the areas' rebuild or of the area test | retail ABI adapter, the pair on its stack | no reader found |
+| FE | `+0x18` | ecx and edx by exit ([fe.md](modules/fe.md)), carried through the C body | retail ABI adapter | no reader found |
+| FE | `+0x30`, `+0x44`, `+0x50`; `+0x5c` | ecx, edx; edx | c | |
+| CHAIN | `+0x1c`; `+0x04` | ecx, edx and carry by path; edx | retail ABI output adapter; c | no reader found |
+| WINDOW | `+0x20`; `+0x5c` | eax, ecx, edx and carry; edx | retail ABI output adapters | G3D carries ecx and edx, no use found |
 | CONTROLS | all 15 Linkage cells, the three CHAIN callbacks, the mouse hook | the caller's eax, ecx, edx, ebx, esi, edi into the model (input: only AX at `+0x24` is read, CTL-10); the model's eax, ecx, edx back | retail ABI `CT_ENTRY` stubs. ABI-off typed entries zero the model and return eax. DEMO's ABI-off companion returns the `0x40` continuation | retail DEMO reads `+0x44`'s ecx (DEMO-3). Retail-ABI CHAIN passes a callback's edx on (CHAIN-1); nothing reads it |
 | CHAIN | `+0x20` and every callback it calls | the list block, first argument, depth, slot, offset, index and second argument in eax, ecx, edx, ebx, esi, edi, ebp (output to the callback); a callback's edx to the next; ecx and edx back (CHAIN-1) | retail ABI asm entry and `chain_call`. ABI-off, `cb(a, b)` in C and only eax's value back (Story 1.9h2b2) | ANALYSIS's change test reads ecx, which is argument `a` (explicit since 1.9d). DYNAMIC `+0x18` takes the dispatch's ecx through MAIN (DYN-5) |
 | CONTROLS | `controls_xcall`, 42 retail import cells at 62 sites | all six model registers into the callee, all six back | retail ABI asm bridge. ABI-off, `pilot_event` passes GLOBAL explicitly to DEMO and preserves the live model. The other 61 sites use typed C calls with eax as the return value, ecx and edx zeroed, and ebx/esi/edi preserved | `+0x44`'s returned ecx after a handler that ends in an import |
+
+**FE, CHAIN and WINDOW, all 68 Linkage entries (Story 1.9j2).** The difftests call each through its Linkage with
+seeded eax, ecx and edx, and fail if ours loses a register that retail kept on every call, if the two sides call an
+entry a different number of times, or if an entry the harness answers for is never called. The first two rows' sixteen
+slots compare the values too, path by path. The register check also fails on unequal call counts: under the frame lock
+retail's own are the same on every run.
+
+| entries | compared by | in the register check |
+| --- | --- | --- |
+| FE `+0x28 2c 40 54`; `+0x60 68 6c`; CHAIN `+0x1c`; WINDOW `+0x20` | `fediff`; `fegriddiff`; `chaindiff`; `windowdiff`: eax, ecx, edx, carry | required |
+| FE `+0x18 30 44 50 5c`; CHAIN `+0x04`; WINDOW `+0x5c` | `fediff` (`+0x18`: all thirteen kinds of exit, [fe.md](modules/fe.md)); `chaindiff`; `windowdiff`: eax, ecx, edx, carry | not required |
+| FE `+0x04 08 1c 20 24 34 38 3c 48 4c 58 70 74 7c 80 84 88` | `fediff`: kept registers | `+0x1c 20 24 3c 48 7c` seen called |
+| FE `+0x64` | `fegriddiff`: kept registers | seen called |
+| FE `+0x78` | `fesldiff`: kept registers | not called |
+| CHAIN `+0x08 18 20` | `chaindiff`: kept registers | `+0x18 20` seen called |
+| WINDOW `+0x34 38 3c 40 48 84` | `windowdiff`: kept registers | required from 900 passes |
+| WINDOW `+0x04 08 18 1c 24 28 2c 30 44 4c 50 54 58 60 64 68 6c 70 74 78 7c 80 88 8c` | `windowdiff`: kept registers | `+0x1c 24 2c 58 6c 78 80` seen called |
+
+**The default `tools/reg_contracts.sh` still exits 1.** The 900 passes show three losses that 300 did not, in other
+modules and open until slice 1.9j5a: ACONTAIN `+0x3c` edx, DYNAMIC `+0x18` ecx and REALITY `+0x1c` eax. There is no exception for them.
+It also fails on MAIN `+0x74` and `+0xa4`: ours reaches each once a flight through its Linkage, retail never does. That is as old as the
+first full run; the rule that a slot only one side calls is a failure is Story 1.9j2's.
+
+| entry | seen | retail / ours |
+| --- | --- | --- |
+| ACONTAIN `+0x3c` | `PARIS`, 1 call | keeps edx / does not |
+| DYNAMIC `+0x18` | all four flights, 900 calls each | keeps ecx on all 900 calls in `PARIS` and `KAUAI` / on 898; in `LEARLON` and `NEWYORK` both keep it once |
+| REALITY `+0x1c` | `PARIS`, 147 calls | keeps eax / never |
+
+Not reproduced, with no reader found:
+- FE `+0x40` with a kind other than 0 and no file open: ecx and edx. The host's services are fatal there, so only the harness gets this far.
+- CHAIN `+0x18`: after a successful add retail leaves ecx the new count and edx the callback (`20661114`), so edx looks
+  kept only to a caller that had the callback in it (16 calls against 8). That holds for successful adds only: when the
+  list's allocation or growth fails, retail returns -1 with what the host's call left in both. Story 1.9j2's spec keeps add unchanged.
+- The leftovers of entries where retail does not always keep the register.
 
 Class is pinned by `tools/keep_entries.txt` and `tools/check_keep_entries.py` (Story 1.9b): **c** means
 the entry only preserves registers (or, `+0x24`, leaves an argument in ecx) around a C body with no

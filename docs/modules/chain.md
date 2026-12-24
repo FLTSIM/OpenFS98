@@ -170,7 +170,25 @@ leftovers never reach either: both are reloaded after it). For ebx to point
 where retail's does, the module's data is laid out as retail's `.data`:
 the ImportTable, the Linkage at `+0x18`, a zero word, the lists at `+0x40`,
 the flag at `+0xcc`, with `ImportTable` and `Linkage` exported as names into
-it. The add and remove services' leftover registers are not reproduced.
+it. The add service's leftover registers are not reproduced.
+
+**What remove (`+0x1c`) leaves** (Story 1.9j2, `chain_remove_entry`): carry is
+set only for a result of 0. When nothing matched, or during a dispatch, ecx is
+the callback and edx is the caller's. When the last entry was removed, ecx is
+its index + 1 and edx the caller's. When entries moved down, both are the host
+memmove's leftovers, captured from the call. `+0x04` leaves
+eax and ecx 0 and carry clear, and keeps edx.
+`chaindiff` compares all of it with seeded registers, over random removes and
+three directed scripts whose memmove leaves other values on each call.
+`tools/fe_chain_breaks.py` breaks each value.
+
+**With the retail ABI off** (Stories 1.9h2b2, 1.9j2) none of this exists: a callback is
+called as C, `cb(a, b)`, and dispatch returns only what retail returns in eax.
+The depth, the reread count, deferred removal and compaction are the same code
+in both builds. The story's audit followed every callback and every caller of
+dispatch in the retail modules: only ANALYSIS's list-5 callback reads a
+register CHAIN leaves (ecx, which is `a`), and only DYNAMIC `+0x18` one that
+dispatch returns (ecx, through MAIN: DYN-5). Both are explicit natively.
 
 **With the retail ABI off** (Story 1.9h2b2) none of this exists: a callback is
 called as C, `cb(a, b)`, and dispatch returns only what retail returns in eax.

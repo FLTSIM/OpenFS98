@@ -802,8 +802,8 @@ CHANGED_ENTRIES = {'tools/g3d_breaks.py': {'SURFACE_WITNESSES': ('facet-gate-wor
                    # Story 1.9h2b2: callback-edx-result without CONTROLS_EDX=1, and the new axis-reset-edx row's witness
                    'tools/controls_breaks.py': {'WITNESS': ('callback-edx-result', 'axis-reset-edx')},
                    'tools/check_break_verdicts.py': {'RETIRED': ('tools/controls_breaks.py',)},
-                   # Story 1.9j1: ftoldiff's lane
-                   'tools/break_verdict.py': {'STATIC': ('ftol',)}}
+                   # Story 1.9j1: ftoldiff's lane; 1.9j2: FE's and CHAIN's
+                   'tools/break_verdict.py': {'STATIC': ('ftol', 'fe', 'chain', 'fegrid')}}
 # Story 1.10c1: the rows re-aimed from the private divide helpers onto their divide.h calls, as {elements that may change: {name:
 # (pin of the base's, pin of the approved)}}. Every other element (name, order, reason, scenario count) and every other row is
 # still compared; a row whose text matches neither pin is refused (reaimed_control). follow-repair's file moved with its helper.
@@ -877,7 +877,7 @@ ADDED_ROWS = {'tools/sim1r_breaks.py': (('deinit-edx', 'deinit-ecx-branch', 'dei
                                          'message-ecx', 'message-event', 'message-tag', 'message-order', 'message-reread', 'message-fault'), 'c1989e213cf175ad')}
 CHANGED_FUNCTIONS['tools/sim1r_breaks.py'] = ('main', 'one', 'operation_index')
 # Story 1.9g2i, this gate itself: CHANGED_ENTRIES, added-table subscripts, and the preservation base moved to ca40f7e
-ADDED['tools/check_break_verdicts.py'] = ('CHANGED_ENTRIES', 'REAIMED', 'REAIMED_GENERATED', 'ADDED_ROWS', 'ADDED', 'CHANGED_FUNCTIONS', 'RETIRED_FUNCTIONS')  # allowlists grow per story by design
+ADDED['tools/check_break_verdicts.py'] = ('CHANGED_ENTRIES', 'REAIMED', 'REAIMED_GENERATED', 'ADDED_ROWS', 'PINNED_TABLES', 'ADDED', 'CHANGED_FUNCTIONS', 'RETIRED_FUNCTIONS')  # allowlists grow per story by design
 CHANGED_FUNCTIONS['tools/check_break_verdicts.py'] = ('main', 'preservation', 'tables_of', 'effective_changes', 'runner_paths')
 CHANGED_FUNCTIONS['tools/break_pool.py'] = ('go',)
 CHANGED_FUNCTIONS['tools/controls_breaks.py'] = ('witness_change',)     # Story 1.9h2b2: no pinned variants, the calibrate witness
@@ -900,6 +900,18 @@ CHANGED_FUNCTIONS['tools/private_workers.py'] = ('display',)
 CHANGED_FUNCTIONS['tools/private_workers.py'] += ('send', 'self_test')
 # Cleanup 6e6, the break runners (SIGTERM cleanup): the serial write-back moved into a finally block, nothing else
 CHANGED_FUNCTIONS['tools/window_breaks.py'] = ('main',)
+ADDED['tools/window_breaks.py'] = ('REGISTERS',)      # Story 1.9j2: the new rows, each pinned; every inherited one is compared
+PINNED_TABLES = {'tools/window_breaks.py': {'REGISTERS': (
+    ('cofactor-ax', '5ebd64e0b4a7bf8e'),
+    ('cofactor-cx', '272acbf13b832038'),
+    ('cofactor-edx', 'c53d83790936252f'),
+    ('cofactor-high', '05439640c644c48a'),
+    ('cofactor-carry', '9db8c78d769697a6'),
+    ('kind-eax', '3d5b5a57aa4192ce'),
+    ('kind-ecx', '85d6d44f5ac81efb'),
+    ('kind-ecx-none', '8c98fd280093e9b2'),
+    ('kind-edx', 'e573f7113ef19d97'),
+)}}
 CHANGED_FUNCTIONS['tools/winmsg_breaks.py'] = ('main',)
 CHANGED_FUNCTIONS['tools/mpchat_breaks.py'] = ('main',)
 CHANGED_FUNCTIONS['tools/host_breaks.py'] = ('main',)
@@ -968,6 +980,28 @@ def effective_changes(name, before, after):
     return bad + sorted(set(pinned) - met)
 
 
+def pinned_tables_changed(name, tree):
+    """The rows of name's PINNED_TABLES that are not as pinned, by name; a row added, dropped or moved counts."""
+    bad = []
+    for table, pins in PINNED_TABLES.get(name, {}).items():
+        rows = [ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', None) == table]
+        found = [(row[0], hashlib.sha256(repr(row).encode()).hexdigest()[:16]) for row in (rows[0] if len(rows) == 1 else [])]
+        bad += sorted({a[0] for a in set(found) ^ set(pins)}) or ([table] if found != list(pins) else [])
+    return bad
+
+
+def pinned_tables_control():
+    """Every row of PINNED_TABLES, its new text replaced by an unrelated mutation, must be refused."""
+    for name, tables in PINNED_TABLES.items():
+        for row_name in [row[0] for pins in tables.values() for row in pins]:
+            tree = ast.parse((ROOT / name).read_text())
+            for row in ast.walk(tree):
+                if isinstance(row, ast.Tuple) and row.elts and isinstance(row.elts[0], ast.Constant) and row.elts[0].value == row_name:
+                    row.elts[-1] = ast.Constant('return 0;')
+            if pinned_tables_changed(name, tree) != [row_name]:
+                fail('%s: an unrelated replacement is accepted: %s' % (name, row_name))
+
+
 def reaimed_control():
     """Every pinned row, its old or its new text replaced by an unrelated mutation, must be refused."""
     for name, slices in REAIMED.items():
@@ -1012,6 +1046,8 @@ def preservation(base):
                     fail('%s: a no-op is accepted for the generated row %s' % (name, row_name))
                 else:
                     print('generated row made a no-op, refused: %s' % row_name)
+        if changed := pinned_tables_changed(name, after):
+            notes.append('%s: a row of a pinned table changed: %s' % (name, ', '.join(changed)))
         for side, tree in enumerate((before, after)):
             if missing := reaim(name, tree, side):
                 notes.append('%s: a module-level table or constant changed: %s of the re-aimed rows not as pinned: %s' % (
@@ -1067,6 +1103,7 @@ def main():
     g3d_live_paths()
     g3d_serial_baseline()
     consistency()
+    pinned_tables_control()
     reaimed_control()
     for key, value in sorted(COUNTS.items()):
         print('%-28s %d' % (key, value))

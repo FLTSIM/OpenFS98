@@ -34,6 +34,7 @@
 
 #include "fs98/linkage.h"
 #include "fs98/host.h"
+#include "fs98/keep.h"
 
 #define CHAIN_LISTS 35
 
@@ -64,13 +65,15 @@ struct chain_linkage {
     void    *dispatch;          /* chain_dispatch; asm with the retail ABI */
 };
 
-static void chain_init(void);
+void chain_init(void), chain_init_entry(void);
 static void chain_deinit(void);
 static int32_t FS98_STDCALL chain_add(uint32_t index, chain_cb cb);
-static int32_t FS98_STDCALL chain_remove(uint32_t index, chain_cb cb);
 #if defined(FS98_RETAIL_ABI)
+void chain_remove_entry(void) __asm__("_chain_remove_entry");
 void chain_dispatch(void) __asm__("_chain_dispatch");
 #else
+static int32_t FS98_STDCALL chain_remove(uint32_t index, chain_cb cb);
+#define chain_remove_entry chain_remove
 static uint32_t FS98_STDCALL chain_dispatch(uint32_t index, uint32_t a, uint32_t b);
 #endif
 
@@ -88,8 +91,8 @@ struct chain_data {
 
 struct chain_data chain = {
     { { FS98_MOD_HOST, { 0 } }, { FS98_MOD_GLOBAL, { 0 } } /* imported; never read */, { 0, { 0 } } },
-    { FS98_MOD_CHAIN, chain_init, chain_deinit, 0, 0xe0000000u, 0,
-      chain_add, chain_remove, (void *)chain_dispatch },
+    { FS98_MOD_CHAIN, FS98_KEPT(chain_init_entry, chain_init), chain_deinit, 0, 0xe0000000u, 0,
+      chain_add, (void *)chain_remove_entry, (void *)chain_dispatch },
     0, { 0 }, 0
 };
 
@@ -100,12 +103,16 @@ __asm__(".globl _ImportTable\n\t.set _ImportTable, _chain + 0x0\n\t"
 
 /* ---- init / deinit -------------------------------------------------------- */
 
-static void chain_init(void)
+void chain_init(void)
 {
     unsigned i;
     for (i = 0; i < CHAIN_LISTS; i++)       /* rep stosd, ecx = 0x23 */
         chain.list[i] = 0;
 }
+#if defined(FS98_RETAIL_ABI)
+/* eax, ecx and the carry as rep stosd leaves them; edx kept. */
+FS98_ENTRY(chain_init_entry, "_chain_init", 0, 1, "pushl %edx\n\t", "popl %edx\n\txorl %ecx, %ecx\n\txorl %eax, %eax\n\t")
+#endif
 
 static void chain_deinit(void)
 {
@@ -151,7 +158,25 @@ static int32_t FS98_STDCALL chain_add(uint32_t index, chain_cb cb)
 
 /* ---- remove (.text+0x160) -------------------------------------------------- */
 
-static int32_t chain_remove_from(struct chain_list **pp, chain_cb cb)
+#if defined(FS98_RETAIL_ABI)
+/* The host's memmove, and what it leaves in ecx and edx. */
+static void chain_move(void *d, const void *s, uint32_t n, uint32_t *left)
+{
+    void *move = (void *)FS98_HOST_MEMMOVE(HOST);
+
+    __asm__ volatile("pushl %5\n\tpushl %2\n\tpushl %1\n\tcall *%0"
+                     : "+a"(move), "=c"(left[0]), "=d"(left[1])
+                     : "1"(d), "2"(s), "r"(n) : "cc", "memory");
+}
+/* left: the ecx and edx the retail entry returns; it starts them as cb and the caller's edx. */
+#define REMOVE_LEFT , uint32_t *left
+#define REMOVE_MOVE(d, s, n) chain_move(d, s, n, left)
+#else
+#define REMOVE_LEFT
+#define REMOVE_MOVE(d, s, n) FS98_HOST_MEMMOVE(HOST)(d, s, n)
+#endif
+
+static int32_t chain_remove_from(struct chain_list **pp, chain_cb cb REMOVE_LEFT)
 {
     struct chain_list *l = *pp;
     uint32_t i, n;
@@ -173,19 +198,33 @@ static int32_t chain_remove_from(struct chain_list **pp, chain_cb cb)
         chain.pending = 1;
         return 0;
     }
+#if defined(FS98_RETAIL_ABI)
+    left[0] = i + 1;
+#endif
     if ((n - i - 1) * 8 != 0)
-        FS98_HOST_MEMMOVE(HOST)(&l->entry[i], &l->entry[i + 1], (n - i - 1) * 8);
+        REMOVE_MOVE(&l->entry[i], &l->entry[i + 1], (n - i - 1) * 8);
     l->entry[n - 1].callback = 0;
     l->entry[n - 1].removed = 0;
     l->count--;
     return 0;
 }
 
+#if defined(FS98_RETAIL_ABI)
+int32_t FS98_STDCALL chain_remove(uint32_t index, chain_cb cb, uint32_t *left)
+{
+    return chain_remove_from(&chain.list[index], cb, left);
+}
+/* +0x1c: ecx and edx by path, carry set when something was removed. */
+__asm__(".text\n_chain_remove_entry:\n\t"
+        "pushl %edx\n\tpushl 12(%esp)\n\tpushl %esp\n\t"
+        "pushl 20(%esp)\n\tpushl 20(%esp)\n\tcall _chain_remove@12\n\t"
+        "popl %ecx\n\tpopl %edx\n\tcmpl $1, %eax\n\tret $8\n");
+#else
 static int32_t FS98_STDCALL chain_remove(uint32_t index, chain_cb cb)
 {
-    /* Not reproduced (CHAIN-1): the registers retail's remove service leaves behind, likewise. */
     return chain_remove_from(&chain.list[index], cb);
 }
+#endif
 
 /* ---- compaction (.text+0x2a0) ----------------------------------------------
  *

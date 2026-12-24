@@ -10,8 +10,8 @@ and drives MAIN, G3D and HG2D through each window's frame.
 
 It is reimplemented and verified: `tools/ofs windowdiff-run` drives retail and
 OpenFS98 through 20,000 whole-module scenarios with zero differences, and
-`tools/ofs window-breaks` (`tools/window_breaks.py`) applies 109 deliberate
-breaks, of which 106 are caught and 3 are proven equivalences. It runs in-game
+`tools/ofs window-breaks` (`tools/window_breaks.py`) applies 118 deliberate
+breaks, of which 115 are caught and 3 are proven equivalences. It runs in-game
 with `tools/ofs smoke` passing.
 
 ## Shape and linkage
@@ -40,7 +40,7 @@ accepts a non-pointer at `+0x10` only; elsewhere one still ends the table
 | `+0x08` | `.text+0x0e0` | | deinit |
 | `+0x18` | `.text+0x110` | MAIN | a jump to `+0x44` |
 | `+0x1c` | `.text+0x120` | MAIN | paint every shown window through its callback, between CHAIN messages 0x1b, 0x17..0x1a for each, 0x1c |
-| `+0x20` | `.text+0x53c0` | | the view matrix's cofactors (GLOBAL `+0xcfa`..`+0xd14`) |
+| `+0x20` | `.text+0x53c0` | | the view matrix's cofactors (GLOBAL `+0xcfa`..`+0xd14`). Leaves retail's eax, ecx, edx and carry under the retail ABI (`cofactors_entry`, Story 1.9j2) |
 | `+0x24` | `.text+0x5381` | | a view block's turn `(view, code)` into its matrix at `+0x3e` |
 | `+0x28` | `.text+0x563f` | | pitch, bank, heading from a matrix `(m, out)` |
 | `+0x2c` | `.text+0x385a` | | a matrix from `(pitch, bank, heading, out)` |
@@ -52,7 +52,7 @@ accepts a non-pointer at `+0x10` only; elsewhere one still ends the table
 | `+0x48` | `.text+0x1750` | MAIN | show it and make it active (GLOBAL `+0x119c`, `+0x11a0`) |
 | `+0x4c`..`+0x54` | `.text+0x17c0`.. | MAIN, CONTROLS | maximise over the panel, un-, toggle; the panel goes with the first and comes back with the last |
 | `+0x58` | `.text+0x1890` | MAIN, CONTROLS | a view's mode |
-| `+0x5c` | `.text+0x17a0` | MAIN, CONTROLS | a view's kind (0 3D, 1 map) |
+| `+0x5c` | `.text+0x17a0` | MAIN, CONTROLS | a view's kind (0 3D, 1 map). Leaves eax the view or 0, ecx the kind when it stored it, else the caller's; edx kept, carry clear (`set_kind_entry`, Story 1.9j2) |
 | `+0x60` | `.text+0x560d` | CONTROLS | the active view's mode |
 | `+0x64`..`+0x6c` | `.text+0x290`.. | MAIN, CONTROLS | toggle, show, hide |
 | `+0x70`, `+0x74` | `.text+0x1910`, `+0x1930` | MAIN | flag `0x10000` on and off (half-size rendering) |
@@ -250,9 +250,9 @@ Result: **20,000 scenarios, 0 differences**, about 1.5 minutes. The run
 prints its coverage: every operation, each eye mode painted 180,000+ times,
 every transition state, every record kind, 15,683 alerts past 32 views.
 
-Deliberate breaks: `tools/window_breaks.py` applies each of 109 one-site
+Deliberate breaks: `tools/window_breaks.py` applies each of 118 one-site
 mutations to a copy of `window.c`, builds it as the harness's "ours" and
-runs 2,000 scenarios. **106 are caught; 3 are proven equivalences**:
+runs 2,000 scenarios. **115 are caught; 3 are proven equivalences**:
 setting the view's kind after `set_mode` (which never reads it), `w >= 2`
 for `w > 2` in the half-extents (the host makes a 3D view's width odd, so
 the even branch never runs), and `<= 0` for `< 0` in the turn's limit (at

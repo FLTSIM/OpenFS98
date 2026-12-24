@@ -273,6 +273,13 @@ So that no native build depends on registers.
 **Then** `tools/reg_contracts.sh` passes in the retail build
 **And** the C bodies take explicit values
 **And** all difftests and flights pass
+**And** the modules that check cannot see (ADVDRV, WORLD, ALERTS, HELP, SIM, VIEWS, MP_DIALOG, OPTIONS, and the dialog factories of FLIGHTS and MPCHAT) are covered in their difftests (slice 1.9j4)
+**And** the three registers that the 900-pass check found lost in other modules (ACONTAIN `+0x3c` edx, DYNAMIC `+0x18` ecx and REALITY `+0x1c` eax) are kept or shown to be unread (slice 1.9j5a); until then the default check exits 1
+**And** every other Linkage function of the modules is compared call by call, or has its own row with the reason in `docs/open-differences.md`: a register that retail's call kept, ours keeps in the matching call. The known losses, 56 functions, are repaired (slices 1.9j5a and 1.9j5b)
+**And** the last register entries have native bodies, and a committed check builds every shipped image with the ABI off; only FACIL and SOUND may fail, for `FS98_RETAIL_PTR` (slice 1.9j3)
+**And** the host's 194 services are outside this condition: hostdiff verified them, and our host replaces retail's only as a whole
+
+Order (user, 2026-12-22): 1.9j2, 1.9j4, 1.9j5a (1.9j5b may run beside it), and 1.9j3 last, after 1.9g2ab2. Then one full run on the final tree.
 
 ### Story 1.10: Divides go through the saturating helpers
 
@@ -635,6 +642,7 @@ So that the native host can load them.
 **When** a test loader builds each image twice from its compiled initialisers
 **Then** both images are identical apart from the relocations it applied, and neither reads a retail file (AD-3)
 **And** no module has ELF constructors, mutable state outside its image, or a libc import outside the allowlist (AD-23)
+**And** definitions, declarations and callers use one calling convention with the ABI off: the hard-coded `stdcall` in HG2D, SIM1, the gauges, SLEW and the dialogs is gone (from Story 1.9j3)
 
 ### Story 4.4: `fs98win32` kernel and CRT
 
@@ -647,6 +655,7 @@ So that modules have files, time and C library calls that behave as retail's.
 **Given** Story 4.3
 **When** the same CRT built for `win32-retail` runs beside the CD's `MSVCRT.DLL` in a difftest under wine
 **Then** formatting, `rand`, `qsort`, `strtod`/`atof` and `_ftol` match on vectors
+**And** ADVDRV's four and SIM1's three C-runtime thunks, which pass values in x87 registers, have C replacements that match on vectors (from Story 1.9j3)
 **And** files follow AD-10: `C:\FLTSIM98\` over the read-only data root and the user root, case-insensitive lookup, sorted listings, CP1252 names, and a REGEDIT4 registry file in the user root
 **And** every Win32 time call reads the one clock (AD-9)
 **And** `CreateThread` from module code (MULTIP, BOOSTER, UTIL) makes a real OS thread with its own arena stack region and TIB, and the allocator and handle tables pass a multithreaded stress test (AD-9)

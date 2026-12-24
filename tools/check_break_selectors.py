@@ -44,7 +44,7 @@ COUNTS = {}
 # runner -> kind: A [N] names | B COUNT names | K COUNT only | C names | E none | and the special ones named below.
 # bo: the runner has --build-only DIR [CASE...]
 RUNNERS = {}
-for _name in 'analysis controls reality window winmsg mpchat host host_rt g3d panels mdl_crash'.split():
+for _name in 'fe_chain analysis controls reality window winmsg mpchat host host_rt g3d panels mdl_crash'.split():
     RUNNERS[_name + '_breaks.py'] = 'A'
 for _name in 'flights options simsui sim'.split():
     RUNNERS[_name + '_breaks.py'] = 'B'
@@ -273,7 +273,7 @@ def inventory():
     for m in re.finditer(r'^ofs_target\(([\w-]*breaks)\n(.*?)^  \)', text, re.S | re.M):
         cmds = re.findall(r'\[==\[(.*?)\]==\]', m.group(2), re.S)
         firsts[m.group(1)] = cmds[0] if cmds else None
-    if sorted(firsts) != sorted(targets) or len(targets) != 92:
+    if sorted(firsts) != sorted(targets) or len(targets) != 93:
         fail('target inventory: %d breaks targets, %d read' % (len(targets), len(firsts)))
     for name, first in firsts.items():
         if first != 'python3 -B tools/break_select.py --target %s' % name:

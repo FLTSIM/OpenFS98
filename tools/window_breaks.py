@@ -180,6 +180,19 @@ BREAKS = [
     ("stars-wipe", "                M32(edi + 0xce4) = 0;\n                eax = G3D_DRAW(M32(S_STARS));",
      "                eax = G3D_DRAW(M32(S_STARS));"),
 ]
+# the registers +0x20 and +0x5c leave (Story 1.9j2)
+REGISTERS = [
+    ("cofactor-ax", "(uint32_t)CX << 16 | AX;", "(uint32_t)CX << 16 | (AX ^ 2);"),
+    ("cofactor-cx", "(uint32_t)CX << 16 | AX;", "(uint32_t)(CX ^ 1) << 16 | AX;"),
+    ("cofactor-edx", "return (uint64_t)edx << 32", "return (uint64_t)(edx ^ 1) << 32"),
+    ("cofactor-high", '"pushl %eax\\n\\tpushl %ecx\\n\\tcall _cofactors@0', '"pushl %ecx\\n\\tpushl %ecx\\n\\tcall _cofactors@0'),
+    ("cofactor-carry", "btl $0, %eax", "btl $1, %eax"),
+    ("kind-eax", "    return view;", "    return rec;"),
+    ("kind-ecx", "\\tmovl 8(%esp), %ecx\\n1:", "1:"),
+    ("kind-ecx-none", "je 1f\\n\\tmovl 8", "nop\\n\\tmovl 8"),
+    ("kind-edx", "popl %edx\\n\\ttestl", "leal 4(%esp), %esp\\n\\ttestl"),
+]
+BREAKS += REGISTERS
 
 
 def main():

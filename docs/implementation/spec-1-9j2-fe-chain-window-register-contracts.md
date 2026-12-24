@@ -2,7 +2,7 @@
 title: 'Story 1.9j2: FE, CHAIN and WINDOW leave retail''s registers, so the register check passes'
 type: 'refactor'
 created: '2026-12-22'
-status: 'ready-for-dev'
+status: 'done'
 baseline_commit: 'main after 1.9h2b2 and 1.9j1 land (traced at 2744ad472481b87e1ac08f148b1426b04aedab99)'
 route: 'dispatch'
 review_loop_iteration: 2
@@ -47,12 +47,13 @@ Trace: `/media/steve/Data/openfs98/p19j2/trace.md`. The source change there comp
 | --- | --- | --- | --- |
 | state 0x63, kind not 0 | kept | kept | yes |
 | no more files, no rebuild in `begin` | last of: caller's, close leftover, area test | 0 if the last `next_file` multiplies (`206c32c9`); else as it was: caller's, or close leftover | yes |
-| no more files, kind 0, after `begin` reloaded boosters or rebuilt areas | not modelled | not modelled | no; counted |
+| no more files, kind 0, after `begin` reloaded boosters or rebuilt areas | with a file in an area, the area test; else what the rebuild's last service (FACIL `+0x2c`) left | with areas, 0; with none, that service's | yes. Boosters alone never show: the area walk or the rebuild comes after them |
 | block too big or fits, file open | close leftover | close leftover | yes |
 | kind not 0, state 2 or 3, no file open | unknown | unknown | no; counted. Retail's host ends the game here; only the harness gets this far |
 
 - `next_file` skips the multiplication when the area index is at or past the area count (`206c32be`), whether or not areas exist.
-- Both excluded paths are recorded in `docs/modules/fe.md` and `docs/open-differences.md`. Their results and output bytes are still compared.
+- The one excluded path (no file open) is recorded in `docs/modules/fe.md` and `docs/open-differences.md`. Its result and output bytes are still compared.
+- **Decided (2026-12-23, user):** the registers of `+0x40` after a rebuild are compared with the CD.
 - **Leftovers are captured from the call,** never computed or written as constants.
 - **The captured pair lives on the adapter's stack,** one per call, in FE and in CHAIN. BOOSTER's thread also calls FE. Only `+0x40`'s own closes capture.
 - Results, side effects, call order and the FE-40-CONVENTION rotation do not change.
@@ -104,16 +105,21 @@ Trace: `/media/steve/Data/openfs98/p19j2/trace.md`. The source change there comp
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] Harnesses first: one call wrapper seeds eax, ecx and edx and records all three and carry. Every CHAIN remove goes through it, callback removes included. On the unchanged DLLs each harness must fail.
-- [ ] Seeds and stub leftovers come from the scenario number and restart for each side. Host `+0x140` and `+0x21c` stubs leave values that vary by call in directed cases. Normal `chaindiff` runs keep the CD `memmove`'s values (edx 0; ecx the dword count under 8, else 0).
-- [ ] Directed cases: every compared row above; no areas for `+0x28` and `+0x2c` after a rebuild that finds none; `+0x50` with the area count as its area index and areas present, then `+0x40` with kind 1 (both registers kept).
-- [ ] `fediff` decides an excluded `+0x40` path from the result and values read before the call, never from the registers. Rebuild: kind 0, result 0, and GLOBAL `+0x444` has a bit of 0x31 or the area count is 0. No file: kind not 0, state 2 or 3, no file open.
-- [ ] Source as in the sketch; `keep_entries.txt` rows; break rows, with one small new runner for FE and CHAIN.
-- [ ] `reg_contracts`: a required-slot list for the default runs, the nine slots, and with 900 passes WINDOW `+0x34 38 3c 40 48 84`. A missing one exits 1. Default 900 passes with a 300 s limit per game, as `frames_many.sh` uses.
-- [ ] Docs: `open-differences.md`, `retail-bugs.md` CHAIN-1, `modules/{chain,fe,window}.md`, `tools.md`, `deferred-work.md`, `epics.md`.
+- [x] Harnesses first: one call wrapper seeds eax, ecx and edx and records all three and carry. Every CHAIN remove goes through it, callback removes included. On the unchanged DLLs each harness must fail.
+- [x] Seeds and stub leftovers come from the scenario number and restart for each side. Host `+0x140` and `+0x21c` stubs leave values that vary by call in directed cases. Normal `chaindiff` runs keep the CD `memmove`'s values (edx 0; ecx the dword count under 8, else 0).
+- [x] Directed cases: every compared row above; no areas for `+0x28` and `+0x2c` after a rebuild that finds none; `+0x50` with the area count as its area index and areas present, then `+0x40` with kind 1 (both registers kept).
+- [x] `fediff` decides an excluded `+0x40` path from the result and values read before the call, never from the registers. Rebuild: kind 0, result 0, and GLOBAL `+0x444` has a bit of 0x31 or the area count is 0. No file: kind not 0, state 2 or 3, no file open.
+- [x] Source as in the sketch; `keep_entries.txt` rows; break rows, with one small new runner for FE and CHAIN.
+- [x] `reg_contracts`: a required-slot list for the default runs, the nine slots, and with 900 passes WINDOW `+0x34 38 3c 40 48 84`. A missing one exits 1. Default 900 passes with a 300 s limit per game, as `frames_many.sh` uses.
+- [x] Docs: `open-differences.md`, `retail-bugs.md` CHAIN-1, `modules/{chain,fe,window}.md`, `tools.md`, `deferred-work.md`, `epics.md`.
 
 **Acceptance Criteria:**
 - **Register check:** the default run exits 0: every flight `same` and run to its last pass, every required slot compared on both sides, no BREAKS. A BREAK sent to another slice under question 5 must be named.
+  - *Result 2026-12-22: the default run still exits 1, and does so until 1.9j5a.* FE, CHAIN and WINDOW have no BREAKS. Three remain in other modules, all owned by slice 1.9j5a: ACONTAIN `+0x3c` edx, DYNAMIC `+0x18` ecx and REALITY `+0x1c` eax. `reg_contracts.py` has no exception for them.
+  - *Result 2026-12-23 (fe.c `2681a2e1`):* FE, CHAIN and WINDOW, four flights, 900 passes: exit 0. FE `+0x30` and `+0x44` got register adapters too (question 5): each kept a register only by the compiler's choice.
+  - *Result 2026-12-23, after the third review (fe.c `83b59e8e`):* the same exit 0, with FE's calls also compared one by one.
+  - *Result 2026-12-23, after the fourth review (fe.c `2665f001`):* the same exit 0; each of FE's calls is checked against what the CD defines of its registers, and leftovers against the import that call made.
+  - **Decided (2026-12-23, user):** in place of "Only `+0x40`'s own closes capture": `+0x18`, `+0x30`, `+0x44` and `+0x50` capture what their own services leave too. The pair stays on the adapter's stack, one per call, for all of them.
 - **Difftests:** `fegriddiff-run`, `fediff-run`, `fesldiff-run`, `chaindiff-run` and `windowdiff-run` keep the counts in `docs/tools.md`, 0 differ, with eax, ecx, edx and carry compared.
 - **Coverage:** each path, each excluded path and the number of register comparisons is printed for both sides. The two sides are equal, and no compared path is 0.
 - **Every entry accounted for:** `docs/open-differences.md` lists all 68 Linkage entries (FE 31, CHAIN 5, WINDOW 32, init and deinit included) against the final 900-pass run. Each is called there, or compared by a named difftest with a non-zero count on both sides, or excluded with its reason.

@@ -463,3 +463,12 @@
 - source_spec: `docs/implementation/spec-1-9j3-last-register-entries-native-bodies.md`
   summary: Story 4.3 takes the hard-coded `stdcall` of the ABI-off build, and Story 4.4 the seven C-runtime thunks of ADVDRV and SIM1.
   evidence: `/media/steve/Data/openfs98/p19j34/trace-j3.md`.
+
+## Deferred from: Story 3.2a1 (2026-12-23)
+
+- source_spec: `docs/implementation/spec-3-2-version-switch.md`
+  summary: Stories 3.2b and 3.2c: the retail addresses that the harnesses compute as a loaded module plus an offset (`WORD(images[side], 0x38)`, `cur->image + 0x...`) have no check. Take them module by module when its harness is switched to 446. `tools/computed_addresses.py` covers `src/` only, and not offsets known at run time, accesses that the optimiser removed, the host's runtime (it reaches the image through a pointer) or images of something else than `.data`.
+  evidence: about 2,400 distinct expressions with 673 base names in the harnesses of the 11 changed modules, counted by a pattern (`/media/steve/Data/openfs98/p32a1code/proto/size4.py`).
+- source_spec: `docs/implementation/spec-3-2-version-switch.md`
+  summary: Story 3.2c: 12 addresses of HG2D's text drawing (`0x207949b0` to `0x207949d3`, `0x207949dd`) have no place in 446, whose `0x20731480` is changed. Settle them before 3.2c closes; none of the 12 rows may remain (decided 2026-12-23, user).
+  evidence: the *no place* rows of `tools/address_map_446.tsv` that say 3.2c, with their uses.

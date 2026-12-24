@@ -1470,12 +1470,12 @@ against ours (Story 3.1b). Functions not listed have the same instructions. The 
 | --- | --- | --- | --- | --- | --- |
 | code | `0x207e1a80` | `0x207f1ad0` | main_kb_trim | Copies through 0x207f1a80, so a two-byte character is copied whole; 418 copied only its first byte | none |
 | code | `0x207e1af0` | `0x207f1b60` | kneeboard field split | Copies through 0x207f1a80, so a two-byte character in front of the separator is copied whole; 418 copied only its first byte | none |
-| code | `0x207e1b80` | `0x207f1bf0` | kneeboard window routine | Operands of two reads commuted; no effect | none |
+| code | `0x207e1b80` | `0x207f1bf0` | kb_window | Operands of two reads commuted; no effect | none |
 | code | `0x207e2b60` | `0x207f2bd0` | clock_load | Season moved by 2 (mod 4) when the latitude, GLOBAL +0x564, is negative | southern-hemisphere season |
 | code | `0x207e2c80` | `0x207f2d10` | clock_apply | The same | southern-hemisphere season |
 | code | `0x207e4ef0` | `0x207f4fa0` | en_apply | Keeps GLOBAL +0xaf0 across the exchange unless .data+0xb50 is set | fixed or variable prop |
-| code | `0x207f0eb0` | `0x20800f80` | lb_write | Drops a lead byte that lost its second byte | none |
-| code | `0x207f75b0` | `0x208076a0` | main_start | When string 0xc000 begins with "1", copies .data+0x6466/+0x6468 to +0x6ce2/+0x6ce4 and zeroes +0x6cec; the rest is register order | none |
+| code | `0x207f0eb0` | `0x20800f80` | lb_write | In a title made from the file name, means to drop a lead byte that lost its second byte. The byte it tests first, .data+0x8f16, lies behind the buffer and no instruction writes it, so the repair never runs | none |
+| code | `0x207f75b0` | `0x208076a0` | main_start | When string 0xc000 begins with "1", copies .data+0x6466/+0x6468 to +0x6ce2/+0x6ce4 and zeroes +0x6cec: menu item 0x1606 and its submenu become item 0x1665. The English language file has no such string. The rest is register order | none |
 | code | `0x207fa7b1` | `0x2080a8e1` | radio_mask | New reception volumes. In the lowest class (record +0x20 up to 0x19) above height 0xb50 the outer edge 0x1458c has slope 0xfffe7cc1, in FE's gate 0xfffcf621; at 418 the two agreed (0xfd34, 0xfff0cf49). MAIN-20 is still there | VOR and ILS volumes |
 | added | - | `0x207f1a80` | kneeboard character copy | Copies one character, two bytes after a lead byte, and moves both pointers past it | none |
 | data | `0x20804201` | `0x20814201` | build number in the saved-flight version (0x1 bytes) | 6,10,418 becomes 6,10,446 (0x1a2 to 0x1be) | none |

@@ -1,0 +1,509 @@
+module	kind	at418	at446	a418	a446	size	map	uses	why
+CONTROLS	pin			0x20678135	0x20679f65				THROTTLE1_SET entry of the event table, 0x20673c29 and 0x2067493f; p31-CONTROLS.md line 40 (rewritten handler)
+CONTROLS	pin			0x20678142	0x2067a03f				THROTTLE2_SET entry of the event table, 0x20673c3d and 0x20674953; p31-CONTROLS.md line 40 (rewritten handler)
+CONTROLS	pin			0x2067814f	0x2067a119				THROTTLE3_SET entry of the event table, 0x20673c51 and 0x20674967; p31-CONTROLS.md line 40 (rewritten handler)
+CONTROLS	pin			0x2067815c	0x2067a1f3				THROTTLE4_SET entry of the event table, 0x20673c65 and 0x2067497b; p31-CONTROLS.md line 40 (rewritten handler)
+FE	pin			0x206d133c	0x206e234c				the once flag of 0x206c67a0 / 0x206d6940: mov eax,flag at 0x206c67a0 and 0x206d6940; 0x206e2350, next to it, is 0x206d1340 (push at 0x206c6cbf, 0x206d6ebf)
+G3D	pin			0x206ec95c	0x206fc933				mov ax,[ebp+8], third instruction of the changed function, in both files
+G3D	pin			0x206ecf10	0x206fcefd				mov ax,[ebp+8], third instruction of the changed function, in both files
+G3D	pin			0x206f0d71	0x20700e11				mov ax,[ebp+8], third instruction of the changed function, in both files
+G3D	pin			0x206f127a	0x20701330				mov ax,[ebp+8], third instruction of the changed function, in both files
+G3D	pin			0x206ff4d2	0x2070f4ea				mov eax,[ebx*4+T] at 0x206eabd8 and 0x206fab98, in changed 0x206ea8b2 / 0x206fa872
+G3D	pin			0x206ff4e2	0x2070f4fa				mov eax,[ebx*4+T] at 0x206eabc2 and 0x206fab82, same functions
+HG2D	pin			0x2073bf7c	0x2074bb70				the table itself, read by mov eax,[ebp*4+T] at 0x2073bf22 and 0x2074bb16; p31's matcher starts the 418 'function' at the table and the 446 one after it
+HG2D	pin			0x2074435c	0x20753f50				the table itself, read by mov eax,[ebp*4+T] at 0x207442cd and 0x20753ec1; p31's matcher starts the 418 'function' at the table and the 446 one after it
+HG2D	pin			0x2074663c	0x20756230				the table itself, read by mov eax,[ebp*4+T] at 0x207465ad and 0x207561a1; p31's matcher starts the 418 'function' at the table and the 446 one after it
+HG2D	pin			0x2074717c	0x20756d70				the table itself, read by mov eax,[ebp*4+T] at 0x207470ed and 0x20756ce1; p31's matcher starts the 418 'function' at the table and the 446 one after it
+HG2D	pin			0x2075dd9c	0x2076d9a8				jump table: operand at 0x2075dd27 and 0x2076d933
+HG2D	pin			0x2075de20	0x2076da2c				jump target at 0x2075de1c and 0x2076da28; p31 cut the 446 function 0x84 bytes too early
+HG2D	pin			0x2076c208	0x2077be2c				jump target at 0x2076c1a4 and 0x2077bdc8; p31 cut the 446 function 0x84 bytes too early
+HG2D	pin			0x2077de26	0x2078da5c				the table itself, read by mov eax,[ebp*4+T] at 0x2077dd79 and 0x2078d9af; p31's matcher starts the 418 'function' at the table and the 446 one after it
+HG2D	pin			0x20782e9c	0x20792ad8				jump table: operand at 0x20782e03 and 0x20792a3f
+HG2D	pin			0x20782f20	0x20792b5c				jump target at 0x20782f1c and 0x20792b58; p31 cut the 446 function 0x84 bytes too early
+HG2D	pin			0x2078d638	0x2079d2cf				third of the four idiv in 0x2078d370 and 0x2079cfb0. The divisor is EDI at 418 and ESI at 446: the handler must read ESI
+HG2D	pin			0x2078da30	0x2079d730				hg2d_device_commit (delta-HG2D.md:22); one table entry (0x2078c74a / 0x2079c38a) takes the added 0x2079d440 instead
+HG2D	pin			0x2078f7d0	0x2079f4e0				start of the changed function; p31-HG2D.md; its last neighbours on both sides are paired
+HG2D	pin			0x20797f48	0x207a7860	0x4			read then written at 0x2078f7d0, 0x2078f7ef and 0x2079f4e6, 0x2079f504; p31's other vote, 0x207a200c, is a new read in the changed function
+HOST	pin			0x4180c0	0x4180c0				push at 0x40a58b and 0x40a59d, in changed 0x40a510 / 0x40a530
+MAIN	pin			0x207e1a80	0x207f1ad0				main_kb_trim, rewritten to use the added 0x207f1a80 (delta-MAIN.md:10-11); read in both files
+MAIN	pin			0x207f2cd2	0x20802dc2				the code pointer at .data+0x479e in both files
+MAIN	pin			0x207f8eb0	0x20808fe0				daylight table in .text (DST_TABLE): operand at 0x207f98cb and 0x208099fb; its 30 bytes are equal
+MULTIP	pin			0x20853c2b	0x20863feb				both call the same function (0x2085aea0, 0x2086b5a0), and the jump tables at 0x20853c88 and 0x20864058 lead there; 446 puts two calls after it
+MULTIP	pin			0x2085d174	0x2086e174				three reads and writes at 0x2085a211..23f and 0x2086a911..93f; the fourth, push at 0x2085a245, reads the next field at 446: MULTI-7 fixed
+ADVDRV	no place			0x20611234	0x20611214			tools/check_data_image.py: listcase("ADVDRV", on_first(lambda l, o: sub_nth(l, last_hex(l), "0x20611234")),	a made-up address in a self-test (check_data_image.py)
+ADVDRV	neither			0x20612bad					switch case of the changed 0x20612a70
+ADVDRV	neither			0x20612bbc					jump table of the changed 0x20612a70
+ADVDRV	unverified			0x20612b46	0x20612bd5				read: the last slot of both jump tables (0x20612bcc, 0x20612c60), the same instructions; nothing here proves where its last jump leads, 0x20612a9a and 0x20612b01, both the jump through the table
+CONTROLS	check only			0x206712e6	0x206712e6				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206712f0	0x206712f0				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206712f9	0x206712f9				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671302	0x20671302				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067130b	0x2067130b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671314	0x20671314				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671326	0x20671326				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671338	0x20671338				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067133e	0x2067133e				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671343	0x20671343				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067134b	0x2067134b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067135a	0x2067135a				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671367	0x20671367				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067137a	0x2067137a				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671381	0x20671381				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067138a	0x2067138a				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671390	0x20671390				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067139c	0x2067139c				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206713a0	0x206713a0				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206713ad	0x206713ad				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206713bc	0x206713bc				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206713c9	0x206713c9				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206713cd	0x206713cd				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206713d1	0x206713d1				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206713db	0x206713db				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206713ec	0x206713ec				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206713f0	0x206713f0				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206713fc	0x206713fc				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067140c	0x2067140c				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671418	0x20671418				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067142b	0x2067142b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067143d	0x2067143d				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067144c	0x2067144c				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671461	0x20671461				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671478	0x20671478				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671482	0x20671482				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671490	0x20671490				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067149a	0x2067149a				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206714a2	0x206714a2				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206714ad	0x206714ad				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206714b7	0x206714b7				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206714bf	0x206714bf				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206714d3	0x206714d3				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206714da	0x206714da				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206714ea	0x206714ea				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206714fa	0x206714fa				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671503	0x20671503				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671511	0x20671511				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671519	0x20671519				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671527	0x20671527				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067152f	0x2067152f				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671543	0x20671543				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067154b	0x2067154b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671559	0x20671559				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671564	0x20671564				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671571	0x20671571				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671576	0x20671576				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067157e	0x2067157e				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671586	0x20671586				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067158e	0x2067158e				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671596	0x20671596				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067159e	0x2067159e				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206715a6	0x206715a6				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206715ae	0x206715ae				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206715b6	0x206715b6				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206715be	0x206715be				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206715d3	0x206715d3				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206715e6	0x206715e6				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206715f9	0x206715f9				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067160b	0x2067160b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067161e	0x2067161e				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671631	0x20671631				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671641	0x20671641				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671652	0x20671652				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671665	0x20671665				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671678	0x20671678				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067168a	0x2067168a				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067169d	0x2067169d				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206716b0	0x206716b0				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206716c0	0x206716c0				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206716d1	0x206716d1				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206716de	0x206716de				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206716ec	0x206716eb				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671700	0x206716ff				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671714	0x20671713				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671728	0x20671727				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067173c	0x2067173b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671751	0x20671750				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671766	0x20671765				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067177b	0x2067177a				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671790	0x2067178f				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206717a5	0x206717a4				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206717ba	0x206717b9				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206717cf	0x206717ce				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206717e4	0x206717e3				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206717f0	0x206717ef				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206717fb	0x206717fa				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671805	0x20671804				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671814	0x20671813				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671822	0x20671821				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067182f	0x2067182e				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067183b	0x2067183a				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671843	0x20671842				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067184c	0x2067184b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067185c	0x2067185b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067186c	0x2067186b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067187e	0x2067187d				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671890	0x2067188f				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206718a3	0x206718a2				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206718b0	0x206718af				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206718bd	0x206718bc				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206718ca	0x206718c9				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206718d7	0x206718d6				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206718e3	0x206718e2				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206718ee	0x206718ed				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206718f8	0x206718f7				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671906	0x20671905				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671917	0x20671916				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671920	0x2067191f				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067192a	0x20671929				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067193c	0x2067193b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671949	0x20671948				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067195c	0x2067195b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671967	0x20671966				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671977	0x20671976				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671981	0x20671980				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671990	0x2067198f				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067199a	0x20671999				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206719ac	0x206719ab				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206719b6	0x206719b5				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206719c2	0x206719cf				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206719cf	0x20671a56				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206719da	0x20671a61				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206719e4	0x20671a6b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206719f0	0x20671a77				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206719fd	0x20671a84				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671a09	0x20671a90				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671a15	0x20671a9c				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671a21	0x20671aa8				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671a2d	0x20671ab4				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671a39	0x20671ac0				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671a49	0x20671ad0				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671a54	0x20671adb				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671a61	0x20671ae8				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671a6a	0x20671af1				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671a72	0x20671af9				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671a77	0x20671afe				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671a7d	0x20671b04				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671a84	0x20671b0b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671a8d	0x20671b14				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671a9b	0x20671b22				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671aab	0x20671b32				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671abb	0x20671b42				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671acb	0x20671b52				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671ada	0x20671b61				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671ae4	0x20671b6b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671af0	0x20671b77				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671afb	0x20671b82				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671b0e	0x20671b95				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671b1f	0x20671ba6				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671b31	0x20671bb8				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671b40	0x20671bc7				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671b4d	0x20671bd4				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671b5b	0x20671be2				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671b6f	0x20671bf6				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671b85	0x20671c0c				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671b94	0x20671c1b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671ba1	0x20671c28				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671baf	0x20671c36				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671bbb	0x20671c42				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671bc6	0x20671c4d				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671bd1	0x20671c58				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671bdc	0x20671c63				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671bee	0x20671c75				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671c00	0x20671c87				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671c12	0x20671c99				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671c22	0x20671ca9				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671c34	0x20671cbb				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671c47	0x20671cce				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671c56	0x20671cdd				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671c64	0x20671ceb				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671c74	0x20671cfb				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671c8a	0x20671d11				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671c9a	0x20671d21				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671ca8	0x20671d2f				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671cb4	0x20671d3b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671cc1	0x20671d48				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671cce	0x20671d55				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671ce1	0x20671d68				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671cee	0x20671d75				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671cfb	0x20671d82				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671d11	0x20671d98				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671d26	0x20671dad				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671d3d	0x20671dc4				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671d4f	0x20671dd6				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671d60	0x20671de7				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671d76	0x20671dfd				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671d8b	0x20671e12				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671d98	0x20671e1f				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671da4	0x20671e2b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671db0	0x20671e37				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671dbe	0x20671e45				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671dcc	0x20671e53				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671dda	0x20671e61				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671de7	0x20671e6e				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671df9	0x20671e80				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671e02	0x20671e89				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671e0c	0x20671e93				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671e17	0x20671e9e				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671e2d	0x20671eb4				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671e44	0x20671ecb				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671e56	0x20671edd				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671e6a	0x20671ef1				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671e7c	0x20671f03				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671e8f	0x20671f16				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671e9e	0x20671f25				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671ead	0x20671f34				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671ebc	0x20671f43				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671ecb	0x20671f52				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671eda	0x20671f61				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671eed	0x20671f74				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671efb	0x20671f82				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671f0b	0x20671f92				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671f1b	0x20671fa2				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671f2b	0x20671fb2				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671f3b	0x20671fc2				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671f4b	0x20671fd2				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671f5b	0x20671fe2				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671f6f	0x20671ff6				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671f7e	0x20672005				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671f8f	0x20672016				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671f9d	0x20672024				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671fab	0x20672032				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671fb9	0x20672040				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671fc7	0x2067204e				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671fd2	0x20672059				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671fdb	0x20672062				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671fe3	0x2067206a				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671fed	0x20672074				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20671ff7	0x2067207e				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672001	0x20672088				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067200f	0x20672096				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067201d	0x206720a4				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672036	0x206720bd				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067204f	0x206720d6				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672068	0x206720ef				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672081	0x20672108				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672099	0x20672120				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206720b1	0x20672138				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206720c9	0x20672150				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206720e1	0x20672168				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206720f9	0x20672180				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672110	0x20672197				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672128	0x206721af				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672140	0x206721c7				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672158	0x206721df				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672170	0x206721f7				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672187	0x2067220e				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067219c	0x20672223				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206721b1	0x20672238				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206721c6	0x2067224d				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206721db	0x20672262				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206721ef	0x20672276				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206721f9	0x20672280				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067220d	0x20672294				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672219	0x206722a0				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672227	0x206722ae				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672234	0x206722bb				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672243	0x206722ca				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672255	0x206722dc				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672266	0x206722ed				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672278	0x206722ff				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067228c	0x20672313				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067229d	0x20672324				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206722b0	0x20672337				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206722c3	0x2067234a				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206722d7	0x2067235e				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206722ea	0x20672371				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206722fe	0x20672385				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672315	0x2067239c				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067232b	0x206723b2				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067233d	0x206723c4				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672350	0x206723d7				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672364	0x206723eb				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672372	0x206723f9				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672381	0x20672408				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067238b	0x20672412				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067239a	0x20672421				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206723a9	0x20672430				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206723b8	0x2067243f				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206723c8	0x2067244f				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206723d8	0x2067245f				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206723e5	0x2067246c				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206723f2	0x20672479				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206723ff	0x20672486				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067240c	0x20672493				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672422	0x206724a9				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672438	0x206724bf				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672447	0x206724ce				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672460	0x206724e7				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672479	0x20672500				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067248a	0x20672511				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x2067249e	0x20672525				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206724ad	0x20672534				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206724bc	0x20672543				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206724ca	0x20672551				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206724d8	0x2067255f				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206724e7	0x2067256e				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206724f6	0x2067257d				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672504	0x2067258b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672512	0x20672599				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672522	0x206725a9				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672532	0x206725b9				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672541	0x206725c8				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672550	0x206725d7				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672558	0x206725df				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672569	0x206725f0				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672571	0x206725f8				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672579	0x20672600				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672581	0x20672608				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672589	0x20672610				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672591	0x20672618				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x20672599	0x20672620				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206725a1	0x20672628				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206725a9	0x20672630				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206725b1	0x20672638				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206725c4	0x2067264b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206725d4	0x2067265b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206725e4	0x2067266b				the name of an event, a string in .text; the event table points to it
+CONTROLS	check only			0x206725f9	0x2067330f				the event table itself; only the word in front of it names it
+CONTROLS	check only			0x20674b0f	0x206768f1				handler of EGT down, rewritten for every engine
+CONTROLS	check only			0x20674f29	0x20676d1d				the start of a handler; the event table leads there
+CONTROLS	check only			0x2067510d	0x20676f02				handler of EGT up, rewritten for every engine
+CONTROLS	check only			0x206754c0	0x206772c7				the start of a handler; the event table leads there
+CONTROLS	check only			0x2067570a	0x20677520				the start of a handler; the event table leads there
+CONTROLS	check only			0x206758b2	0x206776c8				the start of a handler; the event table leads there
+CONTROLS	check only			0x20675925	0x206776ff				no call: an e8 byte inside another instruction
+CONTROLS	operand	0x20673b25	0x2067483b	0x20675e12	0x20677bec		0x20677c00		read: the AP_HDG_HOLD_ON entry has a new handler
+CONTROLS	operand	0x20673b39	0x2067484f	0x20675e97	0x20677c85		0x20677c99		read: the AP_ALT_HOLD_ON entry has a new handler
+CONTROLS	check only			0x2067657c	0x2067837e				no call: an e8 byte inside another instruction
+CONTROLS	neither			0x20676e3f					start of a changed function; only calls in changed code name it
+CONTROLS	check only			0x20677204	0x20678f73				no call: an e8 byte inside another instruction
+CONTROLS	check only			0x20677293	0x20679002				no call: an e8 byte inside another instruction
+CONTROLS	check only			0x206776b4	0x20679423				no call: an e8 byte inside another instruction
+CONTROLS	check only			0x206776be	0x2067942d				no call: an e8 byte inside another instruction
+CONTROLS	check only			0x206776c8	0x20679437				no call: an e8 byte inside another instruction
+CONTROLS	check only			0x206776d2	0x20679441				no call: an e8 byte inside another instruction
+CONTROLS	check only			0x206776dc	0x2067944b				no call: an e8 byte inside another instruction
+CONTROLS	check only			0x206776e6	0x20679455				no call: an e8 byte inside another instruction
+CONTROLS	check only			0x206776f2	0x20679461				no call: an e8 byte inside another instruction
+CONTROLS	neither			0x20678169					throttle_set, removed by 446; the equal shape at 0x2067ac98 is another function
+FE	check only			0x206c6910	0x206d6ad0				start of a function; only calls in changed code name it
+G3D	check only			0x206e520b	0x206f51cb,0x206f520b				no call: an e8 byte inside another instruction
+G3D	no place			0x206e7009				tools/difftest/g3ddiff.c: enum { SHADED_CROSS_RETURN = 0x206eb949, SHADED_COUNT_RESTORE = 0x206e7009,	446 counts with loop, 418 with dec cx and jne: no counterpart. Obligation of Story 3.4
+G3D	no place			0x206e700c				tools/difftest/g3ddiff.c: context->Eip = 0x206e700c;	446 counts with loop, 418 with dec cx and jne: no counterpart. Obligation of Story 3.4
+G3D	no place			0x206e700e				tools/difftest/g3ddiff.c: SHADED_COUNT_BRANCH = 0x206e700e };	446 counts with loop, 418 with dec cx and jne: no counterpart. Obligation of Story 3.4
+G3D	no place			0x206e8000	0x206f7fc9			tools/g3d_breaks.py: (0x206e6caa, 0, 1, ((0, 0x206e8000, 0x206e0000), (1, 0x206e0002, 0x206e0000))),	a number inside a break's text (g3d_breaks.py)
+G3D	no place			0x206e9234	0x206f91f4			tools/g3d_program_witnesses.json: "206e9234", | tools/g3d_program_witnesses.json: "206e9234", | tools/g3d_program_witnesses.json: "206e9234", | tools/g3d_program_witnesses.json: "206e9234",	an observed colour word of our module (g3d_program_witnesses.json), no address
+G3D	check only			0x206eaf09	0x206faedb				start of a changed function; one call leads there
+G3D	check only			0x206f05cb	0x2070066f				start of a changed function; one call leads there
+G3D	no place			0x206f1a03	0x20701acf			tools/g3d_breaks.py: ' FLAT_EDGE(0x206f1a03, 0);', | tools/g3d_breaks.py: ' FLAT_EDGE(0x206f1a03, 4);'),	a number inside a break's text (g3d_breaks.py)
+G3D	check only			0x206f2900	0x20702900,0x207029c0				no call: an e8 byte inside another instruction
+HG2D	neither			0x207315a2					start of a function; only calls in changed code name it
+HG2D	check only			0x207332b8	0x20742ea8				no call: an e8 byte inside another instruction
+HG2D	check only			0x20756bbb	0x207667b5,0x207667c1				no call: an e8 byte inside another instruction
+HG2D	check only			0x20757efe	0x20767af8,0x20767b04				no call: an e8 byte inside another instruction
+HG2D	check only			0x2077a9aa	0x2078a5d4,0x2078a5e0				no call: an e8 byte inside another instruction
+HG2D	check only			0x2077bfe9	0x2078bc13,0x2078bc1f				no call: an e8 byte inside another instruction
+HG2D	no place			0x20784d68	0x207949a4			tools/hg2d_breaks.py: ('plane span selector', 'if (WORD(0x402c) == 0x20784d69)', 'if (WORD(0x402c) == 0x20784d68)'),	a number inside a break's text (hg2d_breaks.py)
+HG2D	no place			0x2078a000	0x20799c40			tools/difftest/hg2d_init_suite.inc: uint32_t expected = side ? WORD(images[side], 0x38 + 0x4c) & 0xfffff000u : 0x2078a000;	a page address (hg2d_init_suite.inc); take it from the mapped function
+HG2D	neither			0x2078c7d0					start of a function; only calls in changed code name it
+HG2D	neither			0x2078c7f0					start of a function; only calls in changed code name it
+HG2D	check only			0x2078cc50	0x2079c868				jump table of the changed 0x2078c800
+HG2D	unverified			0x2078d638	0x2079d2cf				read: the same divide, but 446 divides by ESI, not EDI; pinned
+HG2D	operand	0x2078c74a	0x2079c38a	0x2078da30	0x2079d440		0x2079d730		read: one table entry takes the added 0x2079d440
+HG2D	unverified			0x2078f7d0	0x2079f4e0				read: start of the changed function; pinned
+HG2D	no place			0x207949b0				src/hg2d/hg2d_draw.inc: WORD(0x29b0) += width + 1; | src/hg2d/hg2d_draw.inc: WORD(0x29b0) -= total >> 1; | src/hg2d/hg2d_draw.inc: WORD(0x29b0) = x; | src/hg2d/hg2d_draw.inc: x = WORD(0x29b0);	3.2c: a variable of the changed text drawing 0x20731480
+HG2D	no place			0x207949b4				src/hg2d/hg2d_draw.inc: WORD(0x29b4) -= 6; | src/hg2d/hg2d_draw.inc: WORD(0x29b4) = y; | src/hg2d/hg2d_draw.inc: y = WORD(0x29b4);	3.2c: a variable of the changed text drawing 0x20731480
+HG2D	no place			0x207949b8				src/hg2d/hg2d_draw.inc: WORD(0x29b8) = SURFACE_WORD(surface, 4); | src/hg2d/hg2d_draw.inc: if ((int32_t)x >= 0 && (int32_t)(x + 8) < (int32_t)WORD(0x29b8) &&	3.2c: a variable of the changed text drawing 0x20731480
+HG2D	no place			0x207949bc				src/hg2d/hg2d_draw.inc: (int32_t)y >= 0 && (int32_t)(y + 12) < (int32_t)WORD(0x29bc)) { | src/hg2d/hg2d_draw.inc: WORD(0x29bc) = SURFACE_WORD(surface, 8);	3.2c: a variable of the changed text drawing 0x20731480
+HG2D	no place			0x207949c0				src/hg2d/hg2d_draw.inc: WORD(0x29c0) = ADDRESS(surface);	3.2c: a variable of the changed text drawing 0x20731480
+HG2D	no place			0x207949c4				src/hg2d/hg2d_draw.inc: WORD(0x29c4) = SURFACE_WORD(surface, 0xc); | src/hg2d/hg2d_draw.inc: pixel = POINTER(ADDRESS(pixel) + WORD(0x29c4) * 2); | src/hg2d/hg2d_draw.inc: pixel = POINTER(ADDRESS(pixel) + WORD(0x29c4));	3.2c: a variable of the changed text drawing 0x20731480
+HG2D	no place			0x207949c8				src/hg2d/hg2d_draw.inc: WORD(0x29c8) = width;	3.2c: a variable of the changed text drawing 0x20731480
+HG2D	no place			0x207949cc				src/hg2d/hg2d_draw.inc: WORD(0x29b0) += width + 1; | src/hg2d/hg2d_draw.inc: WORD(0x29cc) = source; | src/hg2d/hg2d_draw.inc: WORD(0x29cc)++; | src/hg2d/hg2d_draw.inc: while ((code = *(uint8_t *)POINTER(WORD(0x29cc))) != 0) {	3.2c: a variable of the changed text drawing 0x20731480
+HG2D	no place			0x207949d0				src/hg2d/hg2d_draw.inc: HALF(0x29d0) = (uint16_t)flags;	3.2c: a variable of the changed text drawing 0x20731480
+HG2D	no place			0x207949d2				src/hg2d/hg2d_draw.inc: total += (BYTE(glyph) & 15) + 1;	3.2c: the font table of the changed text drawing 0x20731480
+HG2D	no place			0x207949d3				src/hg2d/hg2d_draw.inc: if (bits & (0x80 >> column)) pixel[column] = colour;	3.2c: the font table of the changed text drawing 0x20731480
+HG2D	no place			0x207949dd				src/hg2d/hg2d_draw.inc: if (bits & (0x80 >> column)) pixel[column] = colour;	3.2c: the font table of the changed text drawing 0x20731480
+HG2D	no place			0x2079509f				src/hg2d/hg2d_palette.inc: BYTE(0x36c4 + index) = BYTE(0x30a2 + index);	the compiler starts the palette loop 3 bytes in front; the source reads from 0x207952e2 on
+HG2D	unverified			0x20797f48	0x207a7860	0x4			the dword that only the changed 0x2078f7d0 reads and writes (0x2078f7ef and 0x2079f504); pinned with its 4 bytes
+MAIN	unverified			0x207e1a80	0x207f1ad0				main_kb_trim, rewritten; pinned
+MAIN	check only			0x207e6d65	0x207f6e35				no call: an e8 byte inside another instruction
+MAIN	check only			0x207f412d	0x2080421d				no call: an e8 byte inside another instruction
+MAIN	check only			0x207f4492	0x20804582				no call: an e8 byte inside another instruction
+MULTIP	neither			0x20852d20					start of a function; only calls in changed code name it
+MULTIP	neither			0x20852dc0					start of a function; only calls in changed code name it
+MULTIP	neither			0x20853000					start of a function; only calls in changed code name it
+MULTIP	neither			0x208539f0					start of a function; only calls in changed code name it
+MULTIP	check only			0x20853c68	0x20864038				jump table of the changed 0x20853c10
+MULTIP	check only			0x20853c90	0x20864060				byte table of the changed 0x20853c10
+MULTIP	check only			0x208563c0	0x208667c0				start of a changed function; one call leads there
+MULTIP	check only			0x20856460	0x20866860				start of a changed function; one call leads there
+MULTIP	neither			0x208565e0					start of a function; only calls in changed code name it
+MULTIP	neither			0x20856640					start of a function; only calls in changed code name it
+MULTIP	operand	0x2085a246	0x2086a946	0x2085d174	0x2086e178		0x2086e174		read: MULTI-7 fixed, it takes the next field
+HOST	check only			0x401150	0x401150				start of a changed function; one call leads there
+HOST	check only			0x40231c	0x40231c,0x40232c				no operand: bytes of a constant that look like an address
+HOST	check only			0x404000	0x404000,0x404020				no operand: bytes of a constant that look like an address
+HOST	check only			0x4046c7	0x4046c7,0x4046e7				no operand: bytes of a constant that look like an address
+HOST	no place			0x408560	0x408580			tools/hostdis.py: Usage: tools/hostdis.py <lo_va> <hi_va> e.g. tools/hostdis.py 0x408530 0x408560	an example in the usage text of hostdis.py
+HOST	check only			0x40c1a8	0x40c198				no operand: bytes of a constant that look like an address
+HOST	unverified			0x40cab1	0x40cae4				read: slot 1 of both jump tables (0x40cb78, 0x40cba8), mov dword [eax],0x2d in both; the changed 0x40ca90
+HOST	check only			0x40cac1	0x40caf5				switch case of the changed 0x40ca90
+HOST	check only			0x40cad1	0x40cb06				switch case of the changed 0x40ca90
+HOST	check only			0x40cae1	0x40cb14				switch case of the changed 0x40ca90
+HOST	check only			0x40caf1	0x40cb22				switch case of the changed 0x40ca90
+HOST	check only			0x40cb01	0x40cb30				switch case of the changed 0x40ca90
+HOST	check only			0x40cb11	0x40cb3e				switch case of the changed 0x40ca90
+HOST	check only			0x40cb21	0x40cb4c				switch case of the changed 0x40ca90
+HOST	check only			0x40cb31	0x40cb5a				switch case of the changed 0x40ca90
+HOST	check only			0x40cb41	0x40cb68				switch case of the changed 0x40ca90
+HOST	check only			0x40cb51	0x40cb76				switch case of the changed 0x40ca90
+HOST	neither			0x40cb61					switch case of the changed 0x40ca90
+HOST	check only			0x40cb70	0x40cb93				switch case of the changed 0x40ca90
+HOST	check only			0x40cb74	0x40cba4				jump table of the changed 0x40ca90
+HOST	check only			0x40cba8	0x40cbd8				byte table of the changed 0x40ca90
+HOST	check only			0x40f320	0x40f350				start of a changed function; one call leads there
+HOST	check only			0x410000	0x410000,0x410030				no operand: bytes of a constant that look like an address
+HOST	entry			0x4119a0	0x411a20		0x4121d0		446 puts a dispatcher in front (0x4121d0); the divide repair itself is 0x411a20
+HOST	check only			0x411b52	0x411bbc				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411b5d	0x411bc7				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411b68	0x411bd2				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411b73	0x411bdd				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411b7e	0x411be8				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411b89	0x411bf3				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411b94	0x411bfe				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411b9f	0x411c09				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411bcb	0x411c35				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411bd8	0x411c42				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411be5	0x411c4f				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411bf2	0x411c5c				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411bff	0x411c69				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411c2c	0x411c96				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411c37	0x411ca1				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411c44	0x411cae				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411c73	0x411cdd				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411c82	0x411cec				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411c91	0x411cfb				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411ca0	0x411d0a				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411caf	0x411d19				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411ccf	0x411d39				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411cde	0x411d48				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411ced	0x411d57				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411d2a	0x411d94				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411d3d	0x411da7				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411d50	0x411dba				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411d60	0x411dca				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411d70	0x411dda				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411d8e	0x411df8				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411d9e	0x411e08				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411dae	0x411e18				switch case of the changed divide repair 0x4119a0
+HOST	check only			0x411f60	0x411fc8				jump table of the changed divide repair 0x4119a0
+HOST	check only			0x411f80	0x411fe8				jump table of the changed divide repair 0x4119a0
+HOST	check only			0x411fa0	0x412008				jump table of the changed divide repair 0x4119a0
+HOST	check only			0x411fc0	0x412028				jump table of the changed divide repair 0x4119a0
+HOST	unverified			0x4180b9	0x4180b9	0x8			read: the end of ".BGL", its zero bytes and the first byte of the pinned 0x4180c0; only the changed 0x40a510 names that
+HOST	order			0x4180c4	0x4170a8				the string is merged into the one at 0x4170a8 (seven pushes)
+HOST	no place			0x4180e4				tools/host_breaks.py: ("img-bpp", "#define IMG_BPP(f) M32(V(0x4180e8) + 4 * (f))", "#define IMG_BPP(f) M32(V(0x4180e4) + 4 * (f))"),	a number inside a break's text (host_breaks.py)
+HOST	operand	0x40fff1	0x410021	0x41b800	0x41b800		0x41b820		no operand: the end of ret 8 and the start of mov eax,0x90041
+HOST	operand	0x403396	0x4033a6	0x41b957	0x41b957		0x41b977		no operand: push edi and the start of mov ecx,0x41
+HOST	operand	0x412490	0x4125f0	0x414c42	0x4122a0		0x414dac		read: calls the import stub of DirectDrawEnumerateA; 446 calls its new display enumeration 0x4122a0 here
+HOST	operand	0x4145e6	0x414756	0x414c42	0x4122a0		0x414dac		read: calls the import stub of DirectDrawEnumerateA; 446 calls its new display enumeration 0x4122a0 here
+HOST	operand	0x4149cf	0x414b3f	0x414c42	0x4122a0		0x414dac		read: calls the import stub of DirectDrawEnumerateA; 446 calls its new display enumeration 0x4122a0 here

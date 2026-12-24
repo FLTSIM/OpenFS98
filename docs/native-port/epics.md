@@ -275,11 +275,11 @@ So that no native build depends on registers.
 **And** all difftests and flights pass
 **And** the modules that check cannot see (ADVDRV, WORLD, ALERTS, HELP, SIM, VIEWS, MP_DIALOG, OPTIONS, and the dialog factories of FLIGHTS and MPCHAT) are covered in their difftests (slice 1.9j4)
 **And** the three registers that the 900-pass check found lost in other modules (ACONTAIN `+0x3c` edx, DYNAMIC `+0x18` ecx and REALITY `+0x1c` eax) are kept or shown to be unread (slice 1.9j5a); until then the default check exits 1
-**And** every other Linkage function of the modules is compared call by call, or has its own row with the reason in `docs/open-differences.md`: a register that retail's call kept, ours keeps in the matching call. The known losses, 56 functions, are repaired (slices 1.9j5a and 1.9j5b)
+**And** every other Linkage function of the modules is compared call by call, or has its own row with the reason in `docs/open-differences.md`: a register that retail's call kept, ours keeps in the matching call. The known losses, 67 functions, are repaired (slices 1.9j5a and 1.9j5b)
 **And** the last register entries have native bodies, and a committed check builds every shipped image with the ABI off; only FACIL and SOUND may fail, for `FS98_RETAIL_PTR` (slice 1.9j3)
 **And** the host's 194 services are outside this condition: hostdiff verified them, and our host replaces retail's only as a whole
 
-Order (user, 2026-12-22): 1.9j2, 1.9j4, 1.9j5a (1.9j5b may run beside it), and 1.9j3 last, after 1.9g2ab2. Then one full run on the final tree.
+Order (user, 2026-12-22 and 2026-12-23): 1.9j2, 1.9j4, 1.9j5a (1.9j5b may run beside it), 1.9j5c, and 1.9j3 last, after 1.9g2ab2. 1.9j5c, in four slices, repairs the functions that leave another definite value than retail where retail does not keep the register: 61 known, and up to 16 HG2D functions still to be read. Then one full run on the final tree.
 
 ### Story 1.10: Divides go through the saturating helpers
 

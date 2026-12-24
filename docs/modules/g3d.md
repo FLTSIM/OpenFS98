@@ -1328,21 +1328,22 @@ against ours (Story 3.1b). Functions not listed have the same instructions. The 
 | code | `0x206e6e7d` | `0x206f6e7d` | op_shaded_facet | The drawing is split over three new helpers. The skip over a hidden facet is computed in 32 bits from the unsigned count, not in signed 16 bits | gouraud textured polygons without a texture |
 | code | `0x206e87d1` | `0x206f879a` | op_shadow_run | No longer needs GLOBAL +0x390 >= 2 | none |
 | code | `0x206ea8b2` | `0x206fa872` | op_tile | Two modes clear the word 0x2070dc31 | Rolling Hills texturing |
-| code | `0x206eaf09` | `0x206faedb` | tile_kind_name | Kinds >= 0xb clear the word 0x2070dc31 and return without a texture name | Rolling Hills texturing |
+| code | `0x206eaf09` | `0x206faedb` | tile_kind_name | Kinds with a low half of 0xb and above clear the word 0x2070dc31 and return without a texture name; at 418 those from 0xc up took name 0, and 0xb its own | Rolling Hills texturing |
 | code | `0x206ec310` | `0x206fc2e0` | op_st_facet | Without a texture it still calls 0x206f6cab, then draws through 0x206f6ee8 | gouraud textured polygons without a texture |
-| code | `0x206ec959` | `0x206fc930` | st_mid / st_fast_draw | With GLOBAL +0x12a4 bit 3 set it takes the general path | none |
+| code | `0x206ec959` | `0x206fc930` | st_fast_triangle | With GLOBAL +0x12a4 bit 3 set it takes the general path | none |
 | code | `0x206ecf0d` | `0x206fcefa` | st_fast_quad | With GLOBAL +0x12a4 bit 3 set it takes the general path | none |
-| code | `0x206efff0` | `0x206ffff0` | release_textures | Adds a second CHAIN callback, 0x20700324, on list 5 | mesh performance (inferred) |
+| code | `0x206efff0` | `0x206ffff0` | init_textures | Adds a second CHAIN callback, 0x20700324, on list 5 | mesh performance (inferred) |
 | code | `0x206f00fc` | `0x20700125` | deinit_textures | Removes the CHAIN callback 0x20700324 from list 5 | mesh performance (inferred) |
-| code | `0x206f01dc` | `0x2070022e` | age_textures | Split in two. The ageing part, 0x20700324, runs on list 5 once per change of GLOBAL +0x2ac, kept in 0x2070f8b0 (texture_reload's old temporary); it no longer needs 0x206ff8ac == 0 to unload | mesh performance (inferred) |
+| code | `0x206f01dc` | `0x2070022e` | age_textures | Lost its ageing part, which is now the function 0x20700324. The rest still runs on lists 1 and 9: it loads, clears 0x206f91a0 and takes GLOBAL +0xcb8. 0x206ff8ac is no longer read | mesh performance (inferred) |
 | code | `0x206f0502` | `0x20700578` | texture_slot | Releases the old handle through HG2D +0xb0 and nulls it, instead of reloading | G3D GPF or mesh performance (inferred) |
 | code | `0x206f05cb` | `0x2070066f` | texture_reload | A global became a register | none |
-| code | `0x206f0d6e` | `0x20700e0e` | fast_draw | With GLOBAL +0x12a4 bit 3 set it takes the general path | none |
+| code | `0x206f0d6e` | `0x20700e0e` | fast_triangle | With GLOBAL +0x12a4 bit 3 set it takes the general path | none |
 | code | `0x206f1277` | `0x2070132d` | fast_quad | With GLOBAL +0x12a4 bit 3 set it takes the general path | none |
 | added | - | `0x206f6ee8` | shaded facet without texture | Called by op_st_facet when there is no texture, where 418 went on through its ordinary path: gives the facet's vertex records, 6 bytes each, to 0x206f6f2c and 0x206f6f8e, then ends the polygon, in software through 0x206fc104 or on the device (GLOBAL +0xdca), with GLOBAL +0x3c0 = 0x6800, through 0x206f1fd0 | gouraud textured polygons without a texture |
 | added | - | `0x206f6f2c` | shaded facet, first vertex | Takes the position of the indexed vertex, keeps it as the start and the current point, takes its shade from 0x206f6fd8 and starts the polygon in software (0x206fba2e) or on the device (0x206f1a1f) | gouraud textured polygons without a texture |
 | added | - | `0x206f6f8e` | shaded facet, next vertex | Takes the position of the indexed vertex and its shade from 0x206f6fd8 and adds it to the polygon in software (0x206fbb65) or on the device (0x206f1b30) | gouraud textured polygons without a texture |
 | added | - | `0x206f6fd8` | shaded facet, shade | Shade of a vertex: twice its word +0xe as a fraction of the way from word 0x2070d8eb to 0x2070d8ed; when the high byte equals the start's, it becomes the next one and the low byte 0, as at 418. Result in 0x207090f0 | gouraud textured polygons without a texture |
+| added | - | `0x20700324` | texture ageing, list 5 | New CHAIN callback, once per change of the frame number GLOBAL +0x2ac, kept in 0x2070f8b0 (texture_reload's old temporary): ages every used slot by 200, clears its load-failed flag while 0x206f91a0 is set, and at the overflow unloads it, without 418's test of 0x206ff8ac | mesh performance (inferred) |
 | data | `0x206fd81f` | `0x2070d81f` | scenery buffer size (0x206fd81d) (0x1 bytes) | 0x40000 becomes 0x80000 | scenery buffer 256K to 512K |
 | data | `0x206fe316` | `0x2070e316` | built-in tile program 1, length word (0x1 bytes) | 0x54 becomes 0x5a | Rolling Hills texturing (inferred) |
 | data | `0x206fe33e` | `0x2070e33e` | built-in tile programs 1 to 4 (0x206fe316, 36a, 3be, 412) (0x133 bytes) | Each grows by 6 bytes at +0x28: opcode 0x89 with a pointer to 0x2070dc29 | Rolling Hills texturing (inferred) |
@@ -1351,5 +1352,5 @@ against ours (Story 3.1b). Functions not listed have the same instructions. The 
 | data | `0x206ff7d0` | `0x2070f7e0` | uninitialised data after the shorter gap | Only its place changed (by +0x10 against the base) | none |
 | data | - | `0x2070e472` | end of built-in tile program 4 (0x17 bytes) | The bytes the four insertions pushed past the old end | Rolling Hills texturing (inferred) |
 
-Only in `tools/delta_446.tsv`: 1 rows of the export and import tables, 10 artefacts of the matching tools.
+Only in `tools/delta_446.tsv`: 1 rows of the export and import tables, 12 artefacts of the matching tools.
 <!-- delta-446 end -->

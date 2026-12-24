@@ -1072,7 +1072,7 @@ against ours (Story 3.1b). Functions not listed have the same instructions. The 
 | code | `0x40a510` | `0x40a530` | host path join (+0x184) | The cut of a trailing separator moved to 0x40b550, which goes through the string with CharNextA; the rules are the same | none |
 | code | `0x40b590` | `0x40b5a0` | host_1b4 | One multiplication commuted; no effect | none |
 | code | `0x40b8f0` | `0x40b900` | host_1c4 (joystick read) | The axis mask comes from the capability flags (3, plus 4/8/0x10/0x20 per axis, 0x40 for the POV), not from a count. Fixes HOST-23 | joystick (inferred) |
-| code | `0x40ca90` | `0x40ca80` | host_208 (keypad fold) | At its first call looks whether string 0xc001 begins with "1" and keeps the answer; if so, puts the original flags back after folding the key | none |
+| code | `0x40ca90` | `0x40ca80` | host_208 (keypad fold) | At its first call looks whether string 0xc001 begins with "1" and keeps the answer; if so, puts the original flags back after folding the key. The English language file has no such string. Returns the kept answer in eax | none |
 | code | `0x40f120` | `0x40f150` | host_2d0 (sound on or off) | When sound comes back on, sets the volume also of the voices that were not playing | flaps and gear volume (inferred) |
 | code | `0x40f320` | `0x40f350` | fs98_host_rt_sound_setup | Defaults: 1 channel, 11025 Hz | joystick against sound card |
 | code | `0x411200` | `0x411230` | host_318 (text) | Font strings 0x10 and 0x11 are face,height,charset,weight. Defaults charset 1 and weight 400 for both kinds; 418 fixed 700 for kind 3, so kind 3 is no longer bold with the English language file. Style bit 2 selects DrawText flags 0x925, not 0x2010 | large fonts (inferred) |
@@ -1101,5 +1101,5 @@ against ours (Story 3.1b). Functions not listed have the same instructions. The 
 | data | `0x41a24c` | `0x41a268` | comparison function of qsort and bsearch | New words 0x41a25c, 0x41a260 and 0x41a264 in front: the string host_208 keeps (by +0x1c against the base) | none |
 | data | `0x41a258` | `0x41a278` | voice list and all that follows | Only its place changed (by +0x20 against the base) | none |
 
-Only in `tools/delta_446.tsv`: 15 artefacts of the matching tools.
+Only in `tools/delta_446.tsv`: 16 artefacts of the matching tools.
 <!-- delta-446 end -->

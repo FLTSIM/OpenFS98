@@ -315,21 +315,22 @@ FE	artefact	0x206d13f0	0x206e2400		0x206e2400	last zero bytes of the initialised
 G3D	code	0x206e6e7d	0x206f6e7d			op_shaded_facet	The drawing is split over three new helpers. The skip over a hidden facet is computed in 32 bits from the unsigned count, not in signed 16 bits	read	3.4	table entry 0x2070d370			gouraud textured polygons without a texture
 G3D	code	0x206e87d1	0x206f879a			op_shadow_run	No longer needs GLOBAL +0x390 >= 2	read	3.4	table entry 0x2070d470			none
 G3D	code	0x206ea8b2	0x206fa872			op_tile	Two modes clear the word 0x2070dc31	read	3.4	table entry 0x2070d408			Rolling Hills texturing
-G3D	code	0x206eaf09	0x206faedb			tile_kind_name	Kinds >= 0xb clear the word 0x2070dc31 and return without a texture name	read	3.4				Rolling Hills texturing
+G3D	code	0x206eaf09	0x206faedb			tile_kind_name	Kinds with a low half of 0xb and above clear the word 0x2070dc31 and return without a texture name; at 418 those from 0xc up took name 0, and 0xb its own	read	3.4				Rolling Hills texturing
 G3D	code	0x206ec310	0x206fc2e0			op_st_facet	Without a texture it still calls 0x206f6cab, then draws through 0x206f6ee8	read	3.4	table entry 0x2070d5f0			gouraud textured polygons without a texture
-G3D	code	0x206ec959	0x206fc930			st_mid / st_fast_draw	With GLOBAL +0x12a4 bit 3 set it takes the general path	read	3.4				none
+G3D	code	0x206ec959	0x206fc930			st_fast_triangle	With GLOBAL +0x12a4 bit 3 set it takes the general path	read	3.4				none
 G3D	code	0x206ecf0d	0x206fcefa			st_fast_quad	With GLOBAL +0x12a4 bit 3 set it takes the general path	read	3.4				none
-G3D	code	0x206efff0	0x206ffff0			release_textures	Adds a second CHAIN callback, 0x20700324, on list 5	read	3.4				mesh performance (inferred)
+G3D	code	0x206efff0	0x206ffff0			init_textures	Adds a second CHAIN callback, 0x20700324, on list 5	read	3.4				mesh performance (inferred)
 G3D	code	0x206f00fc	0x20700125			deinit_textures	Removes the CHAIN callback 0x20700324 from list 5	read	3.4				mesh performance (inferred)
-G3D	code	0x206f01dc	0x2070022e			age_textures	Split in two. The ageing part, 0x20700324, runs on list 5 once per change of GLOBAL +0x2ac, kept in 0x2070f8b0 (texture_reload's old temporary); it no longer needs 0x206ff8ac == 0 to unload	read	3.4	address taken at 0x20700095; address taken at 0x2070013f			mesh performance (inferred)
+G3D	code	0x206f01dc	0x2070022e			age_textures	Lost its ageing part, which is now the function 0x20700324. The rest still runs on lists 1 and 9: it loads, clears 0x206f91a0 and takes GLOBAL +0xcb8. 0x206ff8ac is no longer read	read	3.4	address taken at 0x20700095; address taken at 0x2070013f			mesh performance (inferred)
 G3D	code	0x206f0502	0x20700578			texture_slot	Releases the old handle through HG2D +0xb0 and nulls it, instead of reloading	read	3.4				G3D GPF or mesh performance (inferred)
 G3D	code	0x206f05cb	0x2070066f			texture_reload	A global became a register	read	3.4				none
-G3D	code	0x206f0d6e	0x20700e0e			fast_draw	With GLOBAL +0x12a4 bit 3 set it takes the general path	read	3.4				none
+G3D	code	0x206f0d6e	0x20700e0e			fast_triangle	With GLOBAL +0x12a4 bit 3 set it takes the general path	read	3.4				none
 G3D	code	0x206f1277	0x2070132d			fast_quad	With GLOBAL +0x12a4 bit 3 set it takes the general path	read	3.4				none
 G3D	added		0x206f6ee8			shaded facet without texture	Called by op_st_facet when there is no texture, where 418 went on through its ordinary path: gives the facet's vertex records, 6 bytes each, to 0x206f6f2c and 0x206f6f8e, then ends the polygon, in software through 0x206fc104 or on the device (GLOBAL +0xdca), with GLOBAL +0x3c0 = 0x6800, through 0x206f1fd0	read	3.4				gouraud textured polygons without a texture
 G3D	added		0x206f6f2c			shaded facet, first vertex	Takes the position of the indexed vertex, keeps it as the start and the current point, takes its shade from 0x206f6fd8 and starts the polygon in software (0x206fba2e) or on the device (0x206f1a1f)	read	3.4				gouraud textured polygons without a texture
 G3D	added		0x206f6f8e			shaded facet, next vertex	Takes the position of the indexed vertex and its shade from 0x206f6fd8 and adds it to the polygon in software (0x206fbb65) or on the device (0x206f1b30)	read	3.4				gouraud textured polygons without a texture
 G3D	added		0x206f6fd8			shaded facet, shade	Shade of a vertex: twice its word +0xe as a fraction of the way from word 0x2070d8eb to 0x2070d8ed; when the high byte equals the start's, it becomes the next one and the low byte 0, as at 418. Result in 0x207090f0	read	3.4				gouraud textured polygons without a texture
+G3D	added		0x20700324			texture ageing, list 5	New CHAIN callback, once per change of the frame number GLOBAL +0x2ac, kept in 0x2070f8b0 (texture_reload's old temporary): ages every used slot by 200, clears its load-failed flag while 0x206f91a0 is set, and at the overflow unloads it, without 418's test of 0x206ff8ac	read	3.4	registered by init_textures 0x206ffff0			mesh performance (inferred)
 G3D	data	0x206f8044	0x20708044	0x4		time stamp of the export table	Build date	read	none			none found	none
 G3D	data	0x206fd81f	0x2070d81f	0x1		scenery buffer size (0x206fd81d)	0x40000 becomes 0x80000	read	3.4			scene_alloc 0x206e5842, scene_room 0x206e5894	scenery buffer 256K to 512K
 G3D	data	0x206fe316	0x2070e316	0x1		built-in tile program 1, length word	0x54 becomes 0x5a	read	3.4			tile_frame 0x206eb681 and the G3D interpreter, through the programs around it	Rolling Hills texturing (inferred)
@@ -338,11 +339,13 @@ G3D	data	0x206fe472	0x2070e48a			data after the built-in tile programs	Follows 2
 G3D	data	0x206fea5a	0x2070ea72	0x1		relative jump in a built-in program	0x4b becomes 0x63: its target moved by the 0x18 bytes above	read	3.4			the G3D interpreter	none
 G3D	data	0x206ff7d0	0x2070f7e0			uninitialised data after the shorter gap	Only its place changed (by +0x10 against the base)	seen by the second check	3.4			crossing_shaded 0x206eb900, shaded_next and 11 others	none
 G3D	data		0x2070e472	0x17		end of built-in tile program 4	The bytes the four insertions pushed past the old end	read	3.4			the same programs	Rolling Hills texturing (inferred)
+G3D	artefact	0x206eac0c	0x206fabcc		0x206fabd5	address in op_tile 0x206ea8b2	Not a change of its own. mov word [0x206fd922],4 in both files; 446 has the added clearing of 0x2070dc31 in front, and the alignment stops there	read	none				none
+G3D	artefact	0x206eaca6	0x206fac6f		0x206fac78	address in op_tile 0x206ea8b2	Not a change of its own. mov word [0x206fd922],4 in both files; 446 has the added clearing of 0x2070dc31 in front, and the alignment stops there	read	none				none
 G3D	artefact	0x206e7046	0x206f700f		0x206f6ee7	address in op_shaded_facet 0x206e6e7d	chance join; the last ret of the function in both files	seen by the second check	none				none
 G3D	artefact	0x206e99a1	0x206f9961		0x206f9961	bytes in op_building 0x206e997d	not an operand: e8 ends movzx ebp,ax	seen by the second check	none				none
 G3D	artefact	0x206ec95c	0x206fc933		0x206fc933	address in st_mid / st_fast_draw 0x206ec959	Not a change. mov ax,[ebp+8], third instruction of the changed function, in both files	seen by the second check	none				none
 G3D	artefact	0x206ecf10	0x206fcefd		0x206fcefd	address in st_fast_quad 0x206ecf0d	Not a change. mov ax,[ebp+8], third instruction of the changed function, in both files	seen by the second check	none				none
-G3D	artefact	0x206f00be				address in release_textures 0x206efff0	Refused by the map: two places in 446 fit; not needed by our tree	seen by the second check	none				none
+G3D	artefact	0x206f00be				address in init_textures 0x206efff0	Refused by the map: two places in 446 fit; not needed by our tree	seen by the second check	none				none
 G3D	artefact	0x206f0d71	0x20700e11		0x20700e11	address in fast_draw 0x206f0d6e	Not a change. mov ax,[ebp+8], third instruction of the changed function, in both files	seen by the second check	none				none
 G3D	artefact	0x206f127a	0x20701330		0x20701330	address in fast_quad 0x206f1277	Not a change. mov ax,[ebp+8], third instruction of the changed function, in both files	seen by the second check	none				none
 G3D	artefact	0x206fd4e8	0x2070d4e8		0x2070d4e8	code pointer	Not a change: it leads to 0x206f1b5f at 418 and 0x20701c1f at 446, the bare ret of opcode 0x59	read	none				none
@@ -405,7 +408,7 @@ HOST	code	0x403950	0x403960			fs98_host_rt_full_screen_on	Same word as before (t
 HOST	code	0x40a510	0x40a530			host path join (+0x184)	The cut of a trailing separator moved to 0x40b550, which goes through the string with CharNextA; the rules are the same	read	3.4				none
 HOST	code	0x40b590	0x40b5a0			host_1b4	One multiplication commuted; no effect	read	3.4				none
 HOST	code	0x40b8f0	0x40b900			host_1c4 (joystick read)	The axis mask comes from the capability flags (3, plus 4/8/0x10/0x20 per axis, 0x40 for the POV), not from a count. Fixes HOST-23	read	3.4				joystick (inferred)
-HOST	code	0x40ca90	0x40ca80			host_208 (keypad fold)	At its first call looks whether string 0xc001 begins with "1" and keeps the answer; if so, puts the original flags back after folding the key	read	3.4				none
+HOST	code	0x40ca90	0x40ca80			host_208 (keypad fold)	At its first call looks whether string 0xc001 begins with "1" and keeps the answer; if so, puts the original flags back after folding the key. The English language file has no such string. Returns the kept answer in eax	read	3.4				none
 HOST	code	0x40f120	0x40f150			host_2d0 (sound on or off)	When sound comes back on, sets the volume also of the voices that were not playing	read	3.4				flaps and gear volume (inferred)
 HOST	code	0x40f320	0x40f350			fs98_host_rt_sound_setup	Defaults: 1 channel, 11025 Hz	read	3.4				joystick against sound card
 HOST	code	0x411200	0x411230			host_318 (text)	Font strings 0x10 and 0x11 are face,height,charset,weight. Defaults charset 1 and weight 400 for both kinds; 418 fixed 700 for kind 3, so kind 3 is no longer bold with the English language file. Style bit 2 selects DrawText flags 0x925, not 0x2010	read	3.4				large fonts (inferred)
@@ -444,18 +447,19 @@ HOST	artefact	0x413f2a	0x41418a		0x41408b	address in fs98_host_rt_begin_frame 0x
 HOST	artefact	0x413f2f	0x41418f		0x414090	address in fs98_host_rt_begin_frame 0x413f10	chance join: 0x414170 (0x414000) begins with the same words; read in both files	seen by the second check	none				none
 HOST	artefact	0x413f38	0x414198		0x414099	operand in fs98_host_rt_begin_frame 0x413f10	Not a change: 0x41a53c is still read or called, as 0x41a55c, at the right site; at 0x414198 is another instruction (0x41a9a4)	read	none				none
 HOST	artefact	0x414c3c	0x414dac		0x414db2	address in unnamed 0x414c3c	import stubs follow the import name; 446 has them in another order	seen by the second check	none				none
+HOST	artefact	0x414c42	0x414db2		0x414dac	address in unnamed 0x414c42	import stubs follow the import name; 446 has them in another order	seen by the second check	none				none
 HOST	artefact	0x4180c0	0x4180c0		0x4180c0	object 0x4180c0	Not a change. push at 0x40a58b and 0x40a59d, in changed 0x40a510 / 0x40a530	seen by the second check	none				none
 HOST	artefact	0x41841b	0x418433		0x418433	"teA" at the end of a DirectPlay function name	Not a change: the data comparison read the text as a pointer	read	none				none
 HOST	artefact	0x418439	0x418451		0x418451	"teA" at the end of a DirectPlay function name	Not a change: the data comparison read the text as a pointer	read	none				none
 HOST	artefact	0x4185f0	0x418600		0x418600	last zero bytes of the initialised data	Not a change: they moved past the end of the part 446 keeps in the file, and are still zero there	read	none				none
 MAIN	code	0x207e1a80	0x207f1ad0			main_kb_trim	Copies through 0x207f1a80, so a two-byte character is copied whole; 418 copied only its first byte	read	3.4				none
 MAIN	code	0x207e1af0	0x207f1b60			kneeboard field split	Copies through 0x207f1a80, so a two-byte character in front of the separator is copied whole; 418 copied only its first byte	read	3.4				none
-MAIN	code	0x207e1b80	0x207f1bf0			kneeboard window routine	Operands of two reads commuted; no effect	read	3.4				none
+MAIN	code	0x207e1b80	0x207f1bf0			kb_window	Operands of two reads commuted; no effect	read	3.4				none
 MAIN	code	0x207e2b60	0x207f2bd0			clock_load	Season moved by 2 (mod 4) when the latitude, GLOBAL +0x564, is negative	read	3.4				southern-hemisphere season
 MAIN	code	0x207e2c80	0x207f2d10			clock_apply	The same	read	3.4				southern-hemisphere season
 MAIN	code	0x207e4ef0	0x207f4fa0			en_apply	Keeps GLOBAL +0xaf0 across the exchange unless .data+0xb50 is set	read	3.4				fixed or variable prop
-MAIN	code	0x207f0eb0	0x20800f80			lb_write	Drops a lead byte that lost its second byte	read	3.4				none
-MAIN	code	0x207f75b0	0x208076a0			main_start	When string 0xc000 begins with "1", copies .data+0x6466/+0x6468 to +0x6ce2/+0x6ce4 and zeroes +0x6cec; the rest is register order	read	3.4	table entry 0x208100e8			none
+MAIN	code	0x207f0eb0	0x20800f80			lb_write	In a title made from the file name, means to drop a lead byte that lost its second byte. The byte it tests first, .data+0x8f16, lies behind the buffer and no instruction writes it, so the repair never runs	read	3.4				none
+MAIN	code	0x207f75b0	0x208076a0			main_start	When string 0xc000 begins with "1", copies .data+0x6466/+0x6468 to +0x6ce2/+0x6ce4 and zeroes +0x6cec: menu item 0x1606 and its submenu become item 0x1665. The English language file has no such string. The rest is register order	read	3.4	table entry 0x208100e8			none
 MAIN	code	0x207fa7b1	0x2080a8e1			radio_mask	New reception volumes. In the lowest class (record +0x20 up to 0x19) above height 0xb50 the outer edge 0x1458c has slope 0xfffe7cc1, in FE's gate 0xfffcf621; at 418 the two agreed (0xfd34, 0xfff0cf49). MAIN-20 is still there	read	3.4				VOR and ILS volumes
 MAIN	added		0x207f1a80			kneeboard character copy	Copies one character, two bytes after a lead byte, and moves both pointers past it	read	3.4				none
 MAIN	data	0x207ff1a4	0x2080f1a4	0x4		time stamp of the export table	Build date	read	none			none found	none

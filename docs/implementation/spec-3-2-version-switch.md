@@ -68,6 +68,10 @@ Trace and inventories: `/media/steve/Data/openfs98/p32/` (`trace.md`, `inventory
 
 Sizes are estimates. 3.2b and 3.2c close module by module.
 
+**Decided (2026-12-23, user):** 3.2a1 may close although 12 addresses of HG2D's text drawing (`0x207949b0` to `0x207949d3`, and
+`0x207949dd`) have no place in 446. They are exact, listed exceptions in `tools/address_map_446.tsv`, tied to their uses. They must be
+resolved before 3.2c closes.
+
 ## Code Map
 
 - `p32/tools/addrmap.py` (map), `scan.py` (which addresses our tree uses), `pins.json` (31 pins, 7 refusals), `check_layout.py` (second check) with its lists `exceptions.json` (40 exact cases), `unresolved.json` (11) and `unmapped.json` (585), `gen_map_header.py` (macros and their test) -- working prototypes.
@@ -81,11 +85,11 @@ Sizes are estimates. 3.2b and 3.2c close module by module.
 ## Tasks & Acceptance
 
 **3.2a1**
-- [ ] `tools/address_map.py`, from the prototype. Only functions whose instructions are the same in both files give evidence. It scans the source, also `0x...u` and the bare hex tables in `check_data_image.py`.
-- [ ] `tools/check_layout.py`: aligns the two `.text` sections as bytes, compares every operand, call target, jump-table entry and relocation with the map, and checks section limits, order and overlap. **It also fails when something is missing:** an address our tree uses has no place; a byte of `.data` or `.rdata` is in neither a range nor a named gap; an operand's target has no place and is not on the list; a listed exception no longer occurs; a planted wrong map is not caught.
-- [ ] One table of accepted addresses, `map/<M>.json`. The header, the second check and the harnesses read it. No other list is exported.
-- [ ] The addresses that only one method supports are listed. Read each changed-function entry among them by hand.
-- [ ] The header generator: `FS98_AT` for data, `FS98_CODE` for the code addresses our tree writes down. Its test compares with the resolver (`Map.at()`), not with the table: all of `.data` and `.rdata`, section starts and holes included, and every such code address. Three separate cases: a constant without a place fails to compile in code and in an initialiser; a run-time one stops the program.
+- [x] `tools/address_map.py`, from the prototype. Only functions whose instructions are the same in both files give evidence. It scans the source, also `0x...u` and the bare hex tables in `check_data_image.py`.
+- [x] `tools/check_layout.py`: aligns the two `.text` sections as bytes, compares every operand, call target, jump-table entry and relocation with the map, and checks section limits, order and overlap. **It also fails when something is missing:** an address our tree uses has no place; a byte of `.data` or `.rdata` is in neither a range nor a named gap; an operand's target has no place and is not on the list; a listed exception no longer occurs; a planted wrong map is not caught.
+- [x] One table of accepted addresses, `map/<M>.json`. The header, the second check and the harnesses read it. No other list is exported.
+- [x] The addresses that only one method supports are listed. Read each changed-function entry among them by hand.
+- [x] The header generator: `FS98_AT` for data, `FS98_CODE` for the code addresses our tree writes down. Its test compares with the resolver (`Map.at()`), not with the table: all of `.data` and `.rdata`, section starts and holes included, and every such code address. Three separate cases: a constant without a place fails to compile in code and in an initialiser; a run-time one stops the program.
 
 **3.2a2**
 - [ ] `tools/orig_418.sha256` and `orig_446.sha256`: every `orig/` file the build reads. `tools/check_version.py inputs` compares them on **every** build, in `ofs_arena_lint`. It names the version; `module_flags.py` and CMake take it from there.
@@ -105,6 +109,7 @@ Sizes are estimates. 3.2b and 3.2c close module by module.
 
 **3.2b and 3.2c**, for each module
 - [ ] Macro, sizes, offsets, backward translation, initialisers, code table, 446 data rows and pins, each ticked against `layout-446.md`.
+- [ ] 3.2c, HG2D: resolve the 12 addresses of the text drawing. None of their 12 *no place* rows (reason `3.2c: ...`) may remain in `tools/address_map_446.tsv`.
 
 **Acceptance Criteria**, each with the case that must fail:
 
@@ -120,6 +125,44 @@ Sizes are estimates. 3.2b and 3.2c close module by module.
 | Sizes equal the PE headers | a 418 size is left in |
 | Mixing: one foreign file among good ones, both directions, in `orig/`, in `bin/`, in the game | the destination is unchanged after the refusal |
 | The 446 build, with four retail gauges, reaches a flight under wine in the private prefix | no frame claim is made |
+
+## Implementation notes, 3.2a1
+
+No build of the 446 version and no 446 code was run. Nothing under `src/` changed.
+
+- **Files.** `tools/address_scan.py` (which addresses our tree uses), `fsdelta.py` (the matcher of Story 3.1, without its command line),
+  `address_map.py`, `computed_addresses.py`, `check_layout.py`, `gen_map_header.py`, and one table, `address_map_446.tsv`, instead of the four JSON lists:
+  31 pins and every place where the two methods differ, each with its reason. The maps are made, not committed.
+- **The second check works out its own map**, from the bytes only, and compares every byte of `.data` and `.rdata` and every code
+  address. It does not read the table for this, so **no row can change what counts as evidence**, and a place that contradicts it is
+  always an error. An aligned byte counts only with 12 aligned bytes before and after it, and only if the callers and pointers lead to
+  the same function. Where operands disagree, the bytes of the address itself decide, inside its function, with the same calls and
+  jumps on the way, each to a destination that is proven by itself; then more than half of the operands. So a listed *operand* or *entry* is only a remark.
+- **An import stub is paired by DLL and name**, in the map and in the check, before any operand counts. HOST `0x414c42`
+  (`DirectDrawEnumerateA`) is at `0x414dac`; its three callers call 446's new `0x4122a0` instead.
+- **A variable is as wide as the instructions of the same functions read or write it**, in the map and, decoded separately, in the check
+  (`HALF(0x29ae)`: 2 bytes, `WORD(0x5f48)`: 4).
+- **What needs a person's decision** is an exact list that `--planted` cannot make again: *unverified* (address, place, length) and the
+  three kinds without a place. Seven are unverified, printed every time: ADVDRV `0x20612b46`, HG2D `0x2078d638`, `0x2078f7d0`, `0x20797f48` (4 bytes), MAIN
+  `0x207e1a80`, HOST `0x40cab1`, `0x4180b9` (8 bytes). HG2D `0x20797f45` is proven now: `0x2078f600` and `0x2079f310` count in that dword.
+- **What still depends on review.** The seven unverified places, the reasons in the table, and that a listed address really has no place in
+  446. The check cannot tell when somebody writes a wrong decision into the map and into the table by hand, where the bytes say nothing.
+- **A wrong entry of the prototype is gone:** CONTROLS `0x20678169` (`throttle_set`) to `0x2067ac98`. A pin had corrected the
+  functions that call it, but the wrong pairs still gave evidence. 446 has no such function. `--planted` builds the map with this
+  mistake again, lists what the check finds, and expects it to fail; the same for two equal span tails of HG2D.
+- **An address without a place names each use** (file and text of the line). One more use fails.
+- **The prototype's scan missed 8 addresses:** 7 of HOST that a macro pastes as bare hex (`hostrt_operations.inc`), 1 number in
+  `g3d_program_witnesses.json`. The scan now reads all of `src/`, `include/`, `tools/` and `cmake/`.
+- **Computed addresses** (an image plus an offset). `tools/computed_addresses.py` compiles the 11 modules' sources with the build's own
+  flags and reads the relocations against each data image; the second check demands a place for each address, as for a written one.
+  All have one but 13 of HG2D, which are *no place* rows. 12 belong to the text drawing `0x20731480` that 446 changed (`0x207949b0` to
+  `0x207949d3`, and the end of the font's first glyph, `0x207949dd`): **3.2c settles them** (decided above). The last, `0x2079509f`, is where the compiler
+  starts a loop, 3 bytes in front of what the source reads.
+- **What that check does not see:** an offset known only at run time (the start of its table is seen); an access the optimiser removed;
+  the host's runtime, which reaches the image through a pointer; an image of something else than `.data`; and **the harnesses**, whose
+  offsets start at a loaded module (about 2,400 expressions, 673 names). 3.2b and 3.2c take those module by module. A reference
+  through the section counts for the object that the symbols put there; the check prints the other objects (`controls_commands`,
+  `s_multip_rdata`, constants without a symbol) and the addresses outside `.data`, which are run-time bases and moved loop starts.
 
 ## Verification
 

@@ -99,6 +99,10 @@ All by static reading; no 446 code has been run against ours.
 - **Table.** `tools/delta_446.tsv` has 537 rows: 123 code, 15 reference, 71 data, 242 added, 3 removed, 83 artefact.
   `tools/check_delta_446.py` derives the wanted rows from both binaries and p32's lists: 537 wanted, 0 errors. Of 8,633 systematic
   mutations of the table, none passes. **It does not check the wording of a row.**
+- **Since 3.2a1** the checker uses the tools in the tree, `python3 -IB tools/check_delta_446.py ORIG446`: 540 rows, 0 errors; with the callback that the Story 3.4 trace added (446 `0x20700324`) 541 rows.
+  The 537 are unchanged; 3 *artefact* rows came (G3D `0x206eac0c`, `0x206eaca6`, HOST `0x414c42`). 29 of the old artefacts were false reports of the
+  prototypes that these tools no longer make. They stay, as an exact list (`HISTORICAL`), and their right address must still be what
+  the map or the lined-up instructions give. Four rows of zero padding are reviewed exceptions (`PADDING`), checked against the bytes.
 - **Texts of the 242 added rows**, all compared with the 446 code. For the 215 command handlers in CONTROLS a script took the table
   entry, name, engine or axis, step, limits and field from the bytes. No name, id, engine, axis, direction or on/off sense disagreed
   with the code. 20 handlers read whole confirmed the patterns. The other 27 rows (9 CONTROLS helpers, 18 in MULTIP, HOST, G3D, HG2D

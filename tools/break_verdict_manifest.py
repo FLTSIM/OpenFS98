@@ -57,6 +57,7 @@ entry('MULTIP', 'multip_breaks.py', [('multip', {'label': 'send-one/drain/flush'
 entry('OPTIONS', 'options_breaks.py', [('options', {})])
 entry('FE CHAIN', 'fe_chain_breaks.py', [('fn:runner_exit', {}), ('fe', {}), ('fegrid', {}), ('chain', {})])
 entry('FTOL', 'ftol_breaks.py', [('ftol', {}), ('fn:runner_exit', {})])
+entry('MFC', 'mfc_breaks.py', [('mfc', {}), ('fn:runner_exit', {})])
 entry('SIM1', 'sim1_breaks.py', [('sim1', {'slot': 'slot=18', 'reasons': 'output/guards'})])
 entry('SIM1 AIR', 'sim1_air_breaks.py', [('sim1', {})])
 entry('SIM1 state', 'sim1_state_breaks.py', [('sim1', {})])
@@ -152,7 +153,7 @@ lane('sim1r', RVA_OP + '\nbyte data+4 retail=00 ours=01 initial=00\nRETAIL:\nfau
      wrong=('err', EVENTS_OP))
 for site, text in (('host', 'hostdiff'), ('window', 'windowdiff'), ('winmsg', 'winmsgdiff'), ('reality', 'realitydiff'),
                    ('analysis', 'analysisdiff'), ('mpchat', 'mpchatdiff'), ('controls', 'controlsdiff'), ('g3d', 'g3ddiff'),
-                   ('ftol', 'ftoldiff')):
+                   ('ftol', 'ftoldiff'), ('mfc', 'mfcdiff')):
     if site == 'host':
         lane(site, 'hostdiff: 3 differ', 'out', zero=('out', 'hostdiff: 0 differ'), clean=('out', 'hostdiff: 0 differ'),
              wrong=('out', 'windowdiff: 2000 scenarios, 3 differ'))

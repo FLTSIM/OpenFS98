@@ -55,6 +55,8 @@ Trace and inventories: `/media/steve/Data/openfs98/p32/` (`trace.md`, `inventory
 
 **Decided (2026-12-22, user):** approved at Checkpoint 1, with every Ask First recommendation above.
 
+**Decided (2026-12-23, user):** the 11 generated address headers are committed, so a 446 checkout builds with only its own `orig/`. A lint keeps them up to date.
+
 </frozen-after-approval>
 
 ## Slices
@@ -102,6 +104,7 @@ resolved before 3.2c closes.
   - no file in the game is the other version's retail file or carries its version number.
 
   All routes in `install-routes.md` call it.
+- [ ] The 11 headers of `gen_map_header.py` are committed (about 400 KB). A lint generates them again and compares, wherever both versions' `orig/` are available; where one is missing it says that it did not compare.
 - [ ] Image bases in one table. Ten version resources by `#if`.
 - [ ] Gauges at 446: `gauges_446.txt` names four with their hashes. The generator, builder and data check skip those four and copy retail's file. `gauges-check` prints "4 not ported: retail files".
 - [ ] `cmake_compare.py` takes a list of files, so it can compare the unpatched ones across versions. `docs/building.md` lists what ships.

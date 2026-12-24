@@ -28,6 +28,42 @@ base `5f400000`) is Microsoft's class library. FS98 imports 240 of its ordinals.
 (the forwards at work under wine), `tools/check_mfc42_install.py` (install and revert). `tools/mfc42_sides.py` gives each side of an in-game
 comparison its MFC42 and reads from wine's loader log which one ran: [tools.md](../tools.md).
 
+## The layouts
+
+`src/platform/mfc/fs98mfc_layout.h` defines the sizes, fields, vtable slots and records of MFC that FS98's code relies on, each with a
+`_Static_assert`. An assert only repeats our own number, so [mfc42-layout-witnesses.md](mfc42-layout-witnesses.md) names for each a place
+in a retail file, and `tools/check_mfc_layout.py` reads it again there. Each row names the size, member or constant it proves. A row that
+does not match, a number without a row, or two members that changed places, fails. The
+sizes of the throw record and of a catchable type have no row, so they are not asserted.
+
+## The difftest
+
+`tools/difftest/mfcdiff.c` (`tools/ofs mfcdiff-run`) calls one ordinal in the CD's DLL and in ours with the same input and compares everything.
+
+- **Two copies of the CD's DLL in one process.** `MFC42RT.DLL` is retail; the other is the `MFC42CD.DLL` behind our `MFC42.DLL`. They load at
+  different bases. The one behind ours gets `5f400000`, where the text "CTL_" (`5f4c5443`) reads as an address, so the run needs
+  `setarch -R`.
+- **Win32 is stubbed** before each copy's `DllMain`, with state for each side. An import without a stub stops the run by name. Every
+  allocation has a number and is never reused within a scenario. The C runtime's memory and text functions are stubs too, and
+  `_adjust_fdiv` is a variable of each side. Only compiler support (`_EH_prolog`, `__CxxFrameHandler` and the like) is the real one.
+- **Compared after each call:** result, objects, every allocation (size, contents, order, frees), the call log, `.data`, thread slots, the
+  registers and a fault. The side that did not run must be exactly as before. Each seed runs retail first and ours first, and
+  retail must do the same in both.
+- **Our DLL has no state of its own.** Its writable data, but for the reach counters, must stay as it was after start-up. MFC's state is the
+  CD copy's until 2.8. A slice that needs a static of its own takes the range out of `s_own` and declares it as part of our side: in the
+  snapshots, put back after each scenario, and each field compared with the retail field it stands for, at its image offset.
+- **Pointers by meaning:** offset in the image, number and offset of the allocation, or number of the handle. A field declared as text, number
+  or handle is compared as that, a relocated dword as an address, an untouched one as bytes.
+- **Reach:** a test build of ours (`-DFS98MFC_COUNT`, `src/platform/mfc/fs98mfc_count.h`) lists the ordinals it replaces and counts their
+  calls. The run fails if one is not in our DLL, was never called, or did not count a call the harness made. The number of
+  comparisons for a seed and order is written down in `s_expected`, apart from the table that drives the loop.
+- **To add an operation:** a row in `s_ops`, its count in `s_expected` and, for a new import, a stub that logs every argument (`place()` for
+  an address that may be on the stack).
+
+`tools/ofs mfc-breaks` runs a DLL whose eleven ordinals are functions of ours that hand on to the CD's (`tools/difftest/mfctest.c`). It first
+gives 0 differences, and four builds that do not reach or run what they claim are refused. Then each of 31 edits must give a count of
+differences in the area it breaks; the four `order-` ones edit the harness, so that both sides change alike but only in one order.
+
 ## Who imports it
 
 Distinct ordinals: SIMSUI 189, World 105, Options 102, Flights 80, Views 78, Sim 76, mpdialog 72, Alerts 70, Help 68, the EXE 43. All are

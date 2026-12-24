@@ -874,6 +874,24 @@ ofs_target(mfc42fwd-run
     [==[cd bin/mfc42/run && WINEDEBUG=-all wine mfc42fwd.exe]==]
   )
 
+# one MFC ordinal at a time, the CD's DLL against ours, each over a copy of its own (docs/modules/mfc42.md)
+ofs_target(mfcdiff-run
+  DEPENDS openfs98 difftests
+  COMMANDS
+    [==[mkdir -p bin/mfc-diff/run]==]
+    [==[cp bin/MFC42.DLL bin/mfc-diff/mfcdiff.exe bin/mfc-diff/run/]==]
+    [==[cp cd/mfc42.dll bin/mfc-diff/run/MFC42CD.DLL]==]
+    [==[cp cd/mfc42.dll bin/mfc-diff/run/MFC42RT.DLL]==]
+    [==[cd bin/mfc-diff/run && WINEDEBUG=-all setarch -R wine mfcdiff.exe ${N:-20000}]==]
+  )
+
+ofs_target(mfc-breaks
+  DEPENDS difftests
+  COMMANDS
+    [==[python3 -B tools/break_select.py --target mfc-breaks]==]
+    [==[python3 -B tools/mfc_breaks.py]==]
+  )
+
 ofs_target(main-dialogs
   DEPENDS openfs98 difftests
   COMMANDS

@@ -276,7 +276,7 @@ STATIC = {
     'host': summary('hostdiff', count=False),
     'window': summary('windowdiff'), 'winmsg': summary('winmsgdiff'), 'reality': summary('realitydiff'),
     'analysis': summary('analysisdiff'), 'mpchat': summary('mpchatdiff'), 'controls': summary('controlsdiff'),
-    'g3d': summary('g3ddiff'), 'ftol': summary('ftoldiff'),
+    'g3d': summary('g3ddiff'), 'ftol': summary('ftoldiff'), 'mfc': summary('mfcdiff'),
     'fe': Lane([r'\d+ scenarios, (?P<n>\d+) differ'], [r'\d+ scenarios, 0 differ']),
     'chain': Lane([r'\d+ scenarios, (?P<n>\d+) differ'], [r'\d+ scenarios, 0 differ']),
     'fegrid': Lane([r'FE grid: \d+ comparisons, (?P<n>\d+) mismatches'], [r'FE grid: \d+ comparisons, 0 mismatches']),

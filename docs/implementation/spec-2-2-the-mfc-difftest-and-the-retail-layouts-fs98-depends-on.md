@@ -2,9 +2,9 @@
 title: 'Story 2.2: the MFC difftest, and the retail layouts FS98 depends on'
 type: 'feature'
 created: '2026-12-22'
-status: 'ready-for-dev'
+status: 'in-progress'
 route: 'dispatch'
-baseline_commit: ''   # main, once Story 2.1 is committed
+baseline_commit: '6a1351b'
 review_loop_iteration: 1
 context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/method.md']
 ---
@@ -77,10 +77,10 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/met
 ## Tasks & Acceptance
 
 **Execution, M1:**
-- [ ] `src/platform/mfc/fs98mfc_layout.h`, `tools/check_mfc_layout.py` with self-test.
-- [ ] `tools/difftest/mfcdiff.c` -- loader, stubs, allocations, normaliser, comparison, both orders, one operation table.
-- [ ] Operations, all still forwarded: #540, #537, #860, #941, #800, #924 (strings; hidden result); #567, #818 (window object); #1168, #4083 (state, class test); #2864 (handle map).
-- [ ] `tools/mfc_breaks.py`, registered with `check_break_verdicts.py`; targets `mfcdiff-run`, `mfc-breaks`; `docs/tools.md`, `docs/modules/mfc42.md`.
+- [x] `src/platform/mfc/fs98mfc_layout.h`, `tools/check_mfc_layout.py` with self-test.
+- [x] `tools/difftest/mfcdiff.c` -- loader, stubs, allocations, normaliser, comparison, both orders, one operation table.
+- [x] Operations, all still forwarded: #540, #537, #860, #941, #800, #924 (strings; hidden result); #567, #818 (window object); #1168, #4083 (state, class test); #2864 (handle map).
+- [x] `tools/mfc_breaks.py`, registered with `check_break_verdicts.py`; targets `mfcdiff-run`, `mfc-breaks`; `docs/tools.md`, `docs/modules/mfc42.md`.
 
 **Execution, M2:**
 - [ ] `mfcdiff.c`, mode `real`: #2124, #6199, #3874, #2446, and one message through a window procedure, on a private display.
@@ -116,6 +116,15 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/met
 - Given the build, then no installed binary changes.
 
 ## Implementation Notes
+
+- **M1, 2026-12-23.** The epic's text (Ask First 1) was already corrected in `docs/native-port/epics.md` and needed no change.
+- The two copies need `setarch -R`, and ours must load first: only at `5f400000` does "CTL_" read as an address.
+- The two sides' handles have different values, a multiple of 16 * 510510 apart, so that MFC's handle map puts both into the same place.
+- The witness file moved to `docs/modules/mfc42-layout-witnesses.md`. Its 174 rows prove 122 asserts. The sizes of the throw record (0x10) and of a catchable type (0x1c) have no row and are not asserted.
+- In the test-only DLL all eleven ordinals are ours, not #860 alone; each hands on to the CD's copy.
+- Results: N=20000 gives 600,001 scenarios, 0 differ, before and after the breaks; 31 of 31 breaks caught.
+- **After the Codex review of M1** (six findings, all fixed): the witness rows name the member or constant they prove; our DLL's own writable data must stay unchanged; `_adjust_fdiv` belongs to a side, and `memcpy`, `memmove`, `memset`, `memcmp`, `strlen`, `_mbsinc` and `_mbsrchr` are logged stubs; each call of a replaced ordinal must count itself; the expected comparisons stand apart from the loop; the order check covers faults, thread state, allocations and call names. For each hole there is a break or control that the first harness passed.
+- A static of ours in a later slice must be declared as part of our side (`docs/modules/mfc42.md`).
 
 ## Spec Change Log
 

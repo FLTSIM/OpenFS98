@@ -802,8 +802,8 @@ CHANGED_ENTRIES = {'tools/g3d_breaks.py': {'SURFACE_WITNESSES': ('facet-gate-wor
                    # Story 1.9h2b2: callback-edx-result without CONTROLS_EDX=1, and the new axis-reset-edx row's witness
                    'tools/controls_breaks.py': {'WITNESS': ('callback-edx-result', 'axis-reset-edx')},
                    'tools/check_break_verdicts.py': {'RETIRED': ('tools/controls_breaks.py',)},
-                   # Story 1.9j1: ftoldiff's lane; 1.9j2: FE's and CHAIN's
-                   'tools/break_verdict.py': {'STATIC': ('ftol', 'fe', 'chain', 'fegrid')}}
+                   # Story 1.9j1: ftoldiff's lane; 1.9j2: FE's and CHAIN's; Story 2.2: mfcdiff's
+                   'tools/break_verdict.py': {'STATIC': ('ftol', 'fe', 'chain', 'fegrid', 'mfc')}}
 # Story 1.10c1: the rows re-aimed from the private divide helpers onto their divide.h calls, as {elements that may change: {name:
 # (pin of the base's, pin of the approved)}}. Every other element (name, order, reason, scenario count) and every other row is
 # still compared; a row whose text matches neither pin is refused (reaimed_control). follow-repair's file moved with its helper.

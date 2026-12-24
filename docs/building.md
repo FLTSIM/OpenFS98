@@ -160,6 +160,12 @@ tools/ofs trace       # WINEDEBUG=+loaddll, to see which modules got loaded
 
 Set `FS98_DIR` if the tree is elsewhere.
 
+`MFC42` installs as two files: ours as `mfc42.dll`, and the CD's, which ours forwards to, as `MFC42CD.DLL`
+([modules/mfc42.md](modules/mfc42.md)). `ofs_install` and `ofs_revert` check, before they
+copy any module, `cd/mfc42.dll` (by sha256), our build (`tools/check_mfc42.py`, install only), and that the game's `mfc42.dll`, its `.orig` and
+`MFC42CD.DLL` are the CD's or ours. If something is wrong they say what and stop with the folder untouched; a different `mfc42.dll` of your own is never replaced. `ofs_revert`
+puts the CD's back and removes `MFC42CD.DLL`.
+
 Two levels of test. `tools/ofs smoke` boots the real game; `tools/ofs difftest-run` drives
 a module directly against the retail one, which is the only way to check
 anything the game will not exercise on startup — SLEW's tick, for instance, runs
@@ -191,8 +197,8 @@ state.
 
 ```sh
 cmake -S . -B build/win32-retail -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/win32-retail.cmake
-cmake --build build/win32-retail                     # the 27 modules, 8 English DLLs, SIMSUI, gauges, MDLs, SIM1, OPENFS98.EXE
-cmake --build build/win32-retail --target difftests  # the 120 difftest and driver executables
+cmake --build build/win32-retail                     # the 27 modules, 8 English DLLs, SIMSUI, MFC42, gauges, MDLs, SIM1, OPENFS98.EXE
+cmake --build build/win32-retail --target difftests  # the 122 difftest and driver executables
 tools/ofs ofs_install                                # install into FS98_DIR (`install` is reserved by CMake)
 tools/ofs ofs_revert                                 # restore the retail files
 ```

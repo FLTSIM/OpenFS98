@@ -1,7 +1,7 @@
 modules-of => ACONTAIN ADVDRV ANALYSIS ATC BOOSTER CHAIN CONTROLS DEMO DYNAMIC FACIL FE G3D GLOBAL HG2D LANDME MAIN MPCHAT MULTIP NUMERIC PANELS REALITY SLEW SOUND UTIL WEATHERM WINDOW WINMSG
 english-modules-of => WORLD ALERTS HELP SIM VIEWS FLIGHTS MP_DIALOG OPTIONS
 english-candidates-of => 
-shared-modules-of => SIMSUI
+shared-modules-of => SIMSUI MFC42
 shared-candidates-of => 
 installed-path-of ACONTAIN => Modules/ACONTAIN.DLL
 orig-module-of ACONTAIN => orig/Modules/ACONTAIN.DLL
@@ -111,4 +111,7 @@ installed-name-of OPTIONS => OPTIONS.DLL
 installed-path-of SIMSUI => SIMSUI.DLL
 orig-module-of SIMSUI => orig/SIMSUI.DLL
 installed-name-of SIMSUI => SIMSUI.DLL
+installed-path-of MFC42 => mfc42.dll
+orig-module-of MFC42 => orig/../cd/mfc42.dll
+installed-name-of MFC42 => MFC42.DLL
 installed-path-of NOSUCH => exit 2, no module NOSUCH

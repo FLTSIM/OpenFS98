@@ -17,7 +17,8 @@
 # sound (see tools/hg2d_frames.sh), and two of the three runs can agree by chance, so any
 # flight that fails is run again without sound and says so: "match, no sound".  A real
 # difference still differs.  If retail still does not repeat it is NONDETERMINISTIC, which
-# is not a pass.  One that logs too little to mean anything is flagged FEW FRAMES.
+# is not a pass.  A side that ran the wrong MFC42 (tools/mfc42_sides.py) is WRONG-MFC42 and never
+# run again: a second run might hide it.  One that logs too little to mean anything is flagged FEW FRAMES.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 script=${1:--}
@@ -45,7 +46,7 @@ one() {     # flight
         HG2D_FRAMES_TIMEOUT=${FRAMES_MANY_TIMEOUT:-300} \
         tools/hg2d_frames.sh "${args[@]}" >"$dir.txt" 2>&1
     local status=$? quiet=
-    if [ "$status" != 0 ] && [ -s "$dir/retail-a/frames.log" ]; then
+    if [ "$status" != 0 ] && [ "$status" != 3 ] && [ -s "$dir/retail-a/frames.log" ]; then
         quiet=", no sound"
         HG2D_FRAMES_NOSOUND=1 HG2D_FRAMES_OUT="$dir" HG2D_FRAMES_DISPLAY=$display \
             HG2D_FRAMES_TIMEOUT=${FRAMES_MANY_TIMEOUT:-300} \
@@ -56,6 +57,7 @@ one() {     # flight
     case $status in
         0) verdict=match ;;
         1) verdict=DIFFERS ;;
+        3) verdict=WRONG-MFC42 ;;
         *) verdict=NONDETERMINISTIC ;;
     esac
     [ "$status" = 2 ] && [ ! -s "$dir/retail-a/frames.log" ] && verdict=NO-RUN
@@ -73,5 +75,6 @@ export out passes script game
 export FS98_DIR="$game"
 
 printf '%s\n' "${flights[@]}" | xargs -P "$jobs" --process-slot-var=SLOT -I{} bash -c 'one "$1"' _ {} | tee "$out/summary.txt"
+! grep -q ': WRONG-MFC42' "$out/summary.txt" || echo "$(grep -c ': WRONG-MFC42' "$out/summary.txt") with the wrong MFC42 on a side"
 echo "--- $(grep -c ': match' "$out/summary.txt") match, $(grep -c ': DIFFERS' "$out/summary.txt") differ, $(grep -c ': NONDETERMINISTIC' "$out/summary.txt") nondeterministic, $(grep -c ': NO-RUN' "$out/summary.txt") did not run, of ${#flights[@]}"
-! grep -q ': DIFFERS\|: NO-RUN' "$out/summary.txt"
+! grep -q ': DIFFERS\|: NO-RUN\|: WRONG-MFC42' "$out/summary.txt"

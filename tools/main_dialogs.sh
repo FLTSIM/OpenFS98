@@ -35,6 +35,11 @@ done
     echo "needs bin/fsdialogs.exe and the staged game" >&2; exit 2;
 }
 command -v Xephyr >/dev/null || { echo "needs Xephyr" >&2; exit 2; }
+# The games start at fixed addresses, both sides alike: otherwise Linux now and then puts wine's own memory where the CD's
+# MFC42.DLL belongs. FS98_RANDOM_ADDRESSES=1 leaves them random (docs/tools.md).
+fixed=(setarch -R)
+[ -z "${FS98_RANDOM_ADDRESSES:-}" ] || fixed=()
+"${fixed[@]}" true || { echo "setarch -R does not work here; FS98_RANDOM_ADDRESSES=1 runs without it" >&2; exit 2; }
 
 rm -rf "$out"
 mkdir -p "$out"
@@ -55,15 +60,21 @@ run() {     # tag dll button
     cp "$2" "$copy/Modules/MAIN.DLL"
     local m
     for m in $english; do      # the English DLLs, Flights and SIMSUI: retail's or ours with MAIN
+        [ "$m" != MFC42 ] || continue       # two files: below
         if [[ $1 == ours-* ]]; then cp "bin/$m.DLL" "$copy/$(tools/modules.sh installed-path-of "$m")"
         else cp "$(tools/modules.sh orig-module-of "$m")" "$copy/$(tools/modules.sh installed-path-of "$m")"; fi
     done
-    ( cd "$copy" && WINEDEBUG=err+all timeout 720 wine FLTSIM98.EXE '/STN:Situatio\STGEORGE.STN' >"$dir/game.log" 2>&1 ) &
+    local mfc42=cd                          # the installed game may hold ours, so both sides are set
+    [[ $1 != ours-* ]] || mfc42=ours
+    python3 -B tools/mfc42_sides.py place "$copy" $mfc42
+    ( cd "$copy" && WINEDEBUG=err+all,+loaddll timeout 1200 "${fixed[@]}" wine FLTSIM98.EXE '/STN:Situatio\STGEORGE.STN' >"$dir/game.log" 2>&1 ) &
     local pid=$!
     # shellcheck disable=SC2086
-    wine bin/fsdialogs.exe "$(winepath -w "$dir")" 25000 "$3" $commands $steps || echo "$1: the drive exited $?"
+    wine bin/fsdialogs.exe "$(winepath -w "$dir")" 25000 "$3" $commands $steps || { echo "$1: the drive exited $?"; fail=1; }
     wineserver -k 2>/dev/null || true
     wait "$pid" || true
+    echo -n "$1: "
+    python3 -B tools/mfc42_sides.py check "$copy" $mfc42 "$dir/game.log" || fail=1
 }
 
 # The wall clock, on the clock dialog and the Create a Flight summary, and in Time and
@@ -73,6 +84,9 @@ run() {     # tag dll button
 normal() { sed -E -e 's/[0-9]{2}:[0-9]{2}(:[0-9]{2})?/TIME/g' -e "s/(id=(5094|5071) ')[-+0-9]*'/\1IMPACT'/" \
     -e "s/(id=(6909|6910|6904|6905) ')[0-9]*'/\1CLOCK'/" -e "s/(id=4508 ')[0-9]*'/\1REPLAY'/" "$1"; }
 
+# Dialogs that came and went while the drive waited. One without a button is a progress message: seen or not by timing
+passed() { tr -d '\r' <"$1" | sed '/, no button$/d'; }
+
 fail=0
 for button in cancel ok; do
     run "retail-$button" orig/Modules/MAIN.DLL "$button"
@@ -81,6 +95,7 @@ for button in cancel ok; do
     if ! diff <(normal "$r/drive.log") <(normal "$o/drive.log") >"$out/$button.diff"; then
         echo "$button: the controls differ, see $out/$button.diff"; fail=1
     fi
+    diff <(passed "$r/passing.log") <(passed "$o/passing.log") || { echo "$button: other dialogs came and went"; fail=1; }
     grep -E 'STUCK|GAME GONE|no window|nothing came up|no control' "$o/drive.log" && fail=1
     grep -aE '^wine: Unhandled|Unhandled exception|Unhandled page fault' "$o/game.log" && fail=1
     same=0 total=0 moved=""
@@ -94,4 +109,6 @@ for button in cancel ok; do
 done
 wineserver -k 2>/dev/null || true
 rm -rf "$out/prefix" "$out"/game-*      # 3 GB; the logs and pictures stay
+echo "Dialogs that came and went while the drive waited (those without a button are timing, not compared):"
+grep -H . "$out"/*/passing.log || echo none
 [ "$fail" = 0 ] && echo PASS || { echo FAIL; exit 1; }

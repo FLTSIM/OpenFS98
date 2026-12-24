@@ -855,6 +855,17 @@ ofs_target(simsui
   COMMANDS
   )
 
+# our MFC42.DLL over the CD's copy, with the retail DLLs that import it, in a folder of its own
+ofs_target(mfc42fwd-run
+  DEPENDS openfs98 difftests
+  COMMANDS
+    [==[mkdir -p bin/mfc42/run/English]==]
+    [==[cp bin/MFC42.DLL bin/mfc42/mfc42fwd.exe orig/SIMSUI.DLL bin/mfc42/run/]==]
+    [==[cp cd/mfc42.dll bin/mfc42/run/MFC42CD.DLL]==]
+    [==[cp orig/English/*.DLL orig/English/*.dll bin/mfc42/run/English/]==]
+    [==[cd bin/mfc42/run && WINEDEBUG=-all wine mfc42fwd.exe]==]
+  )
+
 ofs_target(main-dialogs
   DEPENDS openfs98 difftests
   COMMANDS

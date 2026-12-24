@@ -6,7 +6,8 @@
  * and closes it, so two runs (retail MAIN.DLL and ours) can be compared.
  *
  * Usage: fsdialogs.exe OUTDIR BOOT_MS ok|cancel STEP...
- *   OUTDIR    a Windows path: drive.log and one cSTEP.bmp each go there
+ *   OUTDIR    a Windows path: drive.log and one cSTEP.bmp each go there, and passing.log:
+ *             the dialogs that came and went while it waited for the windows to settle
  *   BOOT_MS   how long to let the game settle once its window is up
  *   ok|cancel the button to press first; cancel follows until the dialog goes
  *   STEP      COMMAND       a menu command, in hex
@@ -17,6 +18,7 @@
  *             crash         full throttle and the elevator down until a dialog comes up
  *             resize:WxH    set and verify the main client dimensions
  *             exit          the Exit command; its confirmation is always answered No
+ * Exits 4 when the windows do not settle in 120 s, 2 or 3 on other failures.
  */
 #include <windows.h>
 #include <stdio.h>
@@ -27,7 +29,8 @@
 
 static HWND main_window;
 static DWORD game_pid;
-static FILE *report;
+static FILE *report, *passing;
+static const char *step_name = "startup";
 static HWND dialogs[MAX_DIALOGS];
 static int dialog_count;
 static int quiet;                           /* scan without listing the windows */
@@ -135,10 +138,126 @@ static BOOL CALLBACK find_dialogs(HWND h, LPARAM unused)
     return TRUE;
 }
 
-static void scan_dialogs(void)
+static void list_dialogs(void)
 {
     dialog_count = 0;
     EnumWindows(find_dialogs, 0);
+}
+
+/* Whether a dialog has a visible button: the game's progress messages ("Loading ...",
+   "Ending ...") have none, and close by themselves */
+static BOOL CALLBACK find_visible_button(HWND h, LPARAM found)
+{
+    char name[64];
+
+    GetClassNameA(h, name, sizeof name);
+    if (strcmp(name, "Button") == 0 && IsWindowVisible(h)) {
+        *(int *)found = 1;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* What list_control would report of a window, and where it is */
+static BOOL CALLBACK hash_window(HWND h, LPARAM hash)
+{
+    static const UINT ask[] = { BM_GETCHECK, LB_GETCURSEL, LB_GETCOUNT, CB_GETCURSEL, CB_GETCOUNT };
+    static const char *const of[] = { "Button", "ListBox", "ListBox", "ComboBox", "ComboBox" };
+    struct { HWND h; BOOL visible; RECT r; DWORD_PTR got[5]; char name[64], text[64]; } w;
+    size_t i;
+    BOOL answered;
+
+    memset(&w, 0, sizeof w);
+    w.h = h;
+    w.visible = IsWindowVisible(h);
+    GetWindowRect(h, &w.r);
+    GetClassNameA(h, w.name, sizeof w.name);
+    answered = SendMessageTimeoutA(h, WM_GETTEXT, sizeof w.text, (LPARAM)w.text, SMTO_NORMAL, 300, NULL) != 0;
+    for (i = 0; i < 5 && answered; i++)
+        if (strcmp(w.name, of[i]) == 0)
+            answered = SendMessageTimeoutA(h, ask[i], 0, 0, SMTO_NORMAL, 300, &w.got[i]) != 0;
+    if (!answered)
+        w.got[0] = GetTickCount();          /* busy or gone: not the same as last time */
+    for (i = 0; i < sizeof w; i++)
+        *(DWORD *)hash = (*(DWORD *)hash ^ ((unsigned char *)&w)[i]) * 16777619u;
+    return answered;
+}
+
+/* The dialogs that settle() saw: those still there when it ends are the next call's known ones */
+static struct seen { HWND h; char title[128]; int known, buttons, there; } seen[MAX_DIALOGS];
+static int seen_count;
+
+static void see_dialogs(void)
+{
+    int i, k;
+
+    for (k = 0; k < seen_count; k++)
+        seen[k].there = 0;
+    for (i = 0; i < dialog_count; i++) {
+        struct seen now = { dialogs[i], "", 0, 0, 1 };
+
+        GetWindowTextA(now.h, now.title, sizeof now.title);
+        EnumChildWindows(now.h, find_visible_button, (LPARAM)&now.buttons);
+        for (k = 0; k < seen_count && (seen[k].h != now.h || strcmp(seen[k].title, now.title) != 0); k++)
+            ;
+        if (k == seen_count && k < MAX_DIALOGS)
+            seen[seen_count++] = now;
+        else if (k < seen_count) {
+            seen[k].there = 1;
+            seen[k].buttons |= now.buttons;
+        } else
+            fprintf(passing, "more than %d dialogs in one wait, not listed: '%s'\n", MAX_DIALOGS, now.title);
+    }
+}
+
+/* Wait until the game answers and its windows, their order and what they show have been the same for half a second,
+   with no progress message on top: how long a page takes to build or a row of dialogs to close is wine's timing.
+   A dialog that came and went meanwhile is in passing.log; the scripts compare those with a button.  If the
+   windows never settle the drive ends: what follows would block on them */
+static void settle(void)
+{
+    DWORD hash, was = 0, since = GetTickCount(), start = since;
+    int i, k, buttons;
+
+    quiet = 1;
+    while (GetTickCount() - since < 500 && GetTickCount() - start < 120000 && IsWindow(main_window)) {
+        DWORD_PTR unused;
+
+        if (!SendMessageTimeoutA(main_window, WM_NULL, 0, 0, SMTO_NORMAL, 300, &unused))
+            since = GetTickCount();
+        list_dialogs();
+        see_dialogs();
+        for (hash = 1, i = 0; i < dialog_count; i++) {
+            hash_window(dialogs[i], (LPARAM)&hash);
+            EnumChildWindows(dialogs[i], hash_window, (LPARAM)&hash);
+        }
+        buttons = 0;
+        if (dialog_count > 0)
+            EnumChildWindows(dialogs[0], find_visible_button, (LPARAM)&buttons);
+        if (hash != was || (dialog_count > 0 && !buttons))
+            since = GetTickCount();
+        was = hash;
+        Sleep(50);
+    }
+    quiet = 0;
+    for (i = k = 0; i < seen_count; i++) {
+        if (seen[i].there) {
+            seen[k] = seen[i];
+            seen[k++].known = 1;
+        } else if (!seen[i].known)
+            fprintf(passing, "%s: '%s'%s\n", step_name, seen[i].title, seen[i].buttons ? "" : ", no button");
+    }
+    seen_count = k;
+    if (GetTickCount() - start >= 120000) {
+        fprintf(report, "    STUCK, the windows do not settle: the drive ends\n");
+        exit(4);
+    }
+}
+
+static void scan_dialogs(void)
+{
+    settle();
+    list_dialogs();
 }
 
 /* A window, or the whole screen for NULL, as a 24-bit BMP */
@@ -372,39 +491,6 @@ static int choose(HWND dialog, int id, int n)
     return 1;
 }
 
-/* Whether a dialog has a visible button: the game's progress messages ("Loading ...",
-   "Ending ...") have none, and close by themselves */
-static BOOL CALLBACK find_visible_button(HWND h, LPARAM found)
-{
-    char name[64];
-
-    GetClassNameA(h, name, sizeof name);
-    if (strcmp(name, "Button") == 0 && IsWindowVisible(h)) {
-        *(int *)found = 1;
-        return FALSE;
-    }
-    return TRUE;
-}
-
-/* Wait, without logging, for a progress message on top to go: how long it stays up is
-   wine's timing, not the dialogs' */
-static void wait_progress(void)
-{
-    int waited, buttons = 0;
-
-    quiet = 1;
-    for (waited = 0; waited < 240; waited++) {
-        scan_dialogs();
-        buttons = 0;
-        if (dialog_count > 0)
-            EnumChildWindows(dialogs[0], find_visible_button, (LPARAM)&buttons);
-        if (dialog_count == 0 || buttons)
-            break;
-        Sleep(500);
-    }
-    quiet = 0;
-}
-
 static void post(unsigned command)
 {
     PostMessageA(main_window, WM_COMMAND, command, 0);
@@ -423,6 +509,11 @@ int main(int argc, char **argv)
     if (report == NULL)
         return 2;
     setvbuf(report, NULL, _IONBF, 0);
+    snprintf(path, sizeof path, "%s\\passing.log", argv[1]);
+    passing = fopen(path, "w");
+    if (passing == NULL)
+        return 2;
+    setvbuf(passing, NULL, _IONBF, 0);
     for (tries = 0; tries < 600 && main_window == NULL; tries++) {
         EnumWindows(find_main, 0);
         Sleep(500);
@@ -443,6 +534,7 @@ int main(int argc, char **argv)
         unsigned command = 0;
         int controls = 0, control = 0, setting = 0, cancel_only = 0, waited, top = 0;
 
+        step_name = step;
         if (strncmp(step, "set:", 4) == 0) {
             setting = 1;
             step += 4;
@@ -503,7 +595,7 @@ int main(int argc, char **argv)
             for (waited = 0, dialog_count = 0; waited < 240 && dialog_count == 0; waited++) {
                 post(0x10048);                      /* NUMPAD8, the elevator down */
                 Sleep(500);
-                scan_dialogs();
+                list_dialogs();
             }
             fprintf(report, "    %s\n", dialog_count ? "a dialog came up" : "nothing came up in 120 s");
             Sleep(3000);
@@ -594,7 +686,6 @@ int main(int argc, char **argv)
 
             PostMessageA(dialogs[0], WM_COMMAND, ok ? IDOK : cancel_only ? cancel_only : IDCANCEL, 0);
             Sleep(2500);
-            wait_progress();
             scan_dialogs();
             fprintf(report, "    after %s: %d dialogs\n", ok ? "OK" : cancel_only ? "No" : "cancel", dialog_count);
             /* A dialog that ignores IDCANCEL, such as an alert that OK raised: press its first

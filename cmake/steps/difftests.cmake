@@ -864,3 +864,10 @@ ofs_step(difftests
     [==[mkdir -p bin/world-diff]==]
     [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O2 -Wall -Wextra -Werror -o bin/world-diff/worldweatheruidiff.exe tools/difftest/worldweatheruidiff.c -lgdi32 -lntdll]==]
   )
+
+ofs_step(difftests
+  OUTPUTS bin/mfc42/mfc42fwd.exe
+  COMMANDS
+    [==[mkdir -p bin/mfc42]==]
+    [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O2 -Wall -Wextra -Werror -o bin/mfc42/mfc42fwd.exe tools/difftest/mfc42fwd.c -lntdll]==]
+  )

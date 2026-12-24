@@ -2,9 +2,9 @@
 title: "Story 2.1: an MFC42.DLL of ours that forwards every used ordinal to the CD's"
 type: 'feature'
 created: '2026-12-22'
-status: 'ready-for-dev'
+status: 'done'
 route: 'dispatch'
-baseline_commit: ''   # main, when the story starts
+baseline_commit: 'de1b3b6'
 review_loop_iteration: 1
 context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/tools.md']
 ---
@@ -77,12 +77,12 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/too
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `src/platform/mfc/mfc42.def`, `mfc42.c`, `cmake/steps/all.cmake` -- build `bin/MFC42.DLL`.
-- [ ] `tools/check_mfc42.py` -- reads **the built DLL**: 240 exports without names, each a forward with the exact text `MFC42CD.#<n>` for its own number; one import, #1168; base, no dynamic base, no resources. Compares the numbers with the ten binaries' imports, `cd/mfc42.dll`'s exports and the table in `docs/modules/mfc42.md`; no double rows. Without `orig/` or `cd/` it exits non-zero and says what is missing. It has a self-test.
-- [ ] `tools/modules.txt`, `install_run.cmake`, `tools/check_mfc42_install.py` -- install, revert, and a test on a made-up game folder.
-- [ ] `hg2d_frames.sh`, `main_dialogs.sh`, `flights_play.sh` -- the sides and the loader check.
-- [ ] `tools/difftest/mfc42fwd.c` -- the trial's program, as test target `mfc42fwd-run`.
-- [ ] `docs/modules/mfc42.md` from `mfc42-map.md`; `docs/tools.md`, `docs/building.md`, `docs/architecture.md`, `deferred-work.md`.
+- [x] `src/platform/mfc/mfc42.def`, `mfc42.c`, `cmake/steps/all.cmake` -- build `bin/MFC42.DLL`.
+- [x] `tools/check_mfc42.py` -- reads **the built DLL**: 240 exports without names, each a forward with the exact text `MFC42CD.#<n>` for its own number; one import, #1168; base, no dynamic base, no resources. Compares the numbers with the ten binaries' imports, `cd/mfc42.dll`'s exports and the table in `docs/modules/mfc42.md`; no double rows. Without `orig/` or `cd/` it exits non-zero and says what is missing. It has a self-test.
+- [x] `tools/modules.txt`, `install_run.cmake`, `tools/check_mfc42_install.py` -- install, revert, and a test on a made-up game folder.
+- [x] `hg2d_frames.sh`, `main_dialogs.sh`, `flights_play.sh` -- the sides and the loader check.
+- [x] `tools/difftest/mfc42fwd.c` -- the trial's program, as test target `mfc42fwd-run`.
+- [x] `docs/modules/mfc42.md` from `mfc42-map.md`; `docs/tools.md`, `docs/building.md`, `docs/architecture.md`, `deferred-work.md`.
 
 **Acceptance Criteria:**
 - Given the built DLL, when `check_mfc42.py` runs, then it passes. Its self-test builds DLLs with a forward to a wrong number, a missing row, a doubled row and a named export, and each fails.
@@ -97,6 +97,27 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/too
 
 ## Implementation Notes
 
+- 2026-12-23. The row in `tools/modules.txt` was `shared-candidate` (Ask First 5) until the in-game runs below had passed; it is `shared` now.
+- **Decided (2026-12-23, user):** `setarch -R` for the game launch in `hg2d_frames.sh`, `main_dialogs.sh` and `flights_play.sh`, on both sides alike and on by default. `FS98_RANDOM_ADDRESSES=1` leaves the addresses random. The loader check is unchanged, and a failed one is not flown again. What the fixed mode can hide is in `docs/tools.md`.
+- The sides and the loader check are one helper, `tools/mfc42_sides.py` (`place`, `check`, `--self-test`), which all three game drivers call.
+- The linker refuses a `.def` that gives one number to two names, so that broken DLL never exists; `check_mfc42.py --self-test` checks the refusal. It merges a row that is repeated exactly, and the DLL is then right. The doubled row that does build is a second number for the same forward.
+- A flight that fails the loader check is WRONG-MFC42: `hg2d_frames.sh` exits 3, `frames_many.sh` does not fly it again and exits 1.
+- Install and revert refuse a `mfc42.dll`, `.orig` or `MFC42CD.DLL` that is not the CD's or ours. Install keeps the sha256 of our builds in `mfc42.dll.openfs98-sha256`, because a build's hash changes each time.
+- Ours without its `MFC42CD.DLL`: install refuses, revert repairs, since the frozen block says revert works without an `MFC42CD.DLL`.
+- `bin/` before and after: the base tree was built, the change applied and built again in the same folder. Only the MFC42 step ran, and all 1,086 other files kept their raw sha256. (A clean rebuild also gives new PE timestamps, so there the raw hashes of 180 files differ.) The criterion holds for every file but the test driver `fsdialogs.exe`, whose source this story changed later (the wait for settled windows).
+- **Final runs, 2026-12-23**, all with `bin/MFC42.DLL` 03086f0e:
+  - 74 flights in one run: 74 lines, 74 matches, none FEW FRAMES, 222 of 222 loader checks. ANTILLES, STKITTS and THAMES matched on the driver's own second try without sound.
+  - One flight (STGEORGE) with random addresses: match.
+  - `main-dialogs`: PASS, 41 of 47 (cancel) and 40 of 47 (OK) pictures identical, baseline 39-41.
+  - `flights-play`: PASS twice, the adventure's radios the same in both retail runs. A Direct3D flight (PARIS, 900 passes): PASS.
+  - After the third review's fixes: `main-dialogs` PASS (39 and 39 of 47), `flights-play` PASS, `tools/host_runtime_ui.sh` PASS (0 differing pixels).
+  - The 74 flights, the random one and Direct3D were not flown again after that. What they use has the same sha256 as then: `hg2d_frames.sh`, `mfc42_sides.py`, `modules.sh`, all of `bin/` but `fsdialogs.exe`, and the installed game except the heading line in `mfc42.dll.openfs98-sha256`.
+- **Failures on the way**, none caused by our DLL:
+  - The CD's MFC42 at 005E0000 instead of 5F400000 (LSVHIGH retail-a, one `flights-play` ours-2): Linux had put the `wine` loader or its heap there. A probe caught that in 4 of 500 starts, and in 0 of 200 with `setarch -R`.
+  - STKITTS retail-b was killed at exit (137) in the first 74-flight run.
+  - `flights-play`, COM 1 in `DriveAdventure.STN` (record 0x6c): the adventure retunes from 121.05 to 118.70 just when the driver paused, on retail too. The pause is now 60 s, and `stn_compare.py --agree` makes a run INCONCLUSIVE if the two retail runs differ there.
+  - `main-dialogs`, one dialog more after an OK and Display options' pages in another order: `fsdialogs.c` listed the windows while the game was still busy, on retail and ours, with fixed and random addresses. It now waits until the game answers and its windows settle. It was known since 2026-11-23 (`deferred-work.md`).
+
 ## Spec Change Log
 
 - 2026-12-22, before approval: rewritten after the Codex review. Baseline sides restored explicitly, loader check kept, checker on the built DLL, install checks first and its failures tested, resource rule split by build. First version: `draft1/`.
@@ -106,6 +127,9 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/too
 
 - 2026-12-22, Codex on the draft: findings 4, 6, 7, 12, 13 accepted; see `triage.md`.
 - 2026-12-22, second review: 7 and one new finding accepted; see `triage.md`.
+- 2026-12-23, Codex on the code: six findings, all accepted and fixed (install and revert of unknown files, damaged builds, file identity in the loader check, its exit status, the DLL's headers, raw hashes of `bin/`).
+- 2026-12-23, Codex on the code, second review: four findings, all accepted and fixed (guessable temporary names in install, image size, sections and data directories in `check_mfc42.py`, the adventure's radios in `stn_compare.py`, the 74 flights in one run).
+- 2026-12-23, Codex on the code, third review: five findings. Fixed: a user's file under the hash record's name, import tables in `check_mfc42.py`, `fsdialogs.c` going on after its wait timed out and hiding dialogs that passed meanwhile, `--agree` on a live record. Deferred: the other modules' install and revert, which are older than this story (`deferred-work.md`).
 
 ## Verification
 

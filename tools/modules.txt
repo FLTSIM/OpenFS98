@@ -37,3 +37,4 @@ FLIGHTS english English/Flights.DLL English/Flights.DLL
 MP_DIALOG english English/MP_DIALOG.DLL English/mpdialog.dll
 OPTIONS english English/Options.DLL English/Options.DLL
 SIMSUI shared SIMSUI.DLL SIMSUI.DLL
+MFC42 shared mfc42.dll ../cd/mfc42.dll

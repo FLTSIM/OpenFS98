@@ -400,6 +400,17 @@ ofs_step(all
     [==[python3 -B tools/check_data_image.py --hash SIMSUI bin/SIMSUI.DLL]==]
   )
 
+# FS98's MFC42.DLL: forwards to the CD's, which is installed beside it as MFC42CD.DLL (docs/modules/mfc42.md)
+ofs_step(all
+  OUTPUTS bin/MFC42.DLL
+  COMMANDS
+    [==[mkdir -p bin/mfc42]==]
+    [==[printf 'LIBRARY MFC42CD.DLL\nEXPORTS\n    fs98_mfc42cd_anchor@0 @1168 NONAME\n' > bin/mfc42/mfc42cd-anchor.def]==]
+    [==[i686-w64-mingw32-dlltool -d bin/mfc42/mfc42cd-anchor.def -l bin/mfc42/libmfc42cd.a]==]
+    [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O2 -Wall -Wextra -Werror -shared -nostdlib -Wl,--entry=_DllMain@12 -Wl,--disable-dynamicbase -Wl,--image-base=0x5f300000 -o bin/mfc42/MFC42_ours.dll src/platform/mfc/mfc42.c src/platform/mfc/mfc42.def bin/mfc42/libmfc42cd.a]==]
+    [==[cmp -s bin/mfc42/MFC42_ours.dll bin/MFC42.DLL || cp bin/mfc42/MFC42_ours.dll bin/MFC42.DLL]==]
+  )
+
 # the 120 gauges' rows of tools/data_images.txt, as MODULE DLL pairs for one --hash run (the script's own parser; it fails
 # unless the rows are exactly the gauges of src/gauges/gauges_manifest.json)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tools/data_images.txt" "${CMAKE_SOURCE_DIR}/tools/check_data_image.py" "${CMAKE_SOURCE_DIR}/src/gauges/gauges_manifest.json")

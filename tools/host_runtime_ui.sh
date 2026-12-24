@@ -41,10 +41,15 @@ done
 normal() { sed -E -e 's/[0-9]{2}:[0-9]{2}(:[0-9]{2})?/TIME/g' \
     -e "s/(id=(6909|6910|6904|6905) ')[0-9]*'/\\1CLOCK'/" "$1"; }
 diff -u <(normal "$out/retail/drive.log") <(normal "$out/ours/drive.log") > "$out/controls.diff"
+# Dialogs that came and went while the drive waited. One without a button is a progress message: seen or not by timing
+passed() { tr -d '\r' <"$1" | sed '/, no button$/d'; }
+diff <(passed "$out/retail/passing.log") <(passed "$out/ours/passing.log")
 for picture in c1607-3805.bmp cexit.bmp; do
     test -s "$out/retail/$picture"
     pixels=$(compare -metric AE "$out/retail/$picture" "$out/ours/$picture" null: 2>&1 || true)
     echo "$picture: $pixels differing pixels"
     test "$pixels" = 0
 done
+echo "Dialogs that came and went while the drive waited (those without a button are timing, not compared):"
+grep -H . "$out"/{retail,ours}/passing.log || echo none
 echo PASS

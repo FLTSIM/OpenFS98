@@ -49,7 +49,7 @@ development_status:
   epic-1-retrospective: optional
 
   epic-2: backlog
-  2-1-an-mfc42-dll-that-forwards-to-the-cd-s: backlog
+  2-1-an-mfc42-dll-that-forwards-to-the-cd-s: done
   2-2-the-mfc-difftest-and-the-retail-layouts-fs98-depends-on: backlog
   2-3-cstring-memory-and-exceptions: backlog
   2-4-module-thread-and-app-state: backlog
@@ -60,7 +60,7 @@ development_status:
   epic-2-retrospective: optional
 
   epic-3: backlog
-  3-1-the-446-install-catalogued-and-the-delta-map: backlog
+  3-1-the-446-install-catalogued-and-the-delta-map: done
   3-2-the-version-switch: backlog
   3-3-harnesses-against-446: backlog
   3-4-the-host-exe-and-the-small-modules: backlog

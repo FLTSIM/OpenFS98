@@ -59,6 +59,10 @@
 # retail game, with retail's HG2D unless HG2D is named.  It finds which module a difference
 # comes from, and what one module expects of another's registers.
 #
+# Whatever MFC42 the source game holds, both retail sides get the CD's and ours gets our DLL when MFC42 is among the
+# modules compared, the CD's when not (tools/mfc42_sides.py). Wine's loader log must show it for each run, or the
+# flight fails with exit status 3.
+#
 # HG2D_FRAMES_DEVICE and HG2D_FRAMES_MODE set [HARDWARE] Device= and Mode= in each
 # copy's FLTSIM98.CFG. Set HG2D_FRAMES_DEVICE='DirectDraw HAL (Direct3D)' and
 # HG2D_FRAMES_MODE=640x480x16 for Direct3D. The game's default 640x480x8
@@ -111,6 +115,11 @@ fi
     echo "needs $ours, $framelock, bin/SEHFIX.DLL and the staged game (tools/ofs framelock sehfix)" >&2; exit 2;
 }
 command -v Xvfb >/dev/null || { echo "needs Xvfb" >&2; exit 2; }
+# The games start at fixed addresses, both sides alike: otherwise Linux now and then puts wine's own memory where the CD's
+# MFC42.DLL belongs. FS98_RANDOM_ADDRESSES=1 leaves them random (docs/tools.md).
+fixed=(setarch -R)
+[ -z "${FS98_RANDOM_ADDRESSES:-}" ] || fixed=()
+"${fixed[@]}" true || { echo "setarch -R does not work here; FS98_RANDOM_ADDRESSES=1 runs without it" >&2; exit 2; }
 
 rm -rf "$out"
 mkdir -p "$out"
@@ -144,9 +153,16 @@ debug=-all
 [ -z "${gauge_name}${HG2D_FRAMES_GAUGES:-}${HG2D_FRAMES_MDLS:-}${HG2D_FRAMES_SIM1:-}" ] || [ -z "${HG2D_FRAMES_DEVICE:-}" ] || debug=+loaddll,+ddraw
 [ -z "$retail_only" ] || debug=+loaddll
 [ -z "${HG2D_FRAMES_WINEDEBUG:-}" ] || debug=$HG2D_FRAMES_WINEDEBUG    # a trace channel for the games themselves (Story 1.10b1: +file, to count a BGL's opens)
+[ -n "$retail_only" ] || debug=$debug,+loaddll      # for tools/mfc42_sides.py
 export WINEDEBUG=-all
 [ -z "${HG2D_FRAMES_NOSOUND:-}" ] || export WINEDLLOVERRIDES="dsound=d"
 [ -z "$retail_only" ] || export WINEDLLOVERRIDES="dsound=d"    # no sound, wine's builtin msvcrt
+
+is_ours() {     # tag module: this side runs our build of it
+    [ "$1" = ours ] && [ -n "${HG2D_FRAMES_ALL:-}${HG2D_FRAMES_ONLY:-}" ] && {
+        [ -z "${HG2D_FRAMES_ONLY:-}" ] || [[ " $HG2D_FRAMES_ONLY " == *" $2 "* ]]
+    }
+}
 
 run() {     # tag hg2d
     local tag=$1 copy=$out/game-$1
@@ -157,16 +173,15 @@ run() {     # tag hg2d
         for m in $(tools/modules.sh modules-of) $(tools/modules.sh english-modules-of); do
             local to from
             to=$(tools/modules.sh installed-path-of "$m") from=$(tools/modules.sh orig-module-of "$m")
-            if [ "$tag" = ours ]; then
-                if [ -n "${HG2D_FRAMES_ALL:-}${HG2D_FRAMES_ONLY:-}" ] && {
-                    [ -z "${HG2D_FRAMES_ONLY:-}" ] || [[ " $HG2D_FRAMES_ONLY " == *" $m "* ]]
-                }; then from=$ours_bin/$m.DLL; fi
-            fi
+            ! is_ours "$tag" "$m" || from=$ours_bin/$m.DLL
             cp "$from" "$copy/$to" || exit 2
             [ "$m" = HG2D ] && hg2d=$from
         done
     fi
     [ -n "$retail_only" ] || cp "$hg2d" "$copy/Modules/HG2D.DLL" || exit 2
+    local mfc42=cd
+    ! is_ours "$tag" MFC42 || mfc42=ours
+    [ -n "$retail_only" ] || python3 -B tools/mfc42_sides.py place "$copy" $mfc42 "$ours_bin/MFC42.DLL" || exit 2
     if [ -n "${HG2D_FRAMES_SIM1:-}" ]; then
         local sim1=orig/Sim/SIM1.sim
         [ "$tag" != ours ] || sim1=$HG2D_FRAMES_SIM1
@@ -233,7 +248,7 @@ run() {     # tag hg2d
       FRAMELOCK_SIM1_EVERY=${HG2D_FRAMES_SNAPSHOT:-50} \
       FRAMELOCK_SCRIPT=${script:+$(winepath -w "$script")} \
       WINEDEBUG=$debug \
-      timeout "${HG2D_FRAMES_TIMEOUT:-600}" wine FLTSIM98.EXE "/STN:$flight" >"$out/$tag/game.log" 2>&1 )
+      timeout "${HG2D_FRAMES_TIMEOUT:-600}" "${fixed[@]}" wine FLTSIM98.EXE "/STN:$flight" >"$out/$tag/game.log" 2>&1 )
     local status=$?
     kill $watcher 2>/dev/null
     if [ -n "$retail_only" ]; then
@@ -245,6 +260,8 @@ run() {     # tag hg2d
         [ -n "${HG2D_FRAMES_KEEP:-}" ] || rm -rf "$copy"
         return 0
     fi
+    echo -n "$tag: "
+    python3 -B tools/mfc42_sides.py check "$copy" $mfc42 "$out/$tag/game.log" "$ours_bin/MFC42.DLL" || exit 3
     [ -s "$out/$tag/frames.log" ] || { echo "$tag: exit $status and no frames logged" >&2; exit 2; }
     echo "$tag: exit $status, $(grep -c . "$out/$tag/frames.log") lines, $(tail -1 "$out/$tag/frames.log")"
     local expected_end

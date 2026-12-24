@@ -56,6 +56,10 @@ It finds the simulator itself at runtime: it enumerates `*.DLL` in `Modules\`,
 `LoadLibrary`s each one, and links them together by number. The config key
 `AutoInitModules` and the string `*.DLL` are both in the exe.
 
+`MFC42` is the CD's `mfc42.dll` beside the exe, which the exe, `SIMSUI.DLL` and the eight English DLLs import by ordinal. OpenFS98
+puts a DLL of its own there, in `src/platform/mfc/`, whose exports are PE forwards to the CD's under the name `MFC42CD.DLL`
+([modules/mfc42.md](modules/mfc42.md)).
+
 Every module — and every `.GAU` gauge — exports exactly two symbols, as data:
 
 ```

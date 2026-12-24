@@ -2,7 +2,8 @@
 """Compare the flights (situation files, Pilots/*.STN) that the game saved under retail and
 under ours, for tools/flights_play.sh.
 
-    stn_compare.py RETAIL_DIR RETAIL_DIR OURS_DIR [OURS_DIR...]
+    stn_compare.py [--agree FILE:ID]... RETAIL_DIR RETAIL_DIR OURS_DIR [OURS_DIR...]
+    stn_compare.py --self-test
 
 Each directory holds the .STN files one run saved.  A file is a 0x12c-byte header and
 then records, each a 16-bit id and a 16-bit length that counts those four bytes.
@@ -21,10 +22,14 @@ games at once one drifted by 2 before its pause); and the time
 of day, hour and minute (0x1f) and second (0x20), to two minutes, since the clock runs on
 and a save can fall either side of a minute.  The other live records are reported, not
 compared.
+
+--agree names a record that is never live: ours must match it byte for byte, even one of LIVE, and if the two
+retail runs differ in it the run is INCONCLUSIVE, exit status 3, unless something else fails, which is 1.
 """
 import os
 import struct
 import sys
+import tempfile
 
 HEADER = 0x12c
 POSITION = 0x03
@@ -92,6 +97,13 @@ def name(rid):
 
 
 def main(argv):
+    if argv[1:] == ['--self-test']:
+        return self_test()
+    agree, argv = [], list(argv)
+    while argv[1:2] == ['--agree'] and len(argv) > 2:
+        f, rid = argv[2].rsplit(':', 1)
+        agree.append((f, int(rid, 0)))
+        del argv[1:3]
     if len(argv) < 4:
         print(__doc__)
         return 2
@@ -100,7 +112,11 @@ def main(argv):
     if not files:
         print('no saved flights in %s' % retail[0])
         return 1
-    failed = 0
+    failed = inconclusive = 0
+    for f, rid in agree:
+        if f not in files or rid not in [r for r, _ in records(os.path.join(retail[0], f))]:
+            print('%s: no record %s to compare' % (f, name(rid)))
+            failed = 1
     for f in files:
         paths = [os.path.join(d, f) for d in retail + ours]
         missing = [p for p in paths if not os.path.exists(p)]
@@ -114,7 +130,7 @@ def main(argv):
             print('%s: the two retail runs saved different records' % f)
             failed = 1
             continue
-        live = {i for i, ((rid, a), (_, b)) in enumerate(zip(r1, r2)) if a != b or rid in LIVE}
+        live = {i for i, ((rid, a), (_, b)) in enumerate(zip(r1, r2)) if a != b or (rid in LIVE and (f, rid) not in agree)}
         problems = []
         for d, path in zip(['ours run %d' % (k + 1) for k in range(len(ours))], paths[2:]):
             o = records(path)
@@ -135,7 +151,39 @@ def main(argv):
             ''.join('\n    ' + p for p in problems) or ', ours the same'))
         if problems:
             failed = 1
-    return failed
+        for i in sorted(live):
+            if (f, r1[i][0]) in agree and r1[i][1] != r2[i][1]:
+                print('%s: INCONCLUSIVE, the two retail runs differ in record %s' % (f, name(r1[i][0])))
+                inconclusive = 1
+    return failed or 3 * inconclusive
+
+
+def self_test():
+    rec = lambda rid, body: struct.pack('<HH', rid, 4 + len(body)) + body
+    save = lambda radio, other=b'same', sec=b'\3': bytes(HEADER) + rec(CLOCK, b'\1\2') + rec(SECONDS, sec) + rec(0x6c, radio) + rec(0x50, other)
+    agree = ['--agree', 'A.STN:0x6c']
+    for what, options, saves, want in (
+            ('all the same', agree, [save(b'70')] * 4, 0),
+            ('ours differs in the radios', agree, [save(b'70')] * 3 + [save(b'05')], 1),
+            ('retail differs in the radios', agree, [save(b'05')] + [save(b'70')] * 3, 3),
+            ('the same without --agree', [], [save(b'05')] + [save(b'70')] * 3, 0),
+            ('retail differs in the radios, ours elsewhere', agree, [save(b'05')] + [save(b'70')] * 2 + [save(b'70', b'else')], 1),
+            ('retail differs in another record', agree, [save(b'70', b'else')] + [save(b'70')] * 3, 0),
+            ('ours differs in a live record', [], [save(b'70')] * 3 + [save(b'70', sec=b'\4')], 0),
+            ('ours differs in a live record that --agree names', ['--agree', 'A.STN:0x20'], [save(b'70')] * 3 + [save(b'70', sec=b'\4')], 1),
+            ('retail differs in a live record that --agree names', ['--agree', 'A.STN:0x20'], [save(b'70', sec=b'\4')] + [save(b'70')] * 3, 3),
+            ('no such record', ['--agree', 'A.STN:0x6d'], [save(b'70')] * 4, 1),
+            ('no such flight', ['--agree', 'B.STN:0x6c'], [save(b'70')] * 4, 1)):
+        with tempfile.TemporaryDirectory() as t:
+            dirs = [os.path.join(t, str(k)) for k in range(4)]
+            for d, data in zip(dirs, saves):
+                os.mkdir(d)
+                with open(os.path.join(d, 'A.STN'), 'wb') as f:
+                    f.write(data)
+            got = main(['', *options, *dirs])
+        assert got == want, (what, got, want)
+    print('stn_compare: self-test passed')
+    return 0
 
 
 if __name__ == '__main__':

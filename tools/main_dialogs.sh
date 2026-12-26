@@ -53,6 +53,11 @@ trap 'kill $xephyr 2>/dev/null || true' EXIT
 export DISPLAY=$display
 for _ in $(seq 20); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.5; done
 
+# FS98MFC_DLL: our side's MFC42.DLL (default bin/MFC42.DLL). The count build, bin/mfc42/count/MFC42.DLL, also writes the ordinals
+# of ours it ran, at their first call, to reach.txt of each run of our side (docs/modules/mfc42.md).
+mfcdll=${FS98MFC_DLL:-bin/MFC42.DLL}
+[ -f "$mfcdll" ] || { echo "needs $mfcdll" >&2; exit 2; }
+
 run() {     # tag dll button
     local dir=$out/$1 copy=$out/game-$1
     mkdir -p "$dir"
@@ -66,15 +71,18 @@ run() {     # tag dll button
     done
     local mfc42=cd                          # the installed game may hold ours, so both sides are set
     [[ $1 != ours-* ]] || mfc42=ours
-    python3 -B tools/mfc42_sides.py place "$copy" $mfc42
-    ( cd "$copy" && WINEDEBUG=err+all,+loaddll timeout 1200 "${fixed[@]}" wine FLTSIM98.EXE '/STN:Situatio\STGEORGE.STN' >"$dir/game.log" 2>&1 ) &
+    python3 -B tools/mfc42_sides.py place "$copy" $mfc42 "$mfcdll"
+    local reach=()
+    [[ $1 != ours-* || -z ${FS98MFC_DLL:-} ]] || reach=(env "FS98MFC_REACH=$(winepath -w "$dir/reach.txt")")
+    ( cd "$copy" && WINEDEBUG=err+all,+loaddll timeout 1200 "${fixed[@]}" "${reach[@]}" wine FLTSIM98.EXE '/STN:Situatio\STGEORGE.STN' >"$dir/game.log" 2>&1 ) &
     local pid=$!
     # shellcheck disable=SC2086
     wine bin/fsdialogs.exe "$(winepath -w "$dir")" 25000 "$3" $commands $steps || { echo "$1: the drive exited $?"; fail=1; }
     wineserver -k 2>/dev/null || true
     wait "$pid" || true
     echo -n "$1: "
-    python3 -B tools/mfc42_sides.py check "$copy" $mfc42 "$dir/game.log" || fail=1
+    python3 -B tools/mfc42_sides.py check "$copy" $mfc42 "$dir/game.log" "$mfcdll" || fail=1
+    [ ${#reach[@]} = 0 ] || head -n 1 "$dir/reach.txt" | grep -q '^fs98mfc reach:' || { echo "$1: no reach file"; fail=1; }
 }
 
 # The wall clock, on the clock dialog and the Create a Flight summary, and in Time and

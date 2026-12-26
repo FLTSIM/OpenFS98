@@ -1,4 +1,4 @@
-/* Our MFC42.DLL's forwards at work (docs/modules/mfc42.md): every ordinal is the CD copy's address, the retail DLLs bind through them,
+/* Our MFC42.DLL at work (docs/modules/mfc42.md): each ordinal of a finished slice is ours, every other the CD copy's address, the retail DLLs bind through them,
  * and a string, a window and a throw work. Run from a folder with MFC42.DLL, MFC42CD.DLL, SIMSUI.DLL and English\ (tools/ofs
  * mfc42fwd-run). Exit 1 if a check fails. */
 #include <windows.h>
@@ -8,6 +8,7 @@
 
 #define THISCALL __attribute__((thiscall))
 #define ORDINALS 240
+#define OURS 28                 /* the ordinals of the finished slices, 2.3a's */
 #define THROW_MSVC 0xe06d7363u
 
 static HMODULE s_ours, s_cd;
@@ -36,16 +37,19 @@ static void check_addresses(void)
 {
     IMAGE_EXPORT_DIRECTORY *exports = directory(s_ours, IMAGE_DIRECTORY_ENTRY_EXPORT);
     uint32_t *addresses = (void *)((uint8_t *)s_ours + exports->AddressOfFunctions);
-    uint32_t i, count = 0, wrong = 0;
+    uint32_t i, count = 0, ours = 0, wrong = 0;
 
     for (i = 0; i < exports->NumberOfFunctions; i++)
         if (addresses[i]) {
             void *address = ordinal(s_ours, exports->Base + i);
+            int inside = (uint8_t *)address >= (uint8_t *)s_ours && (uint8_t *)address < (uint8_t *)s_ours + 0x100000;
             count++;
-            wrong += !address || address != ordinal(s_cd, exports->Base + i);
+            ours += inside;
+            wrong += !address || (!inside && address != ordinal(s_cd, exports->Base + i));
         }
-    printf("      %lu ordinals, %lu not the CD copy's\n", (unsigned long)count, (unsigned long)wrong);
-    check(count == ORDINALS && !wrong, "all 240 addresses, data included, are the CD copy's");
+    printf("      %lu ordinals: %lu the CD copy's, %lu ours, %lu neither\n", (unsigned long)count, (unsigned long)(count - ours - wrong),
+           (unsigned long)ours, (unsigned long)wrong);
+    check(count == ORDINALS && ours == OURS && !wrong, "212 addresses, data included, are the CD copy's and 28 are ours");
     check(!ordinal(s_ours, 257) && ordinal(s_cd, 257), "an ordinal FS98 does not import is absent");
 }
 
@@ -63,9 +67,9 @@ static void check_bindings(const char *name)
             if (lstrcmpiA((char *)module + import->Name, "MFC42.DLL"))
                 continue;
             for (; *names; names++, slots++, count++)
-                wrong += !(*names >> 31) || *slots != ordinal(s_cd, *names & 0xffff);
+                wrong += !(*names >> 31) || *slots != ordinal(s_ours, *names & 0xffff);
         }
-    snprintf(what, sizeof what, "%s: %lu MFC42 imports, %lu not the CD copy's", name, (unsigned long)count, (unsigned long)wrong);
+    snprintf(what, sizeof what, "%s: %lu MFC42 imports, %lu not our DLL's export", name, (unsigned long)count, (unsigned long)wrong);
     check(module && count && !wrong, what);
     check(module && FreeLibrary(module), "it unloads");
 }

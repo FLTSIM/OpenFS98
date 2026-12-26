@@ -46,6 +46,7 @@ RECORDS = {
     0x5f405624: [('field', DATA, lambda n, va: 0xc - n)],       # [text-0xc]
     0x5f40141d: [('image', 'Empty string', lambda n, va: n - 0x5f400000)],
     0x5f40289b: [('image', 'Empty string', lambda n, va: n - 0x5f400000)],
+    0x5f41aea8: [('image', 'Empty string', lambda n, va: n - 0x5f400000)],
     0x5f40ab85: [('field', 'Module state', lambda n, va: n)],
     0x223c101b: [('size', EXT, lambda n, va: n - 0x223cc138)],  # the datum after the record
     MAP: [('field', 'Message map', lambda n, va: va - MAP)],
@@ -269,8 +270,8 @@ def main():
         sys.exit(__doc__)
     header, rows, cache = HEADER.read_text(), parse_rows(ROWS.read_text()), {}
     bad = check(header, rows, cache)
-    if len(rows) != 174:
-        bad.append('%d rows, not 174' % len(rows))
+    if len(rows) != 182:
+        bad.append('%d rows, not 182' % len(rows))
     for b in bad:
         print('FAIL', b)
     if bad:

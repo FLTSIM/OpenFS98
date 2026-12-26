@@ -15,7 +15,7 @@ forwarded_mfc() {
     cp bin/MFC42.DLL bin/world-diff/mfc/
     cp cd/mfc42.dll bin/world-diff/mfc/MFC42CD.DLL
 }
-[[ "${4:-}" != forwarded ]] || forwarded_mfc
+[[ "${4:-}" != forwarded && "${4:-}" != new ]] || forwarded_mfc
 if [[ "${1:-}" == --advanced-native-breaks ]]; then
     exec python3 -B tools/world_advanced_native_breaks.py "${@:2}"
 fi
@@ -307,7 +307,7 @@ if [[ "${1:-}" == --booster-life-breaks ]]; then
     exec python3 -B tools/world_booster_life_breaks.py
 fi
 if [[ "${1:-}" == --booster-life ]]; then
-    limit=120s; [[ "${4:-}" != forwarded ]] || limit=600s      # a throw from MFC costs more
+    limit=120s; [[ "${4:-}" != forwarded && "${4:-}" != new ]] || limit=600s      # a throw from MFC costs more
     exec timeout $limit wine bin/world-diff/worldboosterlifediff.exe "${2:-2000}" "${3:-0x4a971b63}" "${4:-normal}"
 fi
 if [[ "${1:-}" == --booster-core ]]; then

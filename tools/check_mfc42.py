@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """The built MFC42.DLL (src/platform/mfc) against the binaries. No wine; needs orig/ and cd/.
 
-    python3 -B tools/check_mfc42.py [DLL]        default bin/MFC42.DLL
-    python3 -B tools/check_mfc42.py --self-test  builds a right DLL and broken ones; each broken one must fail
+    python3 -B tools/check_mfc42.py [--abi-off] [DLL]   default bin/MFC42.DLL
+    python3 -B tools/check_mfc42.py --self-test         builds a right DLL and broken ones; each broken one must fail
 
-The DLL: a PE32 DLL for i386, whole, its sections and data directories where the headers say, its entry point in code; 240 exports without names, each a forward to its own number in MFC42CD.DLL; one import, MFC42CD.DLL #1168, its tables whole; base 5f300000,
-no dynamic base, no resources. The numbers must be the union of what the ten retail binaries import, exports of cd/mfc42.dll, and
-the rows of the table in docs/modules/mfc42.md, which may not repeat one."""
-import os, re, struct, subprocess, sys, tempfile
+The DLL: a PE32 DLL for i386, whole, its sections and data directories where the headers say, its entry point in code; 240 exports
+without names; base 5f300000, no dynamic base, no resources. The ordinals of the finished slices (DONE, rows of docs/modules/mfc42.md)
+are functions in its code; every other one is a forward to its own number in MFC42CD.DLL. With --abi-off all 240 forward. It imports
+MFC42CD.DLL #1168 and only the functions of ALLOWED. The numbers must be the union of what the ten retail binaries import, exports of
+cd/mfc42.dll, and the rows of the table, which may not repeat one. A private function row (mfc_private.h) whose owner slice is done
+fails."""
+import os, re, shutil, struct, subprocess, sys, tempfile
 
 from impscan import PE, u16, u32
 import norm_pe
@@ -15,7 +18,17 @@ import norm_pe
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RETAIL = ["orig/FLTSIM98.EXE", "orig/SIMSUI.DLL"] + ["orig/English/%s" % n for n in (
     "Alerts.DLL", "Flights.DLL", "Help.DLL", "mpdialog.dll", "Options.DLL", "Sim.DLL", "Views.DLL", "World.DLL")]
-CD, DOC, SOURCES = "cd/mfc42.dll", "docs/modules/mfc42.md", ["src/platform/mfc/mfc42.c", "src/platform/mfc/mfc42.def"]
+CD, DOC, DEF = "cd/mfc42.dll", "docs/modules/mfc42.md", "src/platform/mfc/mfc42.def"
+PRIVATE = "src/platform/mfc/mfc_private.h"
+SOURCES = ["src/platform/mfc/%s.c" % n for n in ("mfc42", "mfc_private", "mfc_memory", "mfc_cstring", "mfc_exports", "mfc_reach")]
+DONE = ["2.3a"]                 # the slices whose ordinals are ours
+ALLOWED = {
+    "MFC42CD.DLL": {1168},
+    "msvcrt.dll": {"malloc", "free", "memcpy", "vsprintf", "atoi", "_ismbcdigit", "_mbclen", "_mbsinc", "_mbschr", "_mbsstr",
+                   "_mbspbrk", "wcslen"},
+    "KERNEL32.dll": {"InterlockedIncrement", "InterlockedDecrement", "lstrlenA", "FindResourceA", "IsBadReadPtr", "IsBadWritePtr",
+                     "GetModuleHandleA", "GetModuleFileNameA", "CreateFileA", "ReadFile", "CloseHandle"},   # the last five: the load check
+    "USER32.dll": {"LoadStringA"}}
 COUNT, BASE = 240, 0x5f300000
 
 
@@ -88,7 +101,7 @@ def import_tables(pe):
                 raise ValueError("the import address table at %08x is not a copy of the lookup table" % address)
             if not flags(sec) & 0x80000000:
                 raise ValueError("the import address table at %08x is in a read-only section" % address)
-            if (tva, tsize) != (address, 4 * len(numbers)):
+            if not tva <= address <= address + 4 * len(numbers) <= tva + tsize:
                 raise ValueError("data directory 12, %#x bytes at %08x, is not the import address table" % (tsize, tva))
             if address == lookup:
                 raise ValueError("one table is both the import lookup and address table")
@@ -141,7 +154,7 @@ def headers(b):
     return errs
 
 
-def check(dll, root=ROOT):
+def check(dll, root=ROOT, abi_off=False, private=None):
     """the errors, a list of strings"""
     missing = [p for p in [dll] + [os.path.join(root, f) for f in RETAIL + [CD, DOC]] if not os.path.isfile(p)]
     if missing:
@@ -157,13 +170,28 @@ def check(dll, root=ROOT):
     if len(rvas) != COUNT:
         errs.append("%d exports, not %d" % (len(rvas), COUNT))
     errs += ["#%d has a name: %s" % n for n in sorted(names.items())]
-    errs += ["#%d is %s, not a forward to its own number" % (n, forwards.get(n, "no forward")) for n in sorted(rvas)
-             if forwards.get(n) != "MFC42CD.#%d" % n]
+    table = open(os.path.join(root, DOC)).read()
+    story = {int(n): s for n, s in re.findall(r"(?m)^\| (\d+) \|.*\| ([\d.]+\w?) \|$", table)}
+    ours = set() if abi_off else {n for n, s in story.items() if s in DONE}
+    text_spans = [(va, va + vsize) for vsize, va, size, at in pe.secs if at and va <= u32(pe.b, u32(pe.b, 0x3c) + 24 + 16) < va + vsize]
+    for n in sorted(rvas):
+        if n in ours:
+            if n in forwards or not any(lo <= rvas[n] < hi for lo, hi in text_spans):
+                errs.append("#%d is of a finished slice, but not a function in our code" % n)
+        elif forwards.get(n) != "MFC42CD.#%d" % n:
+            errs.append("#%d is %s, not a forward to its own number" % (n, forwards.get(n, "no forward")))
+    private = open(os.path.join(root, PRIVATE)).read() if private is None else private
+    rows_private = re.findall(r'X\((FUNCTION|STORAGE), (\w+), 0x[0-9a-f]+, "([\d.]+\w?)"\)', private)
+    if not rows_private:
+        errs.append("%s has no table" % PRIVATE)
+    errs += ["private function %s: its owner %s is done" % (name, owner) for kind, name, owner in rows_private
+             if kind == "FUNCTION" and any(forwards.get(n) != "MFC42CD.#%d" % n for n, s in story.items() if s == owner and n in rvas)]
     broken = import_tables(pe)
     errs += broken
     got = [] if broken else imports(pe)
-    if got != [("MFC42CD.DLL", 1168)]:
-        errs.append("imports %r, not MFC42CD.DLL #1168 alone" % got)
+    if ("MFC42CD.DLL", 1168) not in got and not broken:
+        errs.append("does not import MFC42CD.DLL #1168")
+    errs += ["imports %s %r, which the CD's bodies do not call" % x for x in got if x[1] not in ALLOWED.get(x[0], ())]
     if pe.base != BASE:
         errs.append("base %08x, not %08x" % (pe.base, BASE))
     if u16(pe.b, pe.ddir - 96 + 70) & 0x40:
@@ -172,7 +200,7 @@ def check(dll, root=ROOT):
         errs.append("it has resources")
 
     used = {n for f in RETAIL for d, n in imports(PE(os.path.join(root, f))) if d.upper() == "MFC42.DLL"}
-    rows = [int(n) for n in re.findall(r"(?m)^\| (\d+) \|", open(os.path.join(root, DOC)).read())]
+    rows = [int(n) for n in re.findall(r"(?m)^\| (\d+) \|", table)]
     errs += ["%s: #%d has %d rows" % (DOC, n, rows.count(n)) for n in sorted(set(rows)) if rows.count(n) > 1]
     for what, numbers in (("the ten binaries import", used), (DOC + " lists", set(rows))):
         if numbers != set(rvas):
@@ -183,33 +211,62 @@ def check(dll, root=ROOT):
     return errs
 
 
-def build(d, change, *flags):
-    """MFC42.DLL in d with the build's flags (cmake/steps/all.cmake) and a changed .def; None if the linker refuses it"""
+STUB = """#include <stdint.h>
+__declspec(dllimport) void *__stdcall fs98_mfc42cd_anchor(void);
+void *(__stdcall *volatile fs98_mfc42cd_keep)(void);
+int __stdcall DllMain(void *instance, uint32_t reason, void *reserved)
+{
+    (void)instance; (void)reserved;
+    if (reason == 1)
+        fs98_mfc42cd_keep = fs98_mfc42cd_anchor;
+    return 1;
+}
+"""
+
+
+def build(d, change, *flags, stub=False, abi_off=False):
+    """MFC42.DLL in d with the build's flags (cmake/steps/all.cmake) and a changed .def; None if the linker refuses it. A stub is
+    2.1's DLL, forwards alone and one import, for the image checks"""
     import module_flags
-    c, src = (os.path.join(ROOT, p) for p in SOURCES)
-    rows = open(src).read()
-    new = change(rows)
+    include = os.path.join(ROOT, "include")
+    if abi_off:                     # a copy where fs98/retail_abi.h is empty, for the .def and the C alike
+        include = os.path.join(d, "include")
+        shutil.copytree(os.path.join(ROOT, "include/fs98"), os.path.join(include, "fs98"))
+        open(os.path.join(include, "fs98/retail_abi.h"), "w").close()
+    sources = [os.path.join(ROOT, p) for p in SOURCES]
+    if stub:
+        sources = [os.path.join(d, "stub.c")]
+        with open(sources[0], "w") as f:
+            f.write(STUB)
+    pre = subprocess.run(["i686-w64-mingw32-gcc", "-E", "-P", "-x", "assembler-with-cpp", "-I" + include,
+                          *([] if abi_off or stub else ["-include", "fs98/retail_abi.h"]), os.path.join(ROOT, DEF)],
+                         check=True, capture_output=True, text=True).stdout
+    new = change(pre)
     anchor, lib, defs, dll = (os.path.join(d, n) for n in ("a.def", "liba.a", "m.def", "MFC42.DLL"))
     with open(anchor, "w") as f:
         f.write("LIBRARY MFC42CD.DLL\nEXPORTS\n    fs98_mfc42cd_anchor@0 @1168 NONAME\n")
     with open(defs, "w") as f:
         f.write(new)
     subprocess.run(["i686-w64-mingw32-dlltool", "-d", anchor, "-l", lib], check=True)
-    p = subprocess.run(["i686-w64-mingw32-gcc", *module_flags.FLAGS, "-std=c99", "-O2", "-shared", "-nostdlib", "-Wl,--entry=_DllMain@12",
-                        "-Wl,--disable-dynamicbase", "-Wl,--image-base=0x5f300000", *flags, "-o", dll, c, defs, lib], capture_output=True, text=True)
+    p = subprocess.run(["i686-w64-mingw32-gcc", *module_flags.FLAGS, "-std=c99", "-O2", "-fno-builtin", "-fno-tree-loop-distribute-patterns",
+                        "-I" + include, "-shared", "-nostdlib", "-Wl,--entry=_DllMain@12", "-Wl,--disable-dynamicbase",
+                        "-Wl,--image-base=0x5f300000", *flags, "-o", dll, *sources, defs, lib,
+                        *([] if stub else ["-lmsvcrt", "-lkernel32", "-luser32", "-lgcc"])], capture_output=True, text=True)
     return (dll, "") if p.returncode == 0 else (None, p.stderr)
 
 
 def self_test():
-    row = '    fwd540 = "MFC42CD.#540" @540 NONAME\n'
-    assert open(os.path.join(ROOT, SOURCES[1])).read().count(row) == 1
+    row = '    fwd350 = "MFC42CD.#350" @350 NONAME\n'
+    ours = '    fs98mfc_export_540 @540 NONAME\n'
     cases = [
         ("unchanged", lambda s: s, None),
-        ("a forward to a wrong number", lambda s: s.replace('"MFC42CD.#540"', '"MFC42CD.#541"'), "#540 is MFC42CD.#541"),
-        ("a forward to another DLL", lambda s: s.replace('"MFC42CD.#540"', '"MFC42.#540"'), "#540 is MFC42.#540"),
+        ("a forward to a wrong number", lambda s: s.replace('"MFC42CD.#350"', '"MFC42CD.#354"'), "#350 is MFC42CD.#354"),
+        ("a forward to another DLL", lambda s: s.replace('"MFC42CD.#350"', '"MFC42.#350"'), "#350 is MFC42.#350"),
         ("a missing row", lambda s: s.replace(row, ""), "239 exports"),
-        ("a doubled row, second number", lambda s: s + row.replace("fwd540", "again").replace("@540", "@539"), "241 exports"),
-        ("a named export", lambda s: s.replace(row, row.replace(" NONAME", "")), "#540 has a name"),
+        ("a doubled row, second number", lambda s: s + row.replace("fwd350", "again").replace("@350", "@539"), "241 exports"),
+        ("a named export", lambda s: s.replace(row, row.replace(" NONAME", "")), "#350 has a name"),
+        ("a finished ordinal left forwarding", lambda s: s.replace(ours, '    fwd540 = "MFC42CD.#540" @540 NONAME\n'), "#540 is of a finished slice"),
+        ("an unfinished ordinal of ours", lambda s: s.replace(row, '    other = fs98mfc_export_540 @350 NONAME\n'), "#350 is no forward"),
         ("another base", lambda s: s, "base 5f200000", "-Wl,--image-base=0x5f200000"),
         ("dynamic base", lambda s: s, "dynamic base is on", "-Wl,--dynamicbase")]
     for what, change, want, *flags in cases:
@@ -219,8 +276,18 @@ def self_test():
             errs = check(dll)
             assert errs == [] if want is None else any(want in x for x in errs), (what, errs)
             print("%s: %s" % (what, errs[0][:100] if errs else "passes"))
-    with tempfile.TemporaryDirectory() as d:     # images no loader would run
+    with tempfile.TemporaryDirectory() as d:     # ABI off: all forward, the bodies still compile
+        dll, err = build(d, lambda s: s, "-Werror", "-Wall", "-Wextra", abi_off=True)
+        assert dll and check(dll, abi_off=True) == [], (err, check(dll, abi_off=True))
+        print("abi off: passes")
+    with tempfile.TemporaryDirectory() as d:     # the private table's owner rule
         dll, _ = build(d, lambda s: s)
+        table = open(os.path.join(ROOT, PRIVATE)).read()
+        errs = check(dll, private=table.replace('X(FUNCTION, lock, 0x1271, "2.4a")', 'X(FUNCTION, lock, 0x1271, "2.3a")'))
+        assert errs == ["private function lock: its owner 2.3a is done"], errs
+        print("a private row whose owner is done:", errs[0])
+    with tempfile.TemporaryDirectory() as d:     # images no loader would run
+        dll, _ = build(d, lambda s: s, stub=True)
         good = open(dll, "rb").read()
         opt = u32(good, 0x3c) + 24
         put = lambda at, v, size=4: good[:at] + v.to_bytes(size, "little") + good[at + size:]
@@ -280,8 +347,8 @@ def self_test():
             assert any(want in x for x in errs), (what, errs)
             print("%s: %s" % (what, errs[0][:100]))
     with tempfile.TemporaryDirectory() as d:     # the same number twice: the linker is the check, no DLL comes out
-        dll, err = build(d, lambda s: s + row.replace("fwd540", "again"))
-        assert dll is None and "ordinal used twice: 540" in err, err
+        dll, err = build(d, lambda s: s + row.replace("fwd350", "again"))
+        assert dll is None and "ordinal used twice: 350" in err, err
         print("a doubled row, same number: the linker refuses it")
     with tempfile.TemporaryDirectory() as d:     # a tree without orig/ and cd/, and one with a doubled row in the document
         dll, _ = build(d, lambda s: s)
@@ -291,6 +358,8 @@ def self_test():
         for n in ("orig", "cd"):
             os.symlink(os.path.realpath(os.path.join(ROOT, n)), os.path.join(d, n))
         os.makedirs(os.path.join(d, "docs/modules"))
+        os.makedirs(os.path.join(d, os.path.dirname(PRIVATE)))
+        os.symlink(os.path.join(ROOT, PRIVATE), os.path.join(d, PRIVATE))
         doc = open(os.path.join(ROOT, DOC)).read()
         line = re.search(r"(?m)^\| 540 \|.*\n", doc).group(0)
         with open(os.path.join(d, DOC), "w") as f:
@@ -302,12 +371,15 @@ def self_test():
 
 
 def main():
-    if sys.argv[1:] == ["--self-test"]:
+    args = sys.argv[1:]
+    if args == ["--self-test"]:
         return self_test()
-    errs = check(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "bin/MFC42.DLL"))
+    abi_off = args[:1] == ["--abi-off"]
+    args = args[abi_off:]
+    errs = check(args[0] if args else os.path.join(ROOT, "bin/MFC42.DLL"), abi_off=abi_off)
     for e in errs:
         print("error:", e)
-    print("mfc42: %s" % ("FAIL" if errs else "%d ordinals, all forwards to MFC42CD.DLL, ok" % COUNT))
+    print("mfc42: %s" % ("FAIL" if errs else "%d ordinals, %s, ok" % (COUNT, "all forwards to MFC42CD.DLL" if abi_off else "%s ours, the rest forwards to MFC42CD.DLL" % "+".join(DONE))))
     sys.exit(1 if errs else 0)
 
 

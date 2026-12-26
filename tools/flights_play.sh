@@ -62,6 +62,11 @@ mkdir -p "$out"
 # an interrupted run must not leave the game copies, prefixes or Xvfb servers behind
 trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$out"/game-* "$out"/prefix-*' EXIT
 
+# FS98MFC_DLL: our side's MFC42.DLL (default bin/MFC42.DLL). The count build, bin/mfc42/count/MFC42.DLL, also writes the ordinals
+# of ours it ran, at their first call, to reach.txt of each run of our side (docs/modules/mfc42.md).
+mfcdll=${FS98MFC_DLL:-bin/MFC42.DLL}
+[ -f "$mfcdll" ] || { echo "needs $mfcdll" >&2; exit 2; }
+
 run() {     # tag display
     local tag=$1 display=$2 dir=$out/$1 copy=$out/game-$1 prefix=$out/prefix-$1 m
     mkdir -p "$dir"
@@ -75,14 +80,16 @@ run() {     # tag display
     done
     local mfc42=cd                          # the installed game may hold ours, so both sides are set
     [[ $tag != ours-* ]] || mfc42=ours
-    python3 -B tools/mfc42_sides.py place "$copy" $mfc42
+    python3 -B tools/mfc42_sides.py place "$copy" $mfc42 "$mfcdll"
     touch "$dir/marker"
     export WINEPREFIX=$prefix WINEDEBUG=-all DISPLAY=$display WINEDLLOVERRIDES=dsound=d
     Xvfb "$display" -screen 0 1024x768x24 -ac -noreset >"$dir/xvfb.log" 2>&1 &
     local xvfb=$!
     trap 'kill $xvfb 2>/dev/null || true' EXIT   # this subshell's own server, when the main trap kills it
     for _ in $(seq 20); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.5; done
-    ( cd "$copy" && WINEDEBUG=err+all,+loaddll timeout 1260 "${fixed[@]}" wine FLTSIM98.EXE '/STN:Situatio\STGEORGE.STN' >"$dir/game.log" 2>&1 ) &
+    local reach=()      # after the display is up: winepath starts wine, which keeps the display it finds
+    [[ $tag != ours-* || -z ${FS98MFC_DLL:-} ]] || reach=(env "FS98MFC_REACH=$(winepath -w "$dir/reach.txt")")
+    ( cd "$copy" && WINEDEBUG=err+all,+loaddll timeout 1260 "${fixed[@]}" "${reach[@]}" wine FLTSIM98.EXE '/STN:Situatio\STGEORGE.STN' >"$dir/game.log" 2>&1 ) &
     local pid=$!
     # shellcheck disable=SC2086
     timeout 1200 wine bin/fsdialogs.exe "$(winepath -w "$dir")" 25000 ok $steps || echo "$tag: the drive exited $?" | tee "$dir/failed"
@@ -90,7 +97,7 @@ run() {     # tag display
     wait "$pid" || true
     kill "$xvfb" 2>/dev/null || true
     wait "$xvfb" 2>/dev/null || true
-    python3 -B tools/mfc42_sides.py check "$copy" $mfc42 "$dir/game.log" >"$dir/mfc42.txt" 2>&1 || true   # read at the end
+    python3 -B tools/mfc42_sides.py check "$copy" $mfc42 "$dir/game.log" "$mfcdll" >"$dir/mfc42.txt" 2>&1 || true   # read at the end
     # what the game wrote: the saved flights apart, every other file it changed, and the
     # flights left after the delete
     mkdir -p "$dir/Pilots" "$dir/changed"
@@ -122,6 +129,7 @@ for o in ours-1 ours-2; do
 done
 for r in retail-1 retail-2 ours-1 ours-2; do
     echo "$r: $(cat "$out/$r/mfc42.txt")"
+    [[ $r != ours-* || -z ${FS98MFC_DLL:-} ]] || head -n 1 "$out/$r/reach.txt" | grep -q '^fs98mfc reach:' || { echo "$r: no reach file"; fail=1; }
     grep -q '^MFC42 loader check .*: passed$' "$out/$r/mfc42.txt" || fail=1
     [ ! -e "$out/$r/failed" ] || { cat "$out/$r/failed"; fail=1; }
     grep -E 'STUCK|GAME GONE|no window|no control' "$out/$r/drive.log" && { echo "$r: the drive did not get through"; fail=1; }

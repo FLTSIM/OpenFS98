@@ -103,9 +103,13 @@ struct fs98mfc_win_app {
     uint32_t unknown_7c[18];
 };
 
-struct fs98mfc_dyn_link_library {
+struct fs98mfc_dyn_link_library {   /* a node of the module state's chain */
     struct fs98mfc_object object;
-    uint32_t unknown_04[15];
+    uint32_t unknown_04[8];
+    uint32_t resources;
+    uint32_t unknown_28[4];
+    uint32_t is_system;
+    uint32_t next;
 };
 
 _Static_assert(sizeof(struct fs98mfc_object) == 4, "size CObject");
@@ -165,7 +169,8 @@ struct fs98mfc_module_state {
     uint32_t resources;
     uint32_t unknown_10;
     uint8_t is_dll;
-    uint8_t unknown_15[7];
+    uint8_t resources_late;     /* the module's own resources are searched after the libraries' */
+    uint8_t unknown_16[6];
     uint32_t saved_classes;     /* where an extension DLL's DllMain parks the head of `classes` */
     uint32_t classes;
     uint32_t unknown_24;
@@ -173,6 +178,10 @@ struct fs98mfc_module_state {
     uint32_t factories;
     uint32_t unknown_30[0x404];
     uint32_t version;
+    uint32_t unknown_1044;
+    uint32_t libraries;         /* the first fs98mfc_dyn_link_library */
+    uint32_t unknown_104c;
+    uint32_t localised;         /* one more resource module */
 };
 _Static_assert(offsetof(struct fs98mfc_module_state, instance) == 8, "field Module state");
 _Static_assert(offsetof(struct fs98mfc_module_state, resources) == 0xc, "field Module state");
@@ -182,6 +191,19 @@ _Static_assert(offsetof(struct fs98mfc_module_state, classes) == 0x20, "field Mo
 _Static_assert(offsetof(struct fs98mfc_module_state, saved_factories) == 0x28, "field Module state");
 _Static_assert(offsetof(struct fs98mfc_module_state, factories) == 0x2c, "field Module state");
 _Static_assert(offsetof(struct fs98mfc_module_state, version) == 0x1040, "field Module state");
+
+/* --- the thread state: only the field FS98 touches --- */
+struct fs98mfc_thread_state {
+    uint32_t unknown_00[10];
+    uint32_t new_handler;       /* what #823 calls when malloc fails; the CD's throws */
+};
+_Static_assert(offsetof(struct fs98mfc_thread_state, new_handler) == 0x28, "field Thread state");
+_Static_assert(offsetof(struct fs98mfc_module_state, resources_late) == 0x15, "field Module state");
+_Static_assert(offsetof(struct fs98mfc_module_state, libraries) == 0x1048, "field Module state");
+_Static_assert(offsetof(struct fs98mfc_module_state, localised) == 0x1050, "field Module state");
+_Static_assert(offsetof(struct fs98mfc_dyn_link_library, resources) == 0x24, "field CDynLinkLibrary");
+_Static_assert(offsetof(struct fs98mfc_dyn_link_library, is_system) == 0x38, "field CDynLinkLibrary");
+_Static_assert(offsetof(struct fs98mfc_dyn_link_library, next) == 0x3c, "field CDynLinkLibrary");
 
 /* --- records in the modules' data ---
  * AFX_CLASSINIT has no struct: #266 neither reads nor writes the object, so no size follows from the CD's DLL. */
@@ -343,9 +365,11 @@ _Static_assert(FS98MFC_WIN_APP_CALLED_BY_EXE == 0x70, "slot CWinApp");
 /* --- offsets in the CD's image --- */
 enum {
     FS98MFC_CD_EMPTY_DATA = 0xc86c0,    /* holds the address of the shared empty string's data, which nothing frees */
-    FS98MFC_CD_EMPTY_STRING = 0xc86c4   /* a CString with the empty text */
+    FS98MFC_CD_EMPTY_STRING = 0xc86c4,  /* a CString with the empty text */
+    FS98MFC_CD_EMPTY_TEXT = 0xcbe90     /* an empty C text */
 };
 _Static_assert(FS98MFC_CD_EMPTY_DATA == 0xc86c0, "image Empty string");
 _Static_assert(FS98MFC_CD_EMPTY_STRING == 0xc86c4, "image Empty string");
+_Static_assert(FS98MFC_CD_EMPTY_TEXT == 0xcbe90, "image Empty string");
 
 #endif

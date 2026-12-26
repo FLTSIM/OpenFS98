@@ -1,6 +1,6 @@
 # Layout witnesses
 
-Where each number of `src/platform/mfc/fs98mfc_layout.h` stands in a retail file: 174 rows, read from the CD's files for Story 2.2.
+Where each number of `src/platform/mfc/fs98mfc_layout.h` stands in a retail file: 182 rows, read from the CD's files for Stories 2.2 and 2.3a.
 `tools/check_mfc_layout.py` reads every address again, works the number out of what it finds there, and compares it with the row and with
 the header. [mfc42.md](mfc42.md) explains them. "Proves" names the size, member or
 constant the number belongs to, as the header calls it, so that two of them cannot change places. A size is proven by the class record;
@@ -89,6 +89,13 @@ rows from FS98 show where its code relies on it. A vtable ends where the next dw
 | Module state +0x14 | mfc42.dll | `5f40b4f5` | 80 78 14 00 | `cmp BYTE PTR [eax+0x14],0x0` | `module_state.is_dll` | #1575 |
 | Module state +0x1040 | FLTSIM98.EXE | `00415020` | 89 90 40 10 00 00 | `mov DWORD PTR [eax+0x1040],edx` | `module_state.version` |  |
 | Module state +0x1040 | mfc42.dll | `5f451064` | 81 b8 40 10 00 00 a5 01 00 00 | `cmp DWORD PTR [eax+0x1040],0x1a5` | `module_state.version` |  |
+| Module state +0x15 | mfc42.dll | `5f40176f` | 80 78 15 00 | `cmp BYTE PTR [eax+0x15],0x0` | `module_state.resources_late` | #1194 |
+| Module state +0x1048 | mfc42.dll | `5f4017bd` | 8b b8 48 10 00 00 | `mov edi,DWORD PTR [eax+0x1048]` | `module_state.libraries` | #1194 |
+| Module state +0x1050 | mfc42.dll | `5f4017d1` | 8b b8 50 10 00 00 | `mov edi,DWORD PTR [eax+0x1050]` | `module_state.localised` | #1194 |
+| CDynLinkLibrary +0x24 | mfc42.dll | `5f40184d` | 8b 5f 24 | `mov ebx,DWORD PTR [edi+0x24]` | `dyn_link_library.resources` | #1194 |
+| CDynLinkLibrary +0x38 | mfc42.dll | `5f401834` | 83 7f 38 00 | `cmp DWORD PTR [edi+0x38],0x0` | `dyn_link_library.is_system` | #1194 |
+| CDynLinkLibrary +0x3c | mfc42.dll | `5f40183e` | 8b 7f 3c | `mov edi,DWORD PTR [edi+0x3c]` | `dyn_link_library.next` | #1194 |
+| Thread state +0x28 | mfc42.dll | `5f41a495` | 8b 70 28 | `mov esi,DWORD PTR [eax+0x28]` | `thread_state.new_handler` | #823 |
 | Module state +0x20 | Alerts.DLL | `2230100c` | 8b 48 20 | `mov ecx,DWORD PTR [eax+0x20]` | `module_state.classes` | raw DllMain |
 | Module state +0x20 | mfc42.dll | `5f40b485` | 8b 48 20 | `mov ecx,DWORD PTR [eax+0x20]` | `module_state.classes` | #1182 |
 | Module state +0x2c | Alerts.DLL | `2230100f` | 8b 50 2c | `mov edx,DWORD PTR [eax+0x2c]` | `module_state.factories` |  |
@@ -112,6 +119,7 @@ rows from FS98 show where its code relies on it. A vtable ends where the next dw
 | String data, locked below 0 | mfc42.dll | `5f405624` | 83 78 f4 00 | `cmp DWORD PTR [eax-0xc],0x0` | `string_data.references` | #535 |
 | Empty string | mfc42.dll | `5f40141d` | b8 c4 86 4c 5f | `mov eax,0x5f4c86c4` | `CD_EMPTY_STRING` | #1158 |
 | Empty string | mfc42.dll | `5f40289b` | 3b 35 c0 86 4c 5f | `cmp esi,DWORD PTR ds:0x5f4c86c0` | `CD_EMPTY_DATA` | #5514 never frees it |
+| Empty string | mfc42.dll | `5f41aea8` | 68 90 be 4c 5f | `push 0x5f4cbe90` | `CD_EMPTY_TEXT` | #2614 of a locked string |
 | AFX_CLASSINIT | SIMSUI.DLL | `20476ad0` | 68 b8 00 49 20 | `push 0x204900b8` | - | the class record |
 | AFX_CLASSINIT | SIMSUI.DLL | `20476ad5` | b9 d8 13 49 20 | `mov ecx,0x204913d8` | - | the object |
 | AFX_CLASSINIT | mfc42.dll | `5f40ab71` | 8b f9 | `mov edi,ecx` | - | #266 keeps `this` |

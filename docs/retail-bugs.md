@@ -593,6 +593,13 @@ All in `src/multip/`; the offsets are `.text` offsets ([multip.md](modules/multi
 | MPD-3 | The Choice error handler, `0x22345a40`, and the Host Options error handler, `0x22342b60` | Choice: tests its incoming field first (zero returns 0 without calling the error helper); with a nonzero field and descriptor `+0x28` clear calls `+0xe0(0)`; saves the helper's result at `+0x8c` and returns `+0xe0`'s result unchanged. Host Options: leaves `+0xe0`'s return in EAX at its two exits, `0x22342bad` and `0x22342c2f`. Our Choice handler also guards a null block, an existing divergence whose intent is not established. | Every Choice and Host Options error. | Return a defined result. |
 | MPD-4 | The remove callback and the refresh, both in MULTIP (`multip_details_kick`, `multip_details_refresh`), reached from MP_DIALOG's callback boundary (`fs98_mpdialog_details_on_remove` calls the block's `+0x0c`, `fs98_mpdialog_details_on_refresh` its `+0x10`) | On a send failure returns early without freeing the already-created confirmation strings; the refresh test subtracts the marker (`ticks() + 2000`, a time in the future) as an unsigned value before comparing it to the interval, so the first refresh after a removal is immediately due on an ordinary tick, not only near a counter wrap; that refresh rewrites the marker with the current tick. | A failed send; the first refresh after a removal. | Free the strings; compare signed. |
 
+## MFC42.DLL
+
+| Id | Where | What retail does | When | Fix at porting |
+| --- | --- | --- | --- | --- |
+| MFC-1 | #535 `CString(const CString &)`, `0x5f41b73f`; `src/platform/mfc/mfc_cstring.c` | A locked source is copied up to its first NUL, not by its length (#858 copies the length). | A locked string with a NUL inside. | Copy by length. |
+| MFC-2 | #2827, FormatV's length estimate, `0x5f401dfe`; `src/platform/mfc/mfc_cstring.c` | `%e` `%f` `%g` `%G` count 128 bytes, so a large one overruns the block. `%E` is not counted and its argument is not stepped over, so a later `%s` takes the double's words as a pointer. A precision limits the count of a character or string even below its width. A lone `%` at the end walks past the terminator. | A large number, `%E`, a precision smaller than the width, or a trailing `%`. | Measure with `_vsnprintf`. |
+
 ## Modules with nothing to list
 
 LANDME and the eight normal aircraft models (`.MDL`) record no retail bug. Sim.DLL and the

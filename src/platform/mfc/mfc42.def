@@ -1,3 +1,5 @@
+; The build runs this file through the C preprocessor (cmake/steps/all.cmake): under FS98_RETAIL_ABI the rows of finished slices
+; are functions of ours; else all 240 forward.
 ; The 240 ordinals FS98 imports from MFC42.DLL, each a PE forward to the CD's own DLL, installed as MFC42CD.DLL
 ; (docs/modules/mfc42.md). A row is replaced by a function of ours when its slice is done; numbers never change.
 LIBRARY MFC42.DLL
@@ -13,9 +15,21 @@ EXPORTS
     fwd414 = "MFC42CD.#414" @414 NONAME
     fwd470 = "MFC42CD.#470" @470 NONAME
     fwd472 = "MFC42CD.#472" @472 NONAME
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_535 @535 NONAME
+#else
     fwd535 = "MFC42CD.#535" @535 NONAME
+#endif
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_537 @537 NONAME
+#else
     fwd537 = "MFC42CD.#537" @537 NONAME
+#endif
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_540 @540 NONAME
+#else
     fwd540 = "MFC42CD.#540" @540 NONAME
+#endif
     fwd559 = "MFC42CD.#559" @559 NONAME
     fwd561 = "MFC42CD.#561" @561 NONAME
     fwd567 = "MFC42CD.#567" @567 NONAME
@@ -33,23 +47,67 @@ EXPORTS
     fwd783 = "MFC42CD.#783" @783 NONAME
     fwd793 = "MFC42CD.#793" @793 NONAME
     fwd795 = "MFC42CD.#795" @795 NONAME
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_800 @800 NONAME
+#else
     fwd800 = "MFC42CD.#800" @800 NONAME
+#endif
     fwd812 = "MFC42CD.#812" @812 NONAME
     fwd815 = "MFC42CD.#815" @815 NONAME
     fwd818 = "MFC42CD.#818" @818 NONAME
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_823 @823 NONAME
+#else
     fwd823 = "MFC42CD.#823" @823 NONAME
+#endif
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_825 @825 NONAME
+#else
     fwd825 = "MFC42CD.#825" @825 NONAME
+#endif
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_858 @858 NONAME
+#else
     fwd858 = "MFC42CD.#858" @858 NONAME
+#endif
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_860 @860 NONAME
+#else
     fwd860 = "MFC42CD.#860" @860 NONAME
+#endif
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_924@12 @924 NONAME
+#else
     fwd924 = "MFC42CD.#924" @924 NONAME
+#endif
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_925@12 @925 NONAME
+#else
     fwd925 = "MFC42CD.#925" @925 NONAME
+#endif
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_939 @939 NONAME
+#else
     fwd939 = "MFC42CD.#939" @939 NONAME
+#endif
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_940 @940 NONAME
+#else
     fwd940 = "MFC42CD.#940" @940 NONAME
+#endif
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_941 @941 NONAME
+#else
     fwd941 = "MFC42CD.#941" @941 NONAME
+#endif
     fwd1089 = "MFC42CD.#1089" @1089 NONAME
     fwd1168 = "MFC42CD.#1168" @1168 NONAME
     fwd1182 = "MFC42CD.#1182" @1182 NONAME
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_1187@12 @1187 NONAME
+#else
     fwd1187 = "MFC42CD.#1187" @1187 NONAME
+#endif
     fwd1200 = "MFC42CD.#1200" @1200 NONAME
     fwd1253 = "MFC42CD.#1253" @1253 NONAME
     fwd1576 = "MFC42CD.#1576" @1576 NONAME
@@ -88,21 +146,49 @@ EXPORTS
     fwd2514 = "MFC42CD.#2514" @2514 NONAME
     fwd2554 = "MFC42CD.#2554" @2554 NONAME
     fwd2575 = "MFC42CD.#2575" @2575 NONAME
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_2614 @2614 NONAME
+#else
     fwd2614 = "MFC42CD.#2614" @2614 NONAME
+#endif
     fwd2615 = "MFC42CD.#2615" @2615 NONAME
     fwd2642 = "MFC42CD.#2642" @2642 NONAME
     fwd2645 = "MFC42CD.#2645" @2645 NONAME
     fwd2648 = "MFC42CD.#2648" @2648 NONAME
     fwd2725 = "MFC42CD.#2725" @2725 NONAME
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_2763 @2763 NONAME
+#else
     fwd2763 = "MFC42CD.#2763" @2763 NONAME
+#endif
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_2764 @2764 NONAME
+#else
     fwd2764 = "MFC42CD.#2764" @2764 NONAME
+#endif
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_2784 @2784 NONAME
+#else
     fwd2784 = "MFC42CD.#2784" @2784 NONAME
+#endif
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_2817 @2817 NONAME
+#else
     fwd2817 = "MFC42CD.#2817" @2817 NONAME
+#endif
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_2818 @2818 NONAME
+#else
     fwd2818 = "MFC42CD.#2818" @2818 NONAME
+#endif
     fwd2859 = "MFC42CD.#2859" @2859 NONAME
     fwd2860 = "MFC42CD.#2860" @2860 NONAME
     fwd2864 = "MFC42CD.#2864" @2864 NONAME
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_2915 @2915 NONAME
+#else
     fwd2915 = "MFC42CD.#2915" @2915 NONAME
+#endif
     fwd2937 = "MFC42CD.#2937" @2937 NONAME
     fwd2976 = "MFC42CD.#2976" @2976 NONAME
     fwd2982 = "MFC42CD.#2982" @2982 NONAME
@@ -154,22 +240,42 @@ EXPORTS
     fwd4080 = "MFC42CD.#4080" @4080 NONAME
     fwd4083 = "MFC42CD.#4083" @4083 NONAME
     fwd4123 = "MFC42CD.#4123" @4123 NONAME
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_4129 @4129 NONAME
+#else
     fwd4129 = "MFC42CD.#4129" @4129 NONAME
+#endif
     fwd4133 = "MFC42CD.#4133" @4133 NONAME
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_4160 @4160 NONAME
+#else
     fwd4160 = "MFC42CD.#4160" @4160 NONAME
+#endif
     fwd4217 = "MFC42CD.#4217" @4217 NONAME
     fwd4219 = "MFC42CD.#4219" @4219 NONAME
     fwd4225 = "MFC42CD.#4225" @4225 NONAME
     fwd4234 = "MFC42CD.#4234" @4234 NONAME
     fwd4274 = "MFC42CD.#4274" @4274 NONAME
     fwd4275 = "MFC42CD.#4275" @4275 NONAME
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_4277 @4277 NONAME
+#else
     fwd4277 = "MFC42CD.#4277" @4277 NONAME
+#endif
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_4278 @4278 NONAME
+#else
     fwd4278 = "MFC42CD.#4278" @4278 NONAME
+#endif
     fwd4284 = "MFC42CD.#4284" @4284 NONAME
     fwd4287 = "MFC42CD.#4287" @4287 NONAME
     fwd4297 = "MFC42CD.#4297" @4297 NONAME
     fwd4299 = "MFC42CD.#4299" @4299 NONAME
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_4317 @4317 NONAME
+#else
     fwd4317 = "MFC42CD.#4317" @4317 NONAME
+#endif
     fwd4353 = "MFC42CD.#4353" @4353 NONAME
     fwd4376 = "MFC42CD.#4376" @4376 NONAME
     fwd4396 = "MFC42CD.#4396" @4396 NONAME
@@ -206,10 +312,18 @@ EXPORTS
     fwd5300 = "MFC42CD.#5300" @5300 NONAME
     fwd5302 = "MFC42CD.#5302" @5302 NONAME
     fwd5307 = "MFC42CD.#5307" @5307 NONAME
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_5572 @5572 NONAME
+#else
     fwd5572 = "MFC42CD.#5572" @5572 NONAME
+#endif
     fwd5651 = "MFC42CD.#5651" @5651 NONAME
     fwd5678 = "MFC42CD.#5678" @5678 NONAME
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_5710 @5710 NONAME
+#else
     fwd5710 = "MFC42CD.#5710" @5710 NONAME
+#endif
     fwd5731 = "MFC42CD.#5731" @5731 NONAME
     fwd5736 = "MFC42CD.#5736" @5736 NONAME
     fwd5785 = "MFC42CD.#5785" @5785 NONAME
@@ -242,3 +356,8 @@ EXPORTS
     fwd6376 = "MFC42CD.#6376" @6376 NONAME
     fwd6379 = "MFC42CD.#6379" @6379 NONAME
     fwd6453 = "MFC42CD.#6453" @6453 NONAME
+#ifdef FS98MFC_COUNT
+    fs98mfc_calls @7000 NONAME DATA
+    fs98mfc_replaced @7001 NONAME DATA
+    fs98mfc_internals @7003 NONAME DATA
+#endif

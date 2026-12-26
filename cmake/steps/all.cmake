@@ -400,14 +400,20 @@ ofs_step(all
     [==[python3 -B tools/check_data_image.py --hash SIMSUI bin/SIMSUI.DLL]==]
   )
 
-# FS98's MFC42.DLL: forwards to the CD's, which is installed beside it as MFC42CD.DLL (docs/modules/mfc42.md)
+# FS98's MFC42.DLL: the finished slices' ordinals are ours, the rest forwards to the CD's, which is installed beside it as
+# MFC42CD.DLL (docs/modules/mfc42.md). bin/mfc42/count/ is the same with call counts, the reach file and the internals' table.
+set(mfc_cc "i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O2 -Wall -Wextra -Werror -fno-builtin -fno-tree-loop-distribute-patterns -Iinclude -shared -nostdlib -Wl,--entry=_DllMain@12 -Wl,--disable-dynamicbase -Wl,--image-base=0x5f300000")
+set(mfc_src "src/platform/mfc/mfc42.c src/platform/mfc/mfc_private.c src/platform/mfc/mfc_memory.c src/platform/mfc/mfc_cstring.c src/platform/mfc/mfc_exports.c src/platform/mfc/mfc_reach.c")
 ofs_step(all
-  OUTPUTS bin/MFC42.DLL
+  OUTPUTS bin/MFC42.DLL bin/mfc42/count/MFC42.DLL
   COMMANDS
-    [==[mkdir -p bin/mfc42]==]
+    [==[mkdir -p bin/mfc42/count]==]
     [==[printf 'LIBRARY MFC42CD.DLL\nEXPORTS\n    fs98_mfc42cd_anchor@0 @1168 NONAME\n' > bin/mfc42/mfc42cd-anchor.def]==]
     [==[i686-w64-mingw32-dlltool -d bin/mfc42/mfc42cd-anchor.def -l bin/mfc42/libmfc42cd.a]==]
-    [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O2 -Wall -Wextra -Werror -shared -nostdlib -Wl,--entry=_DllMain@12 -Wl,--disable-dynamicbase -Wl,--image-base=0x5f300000 -o bin/mfc42/MFC42_ours.dll src/platform/mfc/mfc42.c src/platform/mfc/mfc42.def bin/mfc42/libmfc42cd.a]==]
+    [==[i686-w64-mingw32-gcc -E -P -x assembler-with-cpp -Iinclude -include fs98/retail_abi.h src/platform/mfc/mfc42.def -o bin/mfc42/mfc42.def]==]
+    [==[i686-w64-mingw32-gcc -E -P -x assembler-with-cpp -Iinclude -include fs98/retail_abi.h -DFS98MFC_COUNT src/platform/mfc/mfc42.def -o bin/mfc42/count/mfc42.def]==]
+    "${mfc_cc} -o bin/mfc42/MFC42_ours.dll ${mfc_src} bin/mfc42/mfc42.def bin/mfc42/libmfc42cd.a -lmsvcrt -lkernel32 -luser32 -lgcc"
+    "${mfc_cc} -DFS98MFC_COUNT -o bin/mfc42/count/MFC42.DLL ${mfc_src} bin/mfc42/count/mfc42.def bin/mfc42/libmfc42cd.a -lmsvcrt -lkernel32 -luser32 -lgcc"
     [==[cmp -s bin/mfc42/MFC42_ours.dll bin/MFC42.DLL || cp bin/mfc42/MFC42_ours.dll bin/MFC42.DLL]==]
   )
 

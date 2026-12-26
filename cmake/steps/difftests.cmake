@@ -881,8 +881,17 @@ ofs_step(difftests
   )
 
 ofs_step(difftests
-  OUTPUTS bin/mfc-diff/mfcdiff.exe
+  OUTPUTS bin/mfc-diff/mfcdiff.exe bin/mfc-diff/res0.dll bin/mfc-diff/res1.dll bin/mfc-diff/res2.dll bin/mfc-diff/res3.dll
   COMMANDS
     [==[mkdir -p bin/mfc-diff]==]
     [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O2 -Wall -Wextra -Werror -o bin/mfc-diff/mfcdiff.exe tools/difftest/mfcdiff.c]==]
+    [==[python3 -B tools/difftest/mfcdiff_res.py bin/mfc-diff]==]
+    [==[i686-w64-mingw32-windres bin/mfc-diff/res0.rc bin/mfc-diff/res0.o]==]
+    [==[i686-w64-mingw32-gcc -shared -nostdlib -Wl,--entry=0 -o bin/mfc-diff/res0.dll bin/mfc-diff/res0.o]==]
+    [==[i686-w64-mingw32-windres bin/mfc-diff/res1.rc bin/mfc-diff/res1.o]==]
+    [==[i686-w64-mingw32-gcc -shared -nostdlib -Wl,--entry=0 -o bin/mfc-diff/res1.dll bin/mfc-diff/res1.o]==]
+    [==[i686-w64-mingw32-windres bin/mfc-diff/res2.rc bin/mfc-diff/res2.o]==]
+    [==[i686-w64-mingw32-gcc -shared -nostdlib -Wl,--entry=0 -o bin/mfc-diff/res2.dll bin/mfc-diff/res2.o]==]
+    [==[i686-w64-mingw32-windres bin/mfc-diff/res3.rc bin/mfc-diff/res3.o]==]
+    [==[i686-w64-mingw32-gcc -shared -nostdlib -Wl,--entry=0 -o bin/mfc-diff/res3.dll bin/mfc-diff/res3.o]==]
   )

@@ -1,8 +1,9 @@
 /* One MFC ordinal in the CD's MFC42.DLL and in ours, everything compared (Story 2.2, docs/modules/mfc42.md).
  *
- *   mfcdiff.exe [real] [seeds] [first seed]
+ *   mfcdiff.exe [real|base] [seeds] [first seed]     base: Story 2.2's operations alone, for the test DLL of tools/mfc_breaks.py
  *
- * Run from a folder with MFC42.DLL (ours), MFC42CD.DLL (the CD's, behind ours) and MFC42RT.DLL (the CD's again: retail).
+ * Run from a folder with MFC42.DLL (ours, the count build), MFC42CD.DLL (the CD's, behind ours), MFC42RT.DLL (the CD's again:
+ * retail) and res0.dll .. res3.dll (tools/difftest/mfcdiff_res.py). Story 2.3a's operations are in mfcdiff_23a.inc.
  * Each copy's import slots are replaced before its DllMain, so its whole life runs on the stubs below: their state, and an
  * arena that holds every allocation, exist once per side. Every seed runs each operation of s_ops retail first, then ours first.
  *
@@ -17,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"   /* a row of the operations names what it uses */
 #include "../../src/platform/mfc/fs98mfc_layout.h"
 #include "../../src/platform/mfc/fs98mfc_count.h"
 #include "../../src/world/world_exceptions.h"
@@ -77,12 +79,13 @@ struct side {
 struct snapshot { struct state state; uint8_t data[MAX_DATA], arena[ARENA_SIZE], kinds[ARENA_SIZE / 4]; };
 
 struct call {       /* offsets used by mfc_call below */
-    uint32_t function, self, count, arguments[7];
-    uint32_t eax, esp, ebx, esi, edi, ebp, flags;       /* 0x28 */
-    uint32_t saved_esp;                                 /* 0x44 */
+    uint32_t function, self, count, arguments[24];
+    uint32_t eax, esp, ebx, esi, edi, ebp, flags;       /* 0x6c */
+    uint32_t saved_esp;                                 /* 0x88 */
     uint32_t fault, access, address;
     /* a C++ throw: its magic, the address it threw, its ThrowInfo, and what World's record check makes of it */
     uint32_t magic, thrown, info, accepted, world_object;
+    uint32_t fail_at;                   /* which malloc of the call returns 0; none */
 };
 
 static struct side s_sides[2];
@@ -121,11 +124,13 @@ static uint32_t rnd(uint32_t limit)
 }
 
 /* --- differences --- */
+static uint32_t s_found_areas;         /* a bit for each area of the running step's differences */
 static void __attribute__((format(printf, 2, 3))) differ(enum area area, const char *format, ...)
 {
     va_list list;
 
     s_found++;
+    s_found_areas |= 1u << area;
     if (s_quiet || s_printed[area]++ >= 5)
         return;
     printf("DIFFER %s seed=%lx order=%lu step=%lu %s: ", s_name, (unsigned long)s_seed, (unsigned long)s_order, (unsigned long)s_step, s_areas[area]);
@@ -327,7 +332,15 @@ static void note_message(const char *name, const char *kinds, ...)
 #define U(x) ((uint32_t)(x))
 
 /* the C runtime */
-static uint32_t __cdecl stub_malloc(uint32_t n) { return note("np", n, allocate(s_active, n, HEAP)); }
+static uint32_t s_mallocs[2], s_failed[2], s_handler_ran[2], s_fail_at;
+static uint32_t __cdecl stub_malloc(uint32_t n)
+{
+    if (++s_mallocs[s_active] == s_fail_at) {
+        s_failed[s_active]++;
+        return note("np", n, 0);
+    }
+    return note("np", n, allocate(s_active, n, HEAP));
+}
 static void __cdecl stub_free(uint32_t p) { note("pv", p); release(s_active, p); }
 static uint32_t __cdecl stub_realloc(uint32_t p, uint32_t n)
 {
@@ -417,7 +430,7 @@ static void WINAPI stub_section_enter(uint32_t *section) { section[2]++; note("p
 static void WINAPI stub_section_leave(uint32_t *section) { section[2]--; note("pv", U(section)); }
 static uint32_t WINAPI stub_increment(int32_t *p) { return note("pn", U(p), ++*p); }
 static uint32_t WINAPI stub_decrement(int32_t *p) { return note("pn", U(p), --*p); }
-static uint32_t WINAPI stub_lstrlen(const char *text) { return note("pn", U(text), text ? strlen(text) : 0); }
+static uint32_t WINAPI stub_lstrlen(const char *text) { return note("pn", place(text), text ? strlen(text) : 0); }
 static uint32_t hash(const char *text)          /* for a text on the caller's stack, whose place says nothing */
 {
     uint32_t h = 2166136261u;
@@ -709,6 +722,26 @@ static uint32_t __stdcall send_message(uint32_t window, uint32_t message, uint32
     return result;
 }
 
+/* --- the stubs of the new imports --- */
+static uint8_t *__cdecl stub_mbschr(const uint8_t *text, uint32_t c) { char *f = strchr((const char *)text, (uint8_t)c); note("pnn", place(text), c, f ? f - (const char *)text : -1); return (uint8_t *)f; }
+static uint8_t *__cdecl stub_mbsstr(const uint8_t *text, const uint8_t *s) { char *f = strstr((const char *)text, (const char *)s); note("ppn", place(text), place(s), f ? f - (const char *)text : -1); return (uint8_t *)f; }
+static uint8_t *__cdecl stub_mbspbrk(const uint8_t *text, const uint8_t *s) { char *f = strpbrk((const char *)text, (const char *)s); note("ppn", place(text), place(s), f ? f - (const char *)text : -1); return (uint8_t *)f; }
+static uint32_t __cdecl stub_mbclen(const uint8_t *c) { note("pn", place(c), 1); return 1; }
+static int __cdecl stub_ismbcdigit(uint32_t c) { return note("nn", c, c >= '0' && c <= '9'); }
+static int __cdecl stub_atoi(const char *text) { return note("pn", place(text), atoi(text)); }
+static uint32_t __cdecl stub_wcslen(const uint16_t *text) { uint32_t n = 0; while (text[n]) n++; return note("pn", place(text), n); }
+static int (__cdecl *s_vsprintf)(char *, const char *, void *);       /* MSVCRT's own */
+static int __cdecl stub_vsprintf(char *to, const char *format, void *args)
+{
+    uint32_t h = hash(format);          /* before: `to` may be where the format was */
+    int n = s_vsprintf(to, format, args);
+
+    note("ppnnn", place(to), place(args), h, hash(to), n);
+    return n;
+}
+static int WINAPI stub_bad_read(const void *p, uint32_t n) { int bad = IsBadReadPtr(p, n); return note("pnn", place(p), n, bad); }
+static int WINAPI stub_bad_write(void *p, uint32_t n) { int bad = IsBadWritePtr(p, n); return note("pnn", place(p), n, bad); }
+
 struct stub { const char *name; void *function; };
 static const struct stub s_real_stubs[] = {
     {"CreateWindowExA", stub_create_window}, {"DestroyWindow", stub_destroy_window}, {"IsWindow", stub_is_window}, {"GetParent", stub_get_parent},
@@ -721,7 +754,9 @@ static const struct stub s_real_stubs[] = {
 static const struct stub s_stubs[] = {
     {"malloc", stub_malloc}, {"free", stub_free}, {"realloc", stub_realloc}, {"__dllonexit", stub_dllonexit},
     {"memmove", stub_memmove}, {"memcpy", stub_memmove}, {"memset", stub_memset}, {"memcmp", stub_memcmp}, {"strlen", stub_strlen},
-    {"_mbsrchr", stub_mbsrchr}, {"_mbsinc", stub_mbsinc},
+    {"_mbsrchr", stub_mbsrchr}, {"_mbsinc", stub_mbsinc}, {"_mbschr", stub_mbschr}, {"_mbsstr", stub_mbsstr}, {"_mbspbrk", stub_mbspbrk},
+    {"_mbclen", stub_mbclen}, {"_ismbcdigit", stub_ismbcdigit}, {"atoi", stub_atoi}, {"wcslen", stub_wcslen}, {"vsprintf", stub_vsprintf},
+    {"IsBadReadPtr", stub_bad_read}, {"IsBadWritePtr", stub_bad_write},
     {"LocalAlloc", stub_local_alloc}, {"LocalFree", stub_local_free}, {"LocalReAlloc", stub_local_realloc}, {"GlobalAlloc", stub_global_alloc}, {"GlobalLock", stub_global_lock},
     {"GlobalUnlock", stub_global_unlock}, {"TlsAlloc", stub_tls_alloc}, {"TlsGetValue", stub_tls_get}, {"TlsSetValue", stub_tls_set},
     {"InitializeCriticalSection", stub_section_init}, {"EnterCriticalSection", stub_section_enter}, {"LeaveCriticalSection", stub_section_leave},
@@ -733,6 +768,10 @@ static const struct stub s_stubs[] = {
     {"LoadCursorA", stub_cursor}, {"GetDC", stub_get_dc}, {"ReleaseDC", stub_release_dc}, {"GetDeviceCaps", stub_caps},
     {"GetCursorPos", stub_cursor_position}, {"GetParent", stub_parent},
 };
+/* what our DLL's load check and reach file import: real, and nothing of it is logged */
+static const char *const s_ours_own[] = {"GetModuleHandleA", "GetModuleFileNameA", "CreateFileA", "ReadFile", "CloseHandle",
+                                         "GetEnvironmentVariableA", "WriteFile", "GetLastError", "SetLastError", "FatalAppExitA"};
+
 /* left as they are: compiler support, which touches only the caller's registers and stack */
 static const char *const s_pure[] = {"??1type_info@@UAE@XZ", "_initterm", "_EH_prolog", "__CxxFrameHandler", "_except_handler3"};
 
@@ -750,7 +789,7 @@ static void *directory(HMODULE module, int index)
     return rva ? base + rva : NULL;
 }
 
-static void replace_imports(HMODULE module, int k)
+static void replace_imports(HMODULE module, int k, int our_dll)
 {
     static uint8_t *code;
     static uint32_t length;
@@ -777,7 +816,11 @@ static void replace_imports(HMODULE module, int k)
             }
             for (i = 0; i < sizeof s_pure / sizeof *s_pure && strcmp(name, s_pure[i]); i++)
                 ;
-            if (i < sizeof s_pure / sizeof *s_pure || (s_real && !strcmp(name, "_CxxThrowException")))
+            if (i < sizeof s_pure / sizeof *s_pure || !strcmp(name, "_CxxThrowException"))
+                continue;
+            for (i = 0; our_dll && i < sizeof s_ours_own / sizeof *s_ours_own && strcmp(name, s_ours_own[i]); i++)
+                ;
+            if (our_dll && i < sizeof s_ours_own / sizeof *s_ours_own)
                 continue;
             for (i = 0; i < sizeof s_stubs / sizeof *s_stubs; i++)
                 if (!strcmp(name, s_stubs[i].name))
@@ -831,7 +874,7 @@ static void take_module(int k, HMODULE module)
                 side->relocated[offset / 4] = 1;
             }
         }
-    replace_imports(module, k);
+    replace_imports(module, k, 0);
 }
 
 static void CALLBACK loaded(ULONG reason, const struct load_note *what, void *context)
@@ -844,7 +887,7 @@ static void CALLBACK loaded(ULONG reason, const struct load_note *what, void *co
     else if (!lstrcmpiW(what->base->text, L"MFC42CD.DLL"))
         take_module(OURS, what->module);
     else if (!lstrcmpiW(what->base->text, L"MFC42.DLL"))
-        replace_imports(what->module, OURS);
+        replace_imports(what->module, OURS, 1);
 }
 
 static void load(void)
@@ -1106,16 +1149,16 @@ static EXCEPTION_DISPOSITION __cdecl call_fault(EXCEPTION_RECORD *record, void *
 
 __asm__(".globl _mfc_call\n_mfc_call:\n"
         "\tpushl %ebp\n\tpushl %ebx\n\tpushl %esi\n\tpushl %edi\n\tmovl 20(%esp),%eax\n\tmovl %eax,_s_call\n"
-        "\tpushl $_call_fault\n\tpushl %fs:0\n\tmovl %esp,%fs:0\n\tmovl %esp,0x44(%eax)\n"
+        "\tpushl $_call_fault\n\tpushl %fs:0\n\tmovl %esp,%fs:0\n\tmovl %esp,0x88(%eax)\n"
         "\tmovl 8(%eax),%ecx\n1:\ttestl %ecx,%ecx\n\tje 2f\n\tpushl 8(%eax,%ecx,4)\n\tdecl %ecx\n\tjmp 1b\n"
         "2:\tmovl 4(%eax),%ecx\n\tmovl $0x1b1b1b1b,%ebx\n\tmovl $0x51515151,%esi\n\tmovl $0xd1d1d1d1,%edi\n\tmovl $0xb9b9b9b9,%ebp\n\tcld\n"
         "\tcall *(%eax)\n"
         /* esp may be wrong here, so nothing is pushed or popped until it is back */
-        "\tmovl %ecx,s_scratch\n\tmovl _s_call,%ecx\n\tmovl %eax,0x28(%ecx)\n\tmovl %esp,0x2c(%ecx)\n\tmovl %ebx,0x30(%ecx)\n\tmovl %esi,0x34(%ecx)\n"
-        "\tmovl %edi,0x38(%ecx)\n\tmovl %ebp,0x3c(%ecx)\n\tmovl 0x44(%ecx),%esp\n\tpushfl\n\tpopl 0x40(%ecx)\n"
-        "_mfc_call_return:\n\tcld\n\tmovl _s_call,%ecx\n\tmovl 0x44(%ecx),%esp\n\tpopl %fs:0\n\taddl $4,%esp\n\tpopl %edi\n\tpopl %esi\n\tpopl %ebx\n\tpopl %ebp\n\tret\n"
+        "\tmovl %ecx,s_scratch\n\tmovl _s_call,%ecx\n\tmovl %eax,0x6c(%ecx)\n\tmovl %esp,0x70(%ecx)\n\tmovl %ebx,0x74(%ecx)\n\tmovl %esi,0x78(%ecx)\n"
+        "\tmovl %edi,0x7c(%ecx)\n\tmovl %ebp,0x80(%ecx)\n\tmovl 0x88(%ecx),%esp\n\tpushfl\n\tpopl 0x84(%ecx)\n"
+        "_mfc_call_return:\n\tcld\n\tmovl _s_call,%ecx\n\tmovl 0x88(%ecx),%esp\n\tpopl %fs:0\n\taddl $4,%esp\n\tpopl %edi\n\tpopl %esi\n\tpopl %ebx\n\tpopl %ebp\n\tret\n"
         ".lcomm s_scratch,4\n");
-_Static_assert(offsetof(struct call, eax) == 0x28 && offsetof(struct call, flags) == 0x40 && offsetof(struct call, saved_esp) == 0x44, "mfc_call");
+_Static_assert(offsetof(struct call, eax) == 0x6c && offsetof(struct call, flags) == 0x84 && offsetof(struct call, saved_esp) == 0x88, "mfc_call");
 
 /* --- the operations ---
  * A row of s_ops is one kind of call. set_up() builds the fixture and the call for the side it is given; it runs once per side from
@@ -1131,6 +1174,8 @@ struct op {
     uint32_t steps, stays[4];           /* calls in a row on the same state, and the allocations each leaves by design */
     const struct op *sub;               /* real: the steps are different calls, one row each, and stays[0] is the row's */
     void *shim;                         /* called instead of the export; `ordinal` is the one it has to reach */
+    uint16_t internal;                  /* or an internal function, by its ordinal */
+    void (*seen)(const struct call *call);      /* what retail must have done; such a row's blocks stay, live or not */
 };
 
 static uint32_t s_held[2][2], s_held_count[2];          /* the string data the fixture made */
@@ -1288,6 +1333,8 @@ static void window(int k, struct call *call)            /* one, the same again, 
     call->arguments[0] = s_step == 3 ? 0 : window_handle(k, s_step == 2 ? second : first);
 }
 
+#include "mfcdiff_23a.inc"
+
 static const struct op s_ops[] = {
     {"#540 CString()", 540, 0, 'p', 0, SELF, string_new, 1, {0}, NULL, NULL},
     {"#540 CString() no access", 540, 0, 'v', 1, 0, string_no_access, 1, {0}, NULL, NULL},
@@ -1301,7 +1348,9 @@ static const struct op s_ops[] = {
     {"#1168 AfxGetModuleState", 1168, 0, 'p', 0, 0, nothing, 1, {0}, NULL, NULL},
     {"#4083 IsKindOf", 4083, 4, 'n', 0, 0, object_and_class, 1, {0}, NULL, NULL},
     {"#2864 CWnd::FromHandle", 2864, 4, 'p', 0, 0, window, 4, {5, 5, 6, 6}, NULL, NULL},
+    ROWS_23A
 };
+#define BASE_OPS 12u
 #define OPS (sizeof s_ops / sizeof *s_ops)
 /* --- real: one window's life, and a constructor that fails --- */
 static uint32_t cwnd(int k)                             /* lives through the scenario, so clean_up() leaves it */
@@ -1422,7 +1471,7 @@ static const uint8_t s_real_expected[] = {6, 1};
 _Static_assert(sizeof s_real_ops / sizeof *s_real_ops == sizeof s_real_expected, "an operation without its expected count");
 
 /* comparisons for each seed and order, written down apart from the rows above, whose `steps` drives the loop */
-static const uint8_t s_expected[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 4};
+static const uint8_t s_expected[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 4, EXPECTED_23A};
 _Static_assert(OPS == sizeof s_expected, "an operation without its expected count");
 
 /* handles that a call puts into its own allocations: the step that makes the allocation, its number since start-up, the offset */
@@ -1591,25 +1640,56 @@ static void compare_throw(const struct call *r, const struct call *o)
                    text_of(OURS, ((const uint32_t *)o->thrown)[i / 4], BY_MEANING));
 }
 
+/* an internal of retail's is at its place in the image; ours is in the count build's table */
+static uint8_t s_internal_ran[sizeof s_internal_offsets / sizeof *s_internal_offsets];
+static uint32_t internal_function(uint32_t ordinal, int k)
+{
+    const struct fs98mfc_internal *table = (const void *)GetProcAddress(s_ours, (const char *)FS98MFC_EXPORT_INTERNALS);
+    uint32_t i;
+
+    for (i = 0; i < sizeof s_internal_ran && s_internal_offsets[i].ordinal != ordinal; i++)
+        ;
+    CHECK(i < sizeof s_internal_ran && table);
+    if (k == RETAIL)
+        return s_sides[RETAIL].base + s_internal_offsets[i].offset;
+    for (; table->ordinal && table->ordinal != ordinal; table++)
+        ;
+    CHECK(table->ordinal);
+    return U(table->function);
+}
+
 static void declare_window_key(int k);
 static void run_side(const struct op *op, int k, struct call *call)
 {
     const uint32_t *entered = (void *)GetProcAddress(s_ours, (const char *)FS98MFC_EXPORT_CALLS);
-    uint32_t which, data, i, before = entered ? entered[op->ordinal] : 0;
+    uint32_t which, data, i, block_count, before = entered ? entered[op->ordinal] : 0;
 
     s_active = k;
     s_sides[k].call_count = s_sides[k].foreign = 0;
-    call->function = U(GetProcAddress(k == OURS ? s_ours : s_sides[RETAIL].module, (const char *)op->ordinal));
-    CHECK(call->function);
     if (op->shim)
         call->function = U(op->shim);
-    call->count = op->popped / 4;
+    else if (op->internal)
+        call->function = internal_function(op->internal, k);
+    else
+        call->function = U(GetProcAddress(k == OURS ? s_ours : s_sides[RETAIL].module, (const char *)op->ordinal));
+    CHECK(call->function);
+    if (!call->count)                   /* a cdecl's set_up says how many */
+        call->count = op->popped / 4;
     if (s_real)
         enter_windows(k);
+    block_count = s_sides[k].state.block_count;
+    s_mallocs[k] = s_failed[k] = s_handler_ran[k] = 0;
+    s_fail_at = call->fail_at;
     mfc_call(call);
+    s_fail_at = 0;
+    for (i = 0; k == OURS && i < sizeof s_internal_ran; i++)      /* reached: ours was called */
+        s_internal_ran[i] |= op->internal == s_internal_offsets[i].ordinal;
     if (s_real)
         leave_windows(k);
-    if (k == OURS && U(GetProcAddress(s_ours, (const char *)op->ordinal)) - U(s_ours) < s_ours_size && (!entered || entered[op->ordinal] == before))
+    for (i = block_count; op->seen && i < s_sides[k].state.block_count; i++)
+        if (s_sides[k].state.blocks[i].area == HEAP)      /* a string's or a new block: no address in it */
+            declare(k, U(s_sides[k].arena) + s_sides[k].state.blocks[i].offset, s_sides[k].state.blocks[i].size, AS_BYTES);
+    if (k == OURS && op->ordinal && U(GetProcAddress(s_ours, (const char *)op->ordinal)) - U(s_ours) < s_ours_size && (!entered || entered[op->ordinal] == before))
         s_missed[op->ordinal] = 1;
     if (!call->fault)                   /* a string's data is three numbers and text, and random text can read as an address */
         for (which = SELF; which <= SECOND; which *= 2)
@@ -1713,6 +1793,7 @@ static uint32_t compare_step(const struct op *op, int first, uint32_t random)
 
     s_digest = 2166136261u;
     memset(calls, 0, sizeof calls);
+    memset(&s_want, 0, sizeof s_want);
     for (k = 0; k < 2; k++) {
         s_active = k;
         s_random = random;
@@ -1756,6 +1837,11 @@ static uint32_t compare_step(const struct op *op, int first, uint32_t random)
     compare_state();
     compare_data(s_start);
     compare_arena(s_start);
+    if (op->seen) {
+        s_active = RETAIL;
+        op->seen(r);
+        s_active = OURS;
+    }
     if (s_real) {
         s_active = RETAIL;
         witness(op, r);
@@ -1767,6 +1853,8 @@ static uint32_t compare_step(const struct op *op, int first, uint32_t random)
 
     for (k = 0; k < 2; k++) {
         uint32_t before = k == RETAIL ? s_live[RETAIL] : s_live[OURS], stays, kept;
+        if (op->seen)       /* compare_arena() has seen what stays and what goes; put_back() undoes it */
+            continue;
         clean_up(op, k, &calls[k]);
         stays = live_blocks(k) - before;
         kept = op->stays[s_real ? 0 : s_step];
@@ -1831,7 +1919,59 @@ static void controls(void)
 }
 
 /* --- reach: the ordinals that are ours, ran --- */
-static uint32_t check_reach(void)
+/* the finished slices' ordinals, as the specs name them: not the DLL's own list, which could lose one with its export */
+static const uint16_t s_must_be_ours[] = {535, 537, 540, 800, 823, 825, 858, 860, 924, 925, 939, 940, 941, 1187, 2614, 2763, 2764, 2784,
+                                          2817, 2818, 2915, 4129, 4160, 4277, 4278, 4317, 5572, 5710};
+
+static int in_our_code(uint32_t address)
+{
+    IMAGE_NT_HEADERS *headers = (void *)((uint8_t *)s_ours + ((IMAGE_DOS_HEADER *)s_ours)->e_lfanew);
+    IMAGE_SECTION_HEADER *section = IMAGE_FIRST_SECTION(headers);
+    uint32_t i;
+
+    for (i = 0; i < headers->FileHeader.NumberOfSections; i++)
+        if (section[i].Characteristics & IMAGE_SCN_MEM_EXECUTE && address - U(s_ours) - section[i].VirtualAddress < section[i].Misc.VirtualSize)
+            return 1;
+    return 0;
+}
+
+/* the whole of 2.3a before anything runs: those ordinals in our code and listed, and one table row for each internal, in our code */
+static void check_ours(void)
+{
+    const uint16_t *replaced = (void *)GetProcAddress(s_ours, (const char *)FS98MFC_EXPORT_REPLACED);
+    const struct fs98mfc_internal *table = (const void *)GetProcAddress(s_ours, (const char *)FS98MFC_EXPORT_INTERNALS);
+    uint32_t i, j, rows, listed, bad = 0, count = sizeof s_must_be_ours / sizeof *s_must_be_ours;
+
+    CHECK(replaced && table);
+    for (i = 0; i < count; i++) {
+        for (j = 0, listed = 0; replaced[j]; j++)
+            listed += replaced[j] == s_must_be_ours[i];
+        if (listed != 1 || !in_our_code(U(GetProcAddress(s_ours, (const char *)(uint32_t)s_must_be_ours[i])))) {
+            fprintf(stderr, "reach: #%u of this slice is not listed once and in our code\n", s_must_be_ours[i]);
+            bad++;
+        }
+    }
+    for (j = 0; replaced[j]; j++)
+        ;
+    for (rows = 0; table[rows].ordinal; rows++)
+        ;
+    if (j != count || rows != sizeof s_internal_ran) {
+        fprintf(stderr, "reach: %lu ordinals listed and %lu internals, not %lu and %lu\n", (unsigned long)j, (unsigned long)rows,
+                (unsigned long)count, (unsigned long)sizeof s_internal_ran);
+        bad++;
+    }
+    for (i = 0; i < sizeof s_internal_ran; i++) {
+        for (j = 0, listed = 0; j < rows; j++)
+            listed += table[j].ordinal == s_internal_offsets[i].ordinal && in_our_code(U(table[j].function));
+        if (listed != 1) {
+            fprintf(stderr, "reach: internal #%u has not one row that leads into our code\n", s_internal_offsets[i].ordinal);
+            bad++;
+        }
+    }
+    if (bad)
+        finish(2);
+}
+static uint32_t check_reach(const uint8_t *declared)       /* NULL: every replaced ordinal */
 {
     const uint32_t *calls = (void *)GetProcAddress(s_ours, (const char *)FS98MFC_EXPORT_CALLS);
     const uint16_t *replaced = (void *)GetProcAddress(s_ours, (const char *)FS98MFC_EXPORT_REPLACED);
@@ -1843,6 +1983,8 @@ static uint32_t check_reach(void)
             listed |= replaced[j] == i;
         if (!listed && (!address || address == U(GetProcAddress(s_sides[OURS].module, (const char *)i))))
             continue;                   /* a forward */
+        if (declared && !declared[i])
+            continue;
         count++;
         if (s_missed[i]) {
             fprintf(stderr, "reach: #%lu was called and did not count itself\n", (unsigned long)i);
@@ -1916,15 +2058,16 @@ static void destroy_windows(void)
 
 int main(int argc, char **argv)
 {
-    int real = argc > 1 && !strcmp(argv[1], "real");
-    argc -= real;
-    argv += real;
+    int real = argc > 1 && !strcmp(argv[1], "real"), base = argc > 1 && !strcmp(argv[1], "base");
+    static uint8_t declared[FS98MFC_ORDINALS];
+    argc -= real | base;
+    argv += real | base;
     s_real = real;
     const struct op *ops = real ? s_real_ops : s_ops;
     const uint8_t *expected = real ? s_real_expected : s_expected;
-    uint32_t op_count = real ? sizeof s_real_ops / sizeof *s_real_ops : OPS;
+    uint32_t op_count = real ? sizeof s_real_ops / sizeof *s_real_ops : base ? BASE_OPS : OPS;
     uint32_t n = argc > 1 ? strtoul(argv[1], NULL, 0) : 200, first_seed = argc > 2 ? strtoul(argv[2], NULL, 0) : 1;
-    uint32_t i, op, digests[8], compared[OPS][2] = {{0}}, differed[OPS] = {0}, *aid;
+    uint32_t i, op, digests[8], compared[OPS][2] = {{0}}, differed[OPS] = {0}, areas[OPS] = {0}, *aid;
     int k;
 
     load();
@@ -1942,6 +2085,18 @@ int main(int argc, char **argv)
         s_differ = 1;
     else
         controls();
+    if (!s_real && !base) {
+        static const char *const libraries[] = {"res0.dll", "res1.dll", "res2.dll", "res3.dll"};
+        for (i = 0; i < 4; i++)
+            CHECK((s_resources[i] = LoadLibraryA(libraries[i])) != NULL);
+        s_resources[RES_NONE] = GetModuleHandleA(NULL);
+        CHECK((s_vsprintf = (void *)GetProcAddress(GetModuleHandleA("msvcrt.dll"), "vsprintf")) != NULL);
+        {
+            DWORD old;
+            CHECK(VirtualProtect(s_read_only, PAGE, PAGE_READONLY, &old));
+        }
+        check_ours();
+    }
     if (s_real)
         make_windows();
     for (k = 0; k < 2; k++) {
@@ -1965,7 +2120,7 @@ int main(int argc, char **argv)
                 for (s_step = 0; s_step < ops[op].steps; s_step++) {
                     const struct op *row = ops[op].sub ? &ops[op].sub[s_step] : &ops[op];
                     uint32_t digest;
-                    s_found = 0;
+                    s_found = s_found_areas = 0;
                     s_name = row->name;
                     digest = compare_step(row, s_order == 0 ? RETAIL : OURS, s_seed * 2654435761u + op * 64 + (ops[op].sub ? s_step : 0));
                     if (s_order && digest != digests[s_step])
@@ -1975,6 +2130,7 @@ int main(int argc, char **argv)
                     compared[op][s_order]++;
                     s_differ += s_found != 0;
                     differed[op] += s_found != 0;
+                    areas[op] |= s_found_areas;
                 }
                 if (s_real)
                     destroy_windows();
@@ -1983,15 +2139,31 @@ int main(int argc, char **argv)
             }
 
     for (op = 0; op < op_count; op++) {
-        printf("%-26s %8lu compared, %lu differ\n", ops[op].name, (unsigned long)(compared[op][0] + compared[op][1]), (unsigned long)differed[op]);
+        printf("%-26s %8lu compared, %lu differ", ops[op].name, (unsigned long)(compared[op][0] + compared[op][1]), (unsigned long)differed[op]);
+        for (i = 0; i < AREAS; i++)
+            if (areas[op] >> i & 1)
+                printf(" %s", s_areas[i]);
+        printf("\n");
         if (!n || compared[op][0] != n * expected[op] || compared[op][1] != n * expected[op]) {
             fprintf(stderr, "%s: %lu and %lu comparisons in the two orders, not %lu\n", ops[op].name, (unsigned long)compared[op][0], (unsigned long)compared[op][1],
                     (unsigned long)(n * expected[op]));
             finish(2);
         }
     }
-    if (check_reach())
+    for (op = 0; op < op_count; op++) {
+        declared[ops[op].ordinal] = 1;
+        for (i = 0; ops[op].sub && i < ops[op].steps; i++)
+            declared[ops[op].sub[i].ordinal] = 1;
+    }
+    for (i = 0; !s_real && !base && i < sizeof s_internal_ran; i++)
+        if (!s_internal_ran[i]) {
+            fprintf(stderr, "reach: internal #%u was never called\n", s_internal_offsets[i].ordinal);
+            finish(2);
+        }
+    if (check_reach(s_real ? declared : NULL))
         finish(2);
+    if (!s_real && !base)
+        printf("format: %lu vectors refused, their output longer than retail's block\n", (unsigned long)s_too_long);
     printf("mfcdiff: %lu scenarios, %lu differ\n", (unsigned long)s_scenarios, (unsigned long)s_differ);
     finish(s_differ != 0);
 }

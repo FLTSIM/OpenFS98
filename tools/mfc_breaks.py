@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Break tools/difftest/mfctest.c, a test-only MFC42.DLL, one edit at a time: mfcdiff must count differences on every one. The
 `order-` rows edit mfcdiff.c instead, so that both sides change alike, but only when ours runs first. The REAL_BREAKS rows run mode
-`real` (mfctest.c built with -DFS98MFC_REAL); the runner starts itself again under `xvfb-run`, for a display of its own.
+`real` (mfctest.c built with -DFS98MFC_REAL); the runner starts itself again under `xvfb-run`, for a display of its own. The test DLL
+runs mode `base`. The SOURCE_BREAKS rows edit a copy of src/platform/mfc, build the real DLL from it and run all operations: at
+least one for every ordinal of ours, and each names the operation and the comparison that must see it.
 
     python3 -B tools/mfc_breaks.py [N] [name...]
 
 Needs bin/mfc-diff/mfcdiff.exe, cd/mfc42.dll and xvfb-run. Before the breaks, the DLL without an edit must give 0 differences with all its ordinals
-called, and four builds that do not reach or run what they claim must fail the run. A break counts only if the harness exits 1 with a non-zero
+called, and six builds that do not reach or run what they claim must fail the run. A break counts only if the harness exits 1 with a non-zero
 `N differ` and names the area the break is in (`DIFFER ... <area>:`).
 """
 import sys
@@ -117,6 +119,69 @@ REAL_BREAKS = [
 ]
 
 
+# (name, file of src/platform/mfc, (function, old, new), (operation, comparison)): the edit made in that function only, and the
+# operation of mfcdiff and the comparison in it that must see it
+SOURCE_BREAKS = [
+    ('535-locked-length', 'mfc_cstring.c', ('fs98mfc_535_cstring_copy', 'fs98mfc_860_assign_text(self, M32(source));', 'fs98mfc_1636_assign_copy(self, LENGTH(M32(source)), M32(source));'), ('#535 locked a\\0b', 'heap')),
+    ('537-resource-number', 'mfc_cstring.c', ('fs98mfc_537_cstring_text', '(uint16_t)text', '(uint16_t)text + 1'), ('#537 CString(resource)', 'object')),
+    ('540-own-empty-string', 'mfc_cstring.c', ('fs98mfc_540_cstring', 'M32(self) = EMPTY_TEXT;', 'static uint8_t own[16]; M32(self) = fs98_handle(own + 12);'), ('#540 CString()', 'object')),
+    ('800-missing-free', 'mfc_cstring.c', ('fs98mfc_800_cstring_delete', 'decrement(header) <= 0', 'decrement(header) < 0'), ('#800 ~CString', 'heap')),
+    ('823-allocation-size', 'mfc_memory.c', ('fs98mfc_823_new', 'malloc(size)', 'malloc(size + 4)'), ('#823 new', 'heap')),
+    ('825-missing-free', 'mfc_memory.c', ('fs98mfc_825_delete', 'free(fs98_ptr(block));', '(void)block;'), ('#825 delete', 'heap')),
+    ('858-reference-count', 'mfc_cstring.c', ('fs98mfc_858_assign', 'increment(M32(source) - HEADER);', ''), ('#858 CString = CString', 'heap')),
+    ('860-wrong-length', 'mfc_cstring.c', ('fs98mfc_860_assign_text', 'text_length(text), text', 'text_length(text) + 1, text'), ('#860 CString = text', 'object')),
+    ('924-wrong-result', 'mfc_cstring.c', ('fs98mfc_924_plus_text', 'return result;', 'return string;'), ('#924 CString + text', 'result')),
+    ('925-wrong-length', 'mfc_cstring.c', ('fs98mfc_925_char_plus', '1, fs98_handle(&character)', '2, fs98_handle(&character)'), ('#925 char + CString', 'heap')),
+    ('939-wrong-length', 'mfc_cstring.c', ('fs98mfc_939_append', 'LENGTH(from), from', 'LENGTH(from) + 1, from'), ('#939 CString += CString', 'object')),
+    ('940-wrong-length', 'mfc_cstring.c', ('fs98mfc_940_append_char', '1, fs98_handle(&character)', '2, fs98_handle(&character)'), ('#940 CString += char', 'heap')),
+    ('941-extra-free', 'mfc_cstring.c', ('fs98mfc_941_append_text', 'return self;', 'fs98mfc_825_delete(0); return self;'), ('#941 CString += text', 'calls')),
+    ('1187-wrong-result', 'mfc_memory.c', ('fs98mfc_1187_is_valid_address', '!writable ||', 'writable ||'), ('#1187 AfxIsValidAddress', 'result')),
+    ('2614-locked', 'mfc_cstring.c', ('fs98mfc_2614_empty', 'fs98mfc_860_assign_text(self, fs98mfc_cd + FS98MFC_PRIVATE_empty_text);', 'M32(self) = EMPTY_TEXT;'), ('#2614 Empty', 'object')),
+    ('2763-wrong-result', 'mfc_cstring.c', ('fs98mfc_2763_find_char', 'return found_at', 'return 1 + found_at'), ('#2763 Find(char)', 'result')),
+    ('2764-wrong-result', 'mfc_cstring.c', ('fs98mfc_2764_find_text', 'return found_at', 'return 1 + found_at'), ('#2764 Find(text)', 'result')),
+    ('2784-wrong-result', 'mfc_cstring.c', ('fs98mfc_2784_find_one_of', 'return found_at', 'return 1 + found_at'), ('#2784 FindOneOf', 'result')),
+    ('2784-pops-wrong', 'mfc_exports.c', ('fs98mfc_export_2784', 'fs98_addr set) {', 'fs98_addr set, uint32_t extra) { (void)extra;'), ('#2784 FindOneOf', 'abi')),
+    ('2763-register', 'mfc_exports.c', ('fs98mfc_export_2763', 'ENTER(2763);', 'ENTER(2763); __asm__ volatile("incl %esi");'), ('#2763 Find(char)', 'abi')),
+    ('2817-no-cleanup', 'mfc_cstring.c', ('delete_format', 'fs98mfc_800_cstring_delete(fs98_handle(&((struct format_frame *)frame)->temp));', '(void)frame;'), ('#2817 out of memory in Format', 'heap')),
+    ('2818-result-emptied', 'mfc_cstring.c', ('fs98mfc_2818_format', 'format, args);', 'format, args); fs98mfc_2614_empty(self);'), ('#2818 Format', 'object')),
+    ('2915-release-first', 'mfc_cstring.c', ('fs98mfc_2915_get_buffer', 'fs98mfc_1585_alloc_buffer(self, length);', 'fs98mfc_5514_release_data(data - HEADER); fs98mfc_1585_alloc_buffer(self, length);'), ('#2915 GetBuffer', 'heap')),
+    ('4129-clamp', 'mfc_cstring.c', ('fs98mfc_4129_left', 'count = 0;', 'count = 1;'), ('#4129 Left', 'object')),
+    ('4160-long-resource', 'mfc_cstring.c', ('fs98mfc_4160_load_string', '> 2)', '> 3)'), ('#4160 LoadString', 'object')),
+    ('4277-wrong-start', 'mfc_cstring.c', ('fs98mfc_4277_mid', 'result, first,', 'result, first + 1,'), ('#4277 Mid', 'object')),
+    ('4278-wrong-count', 'mfc_cstring.c', ('fs98mfc_4278_mid_count', 'count = length - first;', 'count = length - first - 1;'), ('#4278 Mid(count)', 'object')),
+    ('4317-no-swap', 'mfc_memory.c', ('fs98mfc_4317_normalize_rect', 'M32(self) = high;', ''), ('#4317 NormalizeRect', 'object')),
+    ('5572-no-terminator', 'mfc_cstring.c', ('fs98mfc_5572_release_buffer', 'M8(M32(self) + length) = 0;', ''), ('#5572 ReleaseBuffer', 'heap')),
+    ('5710-wrong-start', 'mfc_cstring.c', ('fs98mfc_5710_right', 'count, LENGTH(M32(self)) - count', 'count, LENGTH(M32(self)) - count - (count < (int32_t)LENGTH(M32(self)))'), ('#5710 Right', 'heap')),
+    ('missing-lock', 'mfc_cstring.c', ('fs98mfc_1194_load_string', 'fs98_call(fs98mfc_cd + FS98MFC_PRIVATE_lock, mfc_lock_fn)(0);\n    for (library = MODULE_STATE(libraries); library; library = LIBRARY(next))\n        if (!LIBRARY', 'for (library = MODULE_STATE(libraries); library; library = LIBRARY(next))\n        if (!LIBRARY'), ('#4160 LoadString', 'calls')),
+    ('format-estimate', 'mfc_cstring.c', ('fs98mfc_2827_format_v', 'item = 2;', 'item = 3;'), ('internal #2827', 'heap')),
+]
+
+
+def source_run(name, edits, n):
+    """the count build from an edited copy of src/platform/mfc, in a folder of its own, under all of mfcdiff's operations"""
+    tree = OUTPUT / 'breaks' / name
+    mfc = tree / 'src/platform/mfc'
+    shutil.rmtree(tree, ignore_errors=True)
+    shutil.copytree(ROOT / 'src/platform/mfc', mfc)
+    (tree / 'src/world').symlink_to(ROOT / 'src/world')
+    for file, edit in edits:
+        (mfc / file).write_text(edited((mfc / file).read_text(), edit))
+    (tree / 'mfc42.def').write_text(preprocessed('-include', 'fs98/retail_abi.h', '-DFS98MFC_COUNT', source=mfc / 'mfc42.def'))
+    (tree / 'cd.def').write_text('LIBRARY MFC42CD.DLL\nEXPORTS\n    fs98_mfc42cd_anchor@0 @1168 NONAME\n')
+    subprocess.run(['i686-w64-mingw32-dlltool', '-d', 'cd.def', '-l', 'libcd.a'], cwd=tree, check=True)
+    subprocess.run(['i686-w64-mingw32-gcc', *module_flags.FLAGS, '-std=c99', '-O2', '-fno-builtin', '-fno-tree-loop-distribute-patterns',
+                    '-DFS98MFC_COUNT', '-I' + str(ROOT / 'include'), '-shared', '-nostdlib', '-Wl,--entry=_DllMain@12',
+                    '-Wl,--disable-dynamicbase', '-Wl,--image-base=0x5f300000', '-o', 'MFC42.DLL', *sorted(str(p) for p in mfc.glob('*.c')),
+                    'mfc42.def', 'libcd.a', '-lmsvcrt', '-lkernel32', '-luser32', '-lgcc'], cwd=tree, check=True)
+    for copy in ('MFC42CD.DLL', 'MFC42RT.DLL'):
+        shutil.copyfile(ROOT / 'cd/mfc42.dll', tree / copy)
+    for f in ['mfcdiff.exe'] + ['res%d.dll' % i for i in range(4)]:
+        shutil.copyfile(OUTPUT / f, tree / f)
+    env = {**os.environ, 'WINEDEBUG': '-all', 'WINEDLLOVERRIDES': 'winedbg.exe=d'}
+    env.pop('DISPLAY', None)
+    return harness_run(tree, [str(n)], env)
+
+
 def edited(text, edit):
     function, old, new = edit
     if function is None:
@@ -131,9 +196,14 @@ def edited(text, edit):
     return text[:start.start()] + body.replace(old, new) + text[end:]
 
 
+def preprocessed(*defines, source=None):
+    return subprocess.run(['i686-w64-mingw32-gcc', '-E', '-P', '-x', 'assembler-with-cpp', '-I' + str(ROOT / 'include'), *defines,
+                           str(source or ROOT / 'src/platform/mfc/mfc42.def')], check=True, capture_output=True, text=True).stdout
+
+
 def definition(ordinals):
-    """src/platform/mfc/mfc42.def with these rows ours; stdcall names carry their argument bytes"""
-    text = (ROOT / 'src/platform/mfc/mfc42.def').read_text()
+    """src/platform/mfc/mfc42.def, all forwards, with these rows ours; stdcall names carry their argument bytes"""
+    text = preprocessed()
     for ordinal in ordinals:
         name = 'fs98mfc_export_%d%s' % (ordinal, {924: '@12', 1168: '@0', 2864: '@4'}.get(ordinal, ''))
         text, n = re.subn(r'(?m)^    fwd%d = .*$' % ordinal, '    %s @%d NONAME' % (name, ordinal), text)
@@ -165,15 +235,20 @@ def run(name, text, ordinals, n, harness=None, real=False):
     for copy in ('MFC42CD.DLL', 'MFC42RT.DLL'):
         shutil.copyfile(ROOT / 'cd/mfc42.dll', tree / copy)
     if harness:
-        (tree / 'mfcdiff.c').write_text(harness.replace('"../../src/', '"%s/src/' % ROOT))
+        (tree / 'mfcdiff.c').write_text(harness.replace('"../../src/', '"%s/src/' % ROOT)
+                                        .replace('"mfcdiff_23a.inc"', '"%s/tools/difftest/mfcdiff_23a.inc"' % ROOT))
         subprocess.run(['i686-w64-mingw32-gcc', *module_flags.FLAGS, '-std=c99', '-O2', '-o', 'mfcdiff.exe', 'mfcdiff.c'], cwd=tree, check=True)
     else:
         shutil.copyfile(OUTPUT / 'mfcdiff.exe', tree / 'mfcdiff.exe')
     env = {**os.environ, 'WINEDEBUG': '-all', 'WINEDLLOVERRIDES': 'winedbg.exe=d'}     # a crash must end, not wait for a debugger
     if not real:
         env.pop('DISPLAY', None)
-    done = subprocess.run(['setarch', '-R', 'wine', 'mfcdiff.exe', *(['real'] if real else []), str(n)], cwd=tree, capture_output=True, text=True,
-                          errors='replace', timeout=600, env=env)
+    return harness_run(tree, ['real' if real else 'base', str(n)], env)
+
+
+def harness_run(tree, args, env):
+    done = subprocess.run(['setarch', '-R', 'wine', 'mfcdiff.exe', *args], cwd=tree, capture_output=True, text=True,
+                          errors='replace', timeout=900, env=env)
     (tree / 'result.log').write_text(done.stdout + done.stderr)
     return done
 
@@ -181,7 +256,7 @@ def run(name, text, ordinals, n, harness=None, real=False):
 def main():
     n = SELECT.number()
     n = 200 if n is None else n
-    selected = SELECT.resolve([b[0] for b in BREAKS + REAL_BREAKS])
+    selected = SELECT.resolve([b[0] for b in BREAKS + REAL_BREAKS + SOURCE_BREAKS])
     if not os.environ.get('MFC_BREAKS_DISPLAY'):    # mode real opens windows: never on the user's display
         os.environ['MFC_BREAKS_DISPLAY'] = '1'
         sys.stdout.flush()
@@ -199,6 +274,13 @@ def main():
             raise SystemExit('unbroken: exit %d\n%s%s' % (done.returncode, done.stdout, done.stderr))
         print('unbroken: 0 differ, %d ordinals ours and called' % len(ordinals))
 
+    def unbroken_source():
+        done = source_run('unbroken-source', [], n)
+        if (not lane.clean(done.returncode, done.stdout, done.stderr) or 'reach: 28 replaced ordinals, 0 bad\n' not in done.stdout
+                or ', 0 differ\n' not in done.stdout.split('mfcdiff: ')[-1]):
+            raise SystemExit('unbroken source: exit %d\n%s%s' % (done.returncode, done.stdout, done.stderr))
+        print('unbroken source: 0 differ, 28 ordinals ours and called')
+
     def unbroken_real():
         done = run('unbroken-real', text, real_ordinals, n, real=True)
         # for a seed in each order six steps of one window and #470, and start-up
@@ -209,6 +291,7 @@ def main():
 
     unbroken()
     unbroken_real()
+    unbroken_source()
     # reach: an ordinal no operation calls, one that is still a forward though the DLL lists it, one that is counted at load and not when
     # it is called; and an operation that lost its last step
     never = text.replace('fs98mfc_replaced[] = {', 'fs98mfc_replaced[] = {939, ') + 'uint32_t THISCALL fs98mfc_export_939(uint32_t self, uint32_t other) { MFC_ENTRY(939); return self + other; }\n'
@@ -220,6 +303,17 @@ def main():
             ('counted-at-load', loaded, ordinals, '#860 was called and did not count itself', None),
             ('missing-step', text, ordinals, 'comparisons in the two orders, not', short)):
         done = run(name, source, rows, n, other)
+        if done.returncode != 2 or words not in done.stderr or 'mfcdiff:' in done.stdout:
+            raise SystemExit('%s: not refused, exit %d\n%s%s' % (name, done.returncode, done.stdout, done.stderr))
+        print('%s: the run fails: %s' % (name, words))
+    # reach, on our sources: an ordinal gone from the export table and from the DLL's own list alike, and a row of the internals' table
+    # that leads into the CD's DLL
+    removed = [('mfc_exports.c', (None, '{535, 537,', '{537,')),
+               ('mfc42.def', (None, '    fs98mfc_export_535 @535 NONAME\n', '    fwd535 = "MFC42CD.#535" @535 NONAME\n'))]
+    at_the_cd = [('mfc_exports.c', (None, 'ROW(1158), ', '{1158, (void *)0x5f40141d}, '))]
+    for name, edits, words in (('removed-from-both', removed, '#535 of this slice is not listed once and in our code'),
+                               ('row-at-the-cd', at_the_cd, 'internal #1158 has not one row that leads into our code')):
+        done = source_run(name, edits, n)
         if done.returncode != 2 or words not in done.stderr or 'mfcdiff:' in done.stdout:
             raise SystemExit('%s: not refused, exit %d\n%s%s' % (name, done.returncode, done.stdout, done.stderr))
         print('%s: the run fails: %s' % (name, words))
@@ -235,8 +329,19 @@ def main():
         caught += word == 'caught'
         count = re.search(r'^mfcdiff: .*$', done.stdout, re.M)
         print('%s: %s (%s)' % (name, word, count[0] if count else (done.stderr.strip().splitlines() or ['no output'])[-1]), flush=True)
+    for name, file, edit, (operation, area) in SOURCE_BREAKS:
+        if name not in selected:
+            continue
+        done = source_run(name, [(file, edit)], n)
+        word = lane.word(done.returncode, done.stdout, done.stderr)
+        if word == 'caught' and not re.search(r'^%s +\d+ compared, [1-9]\d* differ(?: \w+)*? %s\b' % (re.escape(operation), area), done.stdout, re.M):
+            word = 'MISSED (differs, but not in %s of %s)' % (area, operation)
+        caught += word == 'caught'
+        count = re.search(r'^mfcdiff: .*$', done.stdout, re.M)
+        print('%s: %s by %s: %s (%s)' % (name, word, operation, area, count[0] if count else (done.stderr.strip().splitlines() or ['no output'])[-1]), flush=True)
     unbroken()
     unbroken_real()
+    unbroken_source()
     print('%d/%d caught' % (caught, len(selected)))
     return bv.runner_exit(caught, len(selected))
 

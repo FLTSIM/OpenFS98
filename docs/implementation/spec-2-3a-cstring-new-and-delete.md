@@ -2,10 +2,10 @@
 title: 'Story 2.3a: CString, new and delete, CRect'
 type: 'feature'
 created: '2026-12-26'
-status: 'ready-for-dev'
+status: 'done'
 route: ''
 baseline_commit: '5ca9ae6'
-review_loop_iteration: 0
+review_loop_iteration: 2
 context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/method.md']
 ---
 
@@ -65,12 +65,12 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/met
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `src/platform/mfc/*`, `.def`, layout rows, private table with its sha256 check, the internals' table, the reach file.
-- [ ] `tools/check_mfc42.py`, `mfc42fwd.c`, `all.cmake`.
-- [ ] `tools/difftest/mfcdiff.c` -- an operation per ordinal and per internal, mixed operations, failing allocations.
-- [ ] `tools/mfc_breaks.py` -- breaks edit copies of our sources; at least one per ordinal.
-- [ ] `world_forwarded.h`, `worldboosterlifediff.c`: a separate mode `new`, throwing from our #823. The game drivers: the reach path.
-- [ ] `docs/modules/mfc42.md` (also: #1200 is `AfxMessageBox(LPCTSTR, ...)`), `docs/tools.md`, `docs/retail-bugs.md`, `deferred-work.md`.
+- [x] `src/platform/mfc/*`, `.def`, layout rows, private table with its sha256 check, the internals' table, the reach file.
+- [x] `tools/check_mfc42.py`, `mfc42fwd.c`, `all.cmake`.
+- [x] `tools/difftest/mfcdiff.c` -- an operation per ordinal and per internal, mixed operations, failing allocations.
+- [x] `tools/mfc_breaks.py` -- breaks edit copies of our sources; at least one per ordinal.
+- [x] `world_forwarded.h`, `worldboosterlifediff.c`: a separate mode `new`, throwing from our #823. The game drivers: the reach path.
+- [x] `docs/modules/mfc42.md` (also: #1200 is `AfxMessageBox(LPCTSTR, ...)`), `docs/tools.md`, `docs/retail-bugs.md`, `deferred-work.md`.
 
 **Acceptance Criteria:**
 - Given our DLL, when `mfcdiff-run` runs at N=20000, then 0 differ in both orders, each of the 28 addresses is ours with a count above 0, each internal table row was called, and every operation has its expected comparisons. Each mode requires only the ordinals it declares; mode M1 declares all 28. (`mfcdiff.c`)
@@ -87,6 +87,14 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/met
 - Given the count build installed, when `main-dialogs` and `flights-play` run with the normal build and then with it, then they pass, each run's new reach file has its header, and `mfc42.md` lists the ordinals the game never ran.
 
 ## Spec Change Log
+
+## Results (2026-12-26)
+
+- `mfcdiff-run` N=20000: 2,840,001 scenarios, 0 differ (610 vectors that overrun retail's block refused). `mfcdiff-real-run`: 280,001, 0 differ. `mfc-breaks`: 78 of 78 caught, 6 refusals. `mfc42fwd-run`: 0 failures (needs a display).
+- World's booster harness, `new` and `forwarded`: 386,064 comparisons and 364,064 throws each, 0 differ; `unwind`, `typed` and `normal` 0 differ; breaks 13 of 13 and 3 of 3.
+- `main-dialogs` and `flights-play` pass with the normal and with the count build. The game never ran #924, #940, #2614, #2764, #2817 and #2818.
+- `flights_play.sh` first ran `winepath` before its display was up, so the game with the count build got no window; the path is now made after.
+- Two Codex reviews: nine findings in the tests and the count build, all fixed; none in the 28 bodies.
 
 ## Verification
 

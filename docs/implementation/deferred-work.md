@@ -497,3 +497,12 @@
 - source_spec: `docs/implementation/spec-1-9j4-register-cover-for-unseen-modules.md`
   summary: Story 1.9j5c: WINDOW `+0x34`, `+0x38`, `+0x4c`, `+0x50`, `+0x58` and `+0x60` leave other values in eax, ecx and edx than retail on their active paths, where retail does not keep them. Definite on the CD: (GLOBAL's block, `[view+0xbc]`, view) at `209028d5` and `209028dd`, also through a `+0x4c` that stops at once, and the reloaded count in eax at `20902843`. The rest is what HOST and PANELS return. No caller in the CD's modules reads them.
   evidence: `/media/steve/Data/openfs98/p19j4code/codereview2/review.md`, finding 1; `docs/modules/window.md`.
+
+## Deferred from: Story 2.3a (2026-12-26)
+
+- source_spec: `docs/implementation/spec-2-3a-cstring-new-and-delete.md`
+  summary: Story 2.4a takes #1169, #1196 and #1569 out of the private table (`src/platform/mfc/mfc_private.h`), and 2.8b the empty string's three places; `tools/check_mfc42.py` fails a function row once its owner slice is in `DONE`.
+  evidence: `mfc_private.h`, `docs/implementation/inventory-2-3.md`.
+- source_spec: `docs/implementation/spec-2-3a-cstring-new-and-delete.md`
+  summary: `tools/ofs mfc42fwd-run` creates real windows and has no X server of its own, so it fails on a machine or shell without a display; run it under `xvfb-run`.
+  evidence: four `FAIL: CWnd::...` lines without `DISPLAY`, 0 failures under `xvfb-run`.

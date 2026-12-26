@@ -2,31 +2,54 @@
 
 The CD's `mfc42.dll` (sha256 `59557efa9a9864d0a46fa41db45bd1ab9e4277a9e4d036f4184325a9a44cbff3`, 941,840 bytes, version 4.21,
 base `5f400000`) is Microsoft's class library. FS98 imports 240 of its ordinals. Epic 2 replaces it slice by slice. **Story 2.1
-(2026-12-22)** put a DLL of ours in its place that forwards every one of the 240 to the CD's copy.
+(2026-12-22)** put a DLL of ours in its place that forwards every one of the 240 to the CD's copy. **Story 2.3a (2026-12-26)**
+made 28 of them ours: CString, `new` and `delete`, and `CRect::NormalizeRect()`.
 
-## The forwarding DLL
+## The DLL
 
-`src/platform/mfc/mfc42.def` and `mfc42.c`, built as `bin/MFC42.DLL`.
+`src/platform/mfc/`, built as `bin/MFC42.DLL`; `bin/mfc42/count/MFC42.DLL` is the same with call counts (`-DFS98MFC_COUNT`).
 
-- **Exports:** the 240 ordinals, by number only, each a PE forward: `fwd540 = "MFC42CD.#540" @540 NONAME`. The loader writes the CD
+- **Exports:** the 240 ordinals, by number only. Those of an unfinished slice are each a PE forward: `fwd540 = "MFC42CD.#540" @540 NONAME`. The loader writes the CD
   copy's own address into FS98's import slot. No code of ours runs on a call, and an address FS98 stores or compares does not change.
   Call thunks could not do this for the nine data exports.
-- **One import**, #1168 from `MFC42CD.DLL`, so that the CD's copy starts before ours and stops after it.
-- **Nothing else:** no MFC state, no resources, no C runtime. Base `5f300000`, no dynamic base; the CD's copy keeps `5f400000`. The
-  sources hold ordinal numbers and nothing of Microsoft's.
+- **Imports:** #1168 from `MFC42CD.DLL`, so that the CD's copy starts before ours and stops after it, and what the CD's own bodies
+  call in MSVCRT, KERNEL32 and USER32. `tools/check_mfc42.py` holds the list.
+- **No state of its own:** no MFC state, no resources, no heap, no empty string. Base `5f300000`, no dynamic base; the CD's copy keeps
+  `5f400000`. The sources hold nothing of Microsoft's.
 - **Names in the game:** ours is `mfc42.dll`, in that spelling, and the CD's is `MFC42CD.DLL` beside it. On Linux `MFC42.DLL` would be a
   second file.
 - **Install and revert replace only what they know:** `mfc42.dll` and its backup `mfc42.dll.orig` must be plain files, and either the CD's DLL
   or a build of ours that install put there. Anything else, such as a newer MFC42 of the user's, is named and left alone, and nothing is
   changed. Each build of ours has its own sha256, so install notes it in `mfc42.dll.openfs98-sha256` beside the DLL, under a heading line; revert removes the note. A file of that name that is not exactly such a note is refused.
   Install also runs `tools/check_mfc42.py` on `bin/MFC42.DLL` first. It refuses ours without `MFC42CD.DLL` beside it; revert repairs that.
-- **A slice** replaces the `.def` row of an ordinal with its own function. The number stays.
+- **A slice** replaces the `.def` row of an ordinal with its own function. The number stays. Without `FS98_RETAIL_ABI` the rows are
+  forwards again and the new bodies only compile.
 - **A limit:** calls inside the CD's copy, virtual calls and callbacks do not pass through our DLL. In the game a replaced ordinal runs only
   when FS98 itself calls it.
 
 **Checks:** `tools/check_mfc42.py` (the built DLL against the ten binaries, the CD's exports and the table below), `tools/ofs mfc42fwd-run`
-(the forwards at work under wine), `tools/check_mfc42_install.py` (install and revert). `tools/mfc42_sides.py` gives each side of an in-game
+(the addresses, imports, a string, a window and a throw at work under wine), `tools/check_mfc42_install.py` (install and revert). `tools/mfc42_sides.py` gives each side of an in-game
 comparison its MFC42 and reads from wine's loader log which one ran: [tools.md](../tools.md).
+
+## The finished slices
+
+**2.3a.** One body for each ordinal, `fs98mfc_<ordinal>_<name>` (`mfc_cstring.c`, `mfc_memory.c`), with an export adapter in
+`mfc_exports.c` under `FS98_RETAIL_ABI`. A string made by the CD's copy is ours to change and destroy, and the reverse, so five things
+are the CD's: MSVCRT's `malloc` and `free`; the empty string, by its address; the CD's locks and module state; no exception of ours
+(#823 asks the thread state for the new handler and calls it); and no storage of ours. The calls to MSVCRT and KERNEL32 are made
+through imports, in the CD's order.
+
+- **The private table** (`mfc_private.h`): the addresses in `MFC42CD.DLL` that our bodies use, each with the slice that replaces it. It
+  is used only when the loaded file has the CD's sha256 (else `DllMain` fails). A function row whose slice is done fails
+  `tools/check_mfc42.py`.
+- **Cleanup:** only #2817's temporary needs one (`world_unwind.h`); the others could only destroy an empty string, and their code says so.
+- **Kept retail bugs:** MFC-1 and MFC-2 in [retail-bugs.md](../retail-bugs.md).
+- **Reach in the game:** `FS98MFC_REACH` names a new file, and the count build writes a header line there at start and then a line at
+  each ordinal's first call. `tools/main_dialogs.sh` and `tools/flights_play.sh` place it with `FS98MFC_DLL=bin/mfc42/count/MFC42.DLL`
+  and set the path for each of our runs. Without the variable the calls are only counted in memory.
+
+**Ordinals the game drivers never ran:** #924, #940, #2614, #2764, #2817 and #2818 (main-dialogs and flights-play with the count
+build, 2026-12-26). `mfcdiff` alone covers them; the other 22 ran in the game.
 
 ## The layouts
 
@@ -38,8 +61,18 @@ sizes of the throw record and of a catchable type have no row, so they are not a
 
 ## The difftest
 
-`tools/difftest/mfcdiff.c` (`tools/ofs mfcdiff-run`) calls one ordinal in the CD's DLL and in ours with the same input and compares everything.
+`tools/difftest/mfcdiff.c` and `mfcdiff_23a.inc` (`tools/ofs mfcdiff-run`) call one ordinal in the CD's DLL and in ours with the same input and compare everything.
+Story 2.3a added an operation for every ordinal of ours and for every internal function (retail's at its image offset, ours through
+export 7003 of the count build), strings made by one DLL and changed by the other, both ways, and allocations forced to fail: the
+harness's `malloc` returns 0 for the chosen request and the thread's handler calls the CD's, which throws its static memory exception.
+Each of these rows states what retail must have done. The string resources are four DLLs made by `tools/difftest/mfcdiff_res.py`.
 
+- **What Format's vectors leave out.** Retail writes into a block it sizes by its own estimate (MFC-2), so a vector whose whole output
+  is longer than that block is refused before either DLL is called, and the run prints how many were. The generator also never makes:
+  `%E` anywhere but last (its argument is not stepped over), a huge number for it, a precision on `%c` or `%C`, a width together with a
+  precision on a string, a lone `%` at the end, and `%n` (retail steps over its pointer without counting, and `vsprintf` writes
+  through it, so it needs a writable argument of its own). Two fixed rows run safe cases of these: `%5.8s` of `"abc"`, and `%E%d` into
+  an owned buffer of 600 bytes.
 - **Two copies of the CD's DLL in one process.** `MFC42RT.DLL` is retail; the other is the `MFC42CD.DLL` behind our `MFC42.DLL`. They load at
   different bases. The one behind ours gets `5f400000`, where the text "CTL_" (`5f4c5443`) reads as an address, so the run needs
   `setarch -R`.
@@ -54,10 +87,10 @@ sizes of the throw record and of a catchable type have no row, so they are not a
   snapshots, put back after each scenario, and each field compared with the retail field it stands for, at its image offset.
 - **Pointers by meaning:** offset in the image, number and offset of the allocation, or number of the handle. A field declared as text, number
   or handle is compared as that, a relocated dword as an address, an untouched one as bytes.
-- **Reach:** a test build of ours (`-DFS98MFC_COUNT`, `src/platform/mfc/fs98mfc_count.h`) lists the ordinals it replaces and counts their
+- **Reach:** the count build of ours (`-DFS98MFC_COUNT`, `src/platform/mfc/fs98mfc_count.h`) lists the ordinals it replaces and counts their
   calls. The run fails if one is not in our DLL, was never called, or did not count a call the harness made. The number of
   comparisons for a seed and order is written down in `s_expected`, apart from the table that drives the loop.
-- **To add an operation:** a row in `s_ops`, its count in `s_expected` and, for a new import, a stub that logs every argument (`place()` for
+- **To add an operation:** a row in `s_ops` (or `ROWS_23A`), its count in `s_expected` and, for a new import, a stub that logs every argument (`place()` for
   an address that may be on the stack).
 
 ### Mode `real`
@@ -78,7 +111,9 @@ sizes of the throw record and of a catchable type have no row, so they are not a
 - **Throws** (area `throw`): magic, `ThrowInfo`, every catchable type with its name, the thrown object, what was unwound, and what World's
   `world_exception_pointer` makes of the record.
 
-`tools/ofs mfc-breaks` runs a DLL whose eleven ordinals are functions of ours that hand on to the CD's (`tools/difftest/mfctest.c`). It first
+`tools/ofs mfc-breaks` runs, besides the edits to copies of our own sources (`SOURCE_BREAKS`, at least one for each replaced ordinal, all
+operations; each must give differences and no crash, in the operation and comparison its row names; and two builds, one without #535
+in both its export and its list, one with an internal's table row leading into the CD's DLL, are refused before anything runs), a DLL (mode `base`: Story 2.2's operations alone) whose eleven ordinals are functions of ours that hand on to the CD's (`tools/difftest/mfctest.c`). It first
 gives 0 differences, and four builds that do not reach or run what they claim are refused. Then each of 31 edits must give a count of
 differences in the area it breaks; the four `order-` ones edit the harness, so that both sides change alike but only in one order.
 The same DLL built with `-DFS98MFC_REAL` has the six ordinals of mode `real` as its own, and fifteen more edits break the window (text not set,
@@ -160,7 +195,7 @@ Every number is a static reading of the binaries (2026-12-22); no Microsoft sour
 | 1168 | `5f401083` | `AfxGetModuleState()` | S | thread state's current module state, else the process's | no arguments | 0 | S14 W1 O1 F1 V1 P1 A1 H2 E2 | 11 | 15/388 | 448/8458 | 2.4a |
 | 1182 | `5f40b462` | `AfxInitExtensionModule(AFX_EXTENSION_MODULE &, HMODULE)` | S | fills the module block, takes the class list from +0x1c/+0x20 | std | 8 | S1 W1 O1 F1 V1 M1 P1 A1 H1 | 24 | 18/444 | 451/8514 | 2.4a |
 | 1187 | `5f45a571` | `AfxIsValidAddress(const void *, UINT, BOOL)` | S | IsBadReadPtr, IsBadWritePtr | std | 12 | S3 | 22 | 1/22 | 1/22 | 2.3a |
-| 1200 | `5f416cdf` | `AfxMessageBox(UINT, UINT, UINT)` | S | loads the string, message box | std | 12 | S1 W15 O7 F1 M1 H3 | 9 | 16/397 | 448/8458 | 2.4a |
+| 1200 | `5f416cdf` | `AfxMessageBox(LPCTSTR, UINT, UINT)` | S | passes its text to `CWinApp` slot +0x94 | std | 12 | S1 W15 O7 F1 M1 H3 | 9 | 16/397 | 448/8458 | 2.4a |
 | 1253 | `5f413ed5` | `AfxTermExtensionModule(AFX_EXTENSION_MODULE &, BOOL)` | S | deletes the module's CDynLinkLibrary objects | std | 8 | S1 W1 O1 F1 V1 M1 P1 A1 H1 | 36 | 21/566 | 454/8636 | 2.4a |
 | 1576 | `5f40b84a` | `AfxWinMain(HINSTANCE, HINSTANCE, LPSTR, int)` | S | the EXE's WinMain tail | std | 16 | E1 | 40 | 24/861 | 461/8854 | 2.4b |
 | 1640 | `5f403025` | `CDC::Attach(HDC)` | S | sets +4 and +8 | this | 4 | S30 W1 | 25 | 28/672 | 449/8483 | 2.7a |

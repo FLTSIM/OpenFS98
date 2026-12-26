@@ -1,5 +1,6 @@
 /* Retail booster editor lifetimes with real x86 exception unwinding.
- * Mode `forwarded` takes every throw from MFC (world_forwarded.h). Operations 4 and 5 are the factories 0x223f1780 and
+ * Mode `forwarded` takes every throw from MFC (world_forwarded.h). Mode `new` is `forwarded` with the throw from our #823 (Story
+ * 2.3a) instead of #470: our DLL's malloc gives NULL once and the CD's new handler throws its static memory exception. Operations 4 and 5 are the factories 0x223f1780 and
  * 0x223f1850, whose one try block (FuncInfo 0x22411c08, 0x22411c68: states 0..1) holds every call they make and whose
  * catch (CException *) calls the exit service. */
 #include "argcount.h"
@@ -27,6 +28,47 @@ static uint32_t s_rng, s_seed, s_scenario, s_operation, s_calls, s_throw_at;
 static uint32_t s_length, s_saved_seh, s_comparisons, s_throws, s_faults, s_checks, s_exits;
 static int s_side, s_typed;
 #include "world_forwarded.h"
+/* mode `new` */
+static int s_new, s_refuse;
+static uint32_t s_refused, s_new_throws;
+static void *(*s_operator_new)(uint32_t size);
+static void *refusing_malloc(size_t size)
+{
+    if (!s_refuse) return malloc(size);
+    s_refuse = 0; ++s_refused;
+    return NULL;
+}
+/* #823 must be in our DLL, and our DLL's malloc import becomes the one above */
+static int new_load(void)
+{
+    uint8_t *mfc = (uint8_t *)GetModuleHandleA("MFC42.DLL");
+    IMAGE_NT_HEADERS *headers = (void *)(mfc + ((IMAGE_DOS_HEADER *)mfc)->e_lfanew);
+    IMAGE_IMPORT_DESCRIPTOR *import = (void *)(mfc + headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress);
+    uint32_t patched = 0;
+    DWORD old;
+
+    s_operator_new = (void *)GetProcAddress((HMODULE)mfc, (const char *)823);
+    if ((uint32_t)((uint8_t *)s_operator_new - mfc) >= headers->OptionalHeader.SizeOfImage) return 0;
+    for (; import->Name; ++import) {
+        uint32_t *names = (void *)(mfc + import->OriginalFirstThunk), *slots = (void *)(mfc + import->FirstThunk);
+
+        for (; *names; ++names, ++slots)
+            if (!(*names >> 31) && !strcmp((char *)mfc + *names + 2, "malloc")) {
+                if (!VirtualProtect(slots, 4, PAGE_READWRITE, &old)) return 0;
+                *slots = (uint32_t)refusing_malloc;
+                ++patched;
+            }
+    }
+    return patched == 1;
+}
+static void __attribute__((noreturn)) new_throw(void)
+{
+    ++s_new_throws;
+    s_refuse = 1;
+    s_operator_new(16);
+    fprintf(stderr, "DIFFER: #823 returned from a refused allocation\n");
+    exit(1);
+}
 /* mode `forwarded`, per side: exits and dialog cleanups after a throw in a factory, over the run and of the running call */
 static uint32_t s_factory_exits[2], s_factory_cleanups[2], s_run_exits;
 /* calls of 0x223f1780 and 0x223f1850 made in unwind state 1, the only one with a cleanup: the base constructor and the 21
@@ -54,6 +96,7 @@ static void world_log(const char *format, ...)
     if (length < 0 || (uint32_t)length >= 8192 - s_length) exit(2);
     s_length += (uint32_t)length;
     if (++s_calls == s_throw_at) {
+        if (s_new) new_throw();
         if (s_forwarded) forwarded_throw();
         if (s_typed) {
             void *exception = s_scenario % 6 == 3 ? NULL : s_fixture.descriptor;
@@ -322,6 +365,11 @@ static EXCEPTION_DISPOSITION __cdecl world_catch(EXCEPTION_RECORD *record, void 
 static LONG CALLBACK world_fault(EXCEPTION_POINTERS *exception)
 {
     forwarded_record(exception->ExceptionRecord, s_side);
+    if (s_new && exception->ExceptionRecord->ExceptionCode == 0xe06d7363 &&
+        s_thrown != (uint8_t *)GetModuleHandleA("MFC42CD.DLL") + 0xcbd38) {
+        fprintf(stderr, "DIFFER side=%d: #823 threw %p, not the CD's memory exception\n", s_side, s_thrown);
+        ExitProcess(1);
+    }
     if ((s_operation == 4 || s_operation == 5) && s_scenario % 11 == 0 &&
         exception->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION &&
         exception->ExceptionRecord->ExceptionInformation[0] == 1 &&
@@ -387,12 +435,14 @@ int main(int argc, char **argv)
     uint32_t seed = argc > 2 ? strtoul(argv[2], NULL, 0) : 0x4a971b63;
     uint32_t position, limit;
     uint32_t expected_exits = 0, expected_cleanups = 0;
-    int unwind = argc > 3 && (!strcmp(argv[3], "unwind") || !strcmp(argv[3], "typed") || !strcmp(argv[3], "forwarded"));
+    int unwind = argc > 3 && (!strcmp(argv[3], "unwind") || !strcmp(argv[3], "typed") || !strcmp(argv[3], "forwarded") || !strcmp(argv[3], "new"));
     s_typed = argc > 3 && !strcmp(argv[3], "typed");
-    s_forwarded = argc > 3 && !strcmp(argv[3], "forwarded");
+    s_new = argc > 3 && !strcmp(argv[3], "new");
+    s_forwarded = s_new || (argc > 3 && !strcmp(argv[3], "forwarded"));
     if (!count || !seed) return 2;
     s_rng = seed;
     if (s_forwarded && !forwarded_load()) return 2;
+    if (s_new && !new_load()) return 2;
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     AddVectoredExceptionHandler(1, world_fault); SetUnhandledExceptionFilter(world_fatal);
     s_retail = LoadLibraryExA("orig/English/World.DLL", NULL, DONT_RESOLVE_DLL_REFERENCES);
@@ -437,11 +487,18 @@ int main(int argc, char **argv)
                 return 1;
             }
         if (s_mfc_throws != s_throws + s_exits) {
-            fprintf(stderr, "forwarded: %u throws of #470, %u propagated, %u exits\n", s_mfc_throws, s_throws, s_exits);
+            fprintf(stderr, "%s: %u throws of %s, %u propagated, %u exits\n", s_new ? "new" : "forwarded", s_mfc_throws, s_new ? "#823" : "#470", s_throws, s_exits);
             return 2;
         }
-        printf("forwarded: %u throws of #470 through MFC42.DLL; in the factories, each side: %u exit calls with the thrown object, %u cleanups\n",
-            s_mfc_throws, expected_exits, expected_cleanups);
+        if (s_new) {
+            if (!s_refused || s_refused != s_new_throws) {
+                fprintf(stderr, "new: %u refused allocations for %u calls\n", s_refused, s_new_throws);
+                return 2;
+            }
+            printf("new: %u refused allocations in our #823, each threw the CD's memory exception\n", s_refused);
+        }
+        printf("%s: %u throws of %s through MFC42.DLL; in the factories, each side: %u exit calls with the thrown object, %u cleanups\n",
+            s_new ? "new" : "forwarded", s_mfc_throws, s_new ? "#823" : "#470", expected_exits, expected_cleanups);
     }
     FreeLibrary(s_retail); return 0;
 }

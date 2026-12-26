@@ -10,8 +10,8 @@ and drives MAIN, G3D and HG2D through each window's frame.
 
 It is reimplemented and verified: `tools/ofs windowdiff-run` drives retail and
 OpenFS98 through 20,000 whole-module scenarios with zero differences, and
-`tools/ofs window-breaks` (`tools/window_breaks.py`) applies 118 deliberate
-breaks, of which 115 are caught and 3 are proven equivalences. It runs in-game
+`tools/ofs window-breaks` (`tools/window_breaks.py`) applies 137 deliberate
+breaks, of which 134 are caught and 3 are proven equivalences. It runs in-game
 with `tools/ofs smoke` passing.
 
 ## Shape and linkage
@@ -44,16 +44,16 @@ accepts a non-pointer at `+0x10` only; elsewhere one still ends the table
 | `+0x24` | `.text+0x5381` | | a view block's turn `(view, code)` into its matrix at `+0x3e` |
 | `+0x28` | `.text+0x563f` | | pitch, bank, heading from a matrix `(m, out)` |
 | `+0x2c` | `.text+0x385a` | | a matrix from `(pitch, bank, heading, out)` |
-| `+0x30` | `.text+0x3ab8` | | stretch GLOBAL's matrix to the window's shape |
-| `+0x34`, `+0x38` | `.text+0x55af`, `+0x559e` | CONTROLS | the active view's mode back and forward, round 0..4, past the track (3) when GLOBAL `+0x11b0` has none |
+| `+0x30` | `.text+0x3ab8` | | stretch GLOBAL's matrix to the window's shape. Leaves retail's eax, ecx and edx (`aspect_entry`, Story 1.9j4) |
+| `+0x34`, `+0x38` | `.text+0x55af`, `+0x559e` | CONTROLS | the active view's mode back and forward, round 0..4, past the track (3) when GLOBAL `+0x11b0` has none. Early returns as below |
 | `+0x3c` | `.text+0x14e0` | MAIN, CONTROLS | a new 3D view `(kind, mode)`; past 32, alert 0xf580 and null |
 | `+0x40` | `.text+0x1670` | MAIN, CONTROLS | close one; the front view becomes active |
 | `+0x44` | `.text+0x1700` | | close every 3D view |
 | `+0x48` | `.text+0x1750` | MAIN | show it and make it active (GLOBAL `+0x119c`, `+0x11a0`) |
-| `+0x4c`..`+0x54` | `.text+0x17c0`.. | MAIN, CONTROLS | maximise over the panel, un-, toggle; the panel goes with the first and comes back with the last |
-| `+0x58` | `.text+0x1890` | MAIN, CONTROLS | a view's mode |
+| `+0x4c`..`+0x54` | `.text+0x17c0`.. | MAIN, CONTROLS | maximise over the panel, un-, toggle; the panel goes with the first and comes back with the last. Early returns as below |
+| `+0x58` | `.text+0x1890` | MAIN, CONTROLS | a view's mode. Early returns as below |
 | `+0x5c` | `.text+0x17a0` | MAIN, CONTROLS | a view's kind (0 3D, 1 map). Leaves eax the view or 0, ecx the kind when it stored it, else the caller's; edx kept, carry clear (`set_kind_entry`, Story 1.9j2) |
-| `+0x60` | `.text+0x560d` | CONTROLS | the active view's mode |
+| `+0x60` | `.text+0x560d` | CONTROLS | the active view's mode. Early returns as below |
 | `+0x64`..`+0x6c` | `.text+0x290`.. | MAIN, CONTROLS | toggle, show, hide |
 | `+0x70`, `+0x74` | `.text+0x1910`, `+0x1930` | MAIN | flag `0x10000` on and off (half-size rendering) |
 | `+0x78` | `.text+0x360` | MAIN, PANELS, WINMSG | a record of any type `(&out, title, type)`: a string id below 0x10000, else a string |
@@ -61,6 +61,42 @@ accepts a non-pointer at `+0x10` only; elsewhere one still ends the table
 | `+0x80` | `.text+0x5e0` | MAIN, PANELS | the records of a type `(&list or null, &count, type)` |
 | `+0x84`, `+0x88` | `.text+0x6f0`, `+0x780` | CONTROLS | the next and previous of a type, wrapping |
 | `+0x8c` | `.text+0x810` | MAIN, PANELS, CONTROLS | find by number `(id, type)` |
+
+Under the retail ABI the slots `+0x34 38 4c 50 54 58 60` hold `X_entry`. It calls the function, which takes each decision once, in retail's
+order, and says which early return it took; the adapter then leaves retail's registers for that return (Story 1.9j4). "in" is the caller's:
+
+| entry | early return | eax, ecx, edx |
+| --- | --- | --- |
+| `+0x34`, `+0x38` | no active view, or the map (`209065ce`, `209065d4`) | -1 or 1, in, in |
+| | no window (`20902898`); a window without a view (`2090289f`) | -1 or 1, the new mode, in; 0, the new mode, in |
+| `+0x60` | no active view, the map, or no window | in, in, in |
+| | a window without a view | 0, in, in |
+| `+0x4c` | null, maximised, or no status line (`209027c7`, `209027d0`) | in, in, in |
+| `+0x50` | null, or not maximised (`20902816`, `2090281f`) | the record, in, in |
+| `+0x54` | null (`20902866`); no status line, so `+0x4c` declines (`2090287c`) | 0, in, in; the record, its flags, in |
+| `+0x58` | null (`20902898`); no view (`2090289f`) | in, in, in; 0, in, in |
+
+After any other return nothing of the caller's is left, so the adapters do nothing there. Read in the CD:
+
+- `+0x4c` and `+0x50` write eax, ecx and edx before they call HOST `+0x7c` or PANELS `+0x28`/`+0x2c`, whatever those keep.
+- `+0x58` passes the caller's edx through CONTROLS `+0x40`, which keeps it when nothing is recorded (`20677fa6`). CONTROLS `+0x24` does
+  not: it always formats with NUMERIC `+0x18`, id `0x13` (`20677e31`), whose first step is `xor edx,edx` (`20873c31`). So edx is lost before
+  `+0x4c` or `+0x50` can return early inside `+0x58`, and with it inside `+0x34 38 60`.
+
+What the CD leaves there (its own table and flags, and what HOST and PANELS return) is not modelled. No caller reads it. These are all the
+calls in the CD's modules, SIM1, the gauges and the crash models (static search through each import cell; the host has no such cell, and
+our decompiled one calls no WINDOW service):
+
+| caller | entry | after the call |
+| --- | --- | --- |
+| MAIN `207e1368` | `+0x30` | writes eax and ecx first; edx not read before the next service |
+| MAIN `207eba49 6e 92 b6 f3` | `+0x58` | eax = 1, returns to compiled code |
+| MAIN `207ebb0a` | `+0x54` | the same |
+| MAIN `207ebb29` | `+0x50` | writes ecx and eax before the next service |
+| MAIN `207f8602`, `207f8a25` | `+0x58` | writes all three |
+| CONTROLS `20675815`, `20675838`, `20677b69` | `+0x38`, `+0x34`, `+0x60` | return through the key dispatcher, which pops eax (`2067452d`) and reads neither ecx nor edx |
+| CONTROLS `20677c62` | `+0x58` | pops ecx; its five callers read none |
+| REALITY `208b1514` | `+0x58` | writes eax, calls MAIN `+0x30` |
 
 ## The window record
 
@@ -250,9 +286,9 @@ Result: **20,000 scenarios, 0 differences**, about 1.5 minutes. The run
 prints its coverage: every operation, each eye mode painted 180,000+ times,
 every transition state, every record kind, 15,683 alerts past 32 views.
 
-Deliberate breaks: `tools/window_breaks.py` applies each of 118 one-site
+Deliberate breaks: `tools/window_breaks.py` applies each of 137 one-site
 mutations to a copy of `window.c`, builds it as the harness's "ours" and
-runs 2,000 scenarios. **115 are caught; 3 are proven equivalences**:
+runs 2,000 scenarios, after an unbroken run that must be clean. **134 are caught; 3 are proven equivalences**:
 setting the view's kind after `set_mode` (which never reads it), `w >= 2`
 for `w > 2` in the half-extents (the host makes a 3D view's width odd, so
 the even branch never runs), and `<= 0` for `< 0` in the turn's limit (at

@@ -181,7 +181,7 @@ int main(int argc,char **argv)
             for(s_side=0;s_side<2;++s_side){
                 HWND window,page_window;void *object,*pages[5],*page;void **vtable;uint32_t tab=s_step<5?s_step:(s_step-5)%5;int cancel=s_step<5||s_step==6||s_step==8||s_step==11||s_step==13||s_step==14;
                 memset(&results[s_side],0,sizeof(results[s_side]));s_current=modules[s_side];advanced_fixture();SetCursorPos(0,0);world_pump();
-                window=(HWND)world_factory(linkages[s_side],0x13040001)(0,s_owners[0]);if(!IsWindow(window))return 2;world_pump();object=world_object(window);s_advanced_object=object;vtable=PTR(object,0);U32(object,0x2654)=0x6bad04;
+                window=world_call(world_factory(linkages[s_side],0x13040001), s_owners[0]);if(!IsWindow(window))return 2;world_pump();object=world_object(window);s_advanced_object=object;vtable=PTR(object,0);U32(object,0x2654)=0x6bad04;
                 advanced_ownership(object,modules[s_side],0);for(index=0;index<5;++index){pages[index]=PTR(object,s_page_offsets[index]);advanced_ownership(pages[index],modules[s_side],index+1);advanced_tab(object,index);}
                 advanced_owned(PTR(PTR(object,0x2638),0),modules[s_side]);advanced_owned(PTR(PTR(PTR(object,0x2638),0),4),modules[s_side]);
                 advanced_tab(object,tab);page=pages[s_tab_kinds[tab]];page_window=(HWND)U32(page,0x20);
@@ -248,9 +248,11 @@ int main(int argc,char **argv)
             if(memcmp(&results[0],&results[1],sizeof(results[0]))||strcmp(s_logs[0],s_logs[1])||strcmp(s_advanced_snapshots[0],s_advanced_snapshots[1])||s_parent_lengths[0]!=s_parent_lengths[1]||memcmp(s_parent_pixels[0],s_parent_pixels[1],s_parent_lengths[0])||strcmp(s_error_snapshots[0],s_error_snapshots[1])||s_error_lengths[0]!=s_error_lengths[1]||memcmp(s_error_pixels[0],s_error_pixels[1],s_error_lengths[0])){
                 for(s_side=0;s_side<2;++s_side)world_save_pixels("advanced-difference",cycle,s_step);
                 fprintf(stderr,"ADVANCED UI DIFFER cycle=%u case=%u step=%u state=%d controls=%d callbacks=%d pixels=%d\nRETAIL:\n%s%sOURS:\n%s%s",cycle,s_case,s_step,!!memcmp(&results[0],&results[1],sizeof(results[0])),!!strcmp(s_advanced_snapshots[0],s_advanced_snapshots[1]),!!strcmp(s_logs[0],s_logs[1]),s_parent_lengths[0]!=s_parent_lengths[1]||!!memcmp(s_parent_pixels[0],s_parent_pixels[1],s_parent_lengths[0]),s_advanced_snapshots[0],s_logs[0],s_advanced_snapshots[1],s_logs[1]);return 1;
-            }++comparisons;
+            }regs_compare();
+            ++comparisons;
         }
         for(s_side=0;s_side<2;++s_side){s_current=modules[s_side];linkages[s_side]->deinit();linkages[s_side]->deinit();if(s_registrations[s_side]!=(cycle+1)*5||s_releases[s_side]!=(cycle+1)*5)return 1;if(!FreeLibrary(modules[s_side]))return 2;if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,(const char *)modules[s_side],&s_current))return 2;}
     }
-    s_auxiliary=1;s_current=s_alerts;s_alert_linkage->deinit();FreeLibrary(s_alerts);printf("Advanced Weather native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return 0;
+    regs_compare();
+    s_auxiliary=1;s_current=s_alerts;s_alert_linkage->deinit();FreeLibrary(s_alerts);printf("Advanced Weather native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return regs_report() != 0;
 }

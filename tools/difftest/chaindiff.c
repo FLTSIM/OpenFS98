@@ -215,7 +215,7 @@ static int32_t remove_logged(uint32_t i, cb_fn cb)
         at++;
     path = n == 0 ? R_EMPTY : at == n ? R_ABSENT : l[0] ? R_DEFERRED : at == n - 1 ? R_LAST : R_MOVED;
     r = cur->remove(i, cb);
-    removes[path][removed.slot >= REGS_MAX]++;
+    removes[path][removed.side]++;
     if (removed.out[1] == (uint32_t)(uintptr_t)cb)
         put("{eax %#x ecx cb edx %#x cf %u}", removed.out[0], removed.out[2], removed.carry);
     else
@@ -407,7 +407,6 @@ static void run(struct chain_linkage *m, const struct scenario *s)
     memcpy(beh, s->beh, sizeof beh);
     memcpy(ret_edx, s->ret_edx, sizeof ret_edx);
     cur = m; depth = 0; budget = 40; nmoves = 0;
-    regs_restart(fault_scenario);
     m->init();
     for (i = 0; i < s->nops; i++) {
         const struct op *o = &s->op[i];
@@ -507,8 +506,9 @@ int main(int argc, char **argv)
         bad++;
     }
 
-    r = regs_wrap(r, 0x24, 0);
-    o = regs_wrap(o, 0x24, 1);
+    regs_on_return = regs_seen;
+    r = regs_wrap("CHAIN", r, 0x24, 0);
+    o = regs_wrap("CHAIN", o, 0x24, 1);
     for (v = 0; v < n + 3; v++) {
         vary = v >= n;
         if (vary)
@@ -531,6 +531,7 @@ int main(int argc, char **argv)
         fault_where_retail = 0;
         cur_imports = imports_of[1];
         run(o, &s);
+        regs_compare();
         if (strcmp(rlog, tlog) && bad++ < 4) {
             unsigned at = 0;
             while (rlog[at] && rlog[at] == tlog[at]) at++;
@@ -545,7 +546,7 @@ int main(int argc, char **argv)
            "%lu frees; %lu scenarios with non-zero fill (garbage depth)\n",
            seen[0], seen[1], seen[2], seen[3], seen[4], seen[5], seen[6], seen[7],
            seen[8], garbage_depth);
-    bad += regs_report(0x24, (const uint8_t[]){ 0x04, 0x08, 0x18, 0x1c, 0x20 }, 5);
+    bad += regs_report();
     printf("removes compared in eax, ecx, edx and carry, retail/ours:");
     for (v = 0; v < R_PATHS; v++) {
         static const char *const paths[] = { "not found", "empty list", "in a dispatch", "last entry", "entries moved" };

@@ -18,6 +18,7 @@
  * demo (0x14090002), and Display options (0x14090001), Preferences (0x1409) and Customise
  * controls (0x140a) with their tab pages. */
 #include "argcount.h"
+#include "regslots.h"
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -408,6 +409,7 @@ static uint32_t descriptor_offset(void)
     if (s_classes[OP.kind].page) return 0x1118;     /* a page's part of the block */
     return at ? at : 0x10dc;
 }
+static uint32_t s_swapped;       /* the descriptors were swapped since the factory was called */
 static void mutate(void)
 {
     uint8_t *object = s_fixture.object;
@@ -419,6 +421,7 @@ static void mutate(void)
         PTR(object, descriptor_offset()) = descriptor == s_fixture.descriptor[0] ? s_fixture.descriptor[1]
                                                                                  : s_fixture.descriptor[0];
         if (!s_side) ++s_swaps;
+        s_swapped ^= 1;
     }
     if (s_script & 2) {
         descriptor = PTR(object, descriptor_offset());
@@ -1055,10 +1058,11 @@ static const struct fs98_options_services s_services = {
     hot_joy_get, hot_joy_set, host_key_name, host_joystick_name, host_dialog
 };
 
+static uint32_t s_dialog_resource;
 static void *dialog_construct(void *object, int32_t resource, void *parent)
 {
     put("dialog.construct %u resource=%x parent=%u\n", offset(object), resource, (uint32_t)(uintptr_t)parent);
-    D32(object, 0) = 0xba5e0000; D32(object, 0x20) = s_seed;
+    D32(object, 0) = 0xba5e0000; D32(object, 0x20) = s_seed; s_dialog_resource = (uint32_t)resource;
     mutate(); return object;
 }
 static void dialog_destroy(void *object)
@@ -1925,6 +1929,19 @@ static EXCEPTION_DISPOSITION __cdecl catch_throw(EXCEPTION_RECORD *record, void 
     }
     return ExceptionContinueSearch;
 }
+/* A factory through the checked call.  Its window is the fixture's handle of the object this call built, which must be the list's
+ * dialog and hold this call's descriptor, or the other one if a stub has swapped them since. */
+static int32_t create(uint32_t entry)
+{
+    const uint32_t thunk = regs_thunk(entry), at = regs_row_of(thunk)->descriptor;
+    int32_t result;
+    s_dialog_resource = s_swapped = 0;
+    if (at) PTR(s_fixture.object, at) = 0;     /* initialize() has put it there already */
+    result = ((int32_t (SC *)(uint32_t, void *))thunk)(s_seed, s_fixture.descriptor[0]);
+    if (result) regs_built(thunk, (uint32_t)result, s_fixture.object,
+                           PTR(s_fixture.object, 0) == s_other_vtable ? NULL : s_retail, s_dialog_resource, s_fixture.descriptor[s_swapped]);
+    return result;
+}
 static __attribute__((noinline)) int32_t run(uint32_t throw_at)
 {
     struct { void *previous; void *handler; } catcher;
@@ -1944,6 +1961,7 @@ static __attribute__((noinline)) int32_t run(uint32_t throw_at)
     }
     __asm__ volatile("movl %%fs:0, %0" : "=r"(s_saved_seh));
     s_running = 1;
+    regs_mark(s_jump);
     if (__builtin_setjmp(s_jump) == 0) {
         catcher.previous = (void *)s_saved_seh; catcher.handler = catch_throw;
         __asm__ volatile("movl %0, %%fs:0" : : "r"(&catcher) : "memory");
@@ -2017,7 +2035,7 @@ static __attribute__((noinline)) int32_t run(uint32_t throw_at)
                 returned = ((void *(TC *)(void *, void *))entry)(object, (void *)(uintptr_t)s_seed);
             else if (OP.signature == SIG_DESTROY) ((void (TC *)(void *))entry)(object);
             else if (OP.signature == SIG_DELETE) returned = ((void *(TC *)(void *, uint32_t))entry)(object, s_seed);
-            else result = ((int32_t (SC *)(uint32_t, void *))entry)(s_seed, s_fixture.descriptor[0]);
+            else result = create((uint32_t)entry);
             if (returned) put("return.object %u\n", offset(returned));
             /* a whole lifetime: built, then torn down by the destructor or the deleting one */
             if (OP.signature == SIG_ROUNDTRIP) {
@@ -2031,7 +2049,8 @@ static __attribute__((noinline)) int32_t run(uint32_t throw_at)
             break;
         }
         }
-    }
+    } else
+        regs_recover(s_jump);
     __asm__ volatile("movl %0, %%fs:0" : : "r"(s_saved_seh) : "memory");
     s_running = 0;
     if (OP.kind == FS98_OPTIONS_REPLAY) {      /* OPT-8: each side's own stack, by address */
@@ -2058,6 +2077,7 @@ static int compare(uint32_t throw_at)
     uint32_t at;
     s_side = 0; retail = run(throw_at); s_retail_result = s_fixture;
     s_side = 1; ours = run(throw_at);
+    regs_compare();
     ++s_comparisons;
     if (retail == ours && !memcmp(&s_retail_result, &s_fixture, sizeof(s_fixture)) &&
         !strcmp(s_logs[0], s_logs[1])) return 0;
@@ -2082,6 +2102,7 @@ int main(int argc, char **argv)
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     SetUnhandledExceptionFilter(fatal);
     AddVectoredExceptionHandler(1, expected_fault);
+    regs_lifecycle("OPTIONS", "orig/English/Options.DLL", "bin/options-diff/OPTIONS_ours.dll");
     s_retail = LoadLibraryExA("orig/English/Options.DLL", 0, DONT_RESOLVE_DLL_REFERENCES);
     if (!s_retail || (uint32_t)(uintptr_t)s_retail != BASE || !GetProcAddress(s_retail, "Linkage")) {
         fprintf(stderr, "orig/English/Options.DLL not mapped at its base: %p, error %lu\n",
@@ -2090,6 +2111,12 @@ int main(int argc, char **argv)
     }
     fs98_options_set_help_file((const char *)s_retail + RETAIL_HELP_FILE);
     setup_imports();
+    for (s_operation = 0; s_operation < OP_COUNT; ++s_operation)
+        if (OP.signature == SIG_CREATE) {
+            char name[80];
+            snprintf(name, sizeof(name), "fs98_options_%s", OP.name);
+            regs_bind_factory("OPTIONS", name, s_retail, (uint32_t)OP.ours);
+        }
     for (slot = 0; slot < 64; ++slot) {
         s_vtable[slot] = (void *)s_other_slots[slot];
         s_other_vtable[slot] = (void *)s_replaced_slots[slot];
@@ -2119,5 +2146,5 @@ int main(int argc, char **argv)
            "no_descriptor=%u throws=%u max_calls=%u allocation_faults=%u\n",
         count, (uint32_t)OP_COUNT, s_comparisons, initial_seed, s_swaps, s_no_descriptor, s_throws,
         s_max_calls, s_allocation_faults);
-    FreeLibrary(s_retail); return 0;
+    FreeLibrary(s_retail); return regs_report() != 0;
 }

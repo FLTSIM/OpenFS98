@@ -1214,7 +1214,7 @@ static uint32_t scene_state;                    /* +0x922 before a call of +0x18
 
 static int fe_put_registers(const struct regs_call *call, int path)
 {
-    fr_counts[path][call->slot >= REGS_MAX]++;
+    fr_counts[path][call->side]++;
     if (path >= FR_DYN_NO_FILE) {
         fe_put("{%08x %u}", call->out[0], call->carry);
         return REGS_ECX | REGS_EDX;
@@ -1948,7 +1948,6 @@ static void fe_prepare_run(struct fe_side *side, const struct fe_scenario *scena
     transcript_len = 0;
     transcript[0] = 0;
     arena_used = 0;
-    regs_restart(scenario->number);
     memset(arena, 0xa5, sizeof(arena));
     memset(output, 0x5a, sizeof(output));
     fe_reset_handles();
@@ -2874,8 +2873,9 @@ int main(int argc, char **argv)
         return 2;
     }
 
-    retail.link = regs_wrap(retail.link, 0x8c, 0);
-    ours.link = regs_wrap(ours.link, 0x8c, 1);
+    regs_on_return = regs_seen;
+    retail.link = regs_wrap("FE", retail.link, 0x8c, 0);
+    ours.link = regs_wrap("FE", ours.link, 0x8c, 1);
     for (scenario = 0; scenario < scenarios; scenario++) {
         fe_make_scenario(&scenario_data, scenario);
         counting = 1;
@@ -2887,6 +2887,7 @@ int main(int argc, char **argv)
         counting = 0;
         fe_run_side(&ours, &scenario_data, ours_image, ours_global,
                     ours_arena, &ours_arena_used);
+        regs_compare();
         image_difference = fe_compare_image(retail_image, ours_image);
         if (strcmp(retail_transcript, transcript) != 0 ||
             image_difference >= 0 ||
@@ -2964,6 +2965,7 @@ int main(int argc, char **argv)
                 fe_run_directed_side(&ours, &scenario_data, runs[run].which,
                                      ours_image, ours_global, ours_arena,
                                      &ours_arena_used);
+                regs_compare();
                 image_difference = fe_compare_image(retail_image, ours_image);
                 if (strcmp(retail_transcript, transcript) != 0 ||
                     image_difference >= 0 ||
@@ -3031,9 +3033,7 @@ int main(int argc, char **argv)
         printf("dynamic oversized path was not covered\n");
         bad++;
     }
-    bad += fe_report_registers() + regs_report(0x8c, (const uint8_t[]){
-        0x04, 0x08, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x34, 0x38, 0x3c, 0x40, 0x44, 0x48, 0x4c, 0x50,
-        0x54, 0x58, 0x5c, 0x70, 0x74, 0x7c, 0x80, 0x84, 0x88 }, 26);
+    bad += fe_report_registers() + regs_report();
     printf("%u scenarios, %u differ\n", scenarios, bad);
     if (bad == 0)
         printf("IDENTICAL\n");

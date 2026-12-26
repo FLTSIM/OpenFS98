@@ -1,5 +1,6 @@
 /* Partial World native comparison: actual MFC/SIMSUI controls and GDI pixels. */
 #include "argcount.h"
+#include "regslots.h"
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -65,14 +66,17 @@ static __attribute__((noinline)) void world_probe_run(struct world_ui_linkage *l
 {
     struct {void *previous, *handler;} catcher;
     __asm__ volatile("movl %%fs:0, %0" : "=r"(s_probe_seh));
+    regs_mark(s_probe_jump);
     if (__builtin_setjmp(s_probe_jump) == 0) {
         catcher.previous = (void *)s_probe_seh; catcher.handler = world_probe_catch;
         __asm__ volatile("movl %0, %%fs:0" : : "r"(&catcher) : "memory");
         linkage->init(); world_probe_put('N');
-    }
+    } else
+        regs_recover(s_probe_jump);
     __asm__ volatile("movl %0, %%fs:0" : : "r"(s_probe_seh) : "memory");
     linkage->deinit(); linkage->deinit();
 }
+/* From here on both sides' entries go through the checked call (regslots.h), init and deinit by the table, factories by world_call. */
 static void world_module_probe(struct world_ui_linkage **linkages, HMODULE *modules)
 {
     const uint32_t ordinals[] = {823, 342, 825};
@@ -87,12 +91,15 @@ static void world_module_probe(struct world_ui_linkage **linkages, HMODULE *modu
         *(uint32_t *)(entries[index] + 1) = (uint32_t)targets[index] - (uint32_t)entries[index] - 5;
         FlushInstructionCache(GetCurrentProcess(), entries[index], 5); VirtualProtect(entries[index], 5, old, &old);
     }
+    for (s_side = 0; s_side < 2; ++s_side)
+        linkages[s_side] = regs_wrap("WORLD", linkages[s_side], sizeof(*linkages[0]), s_side);
     s_probe = 1;
     for (s_probe_case = 0; s_probe_case < 4; ++s_probe_case) {
         for (s_side = 0; s_side < 2; ++s_side) {
             s_current = modules[s_side]; s_probe_length = 0; s_probe_logs[s_side][0] = 0;
             world_probe_run(linkages[s_side]);
         }
+        regs_compare();
         if (strcmp(s_probe_logs[0], s_probe_logs[1]) || strcmp(s_probe_logs[0], s_expected[s_probe_case])) {
             fprintf(stderr, "WORLD INIT DIFFER case=%u retail=%s ours=%s expected=%s\n", s_probe_case,
                 s_probe_logs[0], s_probe_logs[1], s_expected[s_probe_case]); differ = 1; break;
@@ -328,6 +335,9 @@ static uint32_t (SC *world_factory(struct world_ui_linkage *linkage, uint32_t id
     }
     exit(2);
 }
+/* The factory world_factory answered, called: its owner has been checked by then. */
+static HWND world_call(void *factory, void *descriptor)
+{ return (HWND)regs_factory((uint32_t)factory, 0, descriptor); }
 static int SC world_modal(uint32_t id, void *descriptor)
 {
     HMODULE previous = s_current;
@@ -394,7 +404,7 @@ int main(int argc, char **argv)
                 uint32_t dialog_id = s_case & 1 ? 0x13080003 : 0x13080004;
                 s_current = modules[s_side]; world_fixture();
                 s_error_snapshots[s_side][0] = 0; s_error_lengths[s_side] = 0;
-                window = (HWND)world_factory(linkages[s_side], dialog_id)(0, s_descriptor);
+                window = world_call(world_factory(linkages[s_side], dialog_id), s_descriptor);
                 if (!IsWindow(window)) return 2;
                 world_pump(); world_ownership(window, modules[s_side]);
                 object = world_object(window); vtable = PTR(object, 0);
@@ -452,6 +462,7 @@ int main(int argc, char **argv)
                     s_pixel_lengths[0], s_pixel_lengths[1], s_snapshots[0], s_logs[0], s_snapshots[1], s_logs[1]);
                 return 1;
             }
+            regs_compare();
             ++comparisons;
         }
         for (s_side = 0; s_side < 2; ++s_side) {
@@ -464,7 +475,8 @@ int main(int argc, char **argv)
                 (const char *)modules[s_side], &s_current)) return 2;
         }
     }
+    regs_compare();
     s_auxiliary = 1; s_current = s_alerts; s_alert_linkage->deinit(); FreeLibrary(s_alerts);
     printf("World native area: %u paired pixel/state/callback comparisons, 2 unload cycles, %u validation checks, 0 differ\n", comparisons, s_checks);
-    return 0;
+    return regs_report() != 0;
 }

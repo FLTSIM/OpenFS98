@@ -42,7 +42,6 @@ struct side {
 static struct side R, O;
 static unsigned long long compared, mismatches, registers[2];
 static struct regs_call seen[2];
-static uint32_t seeds;
 static uint32_t rng = 0x2545f491u;
 
 static uint32_t rnd(void)
@@ -51,6 +50,13 @@ static uint32_t rnd(void)
     rng ^= rng >> 17;
     rng ^= rng << 5;
     return rng;
+}
+
+static int regs_seen(const struct regs_call *call, uint32_t offset)
+{
+    seen[call->side] = *call;
+    registers[call->side] += offset != 0x64;
+    return 0;
 }
 
 static void load(struct side *s, const char *dll, const char *name)
@@ -70,7 +76,8 @@ static void load(struct side *s, const char *dll, const char *name)
     s->name = name;
     s->linkage = link;
     s->bands = link - 0x48 + 0xf20;
-    link = regs_wrap(link, 0x8c, s == &O);
+    link = regs_wrap("FE", link, 0x8c, s == &O);
+    regs_on_return = regs_seen;
     s->lat_band = *(band_fn *)(link + 0x60);
     s->band_lat = *(edge_fn *)(link + 0x64);
     s->lon_band = *(band_fn *)(link + 0x68);
@@ -92,18 +99,7 @@ static void miss(const char *what, uint32_t a, uint32_t b, const void *r, const 
     printf("\n");
 }
 
-static int regs_seen(const struct regs_call *call, uint32_t offset)
-{
-    int ours = call->slot >= REGS_MAX;
-
-    seen[ours] = *call;
-    registers[ours] += offset != 0x64;
-    return 0;
-}
-
-/* Around each pair of calls: the same seeds for ours as for retail, then what both left. */
-#define RETAIL(call) (seeds = regs_rng, call)
-#define OURS(call)   (regs_rng = seeds, call)
+/* After each pair of calls: what both left. */
 static void registers_same(const char *what, uint32_t a, uint32_t b)
 {
     seen[0].out[3] = seen[0].carry;
@@ -120,8 +116,9 @@ static void lat_band(uint32_t lat, uint32_t level)
 
     pos[0] = lat;
     pos[1] = rnd();
-    r = RETAIL(R.lat_band((uint32_t)(uintptr_t)pos, level));
-    o = OURS(O.lat_band((uint32_t)(uintptr_t)pos, level));
+    r = R.lat_band((uint32_t)(uintptr_t)pos, level);
+    o = O.lat_band((uint32_t)(uintptr_t)pos, level);
+    regs_compare();
     compared++;
     registers_same("lat_band eax ecx edx carry", lat, level);
     if (r != o)
@@ -132,8 +129,9 @@ static void lon_band(uint32_t pos_lo, uint32_t pos_hi, uint32_t level)
 {
     uint32_t pos[2] = { pos_lo, pos_hi }, r, o;
 
-    r = RETAIL(R.lon_band((uint32_t)(uintptr_t)pos, level));
-    o = OURS(O.lon_band((uint32_t)(uintptr_t)pos, level));
+    r = R.lon_band((uint32_t)(uintptr_t)pos, level);
+    o = O.lon_band((uint32_t)(uintptr_t)pos, level);
+    regs_compare();
     compared++;
     registers_same("lon_band eax ecx edx carry", pos_lo, level);
     if (r != o)
@@ -151,10 +149,11 @@ static void edge(int lat, uint32_t band, uint32_t level)
         R.band_lat(band, level, (uint32_t)(uintptr_t)r);
         O.band_lat(band, level, (uint32_t)(uintptr_t)o);
     } else {
-        RETAIL(R.band_lon(band, level, (uint32_t)(uintptr_t)r));
-        OURS(O.band_lon(band, level, (uint32_t)(uintptr_t)o));
+        R.band_lon(band, level, (uint32_t)(uintptr_t)r);
+        O.band_lon(band, level, (uint32_t)(uintptr_t)o);
         registers_same("band_lon eax ecx edx carry", band, level);
     }
+    regs_compare();
     compared++;
     if (memcmp(r, o, sizeof r))
         miss(lat ? "band_lat" : "band_lon", band, level, r, o, 8);
@@ -207,7 +206,6 @@ int main(int argc, char **argv)
         printf("band tables differ\n");
         return 1;
     }
-    regs_restart(0);
     top = *(uint32_t *)(R.bands + 0x3fc) >> 7;
 
     /* every table edge, either side, and halfway on, at levels 0..24 */
@@ -245,7 +243,7 @@ int main(int argc, char **argv)
         lon_band(rnd(), rnd(), (n & 15) ? rnd() % 25 : rnd() & 0xffff);
     }
 
-    mismatches += regs_report(0x8c, (const uint8_t[]){ 0x60, 0x64, 0x68, 0x6c }, 4);
+    mismatches += regs_report();
     printf("registers compared, retail/ours: %llu/%llu\n", registers[0], registers[1]);
     printf("FE grid: %llu comparisons, %llu mismatches\n", compared, mismatches);
     return mismatches != 0;

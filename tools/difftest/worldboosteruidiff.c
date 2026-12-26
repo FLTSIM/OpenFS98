@@ -184,7 +184,7 @@ int main(int argc, char **argv)
             for(s_side=0;s_side<2;++s_side){
                 HWND window;void *object;uint32_t focus=0;
                 s_booster_step=step;s_booster_stage=1;s_current=modules[s_side];booster_fixture();
-                window=(HWND)world_factory(linkages[s_side],s_case&1?0x13080008:0x13080007)(0,s_booster_descriptor);
+                window=world_call(world_factory(linkages[s_side],s_case&1?0x13080008:0x13080007), s_booster_descriptor);
                 s_booster_stage=2;if(!IsWindow(window))return 2;
                 world_pump();world_ownership(window,modules[s_side]);object=world_object(window);
                 s_booster_stage=3;if(step)booster_edit(window);
@@ -224,6 +224,7 @@ int main(int argc, char **argv)
                 fprintf(stderr,"BOOSTER UI DIFFER cycle=%u case=%u step=%u state=%d controls=%d callbacks=%d\nRETAIL:\n%s%sOURS:\n%s%s",
                     cycle,s_case,step,!!memcmp(&results[0],&results[1],sizeof(results[0])),!!strcmp(s_snapshots[0],s_snapshots[1]),!!strcmp(s_logs[0],s_logs[1]),s_snapshots[0],s_logs[0],s_snapshots[1],s_logs[1]);return 1;
             }
+            regs_compare();
             ++comparisons;
         }
         for(s_side=0;s_side<2;++s_side){
@@ -237,6 +238,7 @@ int main(int argc, char **argv)
             if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,(const char *)modules[s_side],&s_current))return 2;
         }
     }
+    regs_compare();
     s_auxiliary=1;s_current=s_alerts;s_alert_linkage->deinit();FreeLibrary(s_alerts);
-    printf("World booster native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return 0;
+    printf("World booster native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return regs_report() != 0;
 }

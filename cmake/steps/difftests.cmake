@@ -204,6 +204,14 @@ ofs_step(difftests
   )
 
 ofs_step(difftests
+  OUTPUTS bin/difftest/regslotstest.exe
+  COMMANDS
+    [==[mkdir -p bin/difftest]==]
+    [==[python3 -B tools/check_reg_entries.py]==]
+    [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O2 -Wall -Wextra -Werror -o bin/difftest/regslotstest.exe tools/difftest/regslotstest.c]==]
+  )
+
+ofs_step(difftests
   OUTPUTS bin/difftest/slewdiff.exe
   COMMANDS
     [==[mkdir -p bin/difftest]==]

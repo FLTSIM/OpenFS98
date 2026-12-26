@@ -33,8 +33,8 @@ MAIN, SOUND, UTIL and WINMSG. The debug console is KERNEL32 directly
 | --- | --- | --- |
 | `+0x04` | `.text+0x020` | init: CHAIN lists 5, 3, 0xb; the CRC32 table; the WAV catalogue size |
 | `+0x08` | `.text+0x100` | deinit |
-| `+0x18` | `.text+0x160` | the type of program running, if one is (MAIN) |
-| `+0x1c` | `.text+0x290` | load and start a program `(path, ext)` (MAIN) |
+| `+0x18` | `.text+0x160` | the type of program running, if one is (MAIN). Keeps edx; leaves ecx the type when it stored one, else the caller's (`adv_running_entry`, Story 1.9j4) |
+| `+0x1c` | `.text+0x290` | load and start a program `(path, ext)` (MAIN). Leaves ecx the file's size once the file is open (retail's local is the word its `push ecx` made), else the caller's (`adv_load_entry`, Story 1.9j4) |
 | `+0x20` | `.text+0x1f0` | restart the loaded program |
 | `+0x24` | `.text+0x190` | stop |
 | `+0x28` | `.text+0x56c0` | the adventure picker (dialog 0x1108) |
@@ -182,6 +182,11 @@ are compared then; while a program is stopped the dead interpreter cursor is
 masked. An op past a fixed count of host calls is cut at that count on both
 sides (a program that sets its rate to the list it runs on re-enters the
 dispatch and would hang). A watchdog reports a spin.
+
+The harness turns DEP on, as `panelsdiff` does, and refuses to run without it.
+The sound scan calls through its table with an unchecked byte (ADV-9), so a
+stray program can call a pointer to data; without DEP the data ran first, and
+scenario 9521's wrote into the harness's own stack.
 
 **Poisoning.** Once `op_error`'s 0xf439 alert fires, the program's code is
 freed and anything it touches afterward is undefined and diverges between the

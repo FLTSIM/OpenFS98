@@ -16,6 +16,7 @@
  * (id 1), Select Flight (0x1102), Autopilot (0x1204), Navigation (0x1202) and its EFIS page, and
  * the helpers every class shares. */
 #include "argcount.h"
+#include "regslots.h"
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -253,6 +254,7 @@ static void put(const char *format, ...)
 /* At one call per operation: swap the descriptor for the other, shrink the list to two
  * entries with the second selected, replace the vtable, change the list's window. */
 static uint32_t descriptor_offset(void) { return s_classes[s_operations[s_operation].kind].descriptor; }
+static uint32_t s_swapped;       /* the descriptors were swapped since the factory was called */
 static void mutate(void)
 {
     uint8_t *object = s_fixture.object;
@@ -274,6 +276,7 @@ static void mutate(void)
         PTR(object, at) = descriptor == s_fixture.descriptor[0] ? s_fixture.descriptor[1]
                                                                 : s_fixture.descriptor[0];
         if (!s_side) ++s_swaps;
+        s_swapped ^= 1;
     }
     descriptor = PTR(object, at);
     if ((s_script & 2) && (descriptor == s_fixture.descriptor[0] || descriptor == s_fixture.descriptor[1])) {
@@ -755,10 +758,11 @@ static const struct fs98_flights_services s_services = {
     tab_helper_init, tab_set_last_page, tab_set_active, page_init, load_string_a
 };
 
+static uint32_t s_dialog_resource;
 static void *dialog_construct(void *object, int32_t resource, void *parent)
 {
     put("dialog.construct %u resource=%x parent=%u\n", offset(object), resource, (uint32_t)(uintptr_t)parent);
-    D32(object, 0) = 0xba5e0000; D32(object, 0x20) = s_seed;
+    D32(object, 0) = 0xba5e0000; D32(object, 0x20) = s_seed; s_dialog_resource = (uint32_t)resource;
     mutate(); return object;
 }
 static void dialog_destroy(void *object)
@@ -1313,6 +1317,19 @@ static EXCEPTION_DISPOSITION __cdecl catch_throw(EXCEPTION_RECORD *record, void 
     }
     return ExceptionContinueSearch;
 }
+/* A factory through the checked call.  Its window is the fixture's handle of the object this call built, which must be the list's
+ * dialog and hold this call's descriptor, or the other one if a stub has swapped them since. */
+static int32_t create(uint32_t entry)
+{
+    const uint32_t thunk = regs_thunk(entry), at = regs_row_of(thunk)->descriptor;
+    int32_t result;
+    s_dialog_resource = s_swapped = 0;
+    if (at) PTR(s_fixture.object, at) = 0;     /* initialize() has put it there already */
+    result = ((int32_t (SC *)(uint32_t, void *))thunk)(s_seed, s_fixture.descriptor[0]);
+    if (result) regs_built(thunk, (uint32_t)result, s_fixture.object,
+                           PTR(s_fixture.object, 0) == s_other_vtable ? NULL : s_retail, s_dialog_resource, s_fixture.descriptor[s_swapped]);
+    return result;
+}
 static __attribute__((noinline)) int32_t run(uint32_t throw_at)
 {
     struct { void *previous; void *handler; } catcher;
@@ -1333,6 +1350,7 @@ static __attribute__((noinline)) int32_t run(uint32_t throw_at)
     }
     __asm__ volatile("movl %%fs:0, %0" : "=r"(s_saved_seh));
     s_running = 1;
+    regs_mark(s_jump);
     if (__builtin_setjmp(s_jump) == 0) {
         catcher.previous = (void *)s_saved_seh; catcher.handler = catch_throw;
         __asm__ volatile("movl %0, %%fs:0" : : "r"(&catcher) : "memory");
@@ -1386,7 +1404,7 @@ static __attribute__((noinline)) int32_t run(uint32_t throw_at)
                 returned = ((void *(TC *)(void *, void *))entry)(object, (void *)(uintptr_t)s_seed);
             else if (OP.signature == SIG_DESTROY) ((void (TC *)(void *))entry)(object);
             else if (OP.signature == SIG_DELETE) returned = ((void *(TC *)(void *, uint32_t))entry)(object, s_seed);
-            else result = ((int32_t (SC *)(uint32_t, void *))entry)(s_seed, s_fixture.descriptor[0]);
+            else result = create((uint32_t)entry);
             if (returned) put("return.object %u\n", offset(returned));
             if (OP.signature >= SIG_ROUNDTRIP) {
                 /* this class's construct entry, then destroy and delete after it */
@@ -1403,7 +1421,8 @@ static __attribute__((noinline)) int32_t run(uint32_t throw_at)
             break;
         }
         }
-    }
+    } else
+        regs_recover(s_jump);
     __asm__ volatile("movl %0, %%fs:0" : : "r"(s_saved_seh) : "memory");
     s_running = 0;
     if (!s_side) memcpy(&s_fixture.create, (uint8_t *)s_retail + RETAIL_FONT, sizeof(s_fixture.create));
@@ -1418,6 +1437,7 @@ static int compare(uint32_t throw_at)
     uint32_t at;
     s_side = 0; retail = run(throw_at); s_retail_result = s_fixture;
     s_side = 1; ours = run(throw_at);
+    regs_compare();
     ++s_comparisons;
     if (retail == ours && !memcmp(&s_retail_result, &s_fixture, sizeof(s_fixture)) &&
         !strcmp(s_logs[0], s_logs[1])) return 0;
@@ -1442,6 +1462,7 @@ int main(int argc, char **argv)
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     SetUnhandledExceptionFilter(fatal);
     AddVectoredExceptionHandler(1, expected_fault);
+    regs_lifecycle("FLIGHTS", "orig/English/Flights.DLL", "bin/flights-diff/FLIGHTS_ours.dll");
     s_retail = LoadLibraryExA("orig/English/Flights.DLL", 0, DONT_RESOLVE_DLL_REFERENCES);
     if (!s_retail || (uint32_t)(uintptr_t)s_retail != BASE ||
         GetProcAddress(s_retail, "Linkage") != (FARPROC)((uint8_t *)s_retail + 0x120d8)) {
@@ -1451,6 +1472,12 @@ int main(int argc, char **argv)
     }
     fs98_flights_set_help_file((const char *)s_retail + 0x120fc);
     setup_imports();
+    for (s_operation = 0; s_operation < OP_COUNT; ++s_operation)
+        if (OP.signature == SIG_CREATE) {
+            char name[80];
+            snprintf(name, sizeof(name), "fs98_flights_%s", OP.name);
+            regs_bind_factory("FLIGHTS", name, s_retail, (uint32_t)OP.ours);
+        }
     {
         uint32_t slot;
         for (slot = 0; slot < 64; ++slot)
@@ -1485,5 +1512,5 @@ int main(int argc, char **argv)
            "no_selection=%u throws=%u max_calls=%u allocation_faults=%u\n",
         count, (uint32_t)OP_COUNT, s_comparisons, initial_seed, s_swaps, s_no_selection, s_throws,
         s_max_calls, s_allocation_faults);
-    FreeLibrary(s_retail); return 0;
+    FreeLibrary(s_retail); return regs_report() != 0;
 }

@@ -273,7 +273,7 @@ So that no native build depends on registers.
 **Then** `tools/reg_contracts.sh` passes in the retail build
 **And** the C bodies take explicit values
 **And** all difftests and flights pass
-**And** the modules that check cannot see (ADVDRV, WORLD, ALERTS, HELP, SIM, VIEWS, MP_DIALOG, OPTIONS, and the dialog factories of FLIGHTS and MPCHAT) are covered in their difftests (slice 1.9j4)
+**And** the modules that check cannot see (ADVDRV, WORLD, ALERTS, HELP, SIM, VIEWS, MP_DIALOG, OPTIONS, and the dialog factories of FLIGHTS and MPCHAT) are covered in their difftests (slice 1.9j4; it also found WINDOW `+0x30 34 38 4c 50 60` losing registers on early returns and repaired them)
 **And** the three registers that the 900-pass check found lost in other modules (ACONTAIN `+0x3c` edx, DYNAMIC `+0x18` ecx and REALITY `+0x1c` eax) are kept or shown to be unread (slice 1.9j5a); until then the default check exits 1
 **And** every other Linkage function of the modules is compared call by call, or has its own row with the reason in `docs/open-differences.md`: a register that retail's call kept, ours keeps in the matching call. The known losses, 67 functions, are repaired (slices 1.9j5a and 1.9j5b)
 **And** the last register entries have native bodies, and a committed check builds every shipped image with the ABI off; only FACIL and SOUND may fail, for `FS98_RETAIL_PTR` (slice 1.9j3)

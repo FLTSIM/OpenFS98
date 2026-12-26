@@ -1707,7 +1707,6 @@ static void fesl_run_side(struct fe_side *side, uint32_t scenario,
     arena_used = 0;
     fe_reset_handles();
     memset(fesl_finds, 0, sizeof(fesl_finds));
-    regs_restart(scenario);
     fesl_temp_counter = 0;
     fesl_depth = 0;
     frame = NULL;
@@ -1738,7 +1737,9 @@ static void fesl_run_side(struct fe_side *side, uint32_t scenario,
     if (fe_rnd() % 2 == 0)
         *(uint16_t *)(global + 0x444) = (uint16_t)(fe_rnd() & 0x81);
     fesl_in_module = 1;
+    regs_mark(fesl_fault_jb);
     if (__builtin_setjmp(fesl_fault_jb)) {
+        regs_recover(fesl_fault_jb);
         result = 0xfa017u;
         if (fesl_counting)
             fesl_faults++;
@@ -1999,8 +2000,9 @@ int main(int argc, char **argv)
         return 2;
     }
 
-    retail.link = regs_wrap(retail.link, 0x8c, 0);
-    ours.link = regs_wrap(ours.link, 0x8c, 1);
+    regs_on_return = regs_seen;
+    retail.link = regs_wrap("FE", retail.link, 0x8c, 0);
+    ours.link = regs_wrap("FE", ours.link, 0x8c, 1);
     for (scenario = 0; scenario < scenarios && bad < 5; scenario++) {
         counting = 1;
         fesl_counting = 1;
@@ -2009,6 +2011,7 @@ int main(int argc, char **argv)
         counting = 0;
         fesl_counting = 0;
         fesl_run_side(&ours, scenario, &ours_state, ours_arena);
+        regs_compare();
         bad += fesl_compare(scenario, retail_transcript, &retail_state,
                             retail_arena, &ours_state, ours_arena);
         if (getenv("FESLDIFF_TRACE") != NULL &&
@@ -2018,7 +2021,7 @@ int main(int argc, char **argv)
             printf("%u/%u\r", scenario + 1, scenarios);
     }
     printf("\n");
-    bad += (int)regs_report(0x8c, (const uint8_t[]){ 0x04, 0x08, 0x78 }, 3);
+    bad += (int)regs_report();
     printf("LIBRARY %u scenarios: results ok/-1/fault %u/%u/%u; dialogs "
            "worlds %u, areas %u, browse %u, add %u, edit %u, priority %u, "
            "caches %u, edit cache %u, new cache %u; accepted %u/%u/%u/%u/%u/"

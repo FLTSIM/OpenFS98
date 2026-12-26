@@ -56,6 +56,7 @@ entry('MPDIALOG UI', 'mpdialog_ui_breaks.py', [('fn:mpdialog_group', {}), ('fn:m
 entry('MULTIP', 'multip_breaks.py', [('multip', {'label': 'send-one/drain/flush'})])
 entry('OPTIONS', 'options_breaks.py', [('options', {})])
 entry('FE CHAIN', 'fe_chain_breaks.py', [('fn:runner_exit', {}), ('fe', {}), ('fegrid', {}), ('chain', {})])
+entry('Register cover', 'regs_breaks.py', [('fn:runner_exit', {}), ('regs', {})])
 entry('FTOL', 'ftol_breaks.py', [('ftol', {}), ('fn:runner_exit', {})])
 entry('MFC', 'mfc_breaks.py', [('mfc', {}), ('fn:runner_exit', {})])
 entry('SIM1', 'sim1_breaks.py', [('sim1', {'slot': 'slot=18', 'reasons': 'output/guards'})])
@@ -165,6 +166,8 @@ for site in ('fe', 'chain'):
          wrong=('out', 'windowdiff: 200 scenarios, 3 differ'))
 lane('fegrid', 'FE grid: 223700 comparisons, 3 mismatches', 'out', zero=('out', 'FE grid: 223700 comparisons, 0 mismatches'),
      clean=('out', 'FE grid: 223700 comparisons, 0 mismatches'), wrong=('out', '200 scenarios, 3 differ'))
+lane('regs', 'registers: 3 differ', 'out', zero=('out', 'registers: 0 differ'), clean=('out', 'registers: 0 differ'),
+     wrong=('out', '200 scenarios, 3 differ'))
 lane('main', 'maindiff records: 2000 scenarios, 1 differ', 'out', zero=('out', 'maindiff records: 2000 scenarios, 0 differ'),
      clean=('out', 'maindiff records: 2000 scenarios, 0 differ'), wrong=('out', 'maindiff areas: 2000 scenarios, 1 differ'),
      suite='records')

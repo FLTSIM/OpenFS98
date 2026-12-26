@@ -2,6 +2,7 @@
  * The host boundary is small: memory, module stack and string resources.
  * This is deliberately separate from the synthetic high-volume suites. */
 #include "argcount.h"
+#include "regslots.h"
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,6 +88,7 @@ static FS98_VIEWS_NOINLINE void fs98_init_run(struct fs98_ui_linkage *linkage)
 {
     struct fs98_views_unwind catch;
     __asm__ volatile("movl %%fs:0, %0" : "=r"(s_init_previous));
+    regs_mark(s_init_jump);
     if (!__builtin_setjmp(s_init_jump)) {
         catch.previous = s_init_previous;
         catch.handler = fs98_init_catch;
@@ -94,7 +96,8 @@ static FS98_VIEWS_NOINLINE void fs98_init_run(struct fs98_ui_linkage *linkage)
         __asm__ volatile("movl %0, %%fs:0" : : "r"(&catch) : "memory");
         linkage->init();
         fs98_init_put('N');
-    }
+    } else
+        regs_recover(s_init_jump);
     __asm__ volatile("movl %0, %%fs:0" : : "r"(s_init_previous) : "memory");
     linkage->deinit();
     /* The second call must observe the cleared registration handle. */
@@ -129,6 +132,7 @@ static void fs98_init_probe(struct fs98_ui_linkage **linkages, HMODULE *modules)
             s_init_log[s_side][0] = 0;
             fs98_init_run(linkages[s_side]);
         }
+        regs_compare();
         if (strcmp(s_init_log[0], s_init_log[1]) ||
             strcmp(s_init_log[0], s_expected[s_init_case])) {
             fprintf(stderr, "INIT DIFFER case=%u retail=%s ours=%s expected=%s\n",
@@ -467,6 +471,7 @@ int main(int argc, char **argv)
             struct fs98_ui_import *imports = (void *)GetProcAddress(modules[s_side], "ImportTable");
             imports[0].link = s_host_services; imports[1].link = s_global;
             linkages[s_side] = (void *)GetProcAddress(modules[s_side], "Linkage");
+            linkages[s_side] = regs_wrap("VIEWS", linkages[s_side], sizeof(*linkages[0]), s_side);
             if (linkages[s_side]->id != 0x80000005 || linkages[s_side]->dialogs[0].id != 0x1508) return 2;
         }
         fs98_init_probe(linkages, modules);
@@ -479,7 +484,7 @@ int main(int argc, char **argv)
                 s_current_module = modules[s_side]; s_dialog = 0x1508;
                 fs98_fixture(case_index);
                 printf("Views UI cycle=%u case=%u side=%u create\n", cycle, case_index, s_side);
-                window = (HWND)linkages[s_side]->dialogs[0].create(0, s_descriptor_words);
+                window = (HWND)regs_factory((uint32_t)linkages[s_side]->dialogs[0].create, 0, s_descriptor_words);
                 if (!IsWindow(window)) { fprintf(stderr, "invalid Views HWND=%p error=%lu\n", window, GetLastError()); return 2; }
                 fs98_pump();
                 fs98_check_dispatch(window, modules[s_side]);
@@ -549,6 +554,7 @@ int main(int argc, char **argv)
                 }
                 return 1;
             }
+            regs_compare();
             comparisons++;
         }
         for (s_side = 0; s_side < 2; s_side++) {
@@ -557,7 +563,8 @@ int main(int argc, char **argv)
             if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                                   (const char *)modules[s_side], &s_current_module)) return 2;
         }
+        regs_compare();
     }
     printf("Views real MFC/SIMSUI: %u public-factory/message cases over 2 load/unload cycles, 0 differ\n", comparisons);
-    return 0;
+    return regs_report() != 0;
 }

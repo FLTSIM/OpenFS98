@@ -805,8 +805,8 @@ CHANGED_ENTRIES = {'tools/g3d_breaks.py': {'SURFACE_WITNESSES': ('facet-gate-wor
                    # Story 1.9h2b2: callback-edx-result without CONTROLS_EDX=1, and the new axis-reset-edx row's witness
                    'tools/controls_breaks.py': {'WITNESS': ('callback-edx-result', 'axis-reset-edx')},
                    'tools/check_break_verdicts.py': {'RETIRED': ('tools/controls_breaks.py',)},
-                   # Story 1.9j1: ftoldiff's lane; 1.9j2: FE's and CHAIN's; Story 2.2: mfcdiff's
-                   'tools/break_verdict.py': {'STATIC': ('ftol', 'fe', 'chain', 'fegrid', 'mfc')}}
+                   # Story 1.9j1: ftoldiff's lane; 1.9j2: FE's and CHAIN's; 1.9j4: regslots.h's; Story 2.2: mfcdiff's
+                   'tools/break_verdict.py': {'STATIC': ('ftol', 'fe', 'chain', 'fegrid', 'regs', 'mfc')}}
 # Story 1.10c1: the rows re-aimed from the private divide helpers onto their divide.h calls, as {elements that may change: {name:
 # (pin of the base's, pin of the approved)}}. Every other element (name, order, reason, scenario count) and every other row is
 # still compared; a row whose text matches neither pin is refused (reaimed_control). follow-repair's file moved with its helper.
@@ -903,7 +903,7 @@ CHANGED_FUNCTIONS['tools/private_workers.py'] = ('display',)
 CHANGED_FUNCTIONS['tools/private_workers.py'] += ('send', 'self_test')
 # Cleanup 6e6, the break runners (SIGTERM cleanup): the serial write-back moved into a finally block, nothing else
 CHANGED_FUNCTIONS['tools/window_breaks.py'] = ('main',)
-ADDED['tools/window_breaks.py'] = ('REGISTERS',)      # Story 1.9j2: the new rows, each pinned; every inherited one is compared
+ADDED['tools/window_breaks.py'] = ('REGISTERS', 'STOPS', 'run_harness')      # Stories 1.9j2, 1.9j4: the new rows, each pinned; every inherited one is compared.  main judges nothing before a clean unbroken run
 PINNED_TABLES = {'tools/window_breaks.py': {'REGISTERS': (
     ('cofactor-ax', '5ebd64e0b4a7bf8e'),
     ('cofactor-cx', '272acbf13b832038'),
@@ -914,6 +914,26 @@ PINNED_TABLES = {'tools/window_breaks.py': {'REGISTERS': (
     ('kind-ecx', '85d6d44f5ac81efb'),
     ('kind-ecx-none', '8c98fd280093e9b2'),
     ('kind-edx', 'e573f7113ef19d97'),
+), 'STOPS': (
+    ('stop-aspect-ecx', 'f7d76a7f672bd90d'),
+    ('stop-aspect-high', 'e5b59c3513928bc7'),
+    ('stop-aspect-eax', 'd6f5ce58724371dd'),
+    ('stop-step-inactive', '52c2af9ab995e106'),
+    ('stop-step-mode', '3c52747725a651ab'),
+    ('stop-step-view', '7b78bed0020fb6e9'),
+    ('stop-step-back', '128725811553fa18'),
+    ('stop-step-order', '705e641f191a46ea'),
+    ('stop-active-inactive', '683c351a060fd0a8'),
+    ('stop-active-order', '7dd3e0b023abbc48'),
+    ('stop-active-window', '2abc51a1da210ca3'),
+    ('stop-active-view', '85f4ddb5450379ec'),
+    ('stop-mode-view', '68115115ead1306c'),
+    ('stop-mode-window', 'da8fae7733951c4d'),
+    ('stop-maximise-null', '91bcfd0266b84299'),
+    ('stop-maximise-flag', '47a80794eb7f7bc7'),
+    ('stop-unmaximise-eax', 'c476ad17f561171d'),
+    ('stop-unmaximise-null', 'c559d5592af7a9d0'),
+    ('stop-toggle-edx', '86e9c719d0aa4dc3'),
 )}}
 # Story 2.2 M2: mode `forwarded`'s three rows, added and each pinned; the thirteen old rows stay compared
 ADDED['tools/world_booster_life_breaks.py'] = ('forwarded_mutations',)

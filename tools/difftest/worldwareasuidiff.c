@@ -187,7 +187,7 @@ int main(int argc,char **argv)
                 HWND window;void *object;void **vtable;uint32_t row,field;
                 memset(&results[s_side],0,sizeof(results[s_side]));s_current=modules[s_side];wareas_fixture();
                 SetCursorPos(0,0);world_pump();
-                window=(HWND)world_factory(linkages[s_side],0x1303)(0,s_wareas_owner[0]);
+                window=world_call(world_factory(linkages[s_side],0x1303), s_wareas_owner[0]);
                 if(!IsWindow(window))return 2;
                 world_pump();object=world_object(window);s_wareas_object=object;vtable=PTR(object,0);wareas_ownership(object,modules[s_side]);
                 if((uint32_t)SendDlgItemMessageA(window,0x1b14,LB_GETCOUNT,0,0)!=U32(s_wareas_owner[0],0x10))exit(2);
@@ -270,6 +270,7 @@ int main(int argc,char **argv)
                 for(s_side=0;s_side<2;++s_side)world_save_pixels("wareas-difference",cycle,s_step);
                 fprintf(stderr,"WAREAS UI DIFFER cycle=%u case=%u step=%u state=%d controls=%d logs=%d pixels=%d\nRETAIL:\n%s%sOURS:\n%s%s",cycle,s_case,s_step,!!memcmp(&results[0],&results[1],sizeof(results[0])),!!strcmp(s_snapshots[0],s_snapshots[1]),!!strcmp(s_logs[0],s_logs[1]),s_pixel_lengths[0]!=s_pixel_lengths[1]||memcmp(s_pixels[0],s_pixels[1],s_pixel_lengths[0]),s_snapshots[0],s_logs[0],s_snapshots[1],s_logs[1]);return 1;
             }
+            regs_compare();
             ++comparisons;
         }
         for(s_side=0;s_side<2;++s_side){
@@ -279,6 +280,7 @@ int main(int argc,char **argv)
             if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,(const char *)modules[s_side],&s_current))return 2;
         }
     }
+    regs_compare();
     s_auxiliary=1;s_current=s_alerts;s_alert_linkage->deinit();FreeLibrary(s_alerts);
-    printf("World weather areas native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return 0;
+    printf("World weather areas native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return regs_report() != 0;
 }

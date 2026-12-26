@@ -185,7 +185,7 @@ int main(int argc,char **argv)
                 HWND window,page_window;void *object,*pages[2],*page;void **vtable;uint32_t initial_mode,owner_index=s_step==26;int accept=s_step!=0&&s_step!=2&&s_step!=4&&s_step!=26&&s_step!=27;
                 memset(&results[s_side],0,sizeof(results[s_side]));s_current=modules[s_side];time_fixture();
                 if(!SetCursorPos(0,0)){return 2;}world_pump();
-                window=(HWND)world_factory(linkages[s_side],0x1301)(0,s_time_descriptors[owner_index]);
+                window=world_call(world_factory(linkages[s_side],0x1301), s_time_descriptors[owner_index]);
                 if(!IsWindow(window)){return 2;}world_pump();object=world_object(window);s_time_object=object;vtable=PTR(object,0);
                 pages[0]=PTR(object,0x2118);pages[1]=PTR(object,0x211c);
                 if(U32(pages[1],0x1da4)!=U32(s_time_descriptors[owner_index],0x104)){fprintf(stderr,"TIME UI DIFFER initial raw check\n");return s_side?1:2;}
@@ -245,6 +245,7 @@ int main(int argc,char **argv)
                 fprintf(stderr,"TIME UI DIFFER cycle=%u case=%u step=%u state=%d controls=%d callbacks=%d\nRETAIL:\n%s%sOURS:\n%s%s",cycle,s_case,s_step,
                     !!memcmp(&results[0],&results[1],sizeof(results[0])),!!strcmp(s_snapshots[0],s_snapshots[1]),!!strcmp(s_logs[0],s_logs[1]),s_snapshots[0],s_logs[0],s_snapshots[1],s_logs[1]);return 1;
             }
+            regs_compare();
             ++comparisons;
         }
         for(s_side=0;s_side<2;++s_side){
@@ -254,6 +255,7 @@ int main(int argc,char **argv)
             if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,(const char *)modules[s_side],&s_current)){return 2;}
         }
     }
+    regs_compare();
     s_auxiliary=1;s_current=s_alerts;s_alert_linkage->deinit();FreeLibrary(s_alerts);
-    printf("World time native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return 0;
+    printf("World time native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return regs_report() != 0;
 }

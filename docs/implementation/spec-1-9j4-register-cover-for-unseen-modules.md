@@ -2,8 +2,8 @@
 title: 'Story 1.9j4: register cover for the modules the check cannot see'
 type: 'refactor'
 created: '2026-12-22'
-status: 'ready-for-dev'
-baseline_commit: 'main after 1.9j2 lands (traced at 7272b5a plus the 19j1 worktree; main is 6034cc3 since)'
+status: 'done'
+baseline_commit: '7229fc1'
 route: 'dispatch'
 review_loop_iteration: 0
 context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/open-differences.md', '{project-root}/OpenFS98/docs/tools.md']
@@ -67,6 +67,10 @@ Trace: `/media/steve/Data/openfs98/p19j34/trace-j4.md`. The wrapper's prototype 
 
 **Decided (2026-12-22, user):** approved at Checkpoint 1, with every Ask First recommendation above.
 
+**Decided (2026-12-25, user):** the six WINDOW entries `+0x30`, `+0x34`, `+0x38`, `+0x4c`, `+0x50` and `+0x60`, which lose registers retail keeps on early returns, are repaired in this slice. `WINDOW.DLL` changes as well as `ADVDRV.DLL`; every other shipped file still equals the baseline's.
+
+**Decided (2026-12-26, user):** the same repair of WINDOW `+0x54` and `+0x58`, which share those functions, stays in this slice.
+
 </frozen-after-approval>
 
 ## Code Map
@@ -119,7 +123,7 @@ The wrapper's own controls stay as a self-test (all passed in the prototype):
 
 **Checkpoint 2:** WORLD's 17 programs, MP_DIALOG, MPCHAT; OPTIONS and FLIGHTS with their lifecycle calls and table check, if approved. The break rows.
 
-- [ ] Docs: `open-differences.md` (every entry of the ten modules, by name of harness), `modules/advdrv.md`, `tools.md`, `deferred-work.md`, `epics.md`.
+- [x] Docs: `open-differences.md` (every entry of the ten modules, by name of harness), `modules/advdrv.md`, `tools.md`, `deferred-work.md`, `epics.md`.
 
 **Acceptance Criteria:**
 - **Difftests:** the 26 programs keep the full documented counts of `docs/tools.md`, 0 differ, registers included.
@@ -132,3 +136,11 @@ The wrapper's own controls stay as a self-test (all passed in the prototype):
 
 - **Known limits.** ecx and edx after a factory are not compared. Callers in add-ons were not searched.
 - **Size:** one slice, two checkpoints. About 750 lines of tests, 12 of source. Slowest reruns: `advdrvdiff` 40 minutes, `optionseventsdiff` 1 hour.
+
+## Results (2026-12-26)
+
+- **Difftests:** `windowdiff` and `advdrvdiff` at N=20000, 0 differ, registers included; the others at their documented counts. Both DLLs in the merge equal the tested ones; no other shipped file changed.
+- **Breaks:** WINDOW 137 rows (134 caught, 3 equivalent), registers 47 of 47, FE and CHAIN 70 of 70, ADVDRV 9 caught and 1 equivalent.
+- **Flights** (added because WINDOW.DLL changed): 74 with the `views` script. 73 match, `NEWYORK` with `+0x34` and `+0x38` among them. `HELIYORK` differs by one pixel that depends on the test directory and the environment, with and without this story: `docs/open-differences.md`.
+- **Not explained:** one WAREAS mismatch in 81 runs, one MPCHAT capture and one MP_DIALOG hang, none repeatable (`deferred-work.md`). The other UI break suites were not run.
+- **To 1.9j5c:** the values the CD itself writes on WINDOW's active paths.

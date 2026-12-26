@@ -335,6 +335,19 @@ ofs_target(windowdiff-run
     [==[cd bin/difftest && WINEDEBUG=-all timeout 7200 wine windowdiff.exe ${N:-20000} $(f=${FE_CD-$(test -d ../../cd/Boosters && echo ../../cd)}@SEMI@ echo ${f:-.})]==]
   )
 
+ofs_target(regs-breaks
+  DEPENDS advdrvdiff mpchat-ui
+  COMMANDS
+    [==[python3 -B tools/break_select.py --target regs-breaks]==]
+    [==[python3 -B tools/regs_breaks.py ${N:-200}]==]
+  )
+
+ofs_target(regslotstest-run
+  DEPENDS difftests
+  COMMANDS
+    [==[cd bin/difftest && WINEDEBUG=-all timeout 600 wine regslotstest.exe]==]
+  )
+
 ofs_target(fe-chain-breaks
   DEPENDS openfs98 difftests
   COMMANDS

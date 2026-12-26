@@ -34,7 +34,7 @@ static void airport_nested(void)
 {
     uint8_t descriptor[0x34]={0};HWND window;
     PTR(descriptor,4)=PTR(descriptor,8)=nested_noop;PTR(descriptor,12)=nested_owner;
-    window=(HWND)world_factory(s_airport_linkages[s_side],0x1307)(0,descriptor);if(!IsWindow(window))exit(2);
+    window=world_call(world_factory(s_airport_linkages[s_side],0x1307), descriptor);if(!IsWindow(window))exit(2);
     world_pump();SendMessageA(window,WM_COMMAND,IDCANCEL,0);DestroyWindow(window);world_pump();++s_nested;
 }
 static uint32_t airport_callback(void *descriptor,uint32_t slot)
@@ -148,7 +148,7 @@ int main(int argc,char **argv)
             for(s_side=0;s_side<2;++s_side){
                 HWND window;void *object,*factory;uint32_t field;
                 s_current=modules[s_side];airport_fixture();factory=(void *)world_factory(linkages[s_side],0x1309);airport_owner_of(factory);
-                window=(HWND)((uint32_t (SC *)(uint32_t,void *))factory)(0,s_airport_descriptor);if(!IsWindow(window))return 2;
+                window=world_call(factory, s_airport_descriptor);if(!IsWindow(window))return 2;
                 world_pump();object=world_object(window);airport_ownership(object);airport_script(window,step);
                 s_length=0;s_snapshots[s_side][0]=0;EnumChildWindows(window,world_snapshot,(LPARAM)window);
                 BringWindowToTop(window);SetForegroundWindow(window);SetFocus(NULL);RedrawWindow(window,NULL,NULL,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);world_pump();world_pixels(window);
@@ -169,10 +169,12 @@ int main(int argc,char **argv)
                 for(s_side=0;s_side<2;++s_side)world_save_pixels("airport-difference",cycle,step);
                 fprintf(stderr,"AIRPORT UI DIFFER cycle=%u case=%u step=%u state=%d controls=%d callbacks=%d pixels=%d\nRETAIL:\n%s%sOURS:\n%s%s",cycle,s_case,step,!!memcmp(&results[0],&results[1],sizeof(results[0])),!!strcmp(s_snapshots[0],s_snapshots[1]),!!strcmp(s_logs[0],s_logs[1]),s_pixel_lengths[0]!=s_pixel_lengths[1]||!!memcmp(s_pixels[0],s_pixels[1],s_pixel_lengths[0]),s_snapshots[0],s_logs[0],s_snapshots[1],s_logs[1]);return 1;
             }
+            regs_compare();
             ++comparisons;
         }
         for(s_side=0;s_side<2;++s_side){s_current=modules[s_side];linkages[s_side]->deinit();linkages[s_side]->deinit();if(s_registrations[s_side]!=(cycle+1)*5||s_releases[s_side]!=(cycle+1)*5)return 1;if(!FreeLibrary(modules[s_side]))return 2;if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,(char *)modules[s_side],&s_current))return 2;}
     }
+    regs_compare();
     s_auxiliary=1;s_current=s_alerts;s_alert_linkage->deinit();FreeLibrary(s_alerts);
-    printf("World airport native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return 0;
+    printf("World airport native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return regs_report() != 0;
 }

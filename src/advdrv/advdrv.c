@@ -30,6 +30,7 @@
 #include <stdint.h>
 
 #include "fs98/linkage.h"
+#include "fs98/keep.h"
 #include "fs98/host.h"
 #include "fs98/divide.h"
 
@@ -653,13 +654,19 @@ static uint32_t adv_deinit(void)
 }
 
 /* .text+0x160, Linkage +0x18: the type of program running, if one is */
-static uint32_t FS98_STDCALL adv_running(uint32_t *type)
+static uint32_t FS98_STDCALL __attribute__((used)) adv_running(uint32_t *type)
 {
     if (A_RUNNING == 0 || type == NULL)
         return 0;
     *type = A_TYPE;
     return 1;
 }
+/* Retail keeps edx, and leaves the type in ecx when it stored one. */
+#if defined(FS98_RETAIL_ABI)
+extern uint32_t FS98_STDCALL adv_running_entry(uint32_t *type);
+FS98_ENTRY(adv_running_entry, "_adv_running@4", 4, 2, "pushl %ecx\n\tpushl %edx\n\t",
+           "popl %edx\n\tpopl %ecx\n\ttestl %eax, %eax\n\tje 1f\n\tmovl 4(%esp), %ecx\n\tmovl (%ecx), %ecx\n1:\t")
+#endif
 
 /* .text+0x190, Linkage +0x24, and the "stop" instruction */
 static uint32_t stop(void)
@@ -738,7 +745,18 @@ static int32_t FS98_STDCALL read_header(uint32_t file, uint8_t *buf)
 
 /* .text+0x290, Linkage +0x1c: load and start a program, extension `type`
  * (0x1a an adventure, 0x20 a lesson, 0x21 the other kind of lesson) */
-static uint32_t FS98_STDCALL adv_load(const char *path, uint32_t type)
+/* Retail's `size` is the word its `push ecx` makes room for, and the `pop ecx` at every exit takes it back: ecx comes back
+ * as it was when the file does not open, else as the file's size.  LEFT is that word; with the ABI off there is none. */
+#if defined(FS98_RETAIL_ABI)
+#define LEFT , uint32_t *left
+#define LEAVE(value) (*left = (value))
+#define NOT_LEFT , &(uint32_t){ 0 }     /* called from inside ADVDRV */
+#else
+#define LEFT
+#define LEAVE(value) ((void)0)
+#define NOT_LEFT
+#endif
+static uint32_t FS98_STDCALL __attribute__((used)) adv_load(const char *path, uint32_t type LEFT)
 {
     uint32_t file, size, i, n;
     uint8_t *p, *code;
@@ -758,6 +776,7 @@ static uint32_t FS98_STDCALL adv_load(const char *path, uint32_t type)
     free_code();
     if (H_SIZE(file, U32(&size)) != 0)
         size = 0x20000;
+    LEAVE(size);
     if (H_ALLOC(1, size, U32(&A_CODE), 1) != 0) {
         ALERT(0xf430);
         return H_CLOSE(file);
@@ -809,6 +828,10 @@ static uint32_t FS98_STDCALL adv_load(const char *path, uint32_t type)
     restart();
     return 0;
 }
+#if defined(FS98_RETAIL_ABI)
+extern uint32_t FS98_STDCALL adv_load_entry(const char *path, uint32_t type);
+FS98_ENTRY(adv_load_entry, "_adv_load@12", 8, 2, "pushl %ecx\n\tpushl %esp\n\t", "popl %ecx\n\t")
+#endif
 
 /* .text+0x700 */
 static void reset(void)
@@ -3243,7 +3266,7 @@ static uint32_t FS98_STDCALL picker(uint32_t dialog, uint32_t strings, uint32_t 
         stop();
         A_LESSON = 0;
         adv_load((const char *)PTR(block.list + 0xa08 * (uint32_t)block.chosen + 0x900),
-                 type);
+                 type NOT_LEFT);
     }
     H_FREE(U32(&block.list));
     return block.ok;
@@ -3269,7 +3292,7 @@ static uint32_t adv_lessons(void)
         stop();
         A_LESSON = block.lesson;
         adv_load((const char *)PTR(block.list + 0xa08 * (uint32_t)block.chosen + 0x900),
-                 A_DIALOG_EXT);
+                 A_DIALOG_EXT NOT_LEFT);
     }
     H_FREE(U32(&block.list));
     return block.ok;
@@ -4580,7 +4603,7 @@ static void scan_sounds(void)
     while ((uint32_t)(p - PTR(A_CODE)) < A_SCAN_SIZE) {
         op = *p++;
         p = ((uint8_t *(FS98_STDCALL *)(uint8_t *))(uintptr_t)
-             D32(A_SKIP + 4 * op))(p);
+             D32(A_SKIP + 4 * op))(p);   /* RETAIL BUG (kept): ADV-9 -- op is not checked against the table's 0x2c entries */
     }
 }
 
@@ -4900,8 +4923,8 @@ static const struct {
     void *ours;
 } advdrv_code[] = {
     {0x20611020, (void *)adv_init},       {0x20611100, (void *)adv_deinit},
-    {0x20611160, (void *)adv_running},    {0x20611190, (void *)stop},
-    {0x206111f0, (void *)restart},        {0x20611290, (void *)adv_load},
+    {0x20611160, (void *)FS98_KEPT(adv_running_entry, adv_running)}, {0x20611190, (void *)stop},
+    {0x206111f0, (void *)restart},        {0x20611290, (void *)FS98_KEPT(adv_load_entry, adv_load)},
     {0x20611880, (void *)adv_set_skip},
     {0x20611b40, (void *)op_keys},        {0x20611bb0, (void *)op_stop},
     {0x20611bc0, (void *)op_error},       {0x20611bf0, (void *)op_unless},

@@ -61,6 +61,7 @@
  */
 #include "argcount.h"
 #include "divrepair.h"
+#include "regslots.h"
 #include <windows.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -1538,6 +1539,7 @@ static void load_side(struct side *s, const char *path, const char *name)
         printf("%s: Linkage is not ImportTable+0x48\n", path);
         exit(2);
     }
+    s->link = regs_wrap("ADVDRV", s->link, sizeof *s->link, s == &ours);
     dos = (IMAGE_DOS_HEADER *)s->module;
     nt = (IMAGE_NT_HEADERS *)((uint8_t *)s->module + dos->e_lfanew);
     s->lo = (uint8_t *)s->module;
@@ -2491,8 +2493,11 @@ static void run_side(struct side *s)
     poisoned = 0;
     put("init:");
     in_module = 1;
+    regs_mark(fault_jb);
     if (!__builtin_setjmp(fault_jb))
         put(" =%#x", s->link->init());
+    else
+        regs_recover(fault_jb);
     in_module = 0;
     put_state();
     if (adv_hook != NULL) {
@@ -2507,7 +2512,9 @@ static void run_side(struct side *s)
         op_calls = 0;
         op_faulted = 0;
         op_started = GetTickCount();
+        regs_mark(fault_jb);
         if (__builtin_setjmp(fault_jb)) {
+            regs_recover(fault_jb);
             in_module = 0;
             set_precision(precision);
             put_state();
@@ -2643,10 +2650,12 @@ static void run_side(struct side *s)
     op_calls = 0;
     op_faulted = 0;
     put("\ndeinit:");
+    regs_mark(fault_jb);
     if (!__builtin_setjmp(fault_jb)) {
         in_module = 1;
         put(" =%#x", s->link->deinit());
-    }
+    } else
+        regs_recover(fault_jb);
     in_module = 0;
     put_state();
     for (i = 0; i < 12; i++)
@@ -2847,6 +2856,7 @@ static uint32_t adv_directed(void)
             divrepair_since(&mark, hits, sizeof hits);
             make_scenario(7);
             run_side(&ours);
+            regs_compare();
             /* the intended divide ran: retail repaired exactly once at its VA on a fault case (raw: no repair, a fault), none
              * otherwise; ours repaired once only in the repaired-old control; the result is exact on both sides */
             if (fc && !raw) snprintf(want_hits, sizeof want_hits, "%08x x1", retail_va[dv_k]); else snprintf(want_hits, sizeof want_hits, "none");
@@ -2871,6 +2881,98 @@ static uint32_t adv_directed(void)
     adv_hook = NULL;
     printf("directed: pair offsets x_idiv %#x x_mod %#x, %u vectors, %u differ, %u faults unwound\n", dv_ops[0], dv_ops[1], vectors, differ, faults_unwound);
     return differ;
+}
+
+/* +0x1c leaves the file's size in ecx once the file is open (the slot of `push ecx`, 20611290): the value is compared too. */
+static int load_size(const struct regs_call *retail_call, const struct regs_call *ours_call, uint32_t offset)
+{
+    return offset == 0x1c && retail_call->out[1] != ours_call->out[1];
+}
+
+/* Linkage +0x18 (20611160) on its three paths: a program runs, none does, no cell to answer in.  What it stores and leaves,
+ * by the CD: the type and 1, the type in ecx too, edx kept; else 0 and both kept. */
+static struct regs_call running_call[2];
+static uint32_t running_path, running_cell[2];
+static int running_seen(const struct regs_call *call, uint32_t offset)
+{
+    if (offset == 0x18)
+        running_call[call->side] = *call;
+    return 0;
+}
+static void adv_running_side(struct side *s)
+{
+    const uint32_t type = 0x1a35c0d1u + running_path * 0x01010101u;
+
+    *(uint32_t *)(s->image + 0x18f8) = running_path != 1;
+    *(uint32_t *)(s->image + 0x2b98) = type;
+    running_cell[s == &ours] = 0xabcd0000u + running_path;
+    s->link->running(running_path == 2 ? NULL : &running_cell[s == &ours]);
+}
+static uint32_t adv_running_directed(void)
+{
+    static const char *const paths[3] = {"running", "stopped", "no cell"};
+    uint32_t differ = 0, i, k;
+
+    adv_hook = adv_running_side;
+    regs_on_return = running_seen;
+    for (running_path = 0; running_path < 3; running_path++) {
+        const uint32_t type = 0x1a35c0d1u + running_path * 0x01010101u;
+
+        precision_start = 0;
+        scenario_number = 7;
+        make_scenario(7);
+        run_side(&retail);
+        make_scenario(7);
+        run_side(&ours);
+        for (i = 0; i < 2; i++) {
+            const struct regs_call *c = &running_call[i];
+            const int runs = running_path == 0;
+            const uint32_t is[5] = {running_cell[i], c->out[0], c->out[1], c->out[2], (uint32_t)c->popped},
+                           want[5] = {runs ? type : 0xabcd0000u + running_path, (uint32_t)runs, runs ? type : c->in[1], c->in[2], 4};
+            static const char *const what[5] = {"cell", "eax", "ecx", "edx", "popped"};
+
+            for (k = 0; k < 5; k++)
+                if (is[k] != want[k]) {
+                    printf("directed +0x18, %s, %s: %s %08x, not %08x\n", paths[running_path], i ? "ours" : "retail", what[k], is[k], want[k]);
+                    differ++;
+                }
+        }
+        regs_compare();
+    }
+    adv_hook = NULL;
+    regs_on_return = NULL;
+    printf("directed +0x18: 3 paths, %u differ\n", differ);
+    return differ;
+}
+
+/* A program that strays calls through its instruction table at a pointer to data: the fault is the outcome.  Without
+ * DEP the data runs first, and one scenario's (9521) wrote into main's frame.  As panelsdiff does. */
+static uint8_t *dep_page;
+static volatile int dep_hit;
+
+static LONG WINAPI dep_veh(EXCEPTION_POINTERS *e)
+{
+    CONTEXT *c = e->ContextRecord;
+
+    if (e->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || c->Eip != (DWORD)(uintptr_t)dep_page)
+        return EXCEPTION_CONTINUE_SEARCH;
+    dep_hit = 1;
+    c->Eip = *(DWORD *)(uintptr_t)c->Esp;       /* back to the caller, as the ret would have */
+    c->Esp += 4;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static int dep_check(void)
+{
+    void *h = AddVectoredExceptionHandler(1, dep_veh);
+
+    dep_page = VirtualAlloc(NULL, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (h == NULL || dep_page == NULL)
+        return 0;
+    dep_page[0] = 0xc3;     /* ret: without DEP the call just returns */
+    ((void (*)(void))(uintptr_t)dep_page)();
+    RemoveVectoredExceptionHandler(h);
+    return dep_hit;
 }
 
 int main(int argc, char **argv)
@@ -2901,9 +3003,14 @@ int main(int argc, char **argv)
     load_ext_table("FLTSIM98_host.exe");
     build_stubs();
     load_util("UTIL_retail.dll");
+    regs_rule = load_size;
     load_side(&retail, "ADVDRV_retail.dll", "retail");
     load_side(&ours, "ADVDRV_ours.dll", "ours");
     build_static_trees();
+    if (!SetProcessDEPPolicy(PROCESS_DEP_ENABLE) || !dep_check()) {   /* after the loads: a module without NX turns it off */
+        printf("cannot turn DEP on: a jump into data would run it\n");
+        return 2;
+    }
     divrepair_add("ADVDRV", 0, (uint8_t *)retail.module);
     divrepair_add("ADVDRV", 1, (uint8_t *)ours.module);
 
@@ -2949,6 +3056,7 @@ int main(int argc, char **argv)
         precision = precision_start;
         make_scenario(i);
         run_side(&ours);
+        regs_compare();
         if (getenv("ADV_DUMP") != NULL) {
             FILE *f = fopen("adv_retail.txt", "wb");
             fwrite(retail.transcript, 1, retail.length, f);
@@ -3007,6 +3115,8 @@ int main(int argc, char **argv)
     (void)cover_errors;
     if (getenv("ADV_NO_DIRECTED") == NULL)
         differ += adv_directed();
+    differ += adv_running_directed();
+    differ += regs_report();
     if (divrepair_report())
         return DIVREPAIR_EXIT;
     return differ ? 1 : 0;

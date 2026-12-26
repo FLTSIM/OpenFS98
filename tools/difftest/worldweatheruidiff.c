@@ -181,7 +181,7 @@ int main(int argc,char **argv)
                  * hover messages cannot select a row on only one side. */
                 if(!SetCursorPos(0,0))return 2;
                 world_pump();
-                window=(HWND)world_factory(linkages[s_side],0x1302)(0,s_weather_descriptors[descriptor_index]);
+                window=world_call(world_factory(linkages[s_side],0x1302), s_weather_descriptors[descriptor_index]);
                 if(!IsWindow(window))return 2;
                 world_pump();object=world_object(window);s_weather_object=object;vtable=PTR(object,0);weather_ownership(object,modules[s_side]);
                 initial_cloud=(int)SendMessageA(GetDlgItem(window,0x1abe),CB_GETCURSEL,0,0);
@@ -239,6 +239,7 @@ int main(int argc,char **argv)
                 fprintf(stderr,"WEATHER UI DIFFER cycle=%u case=%u step=%u state=%d controls=%d callbacks=%d\nRETAIL:\n%s%sOURS:\n%s%s",cycle,s_case,s_step,
                     !!memcmp(&results[0],&results[1],sizeof(results[0])),!!strcmp(s_snapshots[0],s_snapshots[1]),!!strcmp(s_logs[0],s_logs[1]),s_snapshots[0],s_logs[0],s_snapshots[1],s_logs[1]);return 1;
             }
+            regs_compare();
             ++comparisons;
         }
         for(s_side=0;s_side<2;++s_side){
@@ -251,6 +252,7 @@ int main(int argc,char **argv)
             if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,(const char *)modules[s_side],&s_current))return 2;
         }
     }
+    regs_compare();
     s_auxiliary=1;s_current=s_alerts;s_alert_linkage->deinit();FreeLibrary(s_alerts);
-    printf("World weather native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return 0;
+    printf("World weather native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return regs_report() != 0;
 }

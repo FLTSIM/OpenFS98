@@ -482,3 +482,18 @@
 - source_spec: `docs/implementation/spec-3-2-version-switch.md`
   summary: Story 3.2c: 12 addresses of HG2D's text drawing (`0x207949b0` to `0x207949d3`, `0x207949dd`) have no place in 446, whose `0x20731480` is changed. Settle them before 3.2c closes; none of the 12 rows may remain (decided 2026-12-23, user).
   evidence: the *no place* rows of `tools/address_map_446.tsv` that say 3.2c, with their uses.
+
+## Deferred from: Story 1.9j4 (2026-12-23)
+
+- source_spec: `docs/implementation/spec-1-9j4-register-cover-for-unseen-modules.md`
+  summary: RESOLVED in Story 1.9j4 (user, 2026-12-25): WINDOW `+0x30`, `+0x34`, `+0x38`, `+0x4c`, `+0x50` and `+0x60` lost registers that retail keeps when it returns early; repaired with register adapters (`docs/open-differences.md`). `+0x54` and `+0x58`, which share their functions, have the same adapter. Found by the call-by-call rule.
+  evidence: `/media/steve/Data/openfs98/p19j4code/implementer.md`.
+- source_spec: `docs/implementation/spec-1-9j4-register-cover-for-unseen-modules.md`
+  summary: `mpdialoguidiff`'s whole run fails in flow case 7 (`retail Alerts modal validation fixture`, focus 0 for 0x41a on both sides) on the unchanged harness too, on private displays with and without a window manager, in a Wine desktop and with Wine's null graphics driver. Its register cover runs with the new `--skip-flow-case 7`. Belongs with the runner's baseline (cleanup 6e16).
+  evidence: `/media/steve/Data/openfs98/p19j4code/log/ui/mpd-base.log`, `mpd-basedesk.log`.
+- source_spec: `docs/implementation/spec-1-9j4-register-cover-for-unseen-modules.md`
+  summary: Rare failures of unknown cause in the wrapped UI programs. If one comes back, look into it; don't only rerun. `worldwareasuidiff`: one mismatch in 81 runs with the wrapper, none in 78 without. `mpchatuidiff`: every pixel of the first capture differed once, 7 later runs clean. `mpdialoguidiff`: one hang at its end, after clean comparisons.
+  evidence: `/media/steve/Data/openfs98/p19j4code/walong/results.txt`, `implementer.md`.
+- source_spec: `docs/implementation/spec-1-9j4-register-cover-for-unseen-modules.md`
+  summary: Story 1.9j5c: WINDOW `+0x34`, `+0x38`, `+0x4c`, `+0x50`, `+0x58` and `+0x60` leave other values in eax, ecx and edx than retail on their active paths, where retail does not keep them. Definite on the CD: (GLOBAL's block, `[view+0xbc]`, view) at `209028d5` and `209028dd`, also through a `+0x4c` that stops at once, and the reloaded count in eax at `20902843`. The rest is what HOST and PANELS return. No caller in the CD's modules reads them.
+  evidence: `/media/steve/Data/openfs98/p19j4code/codereview2/review.md`, finding 1; `docs/modules/window.md`.

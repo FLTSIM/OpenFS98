@@ -151,7 +151,7 @@ int main(int argc,char **argv)
             for(s_side=0;s_side<2;++s_side) {
                 HWND window;void *object;void **vtable;int accept=s_step!=0&&s_step!=2&&s_step!=9;
                 memset(&results[s_side],0,sizeof(results[s_side]));s_current=modules[s_side];complexity_fixture();
-                window=(HWND)world_factory(linkages[s_side],0x1304)(0,s_complexity_descriptors[0]);
+                window=world_call(world_factory(linkages[s_side],0x1304), s_complexity_descriptors[0]);
                 if(!IsWindow(window))return 2;
                 world_pump();object=world_object(window);s_complexity_object=object;vtable=PTR(object,0);
                 complexity_ownership(object,modules[s_side]);
@@ -214,6 +214,7 @@ int main(int argc,char **argv)
                     cycle,s_case,s_step,!!memcmp(&results[0],&results[1],sizeof(results[0])),!!strcmp(s_snapshots[0],s_snapshots[1]),!!strcmp(s_logs[0],s_logs[1]),
                     s_snapshots[0],s_logs[0],s_snapshots[1],s_logs[1]);return 1;
             }
+            regs_compare();
             ++comparisons;
         }
         for(s_side=0;s_side<2;++s_side) {
@@ -223,7 +224,8 @@ int main(int argc,char **argv)
             if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,(const char *)modules[s_side],&s_current))return 2;
         }
     }
+    regs_compare();
     s_auxiliary=1;s_current=s_alerts;s_alert_linkage->deinit();FreeLibrary(s_alerts);
     printf("World complexity native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);
-    return 0;
+    return regs_report() != 0;
 }

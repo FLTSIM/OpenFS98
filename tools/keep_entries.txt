@@ -68,6 +68,8 @@ src/fe/fe.c|FS98_ENTRY|fe_list_at_entry|"_fe_list_at@16"|12, 4, LEFT_IN, LEFT_OU
 src/fe/fe.c|FS98_ENTRY|fe_reset_entry|"_fe_reset@8"|4, 4, LEFT_IN, LEFT_OUT|fe_reset_entry->fe_reset|fe_reset|c|fe_reset||
 src/fe/fe.c|FS98_ENTRY|fe_ground_entry|"_fe_ground@8"|4, 4, LEFT_IN, LEFT_OUT|fe_ground_entry->fe_ground|fe_ground|c|fe_ground||
 src/chain/chain.c|FS98_ENTRY|chain_init_entry|"_chain_init"|0, 1, "pushl %edx\n\t", "popl %edx\n\txorl %ecx, %ecx\n\txorl %eax, %eax\n\t"|chain_init_entry->chain_init|chain_init|c|chain_init||
+src/advdrv/advdrv.c|FS98_ENTRY|adv_running_entry|"_adv_running@4"|4, 2, "pushl %ecx\n\tpushl %edx\n\t", "popl %edx\n\tpopl %ecx\n\ttestl %eax, %eax\n\tje 1f\n\tmovl 4(%esp), %ecx\n\tmovl (%ecx), %ecx\n1:\t"|adv_running_entry->adv_running|adv_running|c|adv_running||
+src/advdrv/advdrv.c|FS98_ENTRY|adv_load_entry|"_adv_load@12"|8, 2, "pushl %ecx\n\tpushl %esp\n\t", "popl %ecx\n\t"|adv_load_entry->adv_load|adv_load|c|adv_load||
 asm|fs98_util_sqrt16|1|x87|fildl %1; fsqrt; fistpl %0 : "=m" ( r ) : "m" ( t ) : "st"
 asm|fs98_util_sqrt32|1|image-end|.set %c0_end, %c0 + %c1 : ~ : "i" ( & ( fs98_util_data ) ) , "i" ( sizeof ( fs98_util_data ) ) : ~
 asm|fs98_util_double_to_int|1|x87|fldl %1; fistpl %0 : "=m" ( r ) : "m" ( v ) : "st"

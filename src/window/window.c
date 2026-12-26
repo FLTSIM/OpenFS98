@@ -238,6 +238,24 @@ static uint32_t FS98_STDCALL list_windows(uint32_t out, uint32_t count,
                                           uint32_t type);
 static void FS98_STDCALL show(uint32_t rec);
 static void FS98_STDCALL hide(uint32_t rec);
+/* Entries that retail leaves early with registers of the caller's.  X_exit is the function, and says which early return it took, 0 for
+ * none; the C callers and, without the retail ABI, the slot use X.  Under the retail ABI the slot holds X_entry: X_stops calls X_exit
+ * and sets the registers of an early return in r (eax, ecx, edx, the return address, the arguments).  After any other they stay as the
+ * calls left them. */
+enum { WENT_ON, NOT_ACTIVE, NO_WINDOW, NO_VIEW };
+#if defined(FS98_RETAIL_ABI)
+#define ENTRY(function) function##_entry
+#define STOPS_ENTRY(function, bytes) \
+    __asm__(".text\n_" #function "_entry:\n\t" \
+            "pushl %edx\n\tpushl %ecx\n\tpushl %eax\n\tpushl %esp\n\tcall _" #function "_stops@4\n\t" \
+            "testl %eax, %eax\n\tje 1f\n\tpopl %eax\n\tpopl %ecx\n\tpopl %edx\n\tret $" #bytes "\n1:\n\t" \
+            "addl $12, %esp\n\tret $" #bytes "\n"); \
+    void function##_entry(void); \
+    uint32_t FS98_STDCALL function##_stops(uint32_t *r)
+#else
+#define ENTRY(function) function
+#endif
+
 static void FS98_STDCALL maximise(uint32_t rec);
 static void FS98_STDCALL unmaximise(uint32_t rec);
 static void FS98_STDCALL set_mode(uint32_t rec, uint32_t mode);
@@ -764,7 +782,7 @@ static void FS98_STDCALL update_title(uint32_t rec)
 /* .text+0x17c0 -- +0x4c: maximise over the panel, which goes when the first
  * window covers it.  Not for a window that is maximised already or shows no
  * status line. */
-static void FS98_STDCALL maximise(uint32_t rec)
+static uint32_t maximise_exit(uint32_t rec)
 {
     if (rec != 0 && !(M32(rec + R_FLAGS) & (F_NO_STATUS | F_MAXIMISED))) {
         if (M32(S_MAXIMISED) == 0)
@@ -772,11 +790,18 @@ static void FS98_STDCALL maximise(uint32_t rec)
         M32(S_MAXIMISED)++;
         M32(rec + R_FLAGS) |= F_MAXIMISED;
         H_WIN_UPDATE(rec);
+        return 0;
     }
+    return 1;
 }
+static void FS98_STDCALL maximise(uint32_t rec) { maximise_exit(rec); }
+
+#if defined(FS98_RETAIL_ABI)
+STOPS_ENTRY(maximise, 4) { return maximise_exit(r[4]); }
+#endif
 
 /* .text+0x1810 -- +0x50: the panel comes back with the last. */
-static void FS98_STDCALL unmaximise(uint32_t rec)
+static uint32_t unmaximise_exit(uint32_t rec)
 {
     if (rec != 0 && (M32(rec + R_FLAGS) & F_MAXIMISED)) {
         M32(S_MAXIMISED)--;
@@ -784,19 +809,41 @@ static void FS98_STDCALL unmaximise(uint32_t rec)
         H_WIN_UPDATE(rec);
         if (M32(S_MAXIMISED) == 0)
             PANELS_SHOW();
+        return 0;
     }
+    return 1;
 }
+static void FS98_STDCALL unmaximise(uint32_t rec) { unmaximise_exit(rec); }
+
+#if defined(FS98_RETAIL_ABI)
+STOPS_ENTRY(unmaximise, 4)
+{
+    if (!unmaximise_exit(r[4]))
+        return 0;
+    r[0] = r[4];
+    return 1;
+}
+#endif
 
 /* .text+0x1860 -- +0x54 */
-static void FS98_STDCALL toggle_maximised(uint32_t rec)
+static uint32_t toggle_exit(uint32_t rec, uint32_t *flags)
 {
-    if (rec != 0) {
-        if (M32(rec + R_FLAGS) & F_MAXIMISED)
-            unmaximise(rec);
-        else
-            maximise(rec);
-    }
+    if (rec == 0)
+        return 1;
+    *flags = M32(rec + R_FLAGS);
+    return *flags & F_MAXIMISED ? unmaximise_exit(rec) : maximise_exit(rec);
 }
+static __attribute__((unused)) void FS98_STDCALL toggle_maximised(uint32_t rec) { toggle_exit(rec, &(uint32_t){ 0 }); }
+
+#if defined(FS98_RETAIL_ABI)
+STOPS_ENTRY(toggle_maximised, 4)
+{
+    if (!toggle_exit(r[4], &r[1]))
+        return 0;
+    r[0] = r[4];
+    return 1;
+}
+#endif
 
 /* .text+0x17a0 -- +0x5c: the view's kind, 0 a 3D view and 1 the map. */
 #if defined(FS98_RETAIL_ABI)
@@ -826,26 +873,41 @@ uint32_t FS98_STDCALL set_kind(uint32_t rec, uint32_t kind)
  * cockpit, 2 tower, 3 track, 4 spot), and the controls told.  In full-screen
  * cockpit mode, or for the active window when its view asks, a cockpit view
  * with no panel position uncovers the panel and the rest cover it. */
-static void FS98_STDCALL set_mode(uint32_t rec, uint32_t mode)
+static uint32_t set_mode_exit(uint32_t rec, uint32_t mode)
 {
     uint32_t view;
 
-    if (rec == 0 || M32(rec + R_VIEW) == 0)
-        return;
+    if (rec == 0)
+        return NO_WINDOW;
+    if (M32(rec + R_VIEW) == 0)
+        return NO_VIEW;
     M32(M32(rec + R_VIEW) + 0x14) = mode;
     CONTROLS_SET(0x11, mode);
     CONTROLS_REDO();
     if (GLB32(0x54c) != 1) {
         view = M32(rec + R_VIEW);
         if (M32(view + 0xbc) == 0 || rec != GLB32(0x119c))
-            return;
+            return WENT_ON;
     }
     if (mode == 0 && M32(M32(rec + R_VIEW) + 0x18) == 0) {
         unmaximise(rec);
-        return;
+        return WENT_ON;
     }
     maximise(rec);
+    return WENT_ON;
 }
+static void FS98_STDCALL set_mode(uint32_t rec, uint32_t mode) { set_mode_exit(rec, mode); }
+
+#if defined(FS98_RETAIL_ABI)
+STOPS_ENTRY(set_mode, 8)
+{
+    uint32_t early = set_mode_exit(r[4], r[5]);
+
+    if (early == NO_VIEW)
+        r[0] = 0;
+    return early;
+}
+#endif
 
 /* .text+0x1910 -- +0x70 */
 static void FS98_STDCALL set_plain(uint32_t rec)
@@ -1913,6 +1975,21 @@ static void FS98_STDCALL aspect(void)
 out:
     RESTORE_REGS;
 }
+#if defined(FS98_RETAIL_ABI)
+/* +0x30 leaves all three registers as modelled; ecx is the caller's when the sides are equal, else its high half. */
+void FS98_STDCALL aspect_registers(uint32_t *r)
+{
+    ecx = r[1];
+    aspect();
+    r[0] = eax;
+    r[1] = ecx;
+    r[2] = edx;
+}
+__asm__(".text\n_aspect_entry:\n\t"
+        "pushl %edx\n\tpushl %ecx\n\tpushl %eax\n\tpushl %esp\n\tcall _aspect_registers@4\n\t"
+        "popl %eax\n\tpopl %ecx\n\tpopl %edx\n\tret\n");
+void aspect_entry(void);
+#endif
 
 /* ---- the eye: .text+0x3504..+0x3830 ----------------------------------------------- */
 
@@ -3412,12 +3489,12 @@ uint64_t FS98_STDCALL cofactors(void)
 
 /* .text+0x55c0 -- step the active 3D view's mode by eax, round 0..4,
  * passing over the track (3) when GLOBAL +0x11b0 has none. */
-static void step_mode(void)
+static uint32_t step_mode(void)
 {
     edi = G;
     ebx = M32(edi + 0x11a0);
     if (ebx == 0 || M32(ebx + 0x10) == 1)
-        return;
+        return NOT_ACTIVE;
     ecx = M32(ebx + 0x14);
     ecx += eax;
     if ((int32_t)ecx < 0)
@@ -3426,41 +3503,67 @@ static void step_mode(void)
         ecx = 0;
     if (ecx == 3 && M16(edi + 0x11b0) == 0)
         ecx += eax;
-    set_mode(M32(edi + 0x119c), ecx);
+    return set_mode_exit(M32(edi + 0x119c), ecx);
+}
+
+static uint32_t step_exit(uint32_t step)
+{
+    uint32_t early;
+    SAVE_REGS;
+
+    eax = step;
+    early = step_mode();
+    RESTORE_REGS;
+    return early;
 }
 
 /* .text+0x559e -- +0x38 */
-static void FS98_STDCALL next_mode(void)
-{
-    SAVE_REGS;
-
-    eax = 1;
-    step_mode();
-    RESTORE_REGS;
-}
+static __attribute__((unused)) void FS98_STDCALL next_mode(void) { step_exit(1); }
 
 /* .text+0x55af -- +0x34 */
-static void FS98_STDCALL previous_mode(void)
-{
-    SAVE_REGS;
+static __attribute__((unused)) void FS98_STDCALL previous_mode(void) { step_exit(0xffffffffu); }
 
-    eax = 0xffffffffu;
-    step_mode();
-    RESTORE_REGS;
+#if defined(FS98_RETAIL_ABI)
+/* No active view, or the map: eax is the step.  No window: the step and the new mode.  A window without a view: 0 and the mode. */
+static uint32_t step_stops(uint32_t *r, uint32_t step)
+{
+    uint32_t early = step_exit(step);
+
+    if (early == WENT_ON)
+        return 0;
+    r[0] = early == NO_VIEW ? 0 : step;
+    if (early != NOT_ACTIVE)
+        r[1] = ecx;
+    return 1;
 }
+STOPS_ENTRY(next_mode, 0) { return step_stops(r, 1); }
+STOPS_ENTRY(previous_mode, 0) { return step_stops(r, 0xffffffffu); }
+#endif
 
 /* .text+0x560d -- +0x60: the active 3D view's mode. */
-static void FS98_STDCALL set_active_mode(uint32_t mode)
+static uint32_t set_active_exit(uint32_t mode)
 {
-    uint32_t g = G, view = M32(g + 0x11a0);
+    uint32_t g = G, view = M32(g + 0x11a0), early = NOT_ACTIVE;
     SAVE_REGS;
 
     edi = g;
     ebx = view;
     if (view != 0 && M32(view + 0x10) != 1)
-        set_mode(M32(g + 0x119c), mode);
+        early = set_mode_exit(M32(g + 0x119c), mode);
     RESTORE_REGS;
+    return early;
 }
+static __attribute__((unused)) void FS98_STDCALL set_active_mode(uint32_t mode) { set_active_exit(mode); }
+#if defined(FS98_RETAIL_ABI)
+STOPS_ENTRY(set_active_mode, 4)
+{
+    uint32_t early = set_active_exit(r[4]);
+
+    if (early == NO_VIEW)
+        r[0] = 0;
+    return early;
+}
+#endif
 
 /* .text+0x563f -- +0x28: pitch, bank and heading from a view matrix: the
  * pitch from its +0xa as a sine, its cosine by UTIL's square root, then
@@ -3938,19 +4041,19 @@ static void window_install(void)
         (void *)set_orientation,    /* +0x24 */
         (void *)matrix_angles,      /* +0x28 */
         (void *)angles_to_matrix,   /* +0x2c */
-        (void *)aspect,             /* +0x30 */
-        (void *)previous_mode,      /* +0x34 */
-        (void *)next_mode,          /* +0x38 */
+        (void *)ENTRY(aspect),             /* +0x30 */
+        (void *)ENTRY(previous_mode),      /* +0x34 */
+        (void *)ENTRY(next_mode),          /* +0x38 */
         (void *)create_3d,          /* +0x3c */
         (void *)destroy_window,     /* +0x40 */
         (void *)destroy_3d_all,     /* +0x44 */
         (void *)activate,           /* +0x48 */
-        (void *)maximise,           /* +0x4c */
-        (void *)unmaximise,         /* +0x50 */
-        (void *)toggle_maximised,   /* +0x54 */
-        (void *)set_mode,           /* +0x58 */
+        (void *)ENTRY(maximise),           /* +0x4c */
+        (void *)ENTRY(unmaximise),         /* +0x50 */
+        (void *)ENTRY(toggle_maximised),   /* +0x54 */
+        (void *)ENTRY(set_mode),           /* +0x58 */
         (void *)SET_KIND,           /* +0x5c */
-        (void *)set_active_mode,    /* +0x60 */
+        (void *)ENTRY(set_active_mode),    /* +0x60 */
         (void *)toggle_shown,       /* +0x64 */
         (void *)show,               /* +0x68 */
         (void *)hide,               /* +0x6c */

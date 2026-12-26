@@ -193,6 +193,34 @@ REGISTERS = [
     ("kind-edx", "popl %edx\\n\\ttestl", "leal 4(%esp), %esp\\n\\ttestl"),
 ]
 BREAKS += REGISTERS
+# the early returns of +0x30 34 38 4c 50 60 (Story 1.9j4)
+STOPS = [
+    ("stop-aspect-ecx", "    ecx = r[1];\n", ""),
+    ("stop-aspect-high", "    r[1] = ecx;\n    r[2] = edx;", "    r[1] = CX;\n    r[2] = edx;"),
+    ("stop-aspect-eax", "    r[0] = eax;\n    r[1] = ecx;", "    r[1] = ecx;"),
+    ("stop-step-inactive", "        return NOT_ACTIVE;\n", "        return WENT_ON;\n"),
+    ("stop-step-mode", "    if (early != NOT_ACTIVE)\n        r[1] = ecx;\n", ""),
+    ("stop-step-view", "early == NO_VIEW ? 0 : step", "step"),
+    ("stop-step-back", "step_stops(r, 0xffffffffu)", "step_stops(r, 1)"),
+    ("stop-step-order", "    edi = G;\n    ebx = M32(edi + 0x11a0);\n", "    edi = G;\n    ebx = M32(edi + 0x11a0);\n    if (M32(edi + 0x119c) != 0)\n        (void)M32(M32(edi + 0x119c) + R_VIEW);\n"),
+    ("stop-active-inactive", "early = NOT_ACTIVE;", "early = WENT_ON;"),
+    ("stop-active-order", "    edi = g;\n    ebx = view;\n", "    edi = g;\n    ebx = view;\n    if (M32(g + 0x119c) != 0)\n        (void)M32(M32(g + 0x119c) + R_VIEW);\n"),
+    ("stop-active-window", "        return NO_WINDOW;\n", "        return WENT_ON;\n"),
+    ("stop-active-view", "set_active_exit(r[4]);\n\n    if (early == NO_VIEW)\n        r[0] = 0;\n", "set_active_exit(r[4]);\n\n"),
+    ("stop-mode-view", "    uint32_t early = set_mode_exit(r[4], r[5]);\n\n    if (early == NO_VIEW)\n        r[0] = 0;\n", "    uint32_t early = set_mode_exit(r[4], r[5]);\n\n"),
+    ("stop-mode-window", "    uint32_t early = set_mode_exit(r[4], r[5]);\n", "    uint32_t early = set_mode_exit(r[4], r[5]);\n\n    r[0] += early == NO_WINDOW;\n"),
+    ("stop-maximise-null", "{ return maximise_exit(r[4]); }", "{ return maximise_exit(r[4]) && (r[4] != 0 || ++r[0]); }"),
+    ("stop-maximise-flag", "{ return maximise_exit(r[4]); }", "{ return maximise_exit(r[4]) && (r[4] == 0 || ++r[0]); }"),
+    ("stop-unmaximise-eax", "unmaximise_exit(r[4]))\n        return 0;\n    r[0] = r[4];\n", "unmaximise_exit(r[4]))\n        return 0;\n"),
+    ("stop-unmaximise-null", "unmaximise_exit(r[4]))\n        return 0;\n    r[0] = r[4];\n", "unmaximise_exit(r[4]))\n        return 0;\n    r[0] = r[4];\n    r[2] += r[4] == 0;\n"),
+    ("stop-toggle-edx", "toggle_exit(r[4], &r[1])", "toggle_exit(r[4], &r[2])"),
+]
+BREAKS += STOPS
+
+
+def run_harness():
+    return subprocess.run(["wine", "windowdiff.exe", str(N), "../../cd"], cwd="bin/difftest", capture_output=True, text=True,
+                          env=dict(os.environ, WINEDEBUG="-all"))
 
 
 def main():
@@ -201,6 +229,10 @@ def main():
     source = open(SRC).read()
     if BUILD_ONLY:
         return break_build_only.run(source, BREAKS, ONLY, TMP, "bin/difftest/WINDOW_ours.dll", ["tools/ofs", "window-break-build", "WINDOW_SRC=" + TMP], BUILD_ONLY)
+    subprocess.run(["tools/ofs", "windowdiff"], check=True)
+    run = run_harness()
+    if not bv.lane("window").clean(run.returncode, run.stdout, run.stderr):     # else every break would look caught
+        raise SystemExit("unbroken WINDOW, N=%d: exit %d, so no break is judged\n%s" % (N, run.returncode, run.stdout[-3000:]))
     results = []
     try:
         for entry in BREAKS:
@@ -220,9 +252,7 @@ def main():
                 print("%-20s does not build:\n%s" % (name, build.stderr[-2000:]))
                 results.append((name, "unbuilt"))
                 continue
-            run = subprocess.run(["wine", "windowdiff.exe", str(N), "../../cd"], cwd="bin/difftest",
-                                 capture_output=True, text=True,
-                                 env=dict(os.environ, WINEDEBUG="-all"))
+            run = run_harness()
             last = [l for l in run.stdout.splitlines() if l.startswith("windowdiff:")]
             # only a finished comparison that reports differences is a catch: a crash, a load failure
             # or a harness guard (exit 2-6) is not, as main_breaks.py learnt from 27 hidden misses

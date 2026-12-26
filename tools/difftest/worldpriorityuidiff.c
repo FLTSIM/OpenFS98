@@ -165,7 +165,7 @@ int main(int argc, char **argv)
             for (s_side = 0; s_side < 2; ++s_side) {
                 HWND window; uint32_t count, focus = 0; void *object; void **vtable;
                 s_current = modules[s_side]; priority_fixture(); count = U32(s_priority_descriptor, 0x1c);
-                window = (HWND)world_factory(linkages[s_side], 0x13080005)(0, s_priority_descriptor);
+                window = world_call(world_factory(linkages[s_side], 0x13080005), s_priority_descriptor);
                 if (!IsWindow(window)) return 2;
                 world_pump(); world_ownership(window, modules[s_side]); object = world_object(window); vtable = PTR(object, 0);
                 if (count && step >= 1) {
@@ -219,6 +219,7 @@ int main(int argc, char **argv)
                     cycle,s_case,step,!!memcmp(&results[0],&results[1],sizeof(results[0])),!!strcmp(s_snapshots[0],s_snapshots[1]),!!strcmp(s_logs[0],s_logs[1]),
                     s_snapshots[0],s_logs[0],s_snapshots[1],s_logs[1]);return 1;
             }
+            regs_compare();
             ++comparisons;
         }
         for(s_side=0;s_side<2;++s_side){
@@ -228,6 +229,7 @@ int main(int argc, char **argv)
             if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,(const char *)modules[s_side],&s_current))return 2;
         }
     }
+    regs_compare();
     s_auxiliary=1;s_current=s_alerts;s_alert_linkage->deinit();FreeLibrary(s_alerts);
-    printf("World priority native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return 0;
+    printf("World priority native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return regs_report() != 0;
 }

@@ -107,6 +107,49 @@ retail's own are the same on every run.
 | WINDOW `+0x34 38 3c 40 48 84` | `windowdiff`: kept registers | required from 900 passes |
 | WINDOW `+0x04 08 18 1c 24 28 2c 30 44 4c 50 54 58 60 64 68 6c 70 74 78 7c 80 88 8c` | `windowdiff`: kept registers | `+0x1c 24 2c 58 6c 78 80` seen called |
 
+**The ten modules that the register check cannot reach, all 92 entries (Story 1.9j4).** It follows no dialog factory and sees no slot of
+these called, so their difftests compare them: each call goes through `tools/difftest/regslots.h` with seeded eax, ecx and edx.
+`tools/difftest/regs_entries.inc` lists the entries from the CD, and each must have returned on both sides. Compared for all: ebx,
+esi, edi, ebp and the popped bytes. A factory's window must be this call's own, of the right template and class, and hold its descriptor. ecx
+and edx after a factory are printed and not compared: its one retail caller, host `40979b`, reads neither, and add-ons were not searched.
+
+| entries | compared by |
+| --- | --- |
+| ADVDRV `+0x04 08`, `+0x18 1c 20 24 28 2c 30` | `advdrvdiff`: eax, ecx and edx too, call by call |
+| WORLD `+0x04 08` | each of WORLD's 17 `world*uidiff` programs |
+| WORLD 1301, 1302, 1303 | `worldtimeuidiff`, `worldweatheruidiff`, `worldwareasuidiff` |
+| WORLD 1304, 1305, 1306 | `worldcomplexityuidiff`, `worlddynamicuidiff`, `worldfilesuidiff` |
+| WORLD 1307, 1308, 1309 | `worldfacilitiesuidiff`, `worldpositionuidiff`, `worldairportuidiff` |
+| WORLD 13040001, 13050001 | `worldadvanceduidiff`, `worldcopyuidiff` |
+| WORLD 13080001, 13080002, 13080005, 13080006 | `worldlistuidiff`, `worldsearchuidiff`, `worldpriorityuidiff`, `worldcacheuidiff` |
+| WORLD 13080003, 13080004; 13080007, 13080008 | `worlduidiff`; `worldboosteruidiff` |
+| ALERTS `+0x04 08`; 2, 3, 4 | `alertsuidiff` |
+| HELP `+0x04 08`; 1106, 1607, 11060001, 14050004, 16070001 | `helpuidiff` (16070001 puts a block of its own where the descriptor was, so that is not checked) |
+| SIM `+0x04 08`; 1206, 1207, 1208, 1209, 14050001 | `simuidiff` |
+| VIEWS `+0x04 08`; 1508 | `viewsuidiff` |
+| MP_DIALOG `+0x04 08`; 110a, 110b, 110c | `mpdialoguidiff` |
+| MPCHAT `+0x04 08`; ff00 | `mpchatuidiff`: init's and deinit's eax too |
+| OPTIONS `+0x04 08`; its 15 factories | `optionseventsdiff`, which loads both real DLLs for init and deinit |
+| FLIGHTS `+0x04 08`; its 13 factories | `flightseventsdiff`, the same |
+
+ADVDRV lost two registers, both repaired: `+0x18` edx, and `+0x1c` ecx ([advdrv.md](modules/advdrv.md)).
+
+**WINDOW lost registers on early returns of six entries; repaired (Story 1.9j4).** The rule of 1.9j2, a register kept on every call, did
+not see them. Compared call by call, retail returned early with registers of the caller's and ours wrote them:
+
+| entry | was lost | retail's early return |
+| --- | --- | --- |
+| WINDOW `+0x30` | ecx, and its high half on the other two paths | `20904af6`, when the scaled width equals the height |
+| WINDOW `+0x34`, `+0x38` | ecx, edx | `209065ce`, `209065d4`; edx also at `20902898`, `2090289f` |
+| WINDOW `+0x4c` | eax | `209027c7`, `209027d0` |
+| WINDOW `+0x50` | edx | `20902816`, `2090281f` |
+| WINDOW `+0x60` | eax, edx | `20906621`, `20906627`, `20902898`; edx also at `2090289f` |
+
+`+0x54` and `+0x58` share those functions and kept their registers only by the compiler's choice; they have the same adapter. The adapters
+act on these returns only. After any other, no register of the caller's is left in retail either, so none is lost: eax, ecx and edx are what
+retail wrote or its last call returned, and ours are not modelled there. No caller on the CD reads them. The evidence for both, and the callers,
+are in [window.md](modules/window.md).
+
 **The default `tools/reg_contracts.sh` still exits 1.** The 900 passes show three losses that 300 did not, in other
 modules and open until slice 1.9j5a: ACONTAIN `+0x3c` edx, DYNAMIC `+0x18` ecx and REALITY `+0x1c` eax. There is no exception for them.
 It also fails on MAIN `+0x74` and `+0xa4`: ours reaches each once a flight through its Linkage, retail never does. That is as old as the
@@ -460,6 +503,10 @@ The `radios` suite's stand-in now logs edi, and catches the old call.
   it: with equally long paths retail and ours still differ in some directories and match in others. It is
   not from Story 1.9h2b2: the code before and after it gives identical logs in every setup compared.
   Evidence: `/media/steve/Data/openfs98/p19h2b2/flights/kennedy` (`rerun.log`, `equal.log`).
+  **`HELIYORK` with the `views` script does the same (found 2026-12-26, unsolved).** One red pixel at frame 360 or 361, a light
+  above an aircraft's tail (probably its flashing anti-collision light; picture compared), is lit in one and not in the other. Retail changes with the directory; ours changes too, and
+  in one directory gave different logs when only an environment variable was added. Story 1.9j4's DLLs and those before it gave
+  identical logs in all 13 setups compared. Evidence: `/media/steve/Data/openfs98/land` (`heli*.out`, `eq-logs`, `heli4-logs`, `onepixel`).
 - **Two deliberate HG2D breaks are nearly or wholly unreached.** The depth-shade clamp
   (`value >= 14` in `hg2d_draw.inc`) is caught on one of 74 flights, `KENNEDY`, at pass 522.
   The haze tick's rate (`301u *` in `hg2d_init.inc`) is caught on none, with nobody flying, nor

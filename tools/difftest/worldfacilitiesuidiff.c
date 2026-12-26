@@ -123,7 +123,7 @@ static void facilities_mixed_font(struct world_ui_linkage *linkage)
     PTR(descriptor,4)=facilities_noop;PTR(descriptor,8)="Mixed font fixture";PTR(descriptor,12)=row;
     PTR(row,4)=cache;U32(row,8)=sizeof(cache);PTR(row,0x18)=source;U32(row,0x1c)=sizeof(source);PTR(row,0x2c)=name;PTR(row,0x40)=description;U32(row,0x5c)=1024;U32(row,0x74)=1024;PTR(row,0x6c)="100";PTR(row,0x70)="2500";
     s_log_length=0;s_logs[s_side][0]=0;
-    window=(HWND)world_factory(linkage,0x13080008)(0,descriptor);if(!IsWindow(window))exit(2);world_pump();SendMessageA(window,WM_COMMAND,IDCANCEL,0);DestroyWindow(window);world_pump();
+    window=world_call(world_factory(linkage,0x13080008), descriptor);if(!IsWindow(window))exit(2);world_pump();SendMessageA(window,WM_COMMAND,IDCANCEL,0);DestroyWindow(window);world_pump();
 }
 static void facilities_script(HWND window,uint32_t step)
 {
@@ -191,7 +191,7 @@ int main(int argc,char **argv)
             for(s_side=0;s_side<2;++s_side){
                 HWND window;void *object,*factory;uint32_t field;
                 s_current=modules[s_side];facilities_fixture();factory=(void *)world_factory(linkages[s_side],0x1307);facilities_owner_of(factory);
-                window=(HWND)((uint32_t (SC *)(uint32_t,void *))factory)(0,s_facilities_descriptor);
+                window=world_call(factory, s_facilities_descriptor);
                 if(!IsWindow(window))return 2;
                 world_pump();object=world_object(window);facilities_ownership(object);facilities_script(window,step);
                 s_length=0;s_snapshots[s_side][0]=0;EnumChildWindows(window,world_snapshot,(LPARAM)window);
@@ -223,6 +223,7 @@ int main(int argc,char **argv)
                 for(s_side=0;s_side<2;++s_side)world_save_pixels("facilities-difference",cycle,step);
                 fprintf(stderr,"FACILITIES UI DIFFER cycle=%u case=%u step=%u state=%d controls=%d callbacks=%d pixels=%d\nRETAIL:\n%s%s%s\nOURS:\n%s%s%s\n",cycle,s_case,step,!!memcmp(&results[0],&results[1],sizeof(results[0])),!!strcmp(s_snapshots[0],s_snapshots[1]),!!strcmp(s_logs[0],s_logs[1]),!!memcmp(s_pixels[0],s_pixels[1],s_pixel_lengths[0]),s_snapshots[0],s_logs[0],results[0].text,s_snapshots[1],s_logs[1],results[1].text);return 1;
             }
+            regs_compare();
             ++comparisons;
         }
         if(cycle==1)for(s_side=0;s_side<2;++s_side){s_current=modules[s_side];facilities_mixed_font(linkages[s_side]);}
@@ -230,6 +231,7 @@ int main(int argc,char **argv)
             if(s_font_constructs[s_side][0]!=1||s_font_destroys[s_side][0]!=1||s_font_constructs[s_side][1]!=1||s_font_destroys[s_side][1]!=1||strcmp(s_font_order[s_side],cycle?"BF":"FB")){fprintf(stderr,"FACILITIES UI DIFFER font cycle=%u side=%u constructs=%u/%u destroys=%u/%u order=%s\n",cycle,s_side,s_font_constructs[s_side][0],s_font_constructs[s_side][1],s_font_destroys[s_side][0],s_font_destroys[s_side][1],s_font_order[s_side]);return 1;}if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,(const char *)modules[s_side],&s_current))return 2;}
         facilities_font_patch(0,0);facilities_font_patch(1,0);
     }
+    regs_compare();
     s_auxiliary=1;s_current=s_alerts;s_alert_linkage->deinit();FreeLibrary(s_alerts);
-    printf("World facilities native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return 0;
+    printf("World facilities native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return regs_report() != 0;
 }

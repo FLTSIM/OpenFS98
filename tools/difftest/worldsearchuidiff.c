@@ -226,7 +226,7 @@ int main(int argc, char **argv)
                 uint32_t posted = 0, post_target = 0;
                 s_search_step=step;s_current=modules[s_side];search_fixture();
                 search_owner_pointer((void *)world_factory(linkages[s_side], 0x13080002), modules[s_side]);
-                window=(HWND)world_factory(linkages[s_side],0x13080002)(0,s_search_descriptor);
+                window=world_call(world_factory(linkages[s_side],0x13080002), s_search_descriptor);
                 if(!IsWindow(window))return 2;
                 world_pump();search_ownership(window,modules[s_side]);object=world_object(window);
                 focus=search_script(window,step,&posted,&post_target);
@@ -260,6 +260,7 @@ int main(int argc, char **argv)
                 fprintf(stderr,"SEARCH UI DIFFER cycle=%u case=%u step=%u state=%d controls=%d callbacks=%d\nRETAIL:\n%s%sOURS:\n%s%s",
                     cycle,s_case,step,!!memcmp(&results[0],&results[1],sizeof(results[0])),!!strcmp(s_snapshots[0],s_snapshots[1]),!!strcmp(s_logs[0],s_logs[1]),s_snapshots[0],s_logs[0],s_snapshots[1],s_logs[1]);return 1;
             }
+            regs_compare();
             ++comparisons;
         }
         for(s_side=0;s_side<2;++s_side){
@@ -269,6 +270,7 @@ int main(int argc, char **argv)
             if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,(const char *)modules[s_side],&s_current))return 2;
         }
     }
+    regs_compare();
     s_auxiliary=1;s_current=s_alerts;s_alert_linkage->deinit();FreeLibrary(s_alerts);
-    printf("World search native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return 0;
+    printf("World search native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return regs_report() != 0;
 }

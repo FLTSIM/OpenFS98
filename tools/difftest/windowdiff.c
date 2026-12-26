@@ -1313,18 +1313,22 @@ static void load_side(struct side *s, const char *path, const char *name)
         }
     }
     memcpy(s->pristine, s->image, IMAGE_SIZE);
-    s->link = regs_wrap(s->link, 0x90, s == &ours);
+    s->link = regs_wrap("WINDOW", s->link, 0x90, s == &ours);
 }
 
 /* +0x20, and +0x5c with no record, with one that has no view, and with a view */
 static uint32_t registers[4][2], kind_rec, kind_view;
+static int stopping;
+static uint8_t *no_access;                      /* a page that faults, after one that does not */
 
 static int regs_seen(const struct regs_call *call, uint32_t offset)
 {
     if (offset == 0x20 || offset == 0x5c) {
-        registers[offset == 0x20 ? 0 : kind_rec == 0 ? 1 : kind_view == 0 ? 2 : 3][call->slot >= REGS_MAX]++;
+        registers[offset == 0x20 ? 0 : kind_rec == 0 ? 1 : kind_view == 0 ? 2 : 3][call->side]++;
         put("{%08x %08x %08x %u}", call->out[0], call->out[1], call->out[2], call->carry);
     }
+    if (stopping)
+        put("{%02x %08x %08x %08x}", offset, call->out[0], call->out[1], call->out[2]);
     return 0;
 }
 
@@ -1690,7 +1694,7 @@ static LONG WINAPI on_vectored(EXCEPTION_POINTERS *e)
     if (code == EXCEPTION_INT_DIVIDE_BY_ZERO || code == EXCEPTION_INT_OVERFLOW)
         put(" FAULT(div)");
     else if (code == EXCEPTION_ACCESS_VIOLATION)
-        put(" FAULT(av)");
+        stopping ? put(" FAULT(av %+d)", (int)(e->ExceptionRecord->ExceptionInformation[1] - (ULONG_PTR)no_access)) : put(" FAULT(av)");
     else
         return EXCEPTION_CONTINUE_SEARCH;
     if (getenv("WINDOW_EXC")) {
@@ -1702,7 +1706,7 @@ static LONG WINAPI on_vectored(EXCEPTION_POINTERS *e)
         else
             put("@%p", (void *)ip);
     }
-    if (counting) {
+    if (counting && !stopping) {
         uint8_t *ip = (uint8_t *)(uintptr_t)e->ContextRecord->Eip;
         uint32_t where = ip >= cur->lo && ip < cur->hi ? (uint32_t)(ip - cur->lo - 0x1000)
                          : ip >= util_lo && ip < util_hi ? 0x80000000u | (uint32_t)(ip - util_lo - 0x1000)
@@ -2243,6 +2247,82 @@ static void op(void)
     }
 }
 
+/* One call where the record cannot be read, nor the view from `readable` bytes on: which read faults first is the CD's order. */
+static void fault_order(uint32_t entry, uint32_t readable, uint32_t kind)
+{
+    uint32_t view = readable ? (uint32_t)(uintptr_t)no_access - readable : 0;
+
+    if (readable > 0x10)
+        *(uint32_t *)(uintptr_t)(view + 0x10) = kind;
+    G32(0x11a0) = view;
+    G32(0x119c) = (uint32_t)(uintptr_t)no_access + 0x100;
+    put(" %02x/%x/%u", entry, readable, kind);
+    in_window = 1;
+    regs_mark(fault_jb);
+    if (__builtin_setjmp(fault_jb) != 0)
+        regs_recover(fault_jb);
+    else if (entry == 0x60)
+        ((s1)SVC(0x60))(2);
+    else
+        ((s0)SVC(entry))();
+    in_window = 0;
+}
+
+/* Story 1.9j4: every early return of +0x30 34 38 4c 50 60, where the CD fixes all three registers; the script seldom or never reaches some. */
+static void early_returns(void)
+{
+    static const uint32_t sides[5][2] = { { 640, 640 }, { 800, 600 }, { 600, 800 }, { 0x12345, 0x1000 }, { 0x10800, 0x21000 } };    /* +0x30: equal, wider, narrower */
+    static uint8_t keep[GLOBAL_SIZE];
+    static uint32_t rec[0x100 / 4], view[8];
+    uint32_t i;
+
+    memcpy(keep, global, GLOBAL_SIZE);
+    memset(rec, 0, sizeof rec);
+    stopping = 1;
+    G32(0x1194) = (uint32_t)(uintptr_t)rec;
+    G32(0xdb8) = 0x2000;
+    for (i = 0; i < 5; i++) {
+        rec[0x84 / 4] = sides[i][0];
+        rec[0x88 / 4] = sides[i][1];
+        ((s0)SVC(0x30))();
+    }
+    G16(0x11b0) = 0;                            /* no track: the step passes over 3 */
+    for (i = 0; i < 9; i++) {                   /* no view; the map; five modes without a window; two with one that has no view */
+        view[4] = i == 1;
+        view[5] = i < 2 ? 2 : i - 2 < 5 ? i - 2 : i - 5;
+        G32(0x11a0) = i ? (uint32_t)(uintptr_t)view : 0;
+        G32(0x119c) = i < 7 ? 0 : (uint32_t)(uintptr_t)rec;
+        ((s0)SVC(0x34))();
+        ((s0)SVC(0x38))();
+        ((s1)SVC(0x60))(i);
+    }
+    ((s1)SVC(0x4c))(0);
+    ((s1)SVC(0x50))(0);
+    for (i = 1; i < 4; i++) {                   /* +0x4c: either flag; +0x50: not maximised */
+        rec[2] = i << 29;
+        ((s1)SVC(0x4c))((uint32_t)(uintptr_t)rec);
+        rec[2] &= ~0x20000000u;
+        ((s1)SVC(0x50))((uint32_t)(uintptr_t)rec);
+    }
+    ((s1)SVC(0x54))(0);
+    rec[2] = 0x40000000;                        /* no status line: +0x54 goes on into +0x4c, which declines */
+    ((s1)SVC(0x54))((uint32_t)(uintptr_t)rec);
+    ((s2)SVC(0x58))(0, 2);
+    ((s2)SVC(0x58))((uint32_t)(uintptr_t)rec, 2);
+    for (i = 0; i < 3; i++) {
+        static const uint32_t entries[3] = { 0x34, 0x38, 0x60 };
+
+        fault_order(entries[i], 0, 0);          /* no view: the record is not read */
+        fault_order(entries[i], 0x14, 1);       /* the map: nor here, nor the mode */
+        fault_order(entries[i], 0x10, 0);       /* the kind faults */
+        fault_order(entries[i], 0x14, 0);       /* the mode does, before the record; +0x60 has none, so the record */
+        fault_order(entries[i], 0x18, 0);       /* the record */
+    }
+    faulted = 0;
+    stopping = 0;
+    memcpy(global, keep, GLOBAL_SIZE);
+}
+
 static void run_side(struct side *s)
 {
     uint32_t i, nops;
@@ -2253,7 +2333,6 @@ static void run_side(struct side *s)
     s->chain14 = NULL;
     memcpy(s->image, s->pristine, IMAGE_SIZE);
     arena_used = 0;
-    regs_restart(scenario);
     memset(arena, 0, 0x100000);
     ngroups = 0;
     loaded = 0;
@@ -2264,8 +2343,11 @@ static void run_side(struct side *s)
     put("scenario %u stars %u/%#x\n", scenario, stars_there, stars_size);
     faulted = 0;
     in_window = 1;
+    regs_mark(fault_jb);
     if (__builtin_setjmp(fault_jb) == 0)
         ((void (*)(void))*(void **)(s->link + 4))();
+    else
+        regs_recover(fault_jb);
     in_window = 0;
     put_state();
     /* A fault is the sim's end: the scenario stops there. */
@@ -2273,8 +2355,11 @@ static void run_side(struct side *s)
     for (i = 0; i < nops && !faulted; i++) {
         op_number = i;
         in_window = 1;
+        regs_mark(fault_jb);
         if (__builtin_setjmp(fault_jb) == 0)
             op();
+        else
+            regs_recover(fault_jb);
         in_window = 0;
         put_state();
     }
@@ -2288,10 +2373,15 @@ static void run_side(struct side *s)
         set_kind((uint32_t)(uintptr_t)bare, 1);
         set_kind((uint32_t)(uintptr_t)rec, 1);
         put(" %u", view[4]);
+        put("\n#early returns:");
+        early_returns();
         put("\n#deinit:");
         in_window = 1;
+        regs_mark(fault_jb);
         if (__builtin_setjmp(fault_jb) == 0)
             ((void (*)(void))*(void **)(s->link + 8))();
+        else
+            regs_recover(fault_jb);
         in_window = 0;
         put_state();
     }
@@ -2368,11 +2458,17 @@ int main(int argc, char **argv)
     for (i = 0; cd_root[i]; i++)
         if (cd_root[i] == '/') cd_root[i] = '\\';
     AddVectoredExceptionHandler(1, on_vectored);
+    no_access = VirtualAlloc(NULL, 0x2000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (no_access == NULL || !VirtualProtect(no_access += 0x1000, 0x1000, PAGE_NOACCESS, &(DWORD){ 0 })) {
+        printf("no page to fault on\n");
+        return 2;
+    }
     if (getenv("WINDOW_NOFILTER") == NULL)
         SetUnhandledExceptionFilter(on_fault);
     load_cd_stars();
     build_stubs();
     load_util("UTIL_retail.dll");
+    regs_on_return = regs_seen;
     load_side(&retail, "WINDOW_retail.dll", "retail");
     load_side(&ours, "WINDOW_ours.dll", "ours");
 
@@ -2386,6 +2482,7 @@ int main(int argc, char **argv)
         run_side(&retail);
         counting = 0;
         run_side(&ours);
+        regs_compare();
         if (getenv("WINDOW_DUMP") != NULL) {
             FILE *f = fopen("window_retail.txt", "wb");
             fwrite(retail.transcript, 1, retail.length, f);
@@ -2404,7 +2501,7 @@ int main(int argc, char **argv)
             fflush(stdout);
         }
     }
-    differ += regs_report(0x90, (const uint8_t[]){ 0x04, 0x08, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x34, 0x38, 0x3c, 0x40, 0x44, 0x48, 0x4c, 0x50, 0x54, 0x58, 0x5c, 0x60, 0x64, 0x68, 0x6c, 0x70, 0x74, 0x78, 0x7c, 0x80, 0x84, 0x88, 0x8c }, 32);
+    differ += regs_report();
     printf("eax, ecx, edx and carry compared, retail/ours:");
     for (i = 0; i < 4; i++) {
         static const char *const paths[] = { "+0x20", "+0x5c no record", "+0x5c no view", "+0x5c a view" };

@@ -2,6 +2,7 @@
  * simulator's numeric imports are fixtures; no Windows imports are hooked.
  * The two DLLs own FS98MPCHAT in turn so each live WndProc is verified. */
 #include "argcount.h"
+#include "regslots.h"
 #include <windows.h>
 #include <richedit.h>
 #include <stdint.h>
@@ -122,7 +123,7 @@ static LONG WINAPI fault(EXCEPTION_POINTERS *exception)
 static void unknown(void) { fail("unexpected simulator service at %p", __builtin_return_address(0)); }
 static uint32_t SC host_module_enter(void *linkage, uint32_t *out)
 {
-    if (linkage != s_linkages[s_side]) fail("wrong module linkage");
+    if (linkage != (void *)GetProcAddress(s_modules[s_side], "Linkage")) fail("wrong module linkage");
     *out = (uint32_t)s_modules[s_side]; s_registrations++;
     log_call("module.enter\n"); return 0;
 }
@@ -166,7 +167,7 @@ static uint32_t SC host_dialog(uint32_t id, uint32_t parameter)
     if (id != 0xff00 || dialog->id != id || dialog->flags != 0xc || dialog[1].id || parameter || IsWindow(s_window))
         fail("invalid dialog registry request");
     log_call("dialog %x flags=%x\n", id, dialog->flags);
-    s_window = (HWND)dialog->create((uint32_t)s_main, parameter);
+    s_window = (HWND)regs_factory((uint32_t)dialog->create, (uint32_t)s_main, (void *)parameter);
     if (!IsWindow(s_window)) fail("factory returned no window (%lu)", GetLastError());
     ShowWindow(s_window, SW_SHOW); UpdateWindow(s_window); return 0;
 }
@@ -255,7 +256,7 @@ static void bind_module(uint32_t side)
     uint32_t index;
     if (!imports || !linkage || linkage->id != 0xffffffff || (uint8_t *)linkage != (uint8_t *)imports + 0x48)
         fail("not the reference MPCHAT ABI");
-    s_linkages[side] = linkage;
+    s_linkages[side] = regs_wrap("MPCHAT", linkage, sizeof(*linkage), (int)side);
     for (index = 0; index < 6; index++) {
         if (imports[index].id != ids[index]) fail("unexpected numeric import");
         if (index < 5) imports[index].link = tables[index];
@@ -595,6 +596,7 @@ int main(int argc, char **argv)
         for (s_case = 0; s_case < cases; s_case++) for (s_side = 0; s_side < 2; s_side++) {
             printf("MPCHAT UI cycle=%u case=%u side=%u\n", s_cycle, s_case, s_side);
             run_script();
+            if (s_side) regs_compare();
         }
         for (s_side = 0; s_side < 2; s_side++) {
             HMODULE remaining = 0;
@@ -606,5 +608,5 @@ int main(int argc, char **argv)
     DestroyWindow(s_main);
     printf("MPCHAT real USER32/GDI/RichEdit: %u scripts, %u checkpoints, 2 DLL load/unload cycles, 0 differ\n",
         cases * 2, s_comparisons);
-    return 0;
+    return regs_report() != 0;
 }

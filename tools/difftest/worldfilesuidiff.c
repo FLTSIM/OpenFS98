@@ -37,7 +37,7 @@ static HWND list_open(uint32_t id, void *descriptor)
     HWND window;
     const uint32_t slots[] = {4, 0x30, 0x8c, 0xc4, 0xd0};
     list_owner_pointer(factory);
-    window = (HWND)((uint32_t (SC *)(uint32_t, void *))factory)(0, descriptor);
+    window = world_call(factory, descriptor);
     if (!IsWindow(window)) { fprintf(stderr, "list fixture failed line=%u cycle=%u case=%u step=%u side=%u\n", __LINE__, s_list_cycle, s_case, s_list_step, s_side); exit(2); }
     world_pump(); object = world_object(window); vtable = PTR(object, 0);
     for (index = 0; index < sizeof(slots) / sizeof(slots[0]); ++index) list_owner_pointer(vtable[slots[index] / 4]);
@@ -351,6 +351,7 @@ int main(int argc, char **argv)
                     cycle,s_case,step,!!memcmp(&results[0],&results[1],sizeof(results[0])),!!strcmp(s_snapshots[0],s_snapshots[1]),!!strcmp(s_logs[0],s_logs[1]),
                     s_snapshots[0],s_logs[0],s_snapshots[1],s_logs[1]);return 1;
             }
+            regs_compare();
             ++comparisons;
         }
         for(s_side=0;s_side<2;++s_side){
@@ -360,6 +361,7 @@ int main(int argc, char **argv)
             if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,(const char *)modules[s_side],&s_current))return 2;
         }
     }
+    regs_compare();
     s_auxiliary=1;s_current=s_alerts;s_alert_linkage->deinit();FreeLibrary(s_alerts);
-    printf("World world-files native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return 0;
+    printf("World world-files native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return regs_report() != 0;
 }

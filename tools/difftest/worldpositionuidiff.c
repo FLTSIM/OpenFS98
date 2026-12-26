@@ -171,7 +171,7 @@ int main(int argc,char **argv)
             for(s_side=0;s_side<2;++s_side){
                 HWND window;void *object;void *factory;uint32_t focus,field;
                 s_position_step=step;s_current=modules[s_side];position_fixture();factory=(void *)world_factory(linkages[s_side],0x1308);position_owner(factory);
-                window=(HWND)((uint32_t (SC *)(uint32_t,void *))factory)(0,s_position_descriptor);
+                window=world_call(factory, s_position_descriptor);
                 if(!IsWindow(window))return 2;
                 world_pump();object=world_object(window);position_ownership(object);
                 if(!s_side&&U32(object,0x26e8)!=1)exit(2);
@@ -203,6 +203,7 @@ int main(int argc,char **argv)
                 fprintf(stderr,"POSITION UI DIFFER cycle=%u case=%u step=%u state=%d controls=%d callbacks=%d\nRETAIL:\n%s%sOURS:\n%s%s",cycle,s_case,step,
                     !!memcmp(&results[0],&results[1],sizeof(results[0])),!!strcmp(s_snapshots[0],s_snapshots[1]),!!strcmp(s_logs[0],s_logs[1]),s_snapshots[0],s_logs[0],s_snapshots[1],s_logs[1]);return 1;
             }
+            regs_compare();
             ++comparisons;
         }
         for(s_side=0;s_side<2;++s_side){s_current=modules[s_side];linkages[s_side]->deinit();linkages[s_side]->deinit();
@@ -211,6 +212,7 @@ int main(int argc,char **argv)
             if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,(const char *)modules[s_side],&s_current))return 2;
         }
     }
+    regs_compare();
     s_auxiliary=1;s_current=s_alerts;s_alert_linkage->deinit();FreeLibrary(s_alerts);
-    printf("World position native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return 0;
+    printf("World position native: %u pixel/state/callback pairs, %u witnesses, 2 unload cycles, 0 differ\n",comparisons,s_checks);return regs_report() != 0;
 }

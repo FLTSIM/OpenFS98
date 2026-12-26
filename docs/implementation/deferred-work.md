@@ -392,6 +392,16 @@
 - Evidence: the full queue passed 2026-12-23 (`/media/steve/Data/openfs98/p19g2p/run.zxStou`, seal `00cdeedd`); see the spec's Verification section.
 - `view_turned_cofactors` still carries EBX, ECX and EDX over `transform_pop`; that goes when the function itself is converted.
 
+## Story 1.9g2q1 (2026-12-22, code only)
+
+- source_spec: `docs/implementation/spec-1-9g2q1-g3d-strips-and-lights.md`
+- G3D-24: skip a strip's dashes at porting when the half width times 32 is 0 in 16 bits.
+- Not run yet: N=20000, the break suites through the real runner, flights and the full queue.
+- The callers of `table_point` and `table_outcode` in the tiles and grids (`op_grid`, `tile_grid`, `tile_out`, `tile_flat`, `op_tile`; g2r) still use the register model; `op_grid`, `tile_grid` and `tile_out` keep EDI over `table_outcode`.
+- Converting `transform_to`, `crossing`, `project`, `polygon_close` or the line code: keep their writes of `ebp` and `ebx`, or return the values; the strip's dash program passes them to a native callback.
+- The same slices (clip, polygon and line code) must remove the poison control's exemption for EBP and EBX bits 16-31 (`CARRY`, `STRIP_CARRY` and `table_point_strip` in `poison_turned.py`; user's decision of 2026-12-23, in the spec).
+- `IMPn(LINKAGE, off, ...)` in `g3d.c` reads the import cell twice and before the arguments; the CD reads it once, after them. Strips and lights use a local now. Left, all in `src/g3d/g3d.c`: 100 calls in 58 functions (HOST 26, FE 20, CHAIN 19, UTIL 16, HG2D 15, WINDOW 3, WEATHERM 1; 36 macros wrap them) and 5 direct `import_call(M32(HG2D + off), ..., HG2D)` (`+0x28`, `+0x38`, `+0x48`, `+0x50`, `+0x74`). It shows only if an argument's evaluation writes the cell. Fix: evaluate `m` once in the macro, then check each caller's argument order against the CD.
+
 ## Deferred from: FRAMELOCK +0x10 flag-word fix (2026-12-18)
 
 - source_spec: `docs/implementation/spec-framelock-linkage-flag-word.md`

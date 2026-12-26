@@ -623,7 +623,7 @@ static uint32_t rotate_row32(uint32_t globals, uint32_t row)
 
 /* 0x206e1411: halve each difference, then rotate using the 2.15 matrix.
  * Each output can alias scratch or coefficients used by later rows. */
-static flat_vertex transform_words(point_words words, uint32_t destination)
+static void transform_to(point_words words, uint32_t destination)
 {
     flat_vertex vertex = fixed_point(words);
     uint32_t keep_esi = esi, globals, row;
@@ -652,6 +652,11 @@ static flat_vertex transform_words(point_words words, uint32_t destination)
     eax = sar32(row, CL);
     M32(destination + 8) = eax;
     esi = keep_esi;
+}
+
+static flat_vertex transform_words(point_words words, uint32_t destination)
+{
+    transform_to(words, destination);
     return read_vertex(destination);
 }
 
@@ -5615,32 +5620,39 @@ static void op_reject_points(void)
     M32(PROGRAM_PC) = M8(V(0x207087f0)) == 0 ? cursor : target;
 }
 
+static uint32_t absolute(uint32_t value)
+{
+    return (int32_t)value < 0 ? 0u - value : value;
+}
+
+static void store_strip_point(uint32_t cell, point_words point)
+{
+    M16(V(cell)) = point.x;
+    M16(V(cell + 2)) = point.y;
+    M16(V(cell + 4)) = point.z;
+}
+
 /* 0x206f4820 -- 0x69 and 0x6b, a light: its first word's magnitude to
  * 0x20710aa4 and sign bit to 0x20710ab2, the rest to 0x20710abe..
  * 0x20710ac2; 0x20710aa8 cleared, and the shade for the sun's height
  * (GLOBAL +0xb2e, one's complement magnitude). */
 static void op_light(void)
 {
-    SET_AX(M16(esi + 2));
-    SET_BX(M16(esi + 4));
-    SET_CX(M16(esi + 6));
-    SET_DX(M16(esi + 8));
-    M16(V(0x20710aa4)) = AX;
-    SET_AX(AX & 0x8000);
-    if (AX != 0)
+    uint32_t program = esi;
+    uint16_t width = M16(program + 2);
+    point_words start = read_point_words(program + 4);
+    uint16_t sign = width & 0x8000;
+
+    M16(V(0x20710aa4)) = width;
+    if (sign != 0)
         M16(V(0x20710aa4)) = (uint16_t)-M16(V(0x20710aa4));
-    M16(V(0x20710ab2)) = AX;
-    M16(V(0x20710abe)) = BX;
-    M16(V(0x20710ac0)) = CX;
-    M16(V(0x20710ac2)) = DX;
-    esi += 0xa;
-    M32(V(0x206f9126)) = esi;
+    M16(V(0x20710ab2)) = sign;
+    store_strip_point(0x20710abe, start);
+    M32(PROGRAM_PC) = program + 0xa;
     M16(V(0x20710aa8)) = 0;
-    edi = G;
-    SET_AX(M16(edi + 0xb2e));
-    SET_DX((int16_t)AX < 0 ? 0xffff : 0);
-    SET_AX(AX ^ DX);
-    shade_colour();
+    uint16_t height = M16(G + 0xb2e), light = (int16_t)height < 0 ? (uint16_t)~height : height;
+
+    (void)shade_colour_core(light);
 }
 
 /* 0x206f4ed8 -- 0x6e, the same. */
@@ -7626,39 +7638,44 @@ static void op_mesh(void)
 
 /* ---- lights: .text+0x13ff0..+0x141fa ---------------------------------------------- */
 
-#define HG2D_LIGHT(rec, size, x, y) (eax = IMP4(HG2D, 0x84, rec, size, x, y))
+/* a light's word less an eye coordinate, read as two words, made positive */
+static uint32_t light_axis(uint16_t at, uint32_t eye)
+{
+    uint16_t low = M16(eye), high = M16(eye + 2);
+
+    return absolute(((uint32_t)at << 16) - ((uint32_t)high << 16 | low));
+}
 
 /* 0x206f514f -- the light's distance from the eye, roughly: each axis's
- * 16.16 difference from the eye made positive, the larger of x and z four
- * times over, the three summed and quartered; the integer word in bp. */
-static void light_distance(void)
+ * 16.16 difference from the eye made positive, the larger of x and z (by
+ * integer word, x when equal) four times over, the three summed and
+ * quartered; the integer word. */
+static uint16_t light_distance(uint32_t program)
 {
-    uint16_t keep_bx = BX, keep_cx = CX;
-    uint32_t a, b, sum;
+    uint16_t at = M16(program + 4);
+    uint32_t g = G;
+    uint32_t x = light_axis(at, g + 0xcdc);
 
-    edi = G;
-    a = ((uint32_t)M16(esi + 4) << 16) - M32(edi + 0xcdc);
-    if ((int32_t)a < 0)
-        a = (uint32_t)-(int32_t)a;
-    b = ((uint32_t)M16(esi + 8) << 16) - M32(edi + 0xce4);
-    if ((int32_t)b < 0)
-        b = (uint32_t)-(int32_t)b;
-    if ((b >> 16) > (a >> 16))                  /* cmp bp,ax / ja */
-        b <<= 2;
+    at = M16(program + 8);
+    uint32_t z = light_axis(at, g + 0xce4);
+
+    if ((z >> 16) > (x >> 16))                  /* cmp bp,ax / ja */
+        z <<= 2;
     else
-        a <<= 2;
-    sum = a + b;
-    b = ((uint32_t)M16(esi + 6) << 16) - M32(edi + 0xce0);
-    if ((int32_t)b < 0)
-        b = (uint32_t)-(int32_t)b;
-    sum += b;
-    sum = (uint32_t)((int32_t)sum >> 2);
-    SET_AX(sum >> 16);
-    SET_CX(sum);
-    SET_BP(AX);
-    SET_BX(b);
-    SET_CX(keep_cx);
-    SET_BX(keep_bx);
+        x <<= 2;
+    at = M16(program + 6);
+    uint32_t y = light_axis(at, g + 0xce0);
+
+    return (uint16_t)(sar32(x + z + y, 2) >> 16);
+}
+
+/* a projected word: at * the scale cell / divisor, plus the centre cell */
+static uint16_t light_screen(uint16_t at, uint32_t scale, uint16_t divisor, uint32_t centre)
+{
+    uint32_t product = (uint32_t)((int32_t)(int16_t)at * (int16_t)M16(V(scale)));
+    uint16_t quotient = fs98_idiv16((uint16_t)(product >> 16), (uint16_t)product, divisor, NULL);
+
+    return (uint16_t)(quotient + M16(V(centre)));
 }
 
 /* 0x206f4ff0 -- 0x28, a light of a size (the operand's high byte; none
@@ -7668,90 +7685,48 @@ static void light_distance(void)
  * kept round it and on past ten bytes. */
 static void op_light_point(void)
 {
-    uint32_t keep_pc = M32(V(0x206f9126));
+    uint32_t keep_pc = M32(PROGRAM_PC), program = esi;
+    uint8_t size = (uint8_t)(M16(program + 2) >> 8);
 
-    SET_AX(M16(esi + 2));
-    if (AH < 1)
+    if (size < 1)
         goto done;
-    M8(V(0x206fd19e)) = AH;
-    if (AH == 1) {
-        esi += 4;
-        edi = V(0x206f90c0);
-        flat_stream_point decoded = point_from_esi(esi, edi);
+    M8(V(0x206fd19e)) = size;
+    flat_stream_point decoded = point_from_esi(program + 4, V(0x206f90c0));
 
+    if (size == 1) {
         (void)point(decoded.vertex);
         goto done;
     }
-    {
-        uint32_t keep_esi = esi;
+    uint32_t view = M32(G + 0x1198);
 
-        esi += 4;
-        edi = V(0x206f90c0);
-        (void)point_from_esi(esi, edi);
-        esi = G;
-        esi = M32(esi + 0x1198);
-        ebx = M32(esi);
-        M16(V(0x206fd1bc)) = BX;
-        ebx = M32(esi + 4);
-        M16(V(0x206fd1b8)) = BX;
-        ebx = M32(esi + 8);
-        M16(V(0x206fd1be)) = BX;
-        ebx = M32(esi + 0xc);
-        M16(V(0x206fd1ba)) = BX;
-        esi = keep_esi;
-    }
-    SET_BX(M16(V(0x206f90c2)));
-    SET_CX(M16(V(0x206f90c6)));
-    SET_DX(M16(V(0x206f90ca)));
-    SET_BP(DX << 1);
-    SET_AX(BX);
-    SET_DX((int16_t)AX < 0 ? 0xffff : 0);
-    SET_AX(AX ^ DX);
-    if ((int16_t)AX >= (int16_t)BP)
+    M16(V(0x206fd1bc)) = (uint16_t)M32(view);
+    M16(V(0x206fd1b8)) = (uint16_t)M32(view + 4);
+    M16(V(0x206fd1be)) = (uint16_t)M32(view + 8);
+    M16(V(0x206fd1ba)) = (uint16_t)M32(view + 0xc);
+    uint16_t x = M16(V(0x206f90c2)), y = M16(V(0x206f90c6)), bound = (uint16_t)(M16(V(0x206f90ca)) << 1);
+
+    if ((int16_t)((int16_t)x < 0 ? ~x : x) >= (int16_t)bound || (int16_t)((int16_t)y < 0 ? ~y : y) >= (int16_t)bound)
         goto done;
-    SET_AX(CX);
-    SET_DX((int16_t)AX < 0 ? 0xffff : 0);
-    SET_AX(AX ^ DX);
-    if ((int16_t)AX >= (int16_t)BP)
-        goto done;
-    SET_BP(BP >> 1);
-    SET_BP(BP + 1);
-    {
-        int32_t t = (int32_t)(int16_t)BX * (int16_t)M16(V(0x206fd1bc));
+    uint16_t divisor = (uint16_t)((bound >> 1) + 1);
+    uint16_t screen_x = light_screen(x, 0x206fd1bc, divisor, 0x206fd1b8);
+    uint16_t screen_y = light_screen(y, 0x206fd1be, divisor, 0x206fd1ba);
+    uint16_t distance = light_distance(program);
 
-        SET_AX(t);
-        SET_DX((uint32_t)t >> 16);
-        idiv16(BP);
-        SET_BX(AX + M16(V(0x206fd1b8)));
-        t = (int32_t)(int16_t)CX * (int16_t)M16(V(0x206fd1be));
-        SET_AX(t);
-        SET_DX((uint32_t)t >> 16);
-        idiv16(BP);
-        SET_CX(AX + M16(V(0x206fd1ba)));
-    }
-    light_distance();
-    {
-        uint32_t p;
+    if (distance < 1)
+        distance = 1;
+    uint32_t scaled = fs98_div16(0, 0xc80, distance, NULL);
 
-        SET_AX(0xc80);
-        SET_DX(0);
-        if (BP < 1)                             /* cmp bp,1 / adc bp,dx */
-            SET_BP(BP + 1);
-        p = 0xc80 / BP;
-        SET_DX(0xc80 % BP);
-        SET_AX(p);
-        p = (uint32_t)AX * M16(V(0x206fd19e));
-        SET_AX(p >> 8);
-        SET_DX(p >> 16);
-        if ((int16_t)AX > 0x60)
-            SET_AX(0x60);
-    }
-    edi = G;
-    edi = M32(edi + 0x1194);
-    HG2D_LIGHT(edi, AX, BX, CX);
+    scaled *= M16(V(0x206fd19e));
+    uint16_t drawn = (uint16_t)(scaled >> 8);
+
+    if ((int16_t)drawn > 0x60)                  /* signed: 0x8000 and up are not capped */
+        drawn = 0x60;
+    uint32_t window = M32(G + 0x1194), hg2d = HG2D;     /* in retail's order, each once */
+
+    (void)IMP4(hg2d, 0x84, window, drawn, screen_x, screen_y);
 done:
-    M32(V(0x206f9126)) = keep_pc;
-    M32(V(0x206f9126)) += 0xa;
+    M32(PROGRAM_PC) = keep_pc;
+    M32(PROGRAM_PC) += 0xa;
 }
 
 
@@ -8237,372 +8212,299 @@ static void shadow_object_46(void)
  * 0x20710aa4 (0x20710aa6 the next end's), its sign at 0x20710ab2; the
  * light record 0x69 starts it. */
 
-#define UTIL_SQRT32(v) (eax = IMP1(UTIL, 0x1c, v))
-
-/* 0x206e3d04 -- the point (ax, bx, cx) as table point di. */
-static void table_point(void)
+/* 0x206e3d04 -- a point as table point `index`: its slot, with the shift the
+ * transform left at +0xd. */
+static uint32_t table_point(point_words words, uint16_t index)
 {
-    SET_DX(CX);
-    edi = DI;
-    edi <<= 4;
-    edi += M32(V(0x206f912a));
-    point_from_words();
-    SET_AL(M8(V(0x206f9122)));
-    M8(edi + 0xd) = AL;
+    uint32_t slot = ((uint32_t)index << 4) + M32(V(0x206f912a));
+
+    transform_to(words, slot);
+    M8(slot + 0xd) = M8(V(0x206f9122));
+    return slot;
 }
 
-/* 0x206e187f -- the outcode of the point at edi, five bits by adc as the
+/* 0x206e187f -- the outcode of the point in a slot, five bits by adc as the
  * fast routines' (x, y and z biased by 2^31 and compared unsigned). */
-static void table_outcode(void)
+static uint8_t table_outcode(uint32_t slot)
 {
-    flat_vertex vertex = read_vertex(edi);
+    flat_vertex vertex = read_vertex(slot);
 
-    SET_AX(fast_outcode(vertex.x, vertex.y, vertex.depth));
-    ebx = vertex.x + 0x80000000u;
-    ecx = vertex.y + 0x80000000u;
-    edx = 0x80000000u - vertex.depth;
-    ebp = vertex.depth - 1 + 0x80000000u;
+    return fast_outcode(vertex.x, vertex.y, vertex.depth);
 }
 
-/* 0x206f48c4 -- a rough length of (eax, ebx, ecx): the largest of the
- * magnitudes, half the next, a quarter the least. */
-static void rough_length(void)
+/* 0x206f48c4 -- a rough length: the largest of the magnitudes, half the
+ * next, a quarter the least.  Compared unsigned and shifted signed. */
+static uint32_t rough_length(flat_vertex difference)
 {
-    uint32_t t;
+    uint32_t a = absolute(difference.x), b = absolute(difference.y), c = absolute(difference.depth), t;
 
-    if ((int32_t)eax < 0) eax = (uint32_t)-(int32_t)eax;
-    if ((int32_t)ebx < 0) ebx = (uint32_t)-(int32_t)ebx;
-    if ((int32_t)ecx < 0) ecx = (uint32_t)-(int32_t)ecx;
-    if (eax < ecx) t = eax, eax = ecx, ecx = t;
-    if (eax <= ebx) t = eax, eax = ebx, ebx = t;
-    if (ecx <= ebx) t = ecx, ecx = ebx, ebx = t;
-    ecx = sar32(ecx, 1);
-    ebx = sar32(ebx, 2);
-    eax += ecx;
-    eax += ebx;
+    if (a < c) t = a, a = c, c = t;
+    if (a <= b) t = a, a = b, b = t;
+    if (c <= b) t = c, c = b, b = t;
+    return a + sar32(c, 1) + sar32(b, 2);
 }
 
-/* the square of the rough distance (its integer word) from the eye to the
- * point at words p */
-static uint32_t eye_distance_sq(uint32_t p)
+/* the square of the rough distance (its integer word) from the eye to a
+ * strip point's cells, the low dword */
+static uint32_t eye_distance_sq(uint32_t g, uint32_t cell)
 {
-    edi = G;
-    eax = ((uint32_t)(int32_t)(int16_t)M16(V(p)) << 16) - M32(edi + 0xcdc);
-    ebx = ((uint32_t)(int32_t)(int16_t)M16(V(p + 2)) << 16) - M32(edi + 0xce0);
-    ecx = ((uint32_t)(int32_t)(int16_t)M16(V(p + 4)) << 16) - M32(edi + 0xce4);
-    rough_length();
-    eax >>= 16;
-    {
-        uint64_t q = (uint64_t)eax * eax;
+    flat_vertex difference;
 
-        eax = (uint32_t)q;
-        edx = (uint32_t)(q >> 32);
-    }
-    return eax;
+    difference.x = (uint32_t)M16(V(cell)) << 16;
+    difference.x -= M32(g + 0xcdc);
+    difference.y = (uint32_t)M16(V(cell + 2)) << 16;
+    difference.y -= M32(g + 0xce0);
+    difference.depth = (uint32_t)M16(V(cell + 4)) << 16;
+    difference.depth -= M32(g + 0xce4);
+    uint32_t length = rough_length(difference) >> 16;
+
+    return length * length;
 }
 
-/* 0x206f4f06 -- a row of lights from table point ax to bx in cx steps
- * (each axis's difference over cx by idiv), the line colour 0xf011: cx - 1
- * points, the ends left out. */
+/* 0x206f4f06 -- a row of lights from one table point to another in `steps`
+ * steps (each axis's difference over them by idiv), the line colour 0xf011:
+ * steps - 1 points, the ends left out. */
 static void edge_lights(uint16_t first_index, uint16_t last_index, uint16_t steps)
 {
-    edi = G;
-    M32(edi + 0x2ec) = 0xf011;
+    M32(G + 0x2ec) = 0xf011;
     uint32_t first = M32(V(0x206f912a)) + (uint16_t)(first_index << 4);
     uint32_t last = M32(V(0x206f912a)) + ((uint32_t)last_index << 4);
     uint32_t remaining = steps;
-
-    esi = first;
-    ebx = last;
-    ecx = steps;
     uint32_t last_x = M32(last), first_x = M32(first);
     M32(V(0x206f90f8)) = row_delta(last_x, first_x, steps);
     uint32_t last_y = M32(last + 4), first_y = M32(first + 4);
     M32(V(0x206f90fc)) = row_delta(last_y, first_y, steps);
     uint32_t last_depth = M32(last + 8), first_depth = M32(first + 8);
     M32(V(0x206f9100)) = row_delta(last_depth, first_depth, steps);
-    flat_vertex current;
+    flat_vertex current = read_vertex(first);
 
-    current.x = M32(first);
-    current.y = M32(first + 4);
-    current.depth = M32(first + 8);
-    eax = current.x;
-    ebx = current.y;
-    edx = current.depth;
     store_flat(0x206f90c0, current);
-    ecx = --remaining;
+    remaining--;
     do {
         /* The strip computes all three sums before storing current XYZ. */
-        current.x = M32(V(0x206f90c0));
+        current = load_flat(0x206f90c0);
         current.x += M32(V(0x206f90f8));
-        current.y = M32(V(0x206f90c4));
         current.y += M32(V(0x206f90fc));
-        current.depth = M32(V(0x206f90c8));
         current.depth += M32(V(0x206f9100));
-        eax = current.x;
-        ebx = current.y;
-        edx = current.depth;
         store_flat(0x206f90c0, current);
         (void)point(current);
-        ecx = remaining;
-        ecx = --remaining;
-    } while (remaining != 0);
+    } while (--remaining != 0);
 }
 
+/* whether an eye coordinate is within `reach` of the span between the two
+ * ends' cells, both limits included */
+static int strip_beside(uint32_t eye, uint32_t last, uint32_t next, uint32_t reach)
+{
+    uint32_t low = (uint32_t)M16(V(last)) << 16, high = (uint32_t)M16(V(next)) << 16, t;
+
+    if ((int32_t)low >= (int32_t)high)
+        t = low, low = high, high = t;
+    return (int32_t)eye >= (int32_t)(low - reach) && (int32_t)eye <= (int32_t)(high + reach);
+}
+
+enum strip_form { STRIP_NOTHING, STRIP_LINE, STRIP_QUAD };
+
+/* How a segment is drawn (see strip_segment).  GLOBAL is read again after
+ * the transforms, which can write over its cell. */
+static enum strip_form strip_form(uint32_t g)
+{
+    if (M16(g + 0xd4d) >= 0x3a98)
+        return STRIP_LINE;
+    M8(V(0x20710aa0)) = 0xff;
+    uint8_t code = table_outcode(table_point(read_point_words(V(0x20710abe)), 0));
+
+    M8(V(0x20710aa0)) &= code;
+    code = table_outcode(table_point(read_point_words(V(0x20710ac4)), 1));
+    code &= M8(V(0x20710aa0));
+    M8(V(0x20710aa0)) = code;
+    if (code != 0)
+        return STRIP_NOTHING;
+    g = G;
+    uint32_t reach = (uint32_t)(int32_t)(int16_t)M16(V(0x20710aa4)) << 18;
+
+    if (strip_beside(M32(g + 0xcdc), 0x20710abe, 0x20710ac4, reach) &&
+        strip_beside(M32(g + 0xce4), 0x20710ac2, 0x20710ac8, reach))
+        return STRIP_QUAD;
+    uint32_t distance = eye_distance_sq(g, 0x20710abe);
+
+    if (distance < 0x200)
+        return STRIP_QUAD;
+    M32(V(0x20710ab4)) = distance;
+    distance = eye_distance_sq(g, 0x20710ac4);
+    if (distance < 0x200)
+        return STRIP_QUAD;
+    if (distance <= M32(V(0x20710ab4)))
+        M32(V(0x20710ab4)) = distance;
+    /* the low dword of the product only */
+    uint32_t product = (uint32_t)(int32_t)(int16_t)M16(g + 0xce2);
+
+    product *= M16(V(0x20710aa4));
+    uint32_t ratio = fs98_div32(product >> 16, product << 16, M32(V(0x20710ab4)), NULL);
+
+    return ratio >= 6 ? STRIP_QUAD : ratio >= 2 ? STRIP_LINE : STRIP_NOTHING;
+}
+
+/* a sine or cosine times a half width: the high word of twice the product */
+static uint16_t strip_offset(uint16_t ratio, uint16_t width)
+{
+    return (uint16_t)(((uint32_t)((int32_t)(int16_t)ratio * (int16_t)width) << 1) >> 16);
+}
+
+/* a corner as a table point: an end's point plus or minus its x and z offsets */
+static void strip_corner(uint32_t end, uint32_t offset, int plus, uint16_t index)
+{
+    point_words corner = read_point_words(V(end));
+    uint16_t x = M16(V(offset)), z = M16(V(offset + 2));
+
+    corner.x = (uint16_t)(plus ? corner.x + x : corner.x - x);
+    corner.z = (uint16_t)(plus ? corner.z + z : corner.z - z);
+    (void)table_point(corner, index);
+}
+
+static void strip_polygon(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+{
+    polygon_count();
+    indexed_flat_first(a);
+    (void)indexed_flat_next(b);
+    (void)indexed_flat_next(c);
+    (void)indexed_flat_next(d);
+    polygon_close();
+}
+
+/* 0x206f4b26 -- the segment as a quad: corners off each end at right angles
+ * to it (UTIL +0x3c and +0x2c), then the joint from the last segment's far
+ * corners, which this one's then replace (table points 4 and 5). */
+static void strip_quad(void)
+{
+    uint16_t x = M16(V(0x20710ac4)), z = M16(V(0x20710ac8));
+
+    x = (uint16_t)(x - M16(V(0x20710abe)));
+    z = (uint16_t)(z - M16(V(0x20710ac2)));
+    uint32_t util = UTIL;                       /* once for each call, as retail does */
+    uint16_t angle = (uint16_t)(IMP2(util, 0x3c, (uint32_t)x << 16, (uint32_t)z << 16) + 0x4000);
+
+    util = UTIL;
+    (void)IMP3(util, 0x2c, angle, V(0x206fd1d8), V(0x206fd1da));
+    uint16_t sine = M16(V(0x206fd1d8)), cosine = M16(V(0x206fd1da));
+
+    M16(V(0x20710aaa)) = strip_offset(sine, M16(V(0x20710aa4)));
+    M16(V(0x20710aac)) = strip_offset(cosine, M16(V(0x20710aa4)));
+    M16(V(0x20710aae)) = strip_offset(sine, M16(V(0x20710aa6)));
+    M16(V(0x20710ab0)) = strip_offset(cosine, M16(V(0x20710aa6)));
+    strip_corner(0x20710abe, 0x20710aaa, 0, 0);
+    strip_corner(0x20710abe, 0x20710aaa, 1, 1);
+    strip_corner(0x20710ac4, 0x20710aae, 1, 2);
+    strip_corner(0x20710ac4, 0x20710aae, 0, 3);
+    strip_polygon(0, 1, 2, 3);
+    if (M16(V(0x20710aa8)) != 0)
+        strip_polygon(4, 5, 0, 1);
+    M16(V(0x20710aa8)) = 1;
+    uint32_t table = M32(V(0x206f912a));
+
+    for (uint32_t i = 0; i < 8; i++)
+        M32(table + 0x40 + 4 * i) = M32(table + 0x20 + 4 * i);
+}
+
+/* 0x206f4d45 -- what lies on a segment drawn, unless GLOBAL +0x1172 bit 0, a
+ * negative width or GLOBAL +0x3c0 0xf00e: the dashes, one each 32 half
+ * widths (the program at 0x20710ab8, whose 0x35 reads the strip's own point
+ * and count cells), or in the edge-lights mode a row of lights along each
+ * edge, one each 4 half widths, more than two. */
+static void strip_marks(void)
+{
+    uint32_t g = G;
+
+    if ((M16(g + 0x1172) & 1) || M16(V(0x20710ab2)) != 0 || M32(g + 0x3c0) == 0xf00e)
+        return;
+    uint16_t lights = M16(V(0x20710aa2));       /* chosen before the import, as retail does */
+    uint16_t across = M16(V(0x20710abe)), along;
+
+    across = (uint16_t)(across - M16(V(0x20710ac4)));
+    along = M16(V(0x20710ac2));
+    along = (uint16_t)(along - M16(V(0x20710ac8)));
+    int32_t x = (int16_t)across, z = (int16_t)along;
+    edx = (uint32_t)(x * x) + (uint32_t)(z * z);        /* UTIL keeps it: its high half reaches the dash program */
+    uint32_t util = UTIL;
+    uint16_t length = (uint16_t)IMP1(util, 0x1c, edx);
+
+    if (lights == 0) {
+        /* RETAIL BUG (kept): G3D-24 -- a half width of 0, or a multiple of 0x800, divides by 0; the repaired
+         * quotient plus 1 is a count of 0, for which 0x35 draws about 2^32 points. */
+        uint16_t spacing = (uint16_t)(M16(V(0x20710aa4)) << 5), left;
+
+        M16(V(0x20710aca)) = (uint16_t)(fs98_div16(0, length, spacing, &left) + 1);
+        SET_BX(spacing), SET_DX(left);      /* a native callback in the dash program can read them */
+        ecx = 5;                /* the program's first opcode gets it; retail leaves its high half after a line */
+        run_nested(V(0x20710ab8), g);
+        return;
+    }
+    uint16_t spacing = (uint16_t)(M16(V(0x20710aa4)) << 2);
+    uint16_t steps = (uint16_t)(fs98_div16(0, length, spacing, NULL) + 1);
+
+    if (steps > 2) {
+        edge_lights(1, 2, steps);
+        edge_lights(0, 3, steps);
+    }
+}
 
 /* 0x206f48f0 -- a segment of the strip.  Outside the edge-lights mode
  * (0x20710aa2) the line colour from GLOBAL +0x3c0 and the shade from
  * +0xcc8.  Far off (the distance's top word 0x3a98 or more), a line;
  * both ends out of view on one side, nothing; the eye beside the segment
  * (within four half widths of its x and z ranges), near either end, or the
- * width over the nearer end's distance squared at 6 or more, a quad
- * (corners off each end at right angles to it, UTIL +0x3c and +0x2c), with
- * the joint to the last segment's far corners; at 2 to 6 a line; below 2
- * nothing.  Then, unless GLOBAL +0x1172 bit 0, a negative width or GLOBAL
- * +0x3c0 0xf00e: the dashes (the program at 0x20710ab8, one each 32 half
- * widths), or in the edge-lights mode a row of lights along each edge (one
- * each 4 half widths, more than two).  The next point becomes the last. */
+ * width over the nearer end's distance squared at 6 or more, a quad; at 2
+ * to 6 a line; below 2 nothing.  No line in the edge-lights mode.  Then the
+ * marks, and the next point becomes the last. */
 static void strip_segment(void)
 {
-    edi = G;
+    uint32_t g = G;
+
     if (M16(V(0x20710aa2)) == 0) {
-        M32(edi + 0x2ec) = M32(edi + 0x3c0);
-        M16(edi + 0xcc2) = M16(edi + 0xcc8);
+        M32(g + 0x2ec) = M32(g + 0x3c0);
+        M16(g + 0xcc2) = M16(g + 0xcc8);
     }
-    eax = 0;
-    ebx = 0;
-    ecx = M16(edi + 0xd4d);
-    if (ecx >= 0x3a98)
-        goto line;
-    M8(V(0x20710aa0)) = 0xff;
-    SET_AX(M16(V(0x20710abe)));
-    SET_BX(M16(V(0x20710ac0)));
-    SET_CX(M16(V(0x20710ac2)));
-    SET_DI(0);
-    table_point();
-    table_outcode();
-    M8(V(0x20710aa0)) &= AL;
-    SET_AX(M16(V(0x20710ac4)));
-    SET_BX(M16(V(0x20710ac6)));
-    SET_CX(M16(V(0x20710ac8)));
-    SET_DI(1);
-    table_point();
-    table_outcode();
-    M8(V(0x20710aa0)) &= AL;
-    if (M8(V(0x20710aa0)) != 0)
-        goto next;
-    edi = G;
-    {
-        int32_t w = (int32_t)(int16_t)M16(V(0x20710aa4)) << 18;
-        int32_t lo, hi, t;
-
-        lo = (int32_t)(int16_t)M16(V(0x20710abe)) << 16;
-        hi = (int32_t)(int16_t)M16(V(0x20710ac4)) << 16;
-        if (lo >= hi) t = lo, lo = hi, hi = t;
-        lo -= w, hi += w;
-        if ((int32_t)M32(edi + 0xcdc) >= lo && (int32_t)M32(edi + 0xcdc) <= hi) {
-            lo = (int32_t)(int16_t)M16(V(0x20710ac2)) << 16;
-            hi = (int32_t)(int16_t)M16(V(0x20710ac8)) << 16;
-            if (lo >= hi) t = lo, lo = hi, hi = t;
-            lo -= w, hi += w;
-            if ((int32_t)M32(edi + 0xce4) >= lo && (int32_t)M32(edi + 0xce4) <= hi)
-                goto quad;
-        }
+    switch (strip_form(g)) {
+    case STRIP_LINE:
+        if (M16(V(0x20710aa2)) != 0)
+            break;
+        (void)table_point(read_point_words(V(0x20710abe)), 0);
+        (void)table_point(read_point_words(V(0x20710ac4)), 1);
+        table_line(0, 1);
+        strip_marks();
+        break;
+    case STRIP_QUAD:
+        strip_quad();
+        strip_marks();
+        break;
+    case STRIP_NOTHING:
+        break;
     }
-    if (eye_distance_sq(0x20710abe) < 0x200)
-        goto quad;
-    M32(V(0x20710ab4)) = eax;
-    if (eye_distance_sq(0x20710ac4) < 0x200)
-        goto quad;
-    if (eax <= M32(V(0x20710ab4)))
-        M32(V(0x20710ab4)) = eax;
-    {
-        uint64_t p, n;
+    store_strip_point(0x20710abe, read_point_words(V(0x20710ac4)));
+}
 
-        ebx = (uint32_t)(int32_t)(int16_t)M16(edi + 0xce2);
-        eax = M16(V(0x20710aa4));
-        p = (uint64_t)eax * ebx;
-        eax = (uint32_t)p;
-        n = (uint64_t)eax << 16;
-        eax = (uint32_t)n;
-        edx = (uint32_t)(n >> 32);
-        ecx = eax;
-        ebx = edx;
-        div32(M32(V(0x20710ab4)));
-    }
-    if (eax >= 6)
-        goto quad;
-    if (eax >= 2)
-        goto line;
-    goto next;
-line:
-    if (M16(V(0x20710aa2)) != 0)
-        goto next;
-    SET_AX(M16(V(0x20710abe)));
-    SET_BX(M16(V(0x20710ac0)));
-    SET_CX(M16(V(0x20710ac2)));
-    SET_DI(0);
-    table_point();
-    SET_AX(M16(V(0x20710ac4)));
-    SET_BX(M16(V(0x20710ac6)));
-    SET_CX(M16(V(0x20710ac8)));
-    edi = 1;
-    table_point();
-    eax = 0;
-    ebx = 1;
-    table_line(0, 1);
-    goto marks;
-quad:
-    {
-        uint32_t i;
-
-        SET_AX(M16(V(0x20710ac4)) - M16(V(0x20710abe)));
-        SET_CX(M16(V(0x20710ac8)) - M16(V(0x20710ac2)));
-        eax <<= 16;
-        ecx <<= 16;
-        UTIL_ATAN2(eax, ecx);
-        SET_AX(AX + 0x4000);
-        SET_BX(AX);
-        UTIL_SINCOS(BX, V(0x206fd1d8), V(0x206fd1da));
-        SET_AX(M16(V(0x206fd1d8)));
-        SET_CX(M16(V(0x206fd1da)));
-        SET_BX(AX);
-        M16(V(0x20710aaa)) = (uint16_t)((((int32_t)(int16_t)BX * (int16_t)M16(V(0x20710aa4))) << 1) >> 16);
-        M16(V(0x20710aac)) = (uint16_t)((((int32_t)(int16_t)CX * (int16_t)M16(V(0x20710aa4))) << 1) >> 16);
-        M16(V(0x20710aae)) = (uint16_t)((((int32_t)(int16_t)BX * (int16_t)M16(V(0x20710aa6))) << 1) >> 16);
-        M16(V(0x20710ab0)) = (uint16_t)((((int32_t)(int16_t)CX * (int16_t)M16(V(0x20710aa6))) << 1) >> 16);
-        for (i = 0; i < 4; i++) {
-            uint32_t at = i < 2 ? 0x20710abe : 0x20710ac4;
-            uint32_t off = i < 2 ? 0x20710aaa : 0x20710aae;
-            int plus = i == 1 || i == 2;
-
-            SET_AX(M16(V(at)));
-            SET_BX(M16(V(at + 2)));
-            SET_CX(M16(V(at + 4)));
-            SET_AX(plus ? AX + M16(V(off)) : AX - M16(V(off)));
-            SET_CX(plus ? CX + M16(V(off + 2)) : CX - M16(V(off + 2)));
-            SET_DI(i);
-            table_point();
-        }
-        polygon_count();
-        eax = 0;
-        table_first();
-        eax = 1;
-        table_next();
-        eax = 2;
-        table_next();
-        eax = 3;
-        table_next();
-        polygon_close();
-        if (M16(V(0x20710aa8)) != 0) {
-            polygon_count();
-            eax = 4;
-            table_first();
-            eax = 5;
-            table_next();
-            eax = 0;
-            table_next();
-            eax = 1;
-            table_next();
-            polygon_close();
-        }
-        M16(V(0x20710aa8)) = 1;
-        esi = M32(V(0x206f912a));
-        edi = esi;
-        esi += 0x20;
-        edi += 0x40;
-        for (i = 0; i < 8; i++)
-            M32(edi + 4 * i) = M32(esi + 4 * i);
-        esi += 0x20;
-        edi += 0x20;
-        ecx = 0;
-    }
-marks:
-    edi = G;
-    if ((M16(edi + 0x1172) & 1) || M16(V(0x20710ab2)) != 0 || M32(edi + 0x3c0) == 0xf00e)
-        goto next;
-    {
-        int32_t dx_ = (int16_t)(M16(V(0x20710abe)) - M16(V(0x20710ac4)));
-        int32_t dz_ = (int16_t)(M16(V(0x20710ac2)) - M16(V(0x20710ac8)));
-        uint32_t sum = (uint32_t)(dx_ * dx_) + (uint32_t)(dz_ * dz_);
-
-        edx = sum;
-        UTIL_SQRT32(edx);
-        SET_DX(0);
-        if (M16(V(0x20710aa2)) == 0) {
-            uint32_t q;
-
-            SET_CX(5);
-            SET_BX(M16(V(0x20710aa4)) << CL);
-            q = (uint32_t)AX;
-            if (BX == 0) {
-                SET_AX(0xffff);
-                SET_DX(0xffff);
-            } else {
-                SET_DX(q % BX);
-                SET_AX(q / BX);
-            }
-            SET_AX(AX + 1);
-            M16(V(0x20710aca)) = AX;
-            {
-                uint32_t keep = M32(V(0x206f9126));
-
-                M32(V(0x206f9126)) = V(0x20710ab8);
-                interpret();
-                M32(V(0x206f9126)) = keep;
-            }
-        } else {
-            uint32_t q;
-
-            SET_CX(2);
-            SET_BX(M16(V(0x20710aa4)) << CL);
-            q = (uint32_t)AX;
-            if (BX == 0) {
-                SET_AX(0xffff);
-                SET_DX(0xffff);
-            } else {
-                SET_DX(q % BX);
-                SET_AX(q / BX);
-            }
-            SET_AX(AX + 1);
-            SET_CX(AX);
-            if (CX > 2) {
-                uint16_t c = CX;
-
-                SET_AX(1);
-                SET_BX(2);
-                edge_lights(AX, BX, CX);
-                SET_CX(c);
-                SET_AX(0);
-                SET_BX(3);
-                edge_lights(AX, BX, CX);
-            }
-        }
-    }
-next:
-    M16(V(0x20710abe)) = M16(V(0x20710ac4));
-    M16(V(0x20710ac0)) = M16(V(0x20710ac6));
-    M16(V(0x20710ac2)) = M16(V(0x20710ac8));
+/* The next end's half width and point, every operand loaded before the first
+ * store as retail does: the program can lie on these cells. */
+static void strip_to(uint16_t width, point_words next, uint32_t successor)
+{
+    M16(V(0x20710aa6)) = width;
+    store_strip_point(0x20710ac4, next);
+    M32(PROGRAM_PC) = successor;
+    strip_segment();
 }
 
 /* 0x206f4888 -- 0x6a and 0x6c, the strip's next point at the same width. */
 static void op_strip_next(void)
 {
-    SET_AX(M16(V(0x20710aa4)));
-    M16(V(0x20710aa6)) = AX;
-    M16(V(0x20710ac4)) = M16(esi + 2);
-    M16(V(0x20710ac6)) = M16(esi + 4);
-    M16(V(0x20710ac8)) = M16(esi + 6);
-    esi += 8;
-    M32(V(0x206f9126)) = esi;
-    strip_segment();
+    uint32_t program = esi;
+    uint16_t width = M16(V(0x20710aa4));
+
+    strip_to(width, read_point_words(program + 2), program + 8);
 }
 
 /* 0x206f4ede -- 0x6f, the same as edge lights (the line colour 0xf011). */
 static void op_strip_lights(void)
 {
-    edi = G;
-    M32(edi + 0x2ec) = 0xf011;
+    M32(G + 0x2ec) = 0xf011;
     M16(V(0x20710aa2)) = 1;
     op_strip_next();
     M16(V(0x20710aa2)) = 0;
@@ -8611,13 +8513,10 @@ static void op_strip_lights(void)
 /* 0x206f4fb4 -- 0x78 and 0x79, the next point with its own width. */
 static void op_strip_width(void)
 {
-    M16(V(0x20710aa6)) = M16(esi + 2);
-    M16(V(0x20710ac4)) = M16(esi + 4);
-    M16(V(0x20710ac6)) = M16(esi + 6);
-    M16(V(0x20710ac8)) = M16(esi + 8);
-    esi += 0xa;
-    M32(V(0x206f9126)) = esi;
-    strip_segment();
+    uint32_t program = esi;
+    uint16_t width = M16(program + 2);
+
+    strip_to(width, read_point_words(program + 4), program + 0xa);
 }
 
 
@@ -10449,7 +10348,7 @@ static void op_grid(void)
         SET_DX(M16(V(0x206f91f1)) + (i & 2 ? M16(V(0x206fd938)) : 0));
         point_from_words();
         esi = s;
-        table_outcode();
+        SET_AX(table_outcode(edi));
         M8(V(0x206fdc0a)) &= AL;
         M8(V(0x206fdc0c)) |= AL;
         SET_AL(M8(V(0x206f9122)));
@@ -12301,7 +12200,7 @@ static void tile_grid(void)
         SET_BX(M16(V(i < 4 ? 0x206fdbf8 : 0x206fdbfa)));
         SET_DX(M16(V(0x206f91f1)) + (i & 2 ? M16(V(0x206fd938)) : 0));
         point_from_words();
-        table_outcode();
+        SET_AX(table_outcode(edi));
         M8(V(0x206fdc0a)) &= AL;
         M8(V(0x206fdc0c)) |= AL;
         SET_AL(M8(V(0x206f9122)));
@@ -12627,22 +12526,22 @@ static void tile_flat(void)
     SET_BX(0);
     SET_CX(M16(V(0x206f91f1)));
     SET_DI(0);
-    table_point();
+    (void)table_point((point_words){AX, BX, CX}, DI);
     SET_AX(M16(V(0x206f91ef)) + M16(V(0x206fdc1f)));
     SET_BX(0);
     SET_CX(M16(V(0x206f91f1)));
     SET_DI(1);
-    table_point();
+    (void)table_point((point_words){AX, BX, CX}, DI);
     SET_AX(M16(V(0x206f91ef)) + M16(V(0x206fdc1f)));
     SET_BX(0);
     SET_CX(M16(V(0x206f91f1)) + M16(V(0x206fdc23)));
     SET_DI(2);
-    table_point();
+    (void)table_point((point_words){AX, BX, CX}, DI);
     SET_AX(M16(V(0x206f91ef)));
     SET_BX(0);
     SET_CX(M16(V(0x206f91f1)) + M16(V(0x206fdc23)));
     SET_DI(3);
-    table_point();
+    (void)table_point((point_words){AX, BX, CX}, DI);
     polygon_restart();
     eax = 0;
     table_first();
@@ -12740,7 +12639,7 @@ static int tile_out(void)
     for (i = 0; i < 4; i++) {
         if (i)
             edi += 0x10;
-        table_outcode();
+        SET_AX(table_outcode(edi));
         M8(V(0x206fdc0a)) &= AL;
         if (M8(V(0x206fdc0a)) == 0)
             return 0;
@@ -13359,22 +13258,22 @@ static void op_tile(void)
     SET_BX(0);
     SET_CX(M16(V(0x206f91f1)));
     SET_DI(0);
-    table_point();
+    (void)table_point((point_words){AX, BX, CX}, DI);
     SET_AX(M16(V(0x206f91ef)) + M16(V(0x206fdc1f)));
     SET_BX(0);
     SET_CX(M16(V(0x206f91f1)) + M16(V(0x206fdc23)));
     SET_DI(1);
-    table_point();
+    (void)table_point((point_words){AX, BX, CX}, DI);
     SET_AX(M16(V(0x206f91ef)));
     SET_BX(0);
     SET_CX(M16(V(0x206f91f1)) + M16(V(0x206fdc23)));
     SET_DI(2);
-    table_point();
+    (void)table_point((point_words){AX, BX, CX}, DI);
     SET_AX(M16(V(0x206f91ef)));
     SET_BX(0);
     SET_CX(M16(V(0x206f91f1)));
     SET_DI(3);
-    table_point();
+    (void)table_point((point_words){AX, BX, CX}, DI);
     switch (M8(V(0x206fdc1e))) {
     case 0x11:
     case 0x55:

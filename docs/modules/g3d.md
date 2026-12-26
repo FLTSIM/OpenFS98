@@ -283,6 +283,44 @@ Kept on purpose, because a nested program or an overlapping record can see it:
   program counter alone.
 - The shadow's sun vector is never seeded or put back: G3D-23.
 
+### Strips and sized lights (Story 1.9g2q1)
+
+The strips (`0x69` to `0x6c`, `0x6e`, `0x6f`, `0x78`, `0x79`), the sized light
+(`0x28`) and the two table-point helpers they share pass C values instead of
+register-model globals. The dash program gets BX and DX as well as ECX (below).
+
+| CD | Ours | Form |
+| --- | --- | --- |
+| `206e3d04` | `table_point` | `uint32_t table_point(point_words words, uint16_t index)`, the slot's address |
+| `206e187f` | `table_outcode` | `uint8_t table_outcode(uint32_t slot)` |
+| `206f48f0` | `strip_segment` | with `strip_form` (nothing, a line or a quad), `strip_quad` and `strip_marks` |
+| `206f48c4` | `rough_length` | `uint32_t rough_length(flat_vertex difference)` |
+| `206f4f06` | `edge_lights` | two word indices and the steps |
+| `206f514f` | `light_distance` | `uint16_t light_distance(uint32_t program)` |
+
+Kept on purpose, because the dash program at `20710ab8` or an overlapping
+program can see it:
+
+- GLOBAL is read at the start of a segment for the colour, the shade and
+  `+0xd4d`, and again after the two transforms for the near box, the distances
+  and `+0xce2`: the point table can lie on the pointer.
+- The operands of `0x6a`, `0x6c`, `0x78` and `0x79` are all loaded before the
+  first store, as on the CD. Before this slice they were stored one by one.
+- The dash count is stored at `20710aca` before the dash program runs, and the
+  next point becomes the last one after it: the program's `0x35` reads those
+  cells.
+- The dash program gets 5 in ECX and GLOBAL as its destination. After a line
+  the CD's ECX has the line code's leftover in bits 16 to 31; ours has 0 there
+  (decided 2026-12-21). The built-in program, `0x51`, `0x35`, `0x22`, reads
+  no register, but a program that overwrites it (`0x0e` with index `0x1779`
+  can) may call a native `0x8c`, and every opcode of a nested program starts
+  with its registers. So BX is the spacing, and EDX the squared length's high
+  half over the divide's remainder. The high half of EBX and all of EBP are
+  what the last polygon or line left, on the CD and here: they equal the CD
+  while `transform_to`, `crossing`, `project` and `polygon_close` keep writing
+  `ebx` and `ebp`. No register reaches the opcode after a strip.
+- A half width of 0, or a multiple of `0x800`, still gives a count of 0: G3D-24.
+
 ## Retail behaviour worth knowing
 
 - **Three opcodes hang**: `0x01`, `0x4b` and `0x59` are a bare `ret` that

@@ -1703,7 +1703,8 @@ def transform_entries(source_text):
     add("colour-snapshot-xyz", "op_colour_point", before, after)
 
     owner_start = source_text.index("static " + ("uint32_t" if explicit else "void") + " rotate_row32(")
-    reader = "static flat_vertex transform_words(" if explicit else "static void point_from_words(void)"
+    reader = "static void transform_to(" if "static void transform_to(" in source_text else \
+             "static flat_vertex transform_words(" if explicit else "static void point_from_words(void)"
     owner_end = source_text.index("\n}", source_text.index(reader, owner_start)) + 2
     before = source_text[owner_start:owner_end]
     after = before.replace("uint32_t row)" if explicit else "uint32_t m2)",
@@ -2339,12 +2340,142 @@ G2P_ROWS = [
     ("vec-magnitude", "L", r"shadow4[16]-vector-magnitude\S* \S+ \d+ i91f3:"),
     ("obj46-restore", "L", r"shadow46-\S+ end \d+ [gh]cdc:"), ("nested-destination", "L", r"call\S+ e25c0 \d+ ledi:"),
 ]
-POSITION_D = frozenset(name for name, lane, _ in POSITION_ROWS + G2O_ROWS + G2P_ROWS if lane == "D")
-POSITION_WITNESS = {name: witness for name, _, witness in POSITION_ROWS + G2O_ROWS + G2P_ROWS}
+
+
+# ---- the strips and the sized lights (g2q1) ----------------------------------------------
+# Typed in the candidate, which G2Q1_TYPED marks; every row has both forms and the same witness, a changed value in the
+# companion lane, where each of these paths has a vector of its own.
+G2Q1_TYPED = "static uint8_t table_outcode(uint32_t slot)"
+_G2Q1_SHARED = {
+    "strip-marks-negative": ("M16(V(0x20710ab2)) != 0 || ", ""),
+    "strip-joint-flag": ("    M16(V(0x20710aa8)) = 1;", "    M16(V(0x20710aa8)) = 0;"),
+    "strip-lights-first": ("(uint16_t)(first_index << 4)", "((uint32_t)first_index << 4)"),
+}
+G2Q1_CANDIDATE_EDITS = {
+    **_G2Q1_SHARED,
+    "light-size-word": (" *= M16(V(0x206fd19e));", " *= M8(V(0x206fd19e));"),
+    "strip-global-late": ("    g = G;\n    uint32_t reach", "    uint32_t reach"),
+    "strip-global-early": ("switch (strip_form(g))", "switch (strip_form(G))"),
+    "strip-far-3a98": ("M16(g + 0xd4d) >= 0x3a98)", "M16(g + 0xd4d) > 0x3a98)"),
+    "strip-near-shift": ("M16(V(0x20710aa4)) << 18;", "M16(V(0x20710aa4)) << 17;"),
+    "strip-near-inclusive": ("(int32_t)eye >= (int32_t)(low - reach)", "(int32_t)eye > (int32_t)(low - reach)"),
+    "strip-first-late": ("    M32(V(0x20710ab4)) = distance;\n"
+                         "    distance = eye_distance_sq(g, 0x20710ac4);\n"
+                         "    if (distance < 0x200)\n        return STRIP_QUAD;\n",
+                         "    uint32_t first = distance;\n"
+                         "    distance = eye_distance_sq(g, 0x20710ac4);\n"
+                         "    if (distance < 0x200)\n        return STRIP_QUAD;\n"
+                         "    M32(V(0x20710ab4)) = first;\n"),
+    "strip-ratio-signed": ("(uint32_t)(int32_t)(int16_t)M16(g + 0xce2)", "M16(g + 0xce2)"),
+    "strip-ratio-6": ("ratio >= 6 ?", "ratio > 6 ?"),
+    "strip-ratio-2": ("ratio >= 2 ?", "ratio > 2 ?"),
+    "strip-offset-axis": ("M16(V(0x20710aaa)) = strip_offset(sine,", "M16(V(0x20710aaa)) = strip_offset(cosine,"),
+    "strip-corner-order": ("strip_corner(0x20710ac4, 0x20710aae, 1, 2);\n    strip_corner(0x20710ac4, 0x20710aae, 0, 3);",
+                           "strip_corner(0x20710ac4, 0x20710aae, 0, 2);\n    strip_corner(0x20710ac4, 0x20710aae, 1, 3);"),
+    "strip-joint-order": ("strip_polygon(4, 5, 0, 1);", "strip_polygon(5, 4, 0, 1);"),
+    "strip-joint-copy": ("= M32(table + 0x20 + 4 * i);", "= M32(table + 4 * i);"),
+    "strip-marks-f00e": ("M32(g + 0x3c0) == 0xf00e)\n        return;", "M16(g + 0x3c0) == 0xf00e)\n        return;"),
+    "strip-dash-shift": ("M16(V(0x20710aa4)) << 5), left;", "M16(V(0x20710aa4)) << 4), left;"),
+    "strip-dash-count": ("spacing, &left) + 1);", "spacing, &left) + 2);"),
+    "strip-dash-bx": ("        SET_BX(spacing), SET_DX(left);", "        SET_DX(left);"),
+    "strip-dash-dx": ("        SET_BX(spacing), SET_DX(left);", "        SET_BX(spacing);"),
+    "strip-dash-ecx": ("        ecx = 5;", "        ecx = 6;"),
+    "strip-dash-edi": ("run_nested(V(0x20710ab8), g);", "run_nested(V(0x20710ab8), g + 4);"),
+    "strip-end-early": ("        run_nested(V(0x20710ab8), g);",
+                        "        store_strip_point(0x20710abe, read_point_words(V(0x20710ac4)));\n"
+                        "        run_nested(V(0x20710ab8), g);"),
+    "strip-lights-steps": ("    if (steps > 2) {", "    if (steps > 1) {"),
+    "light-pc": ("    M32(PROGRAM_PC) += 0xa;", "    M32(PROGRAM_PC) += 8;"),
+    "light-cap-signed": ("if ((int16_t)drawn > 0x60)", "if (drawn > 0x60)"),
+    "light-axis-tie": ("if ((z >> 16) > (x >> 16))", "if ((z >> 16) >= (x >> 16))"),
+}
+_STRIP_ENDS = '''    M8(V(0x20710aa0)) = 0xff;
+    SET_AX(M16(V(0x20710abe)));
+    SET_BX(M16(V(0x20710ac0)));
+    SET_CX(M16(V(0x20710ac2)));
+    SET_DI(0);
+    table_point();
+    table_outcode();
+    M8(V(0x20710aa0)) &= AL;
+    SET_AX(M16(V(0x20710ac4)));
+    SET_BX(M16(V(0x20710ac6)));
+    SET_CX(M16(V(0x20710ac8)));
+    SET_DI(1);
+    table_point();
+    table_outcode();
+    M8(V(0x20710aa0)) &= AL;
+    if (M8(V(0x20710aa0)) != 0)
+        goto next;
+'''
+G2Q1_BASELINE_EDITS = {
+    **_G2Q1_SHARED,
+    "light-size-word": (" * M16(V(0x206fd19e));", " * M8(V(0x206fd19e));"),
+    "strip-global-early": ("ecx = M16(edi + 0xd4d);", "ecx = M16(G + 0xd4d);"),
+    # the pointer from before the transforms: put back in its cell, which each routine here reads for itself
+    "strip-global-late": (_STRIP_ENDS + "    edi = G;\n", "    uint32_t stale = G;\n" + _STRIP_ENDS +
+                          "    M32(V(0x206f900c)) = stale;\n    edi = G;\n"),
+    "strip-far-3a98": ("if (ecx >= 0x3a98)", "if (ecx > 0x3a98)"),
+    "strip-near-shift": ("M16(V(0x20710aa4)) << 18;", "M16(V(0x20710aa4)) << 17;"),
+    "strip-near-inclusive": ("if ((int32_t)M32(edi + 0xcdc) >= lo &&", "if ((int32_t)M32(edi + 0xcdc) > lo &&"),
+    "strip-first-late": ("    M32(V(0x20710ab4)) = eax;\n    if (eye_distance_sq(0x20710ac4) < 0x200)\n        goto quad;\n",
+                         "    uint32_t first = eax;\n    if (eye_distance_sq(0x20710ac4) < 0x200)\n        goto quad;\n"
+                         "    M32(V(0x20710ab4)) = first;\n"),
+    "strip-ratio-signed": ("ebx = (uint32_t)(int32_t)(int16_t)M16(edi + 0xce2);", "ebx = M16(edi + 0xce2);"),
+    "strip-ratio-6": ("    if (eax >= 6)\n        goto quad;", "    if (eax > 6)\n        goto quad;"),
+    "strip-ratio-2": ("    if (eax >= 2)\n        goto line;", "    if (eax > 2)\n        goto line;"),
+    "strip-offset-axis": ("M16(V(0x20710aaa)) = (uint16_t)((((int32_t)(int16_t)BX",
+                          "M16(V(0x20710aaa)) = (uint16_t)((((int32_t)(int16_t)CX"),
+    "strip-corner-order": ("int plus = i == 1 || i == 2;", "int plus = i == 1 || i == 3;"),
+    "strip-joint-order": ("            eax = 4;\n            table_first();\n            eax = 5;",
+                          "            eax = 5;\n            table_first();\n            eax = 4;"),
+    "strip-joint-copy": ("            M32(edi + 4 * i) = M32(esi + 4 * i);\n        esi += 0x20;",
+                         "            M32(edi + 4 * i) = M32(esi - 0x20 + 4 * i);\n        esi += 0x20;"),
+    "strip-marks-f00e": ("M32(edi + 0x3c0) == 0xf00e)\n        goto next;", "M16(edi + 0x3c0) == 0xf00e)\n        goto next;"),
+    "strip-dash-shift": ("SET_CX(5);\n            SET_BX(M16(V(0x20710aa4)) << CL);",
+                         "SET_CX(5);\n            SET_BX(M16(V(0x20710aa4)) << 4);"),
+    "strip-dash-count": ("SET_AX(AX + 1);\n            M16(V(0x20710aca)) = AX;",
+                         "SET_AX(AX + 2);\n            M16(V(0x20710aca)) = AX;"),
+    "strip-dash-ecx": ("                M32(V(0x206f9126)) = V(0x20710ab8);",
+                       "                SET_CX(6);\n                M32(V(0x206f9126)) = V(0x20710ab8);"),
+    "strip-dash-bx": ("                M32(V(0x206f9126)) = V(0x20710ab8);",
+                      "                SET_BX(0);\n                M32(V(0x206f9126)) = V(0x20710ab8);"),
+    "strip-dash-dx": ("                M32(V(0x206f9126)) = V(0x20710ab8);",
+                      "                SET_DX(0);\n                M32(V(0x206f9126)) = V(0x20710ab8);"),
+    "strip-dash-edi": ("                M32(V(0x206f9126)) = V(0x20710ab8);",
+                       "                edi += 4;\n                M32(V(0x206f9126)) = V(0x20710ab8);"),
+    "strip-end-early": ("                M32(V(0x206f9126)) = V(0x20710ab8);",
+                        "                M16(V(0x20710abe)) = M16(V(0x20710ac4)), M16(V(0x20710ac0)) = M16(V(0x20710ac6));\n"
+                        "                M16(V(0x20710ac2)) = M16(V(0x20710ac8));\n"
+                        "                M32(V(0x206f9126)) = V(0x20710ab8);"),
+    "strip-lights-steps": ("            if (CX > 2) {", "            if (CX > 1) {"),
+    "light-pc": ("static void op_light_point(void)\n{\n    uint32_t keep_pc = M32(V(0x206f9126));",
+                 "static void op_light_point(void)\n{\n    uint32_t keep_pc = M32(V(0x206f9126)) - 2;"),
+    "light-cap-signed": ("if ((int16_t)AX > 0x60)", "if (AX > 0x60)"),
+    "light-axis-tie": ("if ((b >> 16) > (a >> 16))", "if ((b >> 16) >= (a >> 16))"),
+}
+G2Q1_ROWS = [
+    ("strip-far-3a98", "L", r"far-3a98 end 0 path:"), ("strip-near-shift", "L", r"box-\S+ f4b26 0 id0aa0:"),
+    ("strip-near-inclusive", "L", r"box-x-low f4b26 0 id0aa0:"), ("strip-first-late", "L", r"next-16 f4b26 0 id0aa0:"),
+    ("strip-ratio-signed", "L", r"ratio-negative f4ab9 0 leax:"), ("strip-ratio-6", "L", r"ratio-6\S* end 0 path:"),
+    ("strip-ratio-2", "L", r"ratio-2 end 0 path:"), ("strip-offset-axis", "L", r"\S+ f4c0c \d+ id0aa0:"),
+    ("strip-corner-order", "L", r"\S+ f4cb8 \d+ table:"), ("strip-joint-order", "L", r"(?:run|quad)\S* f4d27 \d+ drawn:"),
+    ("strip-joint-flag", "L", r"\S+ f4d45 \d+ id0aa0:"), ("strip-joint-copy", "L", r"\S+ f4d45 \d+ table:"),
+    ("strip-marks-negative", "L", r"marks-negative end 0 id0aa0:"), ("strip-marks-f00e", "L", r"marks-1f00e end 0 id0aa0:"),
+    ("strip-dash-shift", "L", r"\S+ f4dee \d+ lebx:"), ("strip-dash-count", "L", r"\S+ f4df9 \d+ id0aa0:"),
+    ("strip-dash-ecx", "L", r"(?:quad|line)-\S+ f4e09 0 lecx:"), ("strip-dash-edi", "L", r"(?:quad|line)-\S+ e25c0 0 ledi:"),
+    ("strip-dash-bx", "L", r"(?:quad|line)-record callback 0 ebx:"), ("strip-dash-dx", "L", r"(?:quad|line)-record callback 0 edx:"),
+    ("strip-end-early", "L", r"\S+ f4e09 \d+ id0aa0:"), ("strip-lights-steps", "L", r"lights-2 end 0 drawn:"),
+    ("strip-lights-first", "L", r"edge-wide f4f75 0 i90c0:"), ("light-pc", "L", r"light-\S+ end 0 p9126:"),
+    ("light-cap-signed", "L", r"light-cap-8000 f5138 0 s2:"), ("light-axis-tie", "L", r"light-tie f50db 0 lebp:"),
+    ("light-size-word", "L", r"light-cap-60 f50f6 0 leax:"),
+    ("strip-global-late", "L", r"global-by-table f4a34 0 leax:"), ("strip-global-early", "L", r"global-by-colour end 0 path:"),
+]
+POSITION_D = frozenset(name for name, lane, _ in POSITION_ROWS + G2O_ROWS + G2P_ROWS + G2Q1_ROWS if lane == "D")
+POSITION_WITNESS = {name: witness for name, _, witness in POSITION_ROWS + G2O_ROWS + G2P_ROWS + G2Q1_ROWS}
 
 
 def position_entries(source_text, lane="D"):
-    """The g2n, g2o and g2p rows of one lane for this source's form (D: scored here, plus rel-alt-early)."""
+    """The g2n, g2o, g2p and g2q1 rows of one lane for this source's form (D: scored here, plus rel-alt-early)."""
     typed = POSITION_TYPED in source_text
     edits = POSITION_CANDIDATE_EDITS if typed else POSITION_BASELINE_EDITS
     names = [name for name, row_lane, _ in POSITION_ROWS if row_lane == lane]
@@ -2359,6 +2490,8 @@ def position_entries(source_text, lane="D"):
         rows[name] = (name, *g2o[name])
     g2p = G2P_CANDIDATE_EDITS if G2P_TYPED in source_text else G2P_BASELINE_EDITS
     rows.update((name, (name, *g2p[name])) for name, row_lane, _ in G2P_ROWS if row_lane == lane)
+    g2q1 = G2Q1_CANDIDATE_EDITS if G2Q1_TYPED in source_text else G2Q1_BASELINE_EDITS
+    rows.update((name, (name, *g2q1[name])) for name, row_lane, _ in G2Q1_ROWS if row_lane == lane)
     return rows
 
 

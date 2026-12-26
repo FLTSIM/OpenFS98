@@ -331,13 +331,13 @@ So that every later slice has ground truth.
 **And** MFC throws produce MSVC C++ exceptions (code `0xe06d7363`, ThrowInfo and CatchableType records naming `.PAVCException@@`), since World catches `CException*` by walking them
 **And** `fs98mfc` objects use arena addresses, an explicit `this` and handle vtables (AD-25)
 
-**Slices (2026-12-22):** Stories 2.3 to 2.8 are done in two slices each. One slice owns each function ordinal and each internal function (`mfc42-map.md` and `inventory-2-8.md` of Story 2.1's trace). Estimates:
+**Slices (2026-12-22):** Stories 2.3 to 2.8 are done in two slices each. One slice owns each function ordinal and each internal function (`mfc42-map.md` and `inventory-2-8.md` of Story 2.1's trace; Story 2.3's 111 by `docs/implementation/inventory-2-3.md`, 2026-12-26). Estimates:
 
 | Slice | Content | Ordinals | Internal functions | Instructions |
 |---|---|---|---|---|
-| 2.3a | CString, new and delete, CRect | 28 | 88 | 1,860 |
-| 2.3b | CObject, collections, CException | 12 | 23 | 525 |
-| 2.4a | state accessors, extension-DLL init, AfxMessageBox, CCmdTarget | 22 | 95 | 1,644 |
+| 2.3a | CString, new and delete, CRect | 28 | 29 | 1,343 |
+| 2.3b | CObject, collections, CException | 12 | 28 | 543 |
+| 2.4a | state accessors, extension-DLL init, AfxMessageBox, CCmdTarget | 22 | 137 | 2,022 |
 | 2.4b | CWinApp, CWinThread, the message pump | 21 | 156 | 3,727 |
 | 2.5a | CWnd: handle maps, attach and detach, plain wrappers | 26 | 31 | 903 |
 | 2.5b | CWnd: creation, window procedure, message search, notifications | 24 | 87 | 3,228 |
@@ -345,7 +345,7 @@ So that every later slice has ground truth.
 | 2.6b | controls | 39 | 91 | 1,585 |
 | 2.7a | CDC and GDI objects | 34 | 54 | 1,196 |
 | 2.7b | CFile, CFileException | 5 | 59 | 1,147 |
-| 2.8a | the nine data exports; what only they or `Serialize` reach; start-up and tables are extra | 9 data | 65 | 2,111 |
+| 2.8a | the nine data exports; what only they or `Serialize` reach; start-up and tables are extra | 9 data | 77 | 2,232 |
 
 **All ordinals:** where Stories 2.3 to 2.7 say "each ordinal in the slice", it means function ordinals. The nine data exports (#1795, #1816, #1829, #1871, #4225, #4234, #4274, #4275, #6379) stay forwards until 2.8.
 

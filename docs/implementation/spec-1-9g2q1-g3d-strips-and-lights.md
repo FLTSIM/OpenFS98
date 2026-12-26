@@ -2,7 +2,7 @@
 title: "Story 1.9, slice g2q1: G3D's strips and lights pass typed values"
 type: 'refactor'
 created: '2026-12-21'
-status: 'ready-for-dev'
+status: 'done'
 route: 'dispatch'
 baseline_commit: ''   # main, once 1.9g2p is committed
 review_loop_iteration: 1
@@ -77,13 +77,13 @@ Line numbers are from the uncommitted g2o tree; later slices move them. Recheck 
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] Worktree from main after 1.9g2p; re-derive line numbers, pins, totals and the identity reference.
-- [ ] Reach first: count executions and branches of 0x28, 0x69-0x6c, 0x6e, 0x6f, 0x78, 0x79 at N=20000, before any row is written.
-- [ ] `src/g3d/g3d.c` -- the conversions, then a paired N=200 checkpoint.
-- [ ] `docs/retail-bugs.md` and the source -- register the zero dash count as "kept" with the next free id and mark the code `RETAIL BUG (kept)` at the divide and count. G3D-24 is the next free id today; G3D-23 is taken in the g2p tree's source, whose register row was not there yet.
-- [ ] `g3d_position_suite.inc` -- traps and vectors; freeze the inventory with its negative controls.
-- [ ] `tools/g3d_breaks.py`, `check_break_verdicts.py`, `break_selection_snapshot.json` -- about 22 new rows (trace §F).
-- [ ] Queue and helpers; `docs/modules/g3d.md`, `docs/tools.md`, `deferred-work.md`.
+- [x] Worktree from main after 1.9g2p; re-derive line numbers, pins, totals and the identity reference.
+- [x] Reach first: count executions and branches of 0x28, 0x69-0x6c, 0x6e, 0x6f, 0x78, 0x79 at N=20000, before any row is written.
+- [x] `src/g3d/g3d.c` -- the conversions, then a paired N=200 checkpoint.
+- [x] `docs/retail-bugs.md` and the source -- register the zero dash count as "kept" with the next free id and mark the code `RETAIL BUG (kept)` at the divide and count. G3D-24 is the next free id today; G3D-23 is taken in the g2p tree's source, whose register row was not there yet.
+- [x] `g3d_position_suite.inc` -- traps and vectors; freeze the inventory with its negative controls.
+- [x] `tools/g3d_breaks.py`, `check_break_verdicts.py`, `break_selection_snapshot.json` -- about 22 new rows (trace §F).
+- [x] Queue and helpers; `docs/modules/g3d.md`, `docs/tools.md`, `deferred-work.md`.
 
 **Acceptance Criteria:**
 - **Checkpoint and walk:** Given both trees, when they run paired at N=200 and then N=20000 (observed x87, plain x87, mesh-C), then there are 0 differences and both footers equal 1.9g2p's final counts.
@@ -105,6 +105,18 @@ Line numbers are from the uncommitted g2o tree; later slices move them. Recheck 
 
 ## Implementation Notes
 
+- **Decided (2026-12-23, user):** 1.9g2q1 runs the full queue, because it changes the shared point routine `transform_words` (`transform_to` is split out of it). g2q2 and g2r1 may then be quick unless they change shared code themselves; the next full run is g2r2 at the latest.
+- **Decided (2026-12-23, user):** quick queue for the G3D slices after g2p (`P19G2Q1_QUICK=1`, one mode of the same queue). g2q2 is its first user, by the decision above.
+  - Runs: identity builds and lints; N=200; program and MAIN probes; the lane and its negatives; the slice's own break rows on both trees and its own poison modes; the candidate's N=20000 walk, Direct3D and register checks. Mesh, HG2D, MAIN and MULTIP results are reused only while their bindings hold.
+  - Leaves out: the 74 flights and the sound extras, the inherited break rows and matrices, WINDOW N=20000, the mutated probe builds and width parity. The verdict says QUICK and lists them, and a full run takes from a quick seal only what that run did itself.
+  - Full queue: at least every third slice, any slice that changes interpreter code every opcode uses, and the last slice. It was first planned as g2q1 quick, g2q2 quick, g2r1 full; the decision above replaces that.
+    The queue's own check (`quick_rule.py`, coordinator 2026-12-23) also asks for a full run when the point arithmetic changes (`read_vertex` to `point_from_words`), unless `P19G2Q1_QUICK_REASON` gives a reason, which the verdict prints. g2q1 changes it (`transform_to` split out of `transform_words`), hence the decision above.
+  - The baseline's results may come from the previous slice's sealed run where images, harness and row texts are identical, now also its walk and matrices; flights only if no other module changed.
+- **Decided (2026-12-23, user):** a narrow exemption for the poison control, on the condition that the callback cases with a clipped and a wholly rejected line and quad match the CD.
+  - Exempt: EBX bits 16-31 up to where the dash spacing is set, with BX still poisoned; EBP through the strip's own table points, corners, polygons and marks; the whole EBX at the dash dispatch. `table_point` is exempt only as `strip_segment` and `strip_corner` call it, never for the tile callers. Nothing wider.
+  - Condition met on `g3d.c` b98bcfd2: 9 callback vectors (record, clipped, rejected and zero width after a line and after a quad; a line with differences past a dword's sign) equal the CD in all seven registers, but for Ask First 2's ECX bits 16-31 after a line.
+  - The later slices that convert the clip, polygon and line code must remove the exemption (`CARRY` and `STRIP_CARRY` in `poison_turned.py`).
+
 ## Spec Change Log
 
 - 2026-12-21: rewritten after the first review (REVISE); the first draft is `spec-draft1-q.md`. Split into two slices.
@@ -118,3 +130,12 @@ Line numbers are from the uncommitted g2o tree; later slices move them. Recheck 
 **Commands:**
 - `python3 -B tools/check_break_verdicts.py`, `check_break_selectors.py`, `check_raw_dumps.py`, `check_retail_bugs.py`, `git diff --check` -- expected: pass
 - the full queue -- expected: PASS with a verified seal, timing reported against 1.9g2p's
+
+The full queue passed on 2026-12-26: `/media/steve/Data/openfs98/p19g2q1/run.lm3JA8`, `queue.done` -> `acceptance.sha256` = `78f77a3cc6f05999414145da4cb598a66d98a122f26fe80bf099dedd49ebcc52` (5,479 files).
+
+- **Totals:** on both trees matrix 166/167 + position rows 97/97 = 263/264. The sole miss is the known `plane-facet-skip`.
+- **Companion lane:** 16,022 keys, 0 differences; 1.9g2p's keys are unchanged. Poison ran with the narrow exemption decided above.
+- **Flights:** 74 of 74 per tree and mode. With sound, ANTILLES (all four), COVER and ROME (candidate, G3D only), STKITTS and fs6N (baseline, all ours) were nondeterministic or differed; without it they matched.
+- **Reuse:** T1, T3, T4, T5 and T8 came from 1.9g2p's run; T2, T6, T7 and T9 ran fresh.
+- **Stopped once:** the first attempt failed on 2026-12-24 because another test's X servers held the displays its workers probed. It resumed from `private-jobs`; sources and helpers were unchanged.
+- **Landing:** tested on 7272b5a plus g2o and g2p, merged onto 5ca9ae6. `src/g3d`, the lane and the rows equal the tested files; only `docs/` and `tools/check_break_verdicts.py` needed merging.

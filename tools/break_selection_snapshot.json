@@ -3813,7 +3813,22 @@
       "order-thread-state",
       "order-size",
       "order-fault",
-      "order-access"
+      "order-access",
+      "window-set-text-skipped",
+      "window-message-dropped",
+      "window-id",
+      "window-not-destroyed",
+      "throw-flag",
+      "throw-size",
+      "throw-displacement",
+      "throw-magic",
+      "throw-missing",
+      "window-title-not-set",
+      "window-title-not-read",
+      "window-reach-message",
+      "window-post-payload",
+      "window-post-other-side",
+      "window-post-stray"
     ],
     "mpchat_breaks.py": [
       "visible-bit",

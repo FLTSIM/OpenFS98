@@ -1,4 +1,7 @@
-/* Retail booster editor lifetimes with real x86 exception unwinding. */
+/* Retail booster editor lifetimes with real x86 exception unwinding.
+ * Mode `forwarded` takes every throw from MFC (world_forwarded.h). Operations 4 and 5 are the factories 0x223f1780 and
+ * 0x223f1850, whose one try block (FuncInfo 0x22411c08, 0x22411c68: states 0..1) holds every call they make and whose
+ * catch (CException *) calls the exit service. */
 #include "argcount.h"
 #include <windows.h>
 #include <stdio.h>
@@ -7,6 +10,7 @@
 #include <stdarg.h>
 #include "../../src/world/world_booster.h"
 #include "../../src/world/world_booster_tables.inc"
+#include "../../src/world/world_exceptions.h"
 #define TC FS98_WORLD_THISCALL
 #define SC FS98_WORLD_STDCALL
 #define U32 WORLD_U32
@@ -22,6 +26,12 @@ static HMODULE s_retail;
 static uint32_t s_rng, s_seed, s_scenario, s_operation, s_calls, s_throw_at;
 static uint32_t s_length, s_saved_seh, s_comparisons, s_throws, s_faults, s_checks, s_exits;
 static int s_side, s_typed;
+#include "world_forwarded.h"
+/* mode `forwarded`, per side: exits and dialog cleanups after a throw in a factory, over the run and of the running call */
+static uint32_t s_factory_exits[2], s_factory_cleanups[2], s_run_exits;
+/* calls of 0x223f1780 and 0x223f1850 made in unwind state 1, the only one with a cleanup: the base constructor and the 21
+ * member constructors that 0x223f6280 calls, the second to the 23rd call of a factory */
+#define FACTORY_STATE_1_CALLS 22u
 static void (SC *s_throw)(void *object, void *info);
 struct world_type_descriptor { void *vtable, *spare; char name[40]; };
 static struct world_type_descriptor s_base_type = {NULL, NULL, ".PAVCException@@"};
@@ -44,6 +54,7 @@ static void world_log(const char *format, ...)
     if (length < 0 || (uint32_t)length >= 8192 - s_length) exit(2);
     s_length += (uint32_t)length;
     if (++s_calls == s_throw_at) {
+        if (s_forwarded) forwarded_throw();
         if (s_typed) {
             void *exception = s_scenario % 6 == 3 ? NULL : s_fixture.descriptor;
             s_throw(&exception, s_throw_info);
@@ -167,9 +178,18 @@ static int SC world_help(uint32_t window, const char *filename, uint32_t command
 static int world_help_service(uint32_t window, const char *filename, uint32_t command, const uint32_t *map)
 { return world_help(window, filename, command, map); }
 static void world_land(void);
+static void world_differ(uint32_t throw_at)
+{ fprintf(stderr, "DIFFER scenario=%u operation=%u throw=%u seed=%x\n", s_scenario, s_operation, throw_at, s_seed); }
 static void world_exit_cleanly(void *exception)
 {
+    uint32_t throw_at = s_throw_at;
     s_throw_at = 0;
+    ++s_run_exits;
+    if (s_forwarded && exception != s_thrown) {
+        world_differ(throw_at);
+        fprintf(stderr, "side=%d: the exit service got %p, #470 threw %p\n", s_side, exception, s_thrown);
+        exit(1);
+    }
     world_log("exit.cleanly %x\n", exception ? world_offset(exception) : 0);
     if (!s_side) ++s_exits;
     /* SIMSUI displays an error and aborts; terminate this comparison side. */
@@ -301,6 +321,7 @@ static EXCEPTION_DISPOSITION __cdecl world_catch(EXCEPTION_RECORD *record, void 
 }
 static LONG CALLBACK world_fault(EXCEPTION_POINTERS *exception)
 {
+    forwarded_record(exception->ExceptionRecord, s_side);
     if ((s_operation == 4 || s_operation == 5) && s_scenario % 11 == 0 &&
         exception->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION &&
         exception->ExceptionRecord->ExceptionInformation[0] == 1 &&
@@ -323,7 +344,7 @@ static __attribute__((noinline)) void world_run(uint32_t throw_at)
 {
     struct { void *previous, *handler; } catcher;
     s_fixture = s_initial;
-    s_calls = s_length = 0; s_logs[s_side][0] = 0; s_throw_at = throw_at;
+    s_calls = s_length = s_run_exits = 0; s_logs[s_side][0] = 0; s_throw_at = throw_at;
     U32(s_retail, 0x24974) = s_fixture.module;
     fs98_world_booster_set_module(s_fixture.module);
     __asm__ volatile("movl %%fs:0, %0" : "=r"(s_saved_seh));
@@ -335,6 +356,17 @@ static __attribute__((noinline)) void world_run(uint32_t throw_at)
     __asm__ volatile("movl %0, %%fs:0" : : "r"(s_saved_seh) : "memory");
     if (memcmp(s_fixture.before, s_initial.before, 32) || memcmp(s_fixture.after, s_initial.after, 32)) {
         fprintf(stderr, "fixture guard damaged\n"); exit(2);
+    }
+    if (s_forwarded && throw_at && (s_operation == 4 || s_operation == 5)) {
+        uint32_t cleanups = throw_at >= 2 && throw_at < 2 + FACTORY_STATE_1_CALLS;
+        if (s_run_exits != 1 || s_fixture.dialog_deletes != cleanups) {
+            world_differ(throw_at);
+            fprintf(stderr, "side=%d: %u exit calls and %u cleanups, not 1 and %u\n",
+                s_side, s_run_exits, s_fixture.dialog_deletes, cleanups);
+            exit(1);
+        }
+        s_factory_exits[s_side] += s_run_exits;
+        s_factory_cleanups[s_side] += s_fixture.dialog_deletes;
     }
 }
 static int world_compare(uint32_t throw_at)
@@ -354,10 +386,13 @@ int main(int argc, char **argv)
     uint32_t count = argc > 1 ? arg_count(argv[1]) : 2000;
     uint32_t seed = argc > 2 ? strtoul(argv[2], NULL, 0) : 0x4a971b63;
     uint32_t position, limit;
-    int unwind = argc > 3 && (!strcmp(argv[3], "unwind") || !strcmp(argv[3], "typed"));
+    uint32_t expected_exits = 0, expected_cleanups = 0;
+    int unwind = argc > 3 && (!strcmp(argv[3], "unwind") || !strcmp(argv[3], "typed") || !strcmp(argv[3], "forwarded"));
     s_typed = argc > 3 && !strcmp(argv[3], "typed");
+    s_forwarded = argc > 3 && !strcmp(argv[3], "forwarded");
     if (!count || !seed) return 2;
     s_rng = seed;
+    if (s_forwarded && !forwarded_load()) return 2;
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     AddVectoredExceptionHandler(1, world_fault); SetUnhandledExceptionFilter(world_fatal);
     s_retail = LoadLibraryExA("orig/English/World.DLL", NULL, DONT_RESOLVE_DLL_REFERENCES);
@@ -382,6 +417,9 @@ int main(int argc, char **argv)
     s_vtable[0xec / 4] = world_virtual_close;
     for (s_scenario = 0; s_scenario < count; ++s_scenario) {
         s_seed = world_random();
+        /* two factories: every call they make, or with no memory (every 11th scenario) only the allocation */
+        expected_exits += 2u * (s_scenario % 11 ? 25u + ((s_scenario & 2) != 0) : 1u);
+        expected_cleanups += 2u * (s_scenario % 11 ? FACTORY_STATE_1_CALLS : 0u);
         for (s_operation = 0; s_operation < 11; ++s_operation) {
             world_initialize(); if (world_compare(0)) return 1;
             limit = s_calls - 1;
@@ -391,5 +429,19 @@ int main(int argc, char **argv)
     }
     printf("World booster lifetime: %u scenarios, 11 operations, %u comparisons, 0 differ; seed=%x unwinds=%u allocation_faults=%u self_checks=%u exits=%u\n",
         count, s_comparisons, seed, s_throws, s_faults, s_checks, s_exits);
+    if (s_forwarded) {
+        for (s_side = 0; s_side < 2; ++s_side)
+            if (!expected_exits || s_factory_exits[s_side] != expected_exits || s_factory_cleanups[s_side] != expected_cleanups) {
+                fprintf(stderr, "DIFFER side=%d: %u exits and %u cleanups in the factories, not %u and %u\n", s_side,
+                    s_factory_exits[s_side], s_factory_cleanups[s_side], expected_exits, expected_cleanups);
+                return 1;
+            }
+        if (s_mfc_throws != s_throws + s_exits) {
+            fprintf(stderr, "forwarded: %u throws of #470, %u propagated, %u exits\n", s_mfc_throws, s_throws, s_exits);
+            return 2;
+        }
+        printf("forwarded: %u throws of #470 through MFC42.DLL; in the factories, each side: %u exit calls with the thrown object, %u cleanups\n",
+            s_mfc_throws, expected_exits, expected_cleanups);
+    }
     FreeLibrary(s_retail); return 0;
 }

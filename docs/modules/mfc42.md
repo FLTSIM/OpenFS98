@@ -60,9 +60,32 @@ sizes of the throw record and of a catchable type have no row, so they are not a
 - **To add an operation:** a row in `s_ops`, its count in `s_expected` and, for a new import, a stub that logs every argument (`place()` for
   an address that may be on the stack).
 
+### Mode `real`
+
+`tools/ofs mfcdiff-real-run` (`mfcdiff.exe real`, under its own `xvfb-run`) runs two things with the real windows of USER32: one window's life
+(#2124 Create, #6199 and #3874 its text, `WM_SETTEXT` and a `WM_USER` message sent to it, #2446 DestroyWindow), and #470 `CPaintDC()` on a
+`CWnd` without a window, which throws.
+
+- **Window calls are real, behind logging stubs.** MFC sees virtual window and hook handles, numbered like the stubbed ones, so its handle
+  maps are alike on both sides. The stubs translate them, and so do the thunks through which user32 calls MFC's hook and window procedure.
+- **Per side or restored:** each side has its own window class and parent window; a side's CBT hook is installed only while it runs; the
+  message queue is drained after each call and what was posted is logged. The harness uses a desktop of its own, so that a wineserver left
+  by a run without a display does not matter.
+- **Messages reach our #6374:** the `CWnd` has a copy of the CD's `CWnd` vtable with the side's #6374 (`WindowProc`) in slot `+0xa0`.
+- **What can be seen of a window** (text, styles, id, class, procedure, rectangle, parent) is read with calls that send no message, and
+  compared as area `window`. Retail's window must also show that the call did its job, so that two sides that both did nothing do not pass.
+  A window name that begins with `0xff` is an ordinal to USER32, which keeps at most three bytes of it.
+- **Throws** (area `throw`): magic, `ThrowInfo`, every catchable type with its name, the thrown object, what was unwound, and what World's
+  `world_exception_pointer` makes of the record.
+
 `tools/ofs mfc-breaks` runs a DLL whose eleven ordinals are functions of ours that hand on to the CD's (`tools/difftest/mfctest.c`). It first
 gives 0 differences, and four builds that do not reach or run what they claim are refused. Then each of 31 edits must give a count of
 differences in the area it breaks; the four `order-` ones edit the harness, so that both sides change alike but only in one order.
+The same DLL built with `-DFS98MFC_REAL` has the six ordinals of mode `real` as its own, and fifteen more edits break the window (text not set,
+a message dropped, wrong id, not destroyed) and the throw (flag, size, displacement, magic, no throw). Six of them edit the harness, both sides
+alike: the title not set, not read back, our #6374 reached with another message, a posted message with another payload, one posted to the
+other side's window, and one posted to a window of neither side. Mode `real` compares each window's whole title, on each side, with the one it was given (never empty, never the one before),
+requires our #6374 to get the window and the message while `SendMessageA` runs, and logs each posted message's destination and both parameters.
 
 ## Who imports it
 

@@ -1,6 +1,8 @@
 /* Independent Advanced Weather six-class fixture with real x86 exception unwinding.
  * Only imported services are patched: retail retains its class/factory code,
- * DDX/help maps and MSVC EH metadata. No MAIN code runs. */
+ * DDX/help maps and MSVC EH metadata. No MAIN code runs.
+ * Mode `forwarded` takes every throw from MFC: CPaintDC() (#470) failing, through our MFC42.DLL in bin/world-diff/mfc/.
+ * No factory here catches (retail's 0x223f1620 has no try block), so those throws unwind both sides' cleanup frames. */
 #include "argcount.h"
 #include <windows.h>
 #include <stdio.h>
@@ -9,6 +11,7 @@
 #include <stdarg.h>
 #include "../../src/world/world_advanced.h"
 #include "../../src/world/world_advanced_tables.inc"
+#include "../../src/world/world_exceptions.h"
 #define TC FS98_WORLD_THISCALL
 #define SC FS98_WORLD_STDCALL
 #define U32 WORLD_U32
@@ -26,6 +29,7 @@ static const uint32_t s_table_rvas[]={0x1e0f8,0x1f0f8,0x20538,0x206e8,0x20c38,0x
 static uint32_t s_rng, s_seed, s_scenario, s_operation, s_calls, s_throw_at;
 static uint32_t s_length, s_saved_seh, s_comparisons, s_throws, s_faults, s_checks, s_exits;
 static int s_side, s_typed;
+#include "world_forwarded.h"
 static void (SC *s_throw)(void *object, void *info);
 struct world_type_descriptor { void *vtable, *spare; char name[40]; };
 static struct world_type_descriptor s_base_type = {NULL, NULL, ".PAVCException@@"};
@@ -48,6 +52,7 @@ static void world_log(const char *format, ...)
     if (length < 0 || (uint32_t)length >= 8192 - s_length) exit(2);
     s_length += (uint32_t)length;
     if (++s_calls == s_throw_at) {
+        if (s_forwarded) forwarded_throw();
         if (s_typed) {
             void *exception = s_scenario % 6 == 3 ? NULL : s_fixture.descriptor;
             s_throw(&exception, s_throw_info);
@@ -342,6 +347,7 @@ static EXCEPTION_DISPOSITION __cdecl world_catch(EXCEPTION_RECORD *record, void 
 }
 static LONG CALLBACK world_fault(EXCEPTION_POINTERS *exception)
 {
+    forwarded_record(exception->ExceptionRecord, s_side);
     if ((s_operation == 4) && s_scenario % 11 == 0 &&
         exception->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION &&
         exception->ExceptionRecord->ExceptionInformation[0] == 1 &&
@@ -395,10 +401,12 @@ int main(int argc, char **argv)
     uint32_t count = argc > 1 ? arg_count(argv[1]) : 2000;
     uint32_t seed = argc > 2 ? strtoul(argv[2], NULL, 0) : 0x4a971b63;
     uint32_t copy, limit;
-    int unwind = argc > 3 && (!strcmp(argv[3], "unwind") || !strcmp(argv[3], "typed"));
+    int unwind = argc > 3 && (!strcmp(argv[3], "unwind") || !strcmp(argv[3], "typed") || !strcmp(argv[3], "forwarded"));
     s_typed = argc > 3 && !strcmp(argv[3], "typed");
+    s_forwarded = argc > 3 && !strcmp(argv[3], "forwarded");
     if (!count || !seed) return 2;
     s_rng = seed;
+    if (s_forwarded && !forwarded_load()) return 2;
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     AddVectoredExceptionHandler(1, world_fault); SetUnhandledExceptionFilter(world_fatal);
     s_retail = LoadLibraryExA("orig/English/World.DLL", NULL, DONT_RESOLVE_DLL_REFERENCES);
@@ -441,5 +449,12 @@ int main(int argc, char **argv)
     }
     printf("World Advanced Weather lifetime: %u scenarios, 6 classes/49 operations, %u comparisons, 0 differ; seed=%x unwinds=%u allocation_faults=%u self_checks=%u exits=%u\n",
         count, s_comparisons, seed, s_throws, s_faults, s_checks, s_exits);
+    if (s_forwarded) {
+        if (!s_mfc_throws || s_mfc_throws != s_throws) {
+            fprintf(stderr, "forwarded: %u throws of #470, %u caught\n", s_mfc_throws, s_throws);
+            return 2;
+        }
+        printf("forwarded: %u throws of #470 through MFC42.DLL, World's record check takes each\n", s_mfc_throws);
+    }
     FreeLibrary(s_retail); return 0;
 }

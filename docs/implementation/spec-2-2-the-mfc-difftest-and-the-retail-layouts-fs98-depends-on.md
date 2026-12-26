@@ -2,7 +2,7 @@
 title: 'Story 2.2: the MFC difftest, and the retail layouts FS98 depends on'
 type: 'feature'
 created: '2026-12-22'
-status: 'in-progress'
+status: 'done'
 route: 'dispatch'
 baseline_commit: '6a1351b'
 review_loop_iteration: 1
@@ -83,8 +83,8 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/met
 - [x] `tools/mfc_breaks.py`, registered with `check_break_verdicts.py`; targets `mfcdiff-run`, `mfc-breaks`; `docs/tools.md`, `docs/modules/mfc42.md`.
 
 **Execution, M2:**
-- [ ] `mfcdiff.c`, mode `real`: #2124, #6199, #3874, #2446, and one message through a window procedure, on a private display.
-- [ ] #470 failing, in `mfcdiff.c`, and as the source of the throw in a new `MODE=forwarded` of `worldadvancedlifediff.c`. The modes `normal`, `unwind` and `typed` stay as they are.
+- [x] `mfcdiff.c`, mode `real`: #2124, #6199, #3874, #2446, and one message through a window procedure, on a private display.
+- [x] #470 failing, in `mfcdiff.c`, and as the source of the throw in a new `MODE=forwarded` of `worldadvancedlifediff.c`. The modes `normal`, `unwind` and `typed` stay as they are.
 
 **Acceptance Criteria, M1:**
 - Given only forwards, when `mfcdiff-run` runs at N=20000, then 0 differ, in both orders; every operation has its expected count of comparisons, none 0.
@@ -125,6 +125,24 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/met
 - Results: N=20000 gives 600,001 scenarios, 0 differ, before and after the breaks; 31 of 31 breaks caught.
 - **After the Codex review of M1** (six findings, all fixed): the witness rows name the member or constant they prove; our DLL's own writable data must stay unchanged; `_adjust_fdiv` belongs to a side, and `memcpy`, `memmove`, `memset`, `memcmp`, `strlen`, `_mbsinc` and `_mbsrchr` are logged stubs; each call of a replaced ordinal must count itself; the expected comparisons stand apart from the loop; the order check covers faults, thread state, allocations and call names. For each hole there is a break or control that the first harness passed.
 - A static of ours in a later slice must be declared as part of our side (`docs/modules/mfc42.md`).
+- **M2.** MFC gets virtual window and hook handles; the stubs and the two callbacks translate them, so MFC's handle maps match on both
+  sides. A side's hook is installed only while it runs. The run makes a desktop of its own: a wineserver left by a run without a display
+  shows no windows. `#470` is in mode `real` (M1's table and count are unchanged). The message goes to our #6374 through a copy of the
+  CD's `CWnd` vtable.
+- **M2, after two Codex reviews** (five findings and one gap left by the fixes, all fixed): mode `real` compares each side's whole window title and #3874's output with
+  the title given, each transition's title differing from the one before; our #6374 must get the window and the message during
+  `SendMessageA`; a posted message is compared by destination and both parameters, and one to the other side's window, or to a window of neither side, is a difference;
+  a hook that cannot be removed ends the run; the three booster rows are pinned in `check_break_verdicts.py` (`PINNED_TABLES`; `ADDED_ROWS`
+  works only for runners whose rows that gate builds by running them, and this runner builds executables when run). Six new rows:
+  `mfc-breaks` 46 of 46 caught.
+- **M2, World's factory handler.** `worldadvancedlifediff.c`'s factory catches nothing: retail's `0x223f1620` has a `FuncInfo`
+  (`22411b80`) with no try block, so that harness's `MODE=forwarded` shows only that `world_exception_pointer` takes each throw
+  and that both sides' cleanup frames agree. The second M2 criterion is met in a second `MODE=forwarded`, of
+  `worldboosterlifediff.c`: the booster factories `0x223f1780` and `0x223f1850` catch `CException*` and call the exit service,
+  and the harness already runs them. The shared lines are in `tools/difftest/world_forwarded.h`.
+  `tools/ofs world-booster-life N=2000 MODE=forwarded`: 386,064 comparisons, 364,064 throws, 0 differ; each side 93,082 exit
+  calls with the thrown object and 79,992 cleanups, both as expected from the code. `world-booster-life-breaks`: the 13 old
+  and 3 new (second cleanup, wrong exit object, missing exit call) caught.
 
 ## Spec Change Log
 

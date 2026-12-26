@@ -9,6 +9,13 @@ export WINEDEBUG=-all
 mkdir -p -- "$WINEPREFIX"
 exec 9>bin/world-diff/wine.lock
 flock 9
+# mode `forwarded` takes its throws from MFC: our MFC42.DLL with the CD's behind it
+forwarded_mfc() {
+    mkdir -p bin/world-diff/mfc
+    cp bin/MFC42.DLL bin/world-diff/mfc/
+    cp cd/mfc42.dll bin/world-diff/mfc/MFC42CD.DLL
+}
+[[ "${4:-}" != forwarded ]] || forwarded_mfc
 if [[ "${1:-}" == --advanced-native-breaks ]]; then
     exec python3 -B tools/world_advanced_native_breaks.py "${@:2}"
 fi
@@ -37,7 +44,8 @@ if [[ "${1:-}" == --advanced-life-breaks ]]; then
     exec python3 -B tools/world_advanced_life_breaks.py "${@:2}"
 fi
 if [[ "${1:-}" == --advanced-life ]]; then
-    exec timeout 180s wine bin/world-diff/worldadvancedlifediff.exe "${2:-2000}" "${3:-0x4a971b63}" "${4:-normal}"
+    limit=180s; [[ "${4:-}" != forwarded ]] || limit=600s      # a throw from MFC costs more
+    exec timeout $limit wine bin/world-diff/worldadvancedlifediff.exe "${2:-2000}" "${3:-0x4a971b63}" "${4:-normal}"
 fi
 if [[ "${1:-}" == --wareas-breaks ]]; then
     exec python3 -B tools/world_wareas_breaks.py "${@:2}"
@@ -295,10 +303,12 @@ if [[ "${1:-}" == --booster-init ]]; then
     exec timeout 120s wine bin/world-diff/worldboosterinitdiff.exe "${2:-2000}" "${3:-normal}"
 fi
 if [[ "${1:-}" == --booster-life-breaks ]]; then
+    forwarded_mfc
     exec python3 -B tools/world_booster_life_breaks.py
 fi
 if [[ "${1:-}" == --booster-life ]]; then
-    exec timeout 120s wine bin/world-diff/worldboosterlifediff.exe "${2:-2000}" "${3:-0x4a971b63}" "${4:-normal}"
+    limit=120s; [[ "${4:-}" != forwarded ]] || limit=600s      # a throw from MFC costs more
+    exec timeout $limit wine bin/world-diff/worldboosterlifediff.exe "${2:-2000}" "${3:-0x4a971b63}" "${4:-normal}"
 fi
 if [[ "${1:-}" == --booster-core ]]; then
     exec timeout 120s wine bin/world-diff/worldboosterdiff.exe "${2:-2000}" "${3:-0x4a971b63}" "${4:-normal}"

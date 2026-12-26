@@ -885,6 +885,17 @@ ofs_target(mfcdiff-run
     [==[cd bin/mfc-diff/run && WINEDEBUG=-all setarch -R wine mfcdiff.exe ${N:-20000}]==]
   )
 
+# the same harness with real windows and a failing #470, on a private X server
+ofs_target(mfcdiff-real-run
+  DEPENDS openfs98 difftests
+  COMMANDS
+    [==[mkdir -p bin/mfc-diff/run]==]
+    [==[cp bin/MFC42.DLL bin/mfc-diff/mfcdiff.exe bin/mfc-diff/run/]==]
+    [==[cp cd/mfc42.dll bin/mfc-diff/run/MFC42CD.DLL]==]
+    [==[cp cd/mfc42.dll bin/mfc-diff/run/MFC42RT.DLL]==]
+    [==[cd bin/mfc-diff/run && WINEDEBUG=-all xvfb-run -a -n 180 setarch -R wine mfcdiff.exe real ${N:-20000}]==]
+  )
+
 ofs_target(mfc-breaks
   DEPENDS difftests
   COMMANDS

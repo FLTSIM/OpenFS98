@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Break tools/difftest/mfctest.c, a test-only MFC42.DLL, one edit at a time: mfcdiff must count differences on every one. The
-`order-` rows edit mfcdiff.c instead, so that both sides change alike, but only when ours runs first.
+`order-` rows edit mfcdiff.c instead, so that both sides change alike, but only when ours runs first. The REAL_BREAKS rows run mode
+`real` (mfctest.c built with -DFS98MFC_REAL); the runner starts itself again under `xvfb-run`, for a display of its own.
 
     python3 -B tools/mfc_breaks.py [N] [name...]
 
-Needs bin/mfc-diff/mfcdiff.exe and cd/mfc42.dll. Before the breaks, the DLL without an edit must give 0 differences with all its ordinals
+Needs bin/mfc-diff/mfcdiff.exe, cd/mfc42.dll and xvfb-run. Before the breaks, the DLL without an edit must give 0 differences with all its ordinals
 called, and four builds that do not reach or run what they claim must fail the run. A break counts only if the harness exits 1 with a non-zero
 `N differ` and names the area the break is in (`DIFFER ... <area>:`).
 """
@@ -73,6 +74,49 @@ BREAKS = [
 ]
 
 
+# the record of #470's throw, changed in a copy of its ThrowInfo; `change` alters `type`, the copy of the CException entry that
+# World's check reads (the third of five: CResourceException, CSimpleException, CException, CObject, void *)
+def amended(change):
+    return ('amend_throw', '    (void)record;\n',
+            '    uint32_t *info = (void *)fs98mfc_aid[3], *types = info + 4, *type = info + 12;\n'
+            '    const uint32_t *from = (void *)record->ExceptionInformation[2], *list = (void *)from[3]; uint32_t i;\n'
+            '    for (i = 0; i < 4; i++) info[i] = from[i];\n'
+            '    for (i = 0; i <= list[0] && i < 8; i++) types[i] = list[i];\n'
+            '    for (i = 0; i < 7; i++) type[i] = ((uint32_t *)list[3])[i];\n'
+            '    ' + change + '\n'
+            '    types[3] = (uint32_t)type; info[3] = (uint32_t)types; record->ExceptionInformation[2] = (uint32_t)info;\n')
+
+
+REAL_BREAKS = [
+    ('window-set-text-skipped', 'window', ('fs98mfc_6199_set_window_text', '    CALL(6199', '    return;\n    CALL(6199')),
+    ('window-message-dropped', 'window', ('fs98mfc_6374_window_proc', '    uint32_t result', '    if (message == WM_SETTEXT) return 1;\n    uint32_t result')),
+    ('window-id', 'window', ('fs98mfc_2124_wnd_create', '    uint32_t result', '    id ^= 1;\n    uint32_t result')),
+    ('window-not-destroyed', 'window', ('fs98mfc_2446_destroy_window', '    uint32_t result', '    if (self) return 1;\n    uint32_t result')),
+    ('throw-flag', 'throw', amended('type[0] ^= 1;')),
+    ('throw-size', 'throw', amended('type[5] = 8;')),
+    ('throw-displacement', 'throw', amended('type[2] = 4;')),
+    ('throw-magic', 'throw', ('amend_throw', '    (void)record;\n', '    record->ExceptionInformation[0] = 0x19930521;\n')),
+    ('throw-missing', 'throw', ('fs98mfc_470_paint_dc', '    frame.handler', '    if (wnd) return self;\n    frame.handler')),
+    # these edit the harness: both sides alike, so that only what is expected of each side can see it
+    ('window-title-not-set', 'window', (None, 'return note("n", SetWindowTextA(real_of(window), text));', 'return note("n", 1);')),
+    ('window-title-not-read', 'window', (None, 'int length = GetWindowTextA(real_of(window), to, room);', 'int length = 0; if (room) *to = 0;')),
+    # our #6374 is reached, with another message
+    ('window-reach-message', 'window', (None, 'result = SendMessageA(real_of(window), message, wparam, lparam);',
+                                        'result = SendMessageA(real_of(window), message + (message == WM_PROBE), wparam, lparam);\n'
+                                        '    if (message == WM_PROBE) result = wparam * 31 + lparam;')),
+    # posted by both sides: the same message with another payload, and ours to the other side's window
+    ('window-post-payload', 'calls', (None, 'note("hnv", window, hash(text)); ',
+                                      'note("hnv", window, hash(text)); PostMessageA(real_of(window), WM_USER + 1, 5 + s_active, 0); ')),
+    ('window-post-other-side', 'isolation', (None, 'note("hnv", window, hash(text)); ',
+                                             'note("hnv", window, hash(text)); PostMessageA(s_active == OURS ? FindWindowA(s_window_classes[RETAIL], "parent") : real_of(window), WM_USER + 1, 5, 0); ')),
+    # by both sides, to a window that belongs to neither
+    ('window-post-stray', 'isolation', (None, '    side->real_hook = NULL;\n}\n\nstatic void compare_seen',
+                                        '    side->real_hook = NULL;\n    static HWND stray;\n'
+                                        '    if (!stray) stray = CreateWindowExA(0, "STATIC", "", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);\n'
+                                        '    PostMessageA(stray, WM_USER + 1, 5, 0);\n}\n\nstatic void compare_seen')),
+]
+
+
 def edited(text, edit):
     function, old, new = edit
     if function is None:
@@ -98,11 +142,12 @@ def definition(ordinals):
     return text + '\n    fs98mfc_calls @7000 NONAME DATA\n    fs98mfc_replaced @7001 NONAME DATA\n    fs98mfc_aid @7002 NONAME DATA\n'
 
 
-def replaced(text):
-    return [int(n) for n in re.search(r'fs98mfc_replaced\[\] = \{(.*), 0\}', text)[1].split(',')]
+def replaced(text, real=False):
+    lists = re.findall(r'fs98mfc_replaced\[\] = \{(.*), 0\}', text)      # mode real's first
+    return [int(n) for n in lists[0 if real else 1].split(',')]
 
 
-def run(name, text, ordinals, n, harness=None):
+def run(name, text, ordinals, n, harness=None, real=False):
     """build the DLL, and the harness if it is an edited one, in a folder of their own and run them there"""
     tree = OUTPUT / 'breaks' / name
     tree.mkdir(parents=True, exist_ok=True)
@@ -113,7 +158,8 @@ def run(name, text, ordinals, n, harness=None):
     wanted = sorted({int(x) for x in re.findall(r'\bCD\((\d+)\);', text)})
     (tree / 'cd.def').write_text('LIBRARY MFC42CD.DLL\nEXPORTS\n' + ''.join('    fs98_mfc42cd_%d @%d NONAME\n' % (x, x) for x in wanted))
     subprocess.run(['i686-w64-mingw32-dlltool', '-d', 'cd.def', '-l', 'libcd.a'], cwd=tree, check=True)
-    subprocess.run(['i686-w64-mingw32-gcc', *module_flags.FLAGS, '-std=c99', '-O2', '-Wall', '-Wextra', '-Werror', '-DFS98MFC_COUNT', '-shared', '-nostdlib',
+    subprocess.run(['i686-w64-mingw32-gcc', *module_flags.FLAGS, '-std=c99', '-O2', '-Wall', '-Wextra', '-Werror', '-DFS98MFC_COUNT',
+                    *(['-DFS98MFC_REAL'] if real else []), '-shared', '-nostdlib',
                     '-Wl,--entry=_DllMain@12', '-Wl,--disable-dynamicbase', '-Wl,--image-base=0x5f300000', '-o', 'MFC42.DLL', 'mfctest.c', 'mfctest.def',
                     'libcd.a', '-lkernel32'], cwd=tree, check=True)
     for copy in ('MFC42CD.DLL', 'MFC42RT.DLL'):
@@ -123,8 +169,11 @@ def run(name, text, ordinals, n, harness=None):
         subprocess.run(['i686-w64-mingw32-gcc', *module_flags.FLAGS, '-std=c99', '-O2', '-o', 'mfcdiff.exe', 'mfcdiff.c'], cwd=tree, check=True)
     else:
         shutil.copyfile(OUTPUT / 'mfcdiff.exe', tree / 'mfcdiff.exe')
-    done = subprocess.run(['setarch', '-R', 'wine', 'mfcdiff.exe', str(n)], cwd=tree, capture_output=True, text=True, errors='replace', timeout=600,
-                          env={**os.environ, 'WINEDEBUG': '-all'})
+    env = {**os.environ, 'WINEDEBUG': '-all', 'WINEDLLOVERRIDES': 'winedbg.exe=d'}     # a crash must end, not wait for a debugger
+    if not real:
+        env.pop('DISPLAY', None)
+    done = subprocess.run(['setarch', '-R', 'wine', 'mfcdiff.exe', *(['real'] if real else []), str(n)], cwd=tree, capture_output=True, text=True,
+                          errors='replace', timeout=600, env=env)
     (tree / 'result.log').write_text(done.stdout + done.stderr)
     return done
 
@@ -132,10 +181,15 @@ def run(name, text, ordinals, n, harness=None):
 def main():
     n = SELECT.number()
     n = 200 if n is None else n
-    selected = SELECT.resolve([b[0] for b in BREAKS])
+    selected = SELECT.resolve([b[0] for b in BREAKS + REAL_BREAKS])
+    if not os.environ.get('MFC_BREAKS_DISPLAY'):    # mode real opens windows: never on the user's display
+        os.environ['MFC_BREAKS_DISPLAY'] = '1'
+        sys.stdout.flush()
+        os.execvp('xvfb-run', ['xvfb-run', '-a', '-n', '180', sys.executable, '-B', __file__, *sys.argv[1:]])
     lane = bv.lane('mfc')
     text, harness = SOURCE.read_text(), HARNESS.read_text()
     ordinals = replaced(text)
+    real_ordinals = replaced(text, True)
 
     def unbroken():
         done = run('unbroken', text, ordinals, n)
@@ -145,7 +199,16 @@ def main():
             raise SystemExit('unbroken: exit %d\n%s%s' % (done.returncode, done.stdout, done.stderr))
         print('unbroken: 0 differ, %d ordinals ours and called' % len(ordinals))
 
+    def unbroken_real():
+        done = run('unbroken-real', text, real_ordinals, n, real=True)
+        # for a seed in each order six steps of one window and #470, and start-up
+        if (not lane.clean(done.returncode, done.stdout, done.stderr) or 'reach: %d replaced ordinals, 0 bad\n' % len(real_ordinals) not in done.stdout
+                or 'mfcdiff: %d scenarios, 0 differ\n' % (14 * n + 1) not in done.stdout):
+            raise SystemExit('unbroken real: exit %d\n%s%s' % (done.returncode, done.stdout, done.stderr))
+        print('unbroken real: 0 differ, %d ordinals ours and called' % len(real_ordinals))
+
     unbroken()
+    unbroken_real()
     # reach: an ordinal no operation calls, one that is still a forward though the DLL lists it, one that is counted at load and not when
     # it is called; and an operation that lost its last step
     never = text.replace('fs98mfc_replaced[] = {', 'fs98mfc_replaced[] = {939, ') + 'uint32_t THISCALL fs98mfc_export_939(uint32_t self, uint32_t other) { MFC_ENTRY(939); return self + other; }\n'
@@ -161,10 +224,11 @@ def main():
             raise SystemExit('%s: not refused, exit %d\n%s%s' % (name, done.returncode, done.stdout, done.stderr))
         print('%s: the run fails: %s' % (name, words))
     caught = 0
-    for name, area, edit in BREAKS:
+    for real, name, area, edit in [(False, *b) for b in BREAKS] + [(True, *b) for b in REAL_BREAKS]:
         if name not in selected:
             continue
-        done = run(name, text if edit[0] is None else edited(text, edit), ordinals, n, edited(harness, edit) if edit[0] is None else None)
+        done = run(name, text if edit[0] is None else edited(text, edit), real_ordinals if real else ordinals, n,
+                   edited(harness, edit) if edit[0] is None else None, real)
         word = lane.word(done.returncode, done.stdout, done.stderr)
         if word == 'caught' and not re.search(r'^DIFFER .* %s: ' % area, done.stdout, re.M):
             word = 'MISSED (differs, but not in %s)' % area
@@ -172,6 +236,7 @@ def main():
         count = re.search(r'^mfcdiff: .*$', done.stdout, re.M)
         print('%s: %s (%s)' % (name, word, count[0] if count else (done.stderr.strip().splitlines() or ['no output'])[-1]), flush=True)
     unbroken()
+    unbroken_real()
     print('%d/%d caught' % (caught, len(selected)))
     return bv.runner_exit(caught, len(selected))
 

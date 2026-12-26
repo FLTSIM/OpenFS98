@@ -912,6 +912,13 @@ PINNED_TABLES = {'tools/window_breaks.py': {'REGISTERS': (
     ('kind-ecx-none', '8c98fd280093e9b2'),
     ('kind-edx', 'e573f7113ef19d97'),
 )}}
+# Story 2.2 M2: mode `forwarded`'s three rows, added and each pinned; the thirteen old rows stay compared
+ADDED['tools/world_booster_life_breaks.py'] = ('forwarded_mutations',)
+PINNED_TABLES['tools/world_booster_life_breaks.py'] = {'forwarded_mutations': (
+    ('second-cleanup', '1293537c0b1b46bf'),
+    ('wrong-exit-object', '8442bfe53fff653c'),
+    ('missing-exit', 'd8bc661896db2939'),
+)}
 CHANGED_FUNCTIONS['tools/winmsg_breaks.py'] = ('main',)
 CHANGED_FUNCTIONS['tools/mpchat_breaks.py'] = ('main',)
 CHANGED_FUNCTIONS['tools/host_breaks.py'] = ('main',)

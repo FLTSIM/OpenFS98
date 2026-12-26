@@ -50,7 +50,7 @@ development_status:
 
   epic-2: backlog
   2-1-an-mfc42-dll-that-forwards-to-the-cd-s: done
-  2-2-the-mfc-difftest-and-the-retail-layouts-fs98-depends-on: in-progress
+  2-2-the-mfc-difftest-and-the-retail-layouts-fs98-depends-on: done
   2-3-cstring-memory-and-exceptions: backlog
   2-4-module-thread-and-app-state: backlog
   2-5-cwnd-the-handle-maps-and-message-dispatch: backlog

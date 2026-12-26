@@ -620,6 +620,7 @@ tools/ofs world-booster-breaks
 tools/ofs world-booster-life N=20000
 tools/ofs world-booster-life N=2000 MODE=unwind
 tools/ofs world-booster-life N=2000 MODE=typed
+tools/ofs world-booster-life N=2000 MODE=forwarded
 tools/ofs world-booster-life-breaks
 ```
 
@@ -647,7 +648,17 @@ Retail retains its own MSVC EH metadata and real CRT frame handler; the outer
 catcher invokes real `RtlUnwind`. Null/non-null PostNcDestroy and both factories
 are exercised independently. Create/Show and control services remain fixtures.
 
-All **31 deliberate mutations** were detected: 18 core and 13 lifetime. Each
+`MODE=forwarded` (Story 2.2) takes every throw from MFC: `CPaintDC()` (#470) failing, through our `MFC42.DLL`, with the
+CD's behind it. **386,064 comparisons**, **364,064 throws**, zero differences. The two factories are where the throws meet
+a handler: `0x223f1780` and `0x223f1850` each have one try block (`FuncInfo` `0x22411c08`, `0x22411c68`, states 0..1) that
+holds every call they make, so no throw point lies outside it. Each side, retail and ours, calls the exit service
+**93,082** times, once per throw and with the object #470 threw, and cleans up **79,992** times: once when the throw is in
+state 1, not at all in state 0. Both numbers are expected from the code, not from retail's run: a factory makes 25 calls
+(26 when Create fails), and with no memory only the allocation; calls 2 to 23, the base and the 21 member constructors
+of `0x223f6280`, are in state 1.
+
+All **31 deliberate mutations** were detected: 18 core and 13 lifetime; and 3 more lifetime mutations in
+`MODE=forwarded` (a second cleanup, a wrong exit object, a missing exit call), each by the check it breaks. Each
 mutant is independently compiled and requires exit 1 with an actual `DIFFER`
 transcript; faults, timeouts and build failures do not count. Mutation sources,
 executables and logs are retained in `bin/world-diff/booster-breaks/` and
@@ -3662,6 +3673,7 @@ tools/ofs world-advanced-metadata
 tools/ofs world-advanced-life N=20000
 tools/ofs world-advanced-life N=2000 MODE=unwind
 tools/ofs world-advanced-life N=2000 MODE=typed
+tools/ofs world-advanced-life N=2000 MODE=forwarded
 tools/ofs world-advanced-life-breaks
 ```
 
@@ -3673,6 +3685,11 @@ direct, derived, virtual-base, null, unrelated and const CException pointers.
 The fixture compares ordered imported-service calls, return values, complete
 object bytes and guards, allocation ownership and explicit successful-path
 witnesses. Logs: `bin/world-diff/advanced-life-{normal,unwind,typed}.log`.
+
+`MODE=forwarded` (Story 2.2) takes every throw from MFC: `CPaintDC()` (#470) failing, through our `MFC42.DLL`, with the
+CD's behind it. **1,158,522 comparisons**, **1,060,522 throws**, zero differences, and `world_exception_pointer` gives the
+thrown object each time. No factory in this harness catches (retail's `0x223f1620` has no try block), so these throws run
+the cleanup frames and pass on; the factories that catch are in the booster harness's `MODE=forwarded`, above.
 
 All **24/24 lifetime mutations** produced actual differences. The suite
 requires exit 1 with an actual `DIFFER` report; build failures, faults and

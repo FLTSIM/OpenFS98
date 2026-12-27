@@ -19,6 +19,7 @@
 #include "fs98/linkage.h"
 #include "fs98/host.h"
 #include "fs98/arena.h"
+#include "fs98/keep.h"
 
 #define LANDME_IMAGE_SIZE 0x854
 #define LANDME_IMPORTS    0x7f8
@@ -750,8 +751,11 @@ static void landme_deinit(void)
     CHAIN_REMOVE(3, landme_tick);
 }
 
-/* .text+0x80 -- Linkage +0x18. */
-static void landme_start(void)
+/* .text+0x80 -- Linkage +0x18: retail's keeps eax, ecx and edx. */
+static void landme_start(void);
+FS98_KEEP_ALL(landme_start_entry, "_landme_start", 0)
+void landme_start_entry(void);
+static void __attribute__((used)) landme_start(void)
 {
     if (LAND_STATE == 0 && G32(0x84c) != 0) {
         G16(0x01a) |= 0x0100;
@@ -917,7 +921,7 @@ static void landme_install_code_pointers(void)
             fs98_handle(phase_functions[index]);
     D32(LANDME_LINKAGE + 4) = fs98_handle(landme_init);
     D32(LANDME_LINKAGE + 8) = fs98_handle(landme_deinit);
-    D32(LANDME_LINKAGE + 0x18) = fs98_handle(landme_start);
+    D32(LANDME_LINKAGE + 0x18) = fs98_handle(FS98_KEPT(landme_start_entry, landme_start));
 }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)

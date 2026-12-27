@@ -35,8 +35,8 @@
  *     the one floating-point step is retail's x87 sequence (dyn_scale).
  *   - +0x18's stepping loop counts down from ecx when there are no objects
  *     (DYN-5, dyn_frame): retail's is MAIN's list-1 dispatch result on
- *     entry, and CHAIN's list count on the frame that registers.  Both are
- *     explicit values here, 0.
+ *     entry, and CHAIN's list count on the frame that registers.  With the
+ *     retail ABI ours takes both as retail does; with it off both are 0.
  */
 #include <windows.h>
 #include "fs98/image_end.h"
@@ -255,30 +255,59 @@ static void dyn_init(void)
 {
 }
 
+#if defined(FS98_RETAIL_ABI)
+/* A service of up to two stdcall arguments, and what it leaves in eax, ecx and edx. */
+static void dyn_call(void *service, uint32_t a, uint32_t b, uint32_t *left)
+{
+    uint32_t esp;
+
+    __asm__ volatile("movl %%esp, %1\n\tpushl %5\n\tpushl %4\n\tcall *%0\n\tmovl %1, %%esp"
+                     : "=a"(left[0]), "=&b"(esp), "=c"(left[1]), "=d"(left[2])
+                     : "r"(a), "r"(b), "0"(service) : "cc", "memory");
+}
+/* left: the eax, ecx and edx the retail entry returns; it starts them as the caller's. */
+#define LEFT uint32_t *left
+#define LEAVE(which, value) (left[which] = (value))
+#define ADD(list, cb)    dyn_call((void *)CHAIN_ADD, (list), ADDR(cb), left)
+#define REMOVE(list, cb) dyn_call((void *)CHAIN_REMOVE, (list), ADDR(cb), left)
+#define RELEASE(pp)      dyn_call((void *)HOST_FREE, ADDR(pp), 0, left)
+#else
+#define LEFT void
+#define LEAVE(which, value) ((void)0)
+#define ADD(list, cb)    CHAIN_ADD((list), (cb))
+#define REMOVE(list, cb) CHAIN_REMOVE((list), (cb))
+#define RELEASE(pp)      FREE(pp)
+#endif
+
 /* .text+0x1027 -- +0x08, and +0x18 once the switches are all off: out of
  * CHAIN, and everything freed. */
+#if defined(FS98_RETAIL_ABI)
+static void __attribute__((used)) dyn_teardown(uint32_t *left)
+#else
 static void dyn_teardown(void)
+#endif
 {
     if (S_INITED == 0)
         return;
-    CHAIN_REMOVE(0x10, dyn_draw);
-    CHAIN_REMOVE(4, dyn_load);
-    CHAIN_REMOVE(3, dyn_players);
+    REMOVE(0x10, dyn_draw);
+    REMOVE(4, dyn_load);
+    REMOVE(3, dyn_players);
     if (S_PLAYERS != 0) {
-        FREE(&S_PLAYERS);
+        RELEASE(&S_PLAYERS);
         S_PLAYERS = 0;
     }
     if (S_OBJECTS != 0) {
-        FREE(&S_OBJECTS);
+        RELEASE(&S_OBJECTS);
         S_OBJECTS = 0;
     }
     if (S_BLOCK != 0) {
-        FREE(&S_BLOCK);
+        RELEASE(&S_BLOCK);
         S_BLOCK = 0;
         S_BOX_N = 0;
         S_BOX_S = 0;
         S_BOX_E = 0;
         S_BOX_W = 0;
+        LEAVE(0, 0);
     }
     S_INITED = 0;
 }
@@ -331,39 +360,50 @@ static uint32_t step_all(uint32_t ecx)
  * about 0x6000 of time.  The loop ends when the time runs out, or on
  * `loop`'s ecx reaching zero: step_all leaves ecx zero whenever there are
  * objects, so `loop` carries on, but with no object array it is ecx as the
- * loop found it, counting down (DYN-5).  Retail's ecx there is what MAIN's
- * list-1 dispatch returned (0, or a heap pointer from a compaction), so it
+ * loop found it, counting down (DYN-5): the caller's, which is what MAIN's
+ * list-1 dispatch returned (0, or a heap pointer from a compaction), or on
+ * the frame that registers CHAIN's list-3 count K.  With the ABI off it
  * starts at 0: a frame is at most 171 slices, never the 2^32 that bring it
- * to zero.  On the frame that registers, retail's is CHAIN's list count K
- * instead (see below). */
-static void __attribute__((used)) dyn_frame(void)
+ * to zero. */
+#if defined(FS98_RETAIL_ABI)
+static void __attribute__((used)) dyn_frame(uint32_t *left)
+#else
+static void dyn_frame(void)
+#endif
 {
-    uint32_t total, step, eax, ebx;
-    uint32_t ecx = 0;
+    uint32_t total, step, eax, ebx, edx, ecx = 0;
     uint64_t p;
 
     if (M32(G + 0x268) != 0)
         return;
     if ((M32(G + 0x118c) | M32(G + 0x1188) | M32(G + 0x1184) | M32(G + 0x1180)) == 0) {
+        LEAVE(0, 0);
+#if defined(FS98_RETAIL_ABI)
+        dyn_teardown(left);
+#else
         dyn_teardown();
+#endif
         return;
     }
     if (S_INITED == 0) {
-        CHAIN_ADD(0x10, dyn_draw);
-        CHAIN_ADD(4, dyn_load);
+        ADD(0x10, dyn_draw);
+        ADD(4, dyn_load);
         if (S_PLAYERS == 0) {
             ALLOC(0x50, &S_PLAYERS, 1);
             M32(S_PLAYERS) = 1;
         }
-        CHAIN_ADD(3, dyn_players);
-        ecx = 0;    /* retail's is K, the list's new count: exact while this frame needs at most K slices (DYN-5) */
+        ADD(3, dyn_players);
         S_INITED = 1;
     }
+#if defined(FS98_RETAIL_ABI)
+    ecx = left[1];
+#endif
     eax = udiv(0, (uint32_t)M16(G + 0xc1a) << 16, 0x100, NULL);
     p = umul(eax, M16(G + 0x2aa));
     total = (LO(p) >> 16) | (HI(p) << 16);
     ebx = udiv(0, total, 0x6000, NULL) + 1;
-    step = udiv(0, total, ebx, NULL) + 1;
+    step = udiv(0, total, ebx, &edx) + 1;
+    eax = step;
     for (;;) {
         if ((int32_t)total <= 0)
             break;
@@ -371,12 +411,19 @@ static void __attribute__((used)) dyn_frame(void)
         total -= eax;
         S_DT = eax;
         S_CLOCK = S_CLOCK + S_DT;
+        eax = S_DT;
         ecx = step_all(ecx);
         /* RETAIL BUG (kept): DYN-5 -- with no object array step_all returns ecx untouched, so the slices
          * are counted down from the caller's ecx (or CHAIN's), not by time alone. */
         if (--ecx == 0)
             break;
     }
+    /* what retail returns with no object array; with one, step_all's scrap */
+    LEAVE(0, eax);
+    LEAVE(1, ecx);
+    LEAVE(2, edx);
+    (void)edx;
+    (void)eax;
 }
 
 /* .text+0x1309 -- CHAIN list 3: the table of aircraft.  Record 0 is the
@@ -2627,10 +2674,19 @@ static int op_turn_to(void)
 
 /* ---- the image ------------------------------------------------------------------- */
 
-/* Retail's +0x18 leaves edx alone: see include/fs98/keep.h. */
 #include "fs98/keep.h"
-FS98_KEEP_EDX(dyn_frame_entry, "_dyn_frame", 0)
-void dyn_frame_entry(void);
+#if defined(FS98_RETAIL_ABI)
+/* +0x08 and +0x18: eax, ecx and edx by path (dyn_teardown, dyn_frame). */
+#define DYN_ENTRY(entry, function) \
+    __asm__(".text\n_" #entry ":\n\t" "pushl %edx\n\tpushl %ecx\n\tpushl %eax\n\tpushl %esp\n\t" \
+            "call _" #function "\n\taddl $4, %esp\n\tpopl %eax\n\tpopl %ecx\n\tpopl %edx\n\tret\n"); \
+    void entry(void)
+DYN_ENTRY(dyn_teardown_entry, dyn_teardown);
+DYN_ENTRY(dyn_frame_entry, dyn_frame);
+#else
+#define dyn_teardown_entry dyn_teardown
+#define dyn_frame_entry dyn_frame
+#endif
 
 struct dyn_image dyn_image = {
     {
@@ -2644,7 +2700,7 @@ struct dyn_image dyn_image = {
         { 0, { 0 } }
     },
     {
-        FS98_MOD_DYNAMIC, dyn_init, dyn_teardown, 0, 0, 0, (void (*)(void))FS98_KEPT(dyn_frame_entry, dyn_frame), 0,
+        FS98_MOD_DYNAMIC, dyn_init, dyn_teardown_entry, 0, 0, 0, dyn_frame_entry, 0,
         {
     /* 00 */ op_halt,
     /* 01 */ op_ease_pitch,

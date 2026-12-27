@@ -25,6 +25,7 @@
 
 #include "fs98/linkage.h"
 #include "fs98/global.h"
+#include "fs98/keep.h"
 
 /* ---- UTIL services, called but not reimplemented -------------------------- */
 
@@ -71,6 +72,9 @@ struct fs98_import ImportTable[] = {
 
 static void slew_noop(void) { }
 static void slew_update(void);
+/* Retail's +0x18 pushes and pops every register. */
+FS98_KEEP_ALL(slew_update_entry, "_slew_update", 0)
+void slew_update_entry(void);
 
 struct {
     uint32_t id;
@@ -78,7 +82,7 @@ struct {
     void (*deinit)(void);
     void *reserved[3];       /* slots 0x0c, 0x10, 0x14 -- null in the retail module */
     void (*update)(void);    /* slot 0x18 */
-} Linkage = { FS98_MOD_SLEW, slew_noop, slew_noop, { 0, 0, 0 }, slew_update };
+} Linkage = { FS98_MOD_SLEW, slew_noop, slew_noop, { 0, 0, 0 }, FS98_KEPT(slew_update_entry, slew_update) };
 
 #define GLOBAL_LINK ((void *)FS98_LINK(ImportTable[1]))
 #define UTIL_LINK   ((void *)FS98_LINK(ImportTable[2]))
@@ -155,7 +159,7 @@ static int16_t slew_rate_step(int16_t step)
 
 /* ---- the tick ------------------------------------------------------------- */
 
-static void slew_update(void)
+static void __attribute__((used)) slew_update(void)
 {
     void *g = GLOBAL_LINK;
     void *u = UTIL_LINK;

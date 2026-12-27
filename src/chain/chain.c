@@ -34,6 +34,7 @@
 
 #include "fs98/linkage.h"
 #include "fs98/host.h"
+#include "fs98/arena.h"
 #include "fs98/keep.h"
 
 #define CHAIN_LISTS 35
@@ -67,13 +68,15 @@ struct chain_linkage {
 
 void chain_init(void), chain_init_entry(void);
 static void chain_deinit(void);
-static int32_t FS98_STDCALL chain_add(uint32_t index, chain_cb cb);
 #if defined(FS98_RETAIL_ABI)
+void chain_add_entry(void) __asm__("_chain_add_entry");
 void chain_remove_entry(void) __asm__("_chain_remove_entry");
 void chain_dispatch(void) __asm__("_chain_dispatch");
 #else
 static int32_t FS98_STDCALL chain_remove(uint32_t index, chain_cb cb);
 #define chain_remove_entry chain_remove
+static int32_t FS98_STDCALL chain_add(uint32_t index, chain_cb cb);
+#define chain_add_entry chain_add
 static uint32_t FS98_STDCALL chain_dispatch(uint32_t index, uint32_t a, uint32_t b);
 #endif
 
@@ -92,7 +95,7 @@ struct chain_data {
 struct chain_data chain = {
     { { FS98_MOD_HOST, { 0 } }, { FS98_MOD_GLOBAL, { 0 } } /* imported; never read */, { 0, { 0 } } },
     { FS98_MOD_CHAIN, FS98_KEPT(chain_init_entry, chain_init), chain_deinit, 0, 0xe0000000u, 0,
-      chain_add, (void *)chain_remove_entry, (void *)chain_dispatch },
+      (void *)chain_add_entry, (void *)chain_remove_entry, (void *)chain_dispatch },
     0, { 0 }, 0
 };
 
@@ -124,14 +127,37 @@ static void chain_deinit(void)
 
 /* ---- add (.text+0x090) ----------------------------------------------------- */
 
-static int32_t chain_add_to(struct chain_list **pp, chain_cb cb)
+#if defined(FS98_RETAIL_ABI)
+/* A host service of up to four arguments, and what it leaves in ecx and edx. */
+static int32_t chain_host(void *service, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t *left)
+{
+    int32_t result;
+    uint32_t esp;
+
+    __asm__ volatile("movl %%esp, %1\n\tpushl %7\n\tpushl %6\n\tpushl %5\n\tpushl %4\n\tcall *%0\n\tmovl %1, %%esp"
+                     : "=a"(result), "=&b"(esp), "=c"(left[0]), "=d"(left[1])
+                     : "r"(a), "r"(b), "r"(c), "r"(d), "0"(service) : "cc", "memory");
+    return result;
+}
+/* left: the ecx and edx the retail entry returns; it starts them as cb and the caller's edx. */
+#define ADD_LEFT , uint32_t *left
+#define ADD_ALLOC(pp) chain_host((void *)FS98_HOST_ALLOC(HOST), 1, 0x60, fs98_handle(pp), 1, left)
+/* three arguments: the fourth is left on the stack, which chain_host drops */
+#define ADD_REALLOC(n, pp) chain_host((void *)FS98_HOST_REALLOC(HOST), 1, n, fs98_handle(pp), 0, left)
+#else
+#define ADD_LEFT
+#define ADD_ALLOC(pp) FS98_HOST_ALLOC(HOST)(1, 0x60, (void **)(pp), 1)
+#define ADD_REALLOC(n, pp) FS98_HOST_REALLOC(HOST)(1, n, (void **)(pp))
+#endif
+
+static int32_t chain_add_to(struct chain_list **pp, chain_cb cb ADD_LEFT)
 {
     struct chain_list *l;
 
     if (!pp)
         return -1;
     if (!*pp) {
-        if (FS98_HOST_ALLOC(HOST)(1, 0x60, (void **)pp, 1) != 0)
+        if (ADD_ALLOC(pp) != 0)
             return -1;
         (*pp)->count = 0;
         (*pp)->pending = 0;
@@ -139,7 +165,7 @@ static int32_t chain_add_to(struct chain_list **pp, chain_cb cb)
     }
     l = *pp;
     if (l->count >= l->capacity) {
-        if (FS98_HOST_REALLOC(HOST)(1, l->capacity * 8 + 0x60, (void **)pp) != 0)
+        if (ADD_REALLOC(l->capacity * 8 + 0x60, pp) != 0)
             return -1;
         l = *pp;
         l->capacity += 10;
@@ -147,14 +173,29 @@ static int32_t chain_add_to(struct chain_list **pp, chain_cb cb)
     l->entry[l->count].callback = cb;
     l->entry[l->count].removed = 0;
     l->count++;
+#if defined(FS98_RETAIL_ABI)
+    left[0] = l->count;
+    left[1] = fs98_handle(cb);
+#endif
     return 0;
 }
 
+#if defined(FS98_RETAIL_ABI)
+int32_t FS98_STDCALL chain_add(uint32_t index, chain_cb cb, uint32_t *left)
+{
+    return chain_add_to(&chain.list[index], cb, left);
+}
+/* +0x18: ecx and edx by path -- the new count and cb, or a failed host call's. */
+__asm__(".text\n_chain_add_entry:\n\t"
+        "pushl %edx\n\t" "pushl 12(%esp)\n\t" "pushl %esp\n\t"
+        "pushl 20(%esp)\n\t" "pushl 20(%esp)\n\t" "call _chain_add@12\n\t"
+        "popl %ecx\n\t" "popl %edx\n\t" "ret $8\n");
+#else
 static int32_t FS98_STDCALL chain_add(uint32_t index, chain_cb cb)
 {
-    /* Not reproduced (CHAIN-1): the registers retail's add service leaves behind; ours leaves what the compiler does. */
     return chain_add_to(&chain.list[index], cb);
 }
+#endif
 
 /* ---- remove (.text+0x160) -------------------------------------------------- */
 

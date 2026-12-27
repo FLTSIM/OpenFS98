@@ -45,6 +45,7 @@
 #define FS98_DATA_IMAGE  analysis_image
 #define FS98_RDATA_IMAGE analysis_rdata
 #include "fs98/arena.h"
+#include "fs98/keep.h"
 
 #define AN_IMAGE_SIZE 0x32c
 #define AN_IMPORTS    0x088
@@ -206,16 +207,36 @@ static uint32_t FS98_STDCALL an_frame(uint32_t a, uint32_t b);
 static uint32_t FS98_STDCALL on_command(uint32_t command, uint32_t arg);
 static uint32_t FS98_STDCALL on_trail(uint32_t a, uint32_t b);
 
-/* .text+0x889 -- `size` bytes of record `index` from `offset` to dst */
-static void sample_out(uint32_t index, uint32_t dst, uint32_t offset, uint32_t size)
+#if defined(FS98_RETAIL_ABI)
+/* left: the ecx the record services return, the one the host's memmove leaves; it starts as the caller's. */
+#define LEFT , uint32_t *left
+#define PASS , left
+#define NOT_LEFT , &(uint32_t){ 0 }           /* a caller inside ANALYSIS */
+static void an_move(uint32_t dst, uint32_t src, uint32_t size, uint32_t *left)
 {
-    H_MEMMOVE(dst, 0x1c * index + M32(S_SAMPLES) + offset, size);
+    void *move = (void *)H_MEMMOVE;
+
+    __asm__ volatile("pushl %4\n\tpushl %3\n\tpushl %2\n\tcall *%0"
+                     : "+a"(move), "=c"(*left) : "r"(dst), "r"(src), "r"(size) : "edx", "cc", "memory");
+}
+#define MOVE(d, s, n) an_move((d), (s), (n), left)
+#else
+#define LEFT
+#define PASS
+#define NOT_LEFT
+#define MOVE(d, s, n) H_MEMMOVE((d), (s), (n))
+#endif
+
+/* .text+0x889 -- `size` bytes of record `index` from `offset` to dst */
+static void sample_out(uint32_t index, uint32_t dst, uint32_t offset, uint32_t size LEFT)
+{
+    MOVE(dst, 0x1c * index + M32(S_SAMPLES) + offset, size);
 }
 
 /* .text+0x8d1 -- a record to slot `index` */
-static void sample_in(uint32_t index, uint32_t src)
+static void sample_in(uint32_t index, uint32_t src LEFT)
 {
-    H_MEMMOVE(0x1c * index + M32(S_SAMPLES), src, 0x1c);
+    MOVE(0x1c * index + M32(S_SAMPLES), src, 0x1c);
 }
 
 /* .text+0x804 -- forget the run.  Returns ecx as the host's memset leaves
@@ -265,33 +286,50 @@ static void FS98_STDCALL nothing_18(void)
 }
 
 /* .text+0x1b9 -- +0x1c: a whole record.  Retail keeps eax and edx, so it
- * returns the caller's eax; nothing reads it. */
-static void FS98_STDCALL get_record(uint32_t index, uint32_t out)
+ * returns the caller's eax; nothing reads it.  So do the next three; ecx is
+ * kept for an index of 1000 or more. */
+static void __attribute__((used)) FS98_STDCALL get_record(uint32_t index, uint32_t out LEFT)
 {
     if (index < 1000)
-        sample_out(index, out, 0, 0x1c);
+        sample_out(index, out, 0, 0x1c PASS);
 }
 
 /* .text+0x1e2 -- +0x20: its 24 bytes of position */
-static void FS98_STDCALL get_position(uint32_t index, uint32_t out)
+static void __attribute__((used)) FS98_STDCALL get_position(uint32_t index, uint32_t out LEFT)
 {
     if (index < 1000)
-        sample_out(index, out, 4, 0x18);
+        sample_out(index, out, 4, 0x18 PASS);
 }
 
 /* .text+0x207 -- +0x24: its flag */
-static void FS98_STDCALL get_flag(uint32_t index, uint32_t out)
+static void __attribute__((used)) FS98_STDCALL get_flag(uint32_t index, uint32_t out LEFT)
 {
     if (index < 1000)
-        sample_out(index, out, 0, 1);
+        sample_out(index, out, 0, 1 PASS);
 }
 
 /* .text+0x22c -- +0x28 */
-static void FS98_STDCALL put_record(uint32_t index, uint32_t src)
+static void __attribute__((used)) FS98_STDCALL put_record(uint32_t index, uint32_t src LEFT)
 {
     if (index < 1000)
-        sample_in(index, src);
+        sample_in(index, src PASS);
 }
+
+#if defined(FS98_RETAIL_ABI)
+#define AN_ENTRY(entry, function) \
+    __asm__(".text\n_" #entry ":\n\t" "pushl %eax\n\tpushl %edx\n\tpushl %ecx\n\tpushl %esp\n\tpushl 24(%esp)\n\t" \
+            "pushl 24(%esp)\n\tcall _" #function "@12\n\tpopl %ecx\n\tpopl %edx\n\tpopl %eax\n\tret $8\n"); \
+    void FS98_STDCALL entry(uint32_t index, uint32_t at) __asm__("_" #entry)
+AN_ENTRY(get_record_entry, get_record);
+AN_ENTRY(get_position_entry, get_position);
+AN_ENTRY(get_flag_entry, get_flag);
+AN_ENTRY(put_record_entry, put_record);
+#else
+#define get_record_entry get_record
+#define get_position_entry get_position
+#define get_flag_entry get_flag
+#define put_record_entry put_record
+#endif
 
 /* .text+0x24d -- +0x2c */
 static uint32_t FS98_STDCALL get_count(void)
@@ -299,8 +337,11 @@ static uint32_t FS98_STDCALL get_count(void)
     return M32(S_COUNT);
 }
 
-/* .text+0x259 -- +0x30 */
-static void FS98_STDCALL set_count(uint32_t n)
+/* .text+0x259 -- +0x30: retail keeps every register */
+static void FS98_STDCALL set_count(uint32_t n);
+FS98_KEEP_ALL(set_count_entry, "_set_count@4", 4)
+void FS98_STDCALL set_count_entry(uint32_t n) __asm__("_set_count_entry");
+static void __attribute__((used)) FS98_STDCALL set_count(uint32_t n)
 {
     if (n < 1000)
         M32(S_COUNT) = n;
@@ -327,8 +368,8 @@ static void compact(void)
      * the count ends one past it, so the trail collapses rather than halving.
      * RETAIL BUG (kept): ANA-2 -- the interval doubles with a rol, so after 0x80 it is 1 again. */
     for (ebx = 2; ebx < 1000; ebx += 2) {
-        sample_out(ebx, S_SCRATCH, 0, 0x1c);
-        sample_in(AN_MEMMOVE_ECX, S_SCRATCH);
+        sample_out(ebx, S_SCRATCH, 0, 0x1c NOT_LEFT);
+        sample_in(AN_MEMMOVE_ECX, S_SCRATCH NOT_LEFT);
     }
     M32(S_COUNT) = AN_MEMMOVE_ECX + 1;
     M8(S_INTERVAL) = (uint8_t)((M8(S_INTERVAL) << 1) | (M8(S_INTERVAL) >> 7));
@@ -360,7 +401,7 @@ static void sample(uint32_t ecx)
     if (GLB8(0x366) != 0)
         flag |= 2;
     M8(S_RECORD) = flag;
-    sample_in(M32(S_COUNT), S_RECORD);
+    sample_in(M32(S_COUNT), S_RECORD NOT_LEFT);
     M32(S_COUNT) = M32(S_COUNT) + 1;
     if (M32(S_COUNT) >= 1000)
         compact();
@@ -493,7 +534,7 @@ static uint32_t segment(uint32_t toggle, uint32_t index, uint32_t p)
     uint8_t pos[0x18] __attribute__((aligned(4)));
     uint32_t q = fs98_handle(pos);
 
-    get_position(index, q);
+    get_position(index, q NOT_LEFT);
     /* RETAIL BUG (kept): ANA-9 -- (build_list's writes) nothing bounds p: with the segment count 0 (below),
      * past 500 samples the list runs past its 0x59e4-byte block. */
     M16(p) = 0x2f;
@@ -685,13 +726,13 @@ static uint32_t l_curve(void)
     GLB32(0x2ec) = 0xf00f;
     ebx = get_count();
     if (ebx == 1) {
-        get_record(0, b + 0x38);
+        get_record(0, b + 0x38 NOT_LEFT);
         ebx = 2;
         M8(b + 0x38) = 0x83;
         M32(b + 0x40) = M32(b + 0x40) + 2;
         M32(b + 0x50) = (uint32_t)((int32_t)GLB32(0x20) >> 8);
         M16(b + 0x4e) = (uint16_t)edi;
-        put_record(1, b + 0x38);
+        put_record(1, b + 0x38 NOT_LEFT);
         set_count(2);
     }
     /* RETAIL BUG (kept): ANA-6 -- a run of none asks for index -1, which get_position refuses, so the frame
@@ -699,9 +740,9 @@ static uint32_t l_curve(void)
      * get_position(0, b + 0x54) below checks capacity, not the count, so an empty graph also copies slot 0,
      * and UTIL_RANGE48 and l_point use both.  The harness ends a scenario that reaches a graph with no
      * samples, before comparing either (tools/difftest/analysisdiff.c:566). */
-    get_position(ebx - 1, b + 0x20);
+    get_position(ebx - 1, b + 0x20 NOT_LEFT);
     M32(S_BASE) = ((M32(b + 0x34) & 0xff) << 16) + (M32(b + 0x32) & 0xffff);
-    get_position(0, b + 0x54);
+    get_position(0, b + 0x54 NOT_LEFT);
     UTIL_RANGE48(b + 0x54, b + 0x20, 9, S_RANGE, b + 0x1a, b + 0x03);
     l_point(b + 0x54, b + 0x20, b + 0x10);
     M32(b + 0x1c) = ((M32(S_RANGE) << 8) / 5) >> 8;
@@ -713,8 +754,8 @@ static uint32_t l_curve(void)
     do {
         H_MEMMOVE(b + 0x84, b + 0x6c, 0x18);
         H_MEMMOVE(b + 0x6c, b + 0x54, 0x18);
-        get_position(esi, b + 0x54);
-        get_flag(esi, b + 0x02);
+        get_position(esi, b + 0x54 NOT_LEFT);
+        get_flag(esi, b + 0x02 NOT_LEFT);
         al = M8(b + 0x02);
         if (al == 0x83 && edi == 0) {
             v = ((M32(b + 0x98) - M32(b + 0x80)) << 8) - ((M32(b + 0x7e) & 0xffff) >> 8) +
@@ -918,7 +959,7 @@ static void m_extents(void)
 
     M32(S_MCOUNT) = get_count();
     if (M32(S_MCOUNT) != 0) {
-        get_position(0, q);
+        get_position(0, q NOT_LEFT);
         M32(S_LATMIN + 4) = M32(q + 4);
         M16(S_LATMIN + 2) = M16(q + 2);
         M32(S_LATMAX + 4) = M32(q + 4);
@@ -931,7 +972,7 @@ static void m_extents(void)
     do {
         /* RETAIL BUG (kept): ANA-6 -- the loop starts at index -1, which get_position refuses, so the first
          * sample is taken twice. */
-        get_position(esi - 1, q);
+        get_position(esi - 1, q NOT_LEFT);
         extents(q);
         esi++;
     } while (esi <= M32(S_MCOUNT));
@@ -948,7 +989,7 @@ static void m_point(uint32_t index, uint32_t out)
 
     MD(b + 0x20) = (double)((long double)(int32_t)W * (long double)AN_RD(0x28));
     MD(b + 0x28) = (double)((long double)(int32_t)H * (long double)AN_RD(0x30));
-    get_position(index, b + 0x30);
+    get_position(index, b + 0x30 NOT_LEFT);
     UTIL_C8(b + 0x18, b + 0x30);
     MD(b + 0x18) = (double)((long double)MD(b + 0x18) - (long double)MD(S_MIDLAT));
     if (M32(S_UNSIGNED) == 1)
@@ -1253,12 +1294,12 @@ static void analysis_install(void)
     M32(D + AN_LINKAGE + 0x04) = fs98_handle(analysis_init);
     M32(D + AN_LINKAGE + 0x08) = fs98_handle(analysis_deinit);
     M32(D + AN_LINKAGE + 0x18) = fs98_handle(nothing_18);
-    M32(D + AN_LINKAGE + 0x1c) = fs98_handle(get_record);
-    M32(D + AN_LINKAGE + 0x20) = fs98_handle(get_position);
-    M32(D + AN_LINKAGE + 0x24) = fs98_handle(get_flag);
-    M32(D + AN_LINKAGE + 0x28) = fs98_handle(put_record);
+    M32(D + AN_LINKAGE + 0x1c) = fs98_handle(get_record_entry);
+    M32(D + AN_LINKAGE + 0x20) = fs98_handle(get_position_entry);
+    M32(D + AN_LINKAGE + 0x24) = fs98_handle(get_flag_entry);
+    M32(D + AN_LINKAGE + 0x28) = fs98_handle(put_record_entry);
     M32(D + AN_LINKAGE + 0x2c) = fs98_handle(get_count);
-    M32(D + AN_LINKAGE + 0x30) = fs98_handle(set_count);
+    M32(D + AN_LINKAGE + 0x30) = fs98_handle(FS98_KEPT(set_count_entry, set_count));
     M32(D + AN_LINKAGE + 0x34) = fs98_handle(options_dialog);
     M32(D + AN_LINKAGE + 0x38) = fs98_handle(landing_entry);
     M32(D + AN_LINKAGE + 0x3c) = fs98_handle(manoeuvre_entry);

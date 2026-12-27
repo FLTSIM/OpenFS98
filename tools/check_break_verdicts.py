@@ -808,12 +808,28 @@ CHANGED_ENTRIES = {'tools/g3d_breaks.py': {'SURFACE_WITNESSES': ('facet-gate-wor
                    # Story 1.9h2b2: callback-edx-result without CONTROLS_EDX=1, and the new axis-reset-edx row's witness
                    'tools/controls_breaks.py': {'WITNESS': ('callback-edx-result', 'axis-reset-edx')},
                    'tools/check_break_verdicts.py': {'RETIRED': ('tools/controls_breaks.py',)},
-                   # Story 1.9j1: ftoldiff's lane; 1.9j2: FE's and CHAIN's; 1.9j4: regslots.h's; Story 2.2: mfcdiff's
-                   'tools/break_verdict.py': {'STATIC': ('ftol', 'fe', 'chain', 'fegrid', 'regs', 'mfc')}}
+                   # Story 1.9j1: ftoldiff's lane; 1.9j2: FE's and CHAIN's; 1.9j4: regslots.h's; 1.9j5a1: slewdiff's; Story 2.2: mfcdiff's
+                   'tools/break_verdict.py': {'STATIC': ('ftol', 'fe', 'chain', 'fegrid', 'regs', 'mfc', 'slew')}}
 # Story 1.10c1: the rows re-aimed from the private divide helpers onto their divide.h calls, as {elements that may change: {name:
 # (pin of the base's, pin of the approved)}}. Every other element (name, order, reason, scenario count) and every other row is
 # still compared; a row whose text matches neither pin is refused (reaimed_control). follow-repair's file moved with its helper.
 REAIMED = {
+    'tools/analysis_breaks.py': {
+        # Story 1.9j5a1: the anchors follow the register adapters' arguments
+        (1, 3): {
+            'get-bound': ('aa8f5b57e5c3b6c3', '779cc9d7c9a25792'),
+            'get-offset': ('5d61b3e4f571d137', 'a9a4794c6cec4ea6'),
+            'extents-twice': ('a70fd285cb012f8d', '869d47e33ef7c24d'),
+        },
+        # Story 1.9j5a1: the register compare catches owrite-mode, so its reason for equivalence is gone
+        (1, 4): {'owrite-mode': ('a1dd98ac03b73951', 'e2f463dd5593f0b9')},
+    },
+    'tools/reality_breaks.py': {
+        # Story 1.9j5a1: the anchors follow the register adapters' arguments
+        (1, 3): {
+            'crack-shadow': ('d4eaead25dbac172', '15ceebe4d63fcd26'),
+        },
+    },
     'tools/sim1r_breaks.py': {
         (1, 3): {
             'scale-divisor': ('84440a5e081345af', 'e5122a0d88032df7'),
@@ -826,6 +842,8 @@ REAIMED = {
     },
     'tools/main_breaks.py': {
         (2, 4): {
+            # Story 1.9j5a1: the season is a direct call of nav_season, not through MAIN +0x74
+            'season-call': ('0e428c175d152e4f', '3f797e5f608e57c7'),
             'hm-mod': ('31762fdc2b70a5cd', '9646ad2cdc090fef'),
             'div-repair': ('b5b2685baf2f3e2b', 'ffcb83305ad810f7'),
             'idiv-sat': ('cda98edde9915337', 'a6aa29a55059de09'),
@@ -882,6 +900,9 @@ ADDED['tools/sim1r_breaks.py'] = ('LINKAGE',)
 ADDED_ROWS = {'tools/sim1r_breaks.py': (('deinit-edx', 'deinit-ecx-branch', 'deinit-ecx-1764', 'deinit-ecx-1c80', 'init-edx', 'message-edx',
                                          'message-ecx', 'message-event', 'message-tag', 'message-order', 'message-reread', 'message-fault'), 'c1989e213cf175ad')}
 CHANGED_FUNCTIONS['tools/sim1r_breaks.py'] = ('main', 'one', 'operation_index')
+# Story 1.9j5a1: MAIN's direct calls, three rows in the situations suite
+ADDED['tools/main_breaks.py'] = ADDED.get('tools/main_breaks.py', ()) + ('DIRECT_CALLS',)
+ADDED_ROWS['tools/main_breaks.py'] = (('day-zero', 'season-omitted', 'clock-omitted'), 'c83e9ca05f62acf0')
 # Story 1.9g2i, this gate itself: CHANGED_ENTRIES, added-table subscripts, and the preservation base moved to ca40f7e
 ADDED['tools/check_break_verdicts.py'] = ('CHANGED_ENTRIES', 'REAIMED', 'REAIMED_GENERATED', 'ADDED_ROWS', 'PINNED_TABLES', 'ADDED', 'CHANGED_FUNCTIONS', 'RETIRED_FUNCTIONS')  # allowlists grow per story by design
 CHANGED_FUNCTIONS['tools/check_break_verdicts.py'] = ('main', 'preservation', 'tables_of', 'effective_changes', 'runner_paths')
@@ -985,6 +1006,8 @@ def effective(name, text, tamper=''):
         sys.argv = argv
     if 'mutations' in space:
         return [tuple(row) for row in space['mutations']]
+    if isinstance(space['BREAKS'], list):
+        return [tuple(row) for row in space['BREAKS']]
     return [(*row, suite) for suite, rows in space['BREAKS'].items() for row in rows]
 
 
@@ -1047,8 +1070,8 @@ def reaimed_control():
             tree = ast.parse(text)
             for (first, last), rows in slices.items():
                 for row in ast.walk(tree):
-                    if isinstance(row, ast.Tuple) and len(row.elts) >= last and isinstance(row.elts[0], ast.Constant) and row.elts[0].value in rows:
-                        row.elts[last + column] = ast.Constant('return 0;')
+                    if isinstance(row, ast.Tuple) and len(row.elts) > first + 1 and isinstance(row.elts[0], ast.Constant) and row.elts[0].value in rows:
+                        row.elts[min(last + column, len(row.elts) - 1)] = ast.Constant('return 0;')     # a row may have lost its last element
             refused = reaim(name, tree, 1)
             COUNTS['re-aimed rows refused'] = COUNTS.get('re-aimed rows refused', 0) + len(refused)
             if refused != wanted:

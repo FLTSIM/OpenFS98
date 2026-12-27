@@ -356,6 +356,17 @@ ofs_target(fe-chain-breaks
     [==[python3 -B tools/fe_chain_breaks.py ${N:-200}]==]
   )
 
+ofs_target(module-regs-breaks
+  DEPENDS openfs98 difftests
+  COMMANDS
+    [==[python3 -B tools/break_select.py --target module-regs-breaks]==]
+    [==[for m in ACONTAIN ANALYSIS ATC CHAIN DYNAMIC LANDME REALITY SLEW WINMSG UTIL NUMERIC@SEMI@ do cp orig/Modules/$m.DLL bin/difftest/${m}_retail.dll@SEMI@ done]==]
+    [==[for m in ACONTAIN ANALYSIS ATC CHAIN DYNAMIC LANDME REALITY SLEW WINMSG@SEMI@ do cp bin/$m.DLL bin/difftest/${m}_ours.dll@SEMI@ done]==]
+    [==[cp orig/Modules/FE.DLL bin/difftest/FE_landme_retail.dll && cp orig/Modules/FE.DLL bin/difftest/FE_landme_ours.dll]==]
+    [==[cp orig/ENGLISH.FLL bin/difftest/ENGLISH.FLL && cp orig/FLTSIM98.EXE bin/difftest/FLTSIM98_host.exe && mkdir -p bin/difftest/cdscenery && cp orig/Scenery/*5.bgl bin/difftest/cdscenery/]==]
+    [==[python3 -B tools/module_regs_breaks.py ${N:-}]==]
+  )
+
 ofs_target(window-breaks
   DEPENDS openfs98 difftests
   COMMANDS

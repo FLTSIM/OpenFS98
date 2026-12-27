@@ -211,6 +211,15 @@ static void STDCALL landme_winmsg_show(const char *message, uint32_t slot,
         messages_shown++;
 }
 
+static void landme_stub_table(uint8_t *table, size_t size)
+{
+    size_t i;
+
+    for (i = 4; i + 4 <= size; i += 4)
+        if (*(void **)(table + i) != NULL)
+            *(void **)(table + i) = regs_stub(*(void **)(table + i), 0);
+}
+
 static void landme_build_stubs(void)
 {
     fe_build_stubs();
@@ -224,6 +233,11 @@ static void landme_build_stubs(void)
     SET_SLOT(chain, 0x1c, landme_chain_remove);
     SET_SLOT(main_stub, 0x70, landme_main_land);
     SET_SLOT(winmsg_stub, 0x18, landme_winmsg_show);
+    /* every import a regs_stub, so both sides get the same leftovers (facil_index's are its own, retail FE's) */
+    landme_stub_table(host, sizeof host);
+    landme_stub_table(chain, sizeof chain);
+    landme_stub_table(main_stub, sizeof main_stub);
+    landme_stub_table(winmsg_stub, sizeof winmsg_stub);
 }
 
 static void landme_bind_imports(struct landme_side *side,
@@ -498,6 +512,13 @@ static LONG WINAPI landme_unhandled(EXCEPTION_POINTERS *exception)
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
+/* The CD keeps every register of +0x18, and leaves CHAIN's in init and deinit (Story 1.9j5). */
+static uint32_t landme_scrap(const struct regs_call *r, uint32_t slot)
+{
+    (void)r; (void)slot;
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     static struct landme_scenario scenario_data;
@@ -565,6 +586,11 @@ int main(int argc, char **argv)
         return 2;
     }
 
+    regs_images(landme_retail.image, landme_ours.image, LANDME_IMAGE_SIZE);
+    regs_scrap = landme_scrap;
+    landme_retail.link = regs_wrap("LANDME", landme_retail.link, sizeof *landme_retail.link, 0);
+    landme_ours.link = regs_wrap("LANDME", landme_ours.link, sizeof *landme_ours.link, 1);
+
     for (scenario = 0; scenario < scenarios; scenario++) {
         landme_make_scenario(&scenario_data, scenario);
         counting = 1;
@@ -578,6 +604,7 @@ int main(int argc, char **argv)
         landme_run_side(&landme_ours, &ours, &scenario_data,
                         ours_landme, ours_fe, ours_global,
                         ours_arena, &ours_arena_used);
+        regs_compare();
         difference = landme_compare_image(retail_landme, ours_landme);
         if (strcmp(retail_transcript, transcript) != 0 ||
             difference >= 0 ||
@@ -620,6 +647,7 @@ int main(int argc, char **argv)
         printf(" %u", phase_coverage[scenario]);
     printf("\nrunways found %u, missing %u, messages %u, commands %u\n",
            runway_found, runway_missing, messages_shown, commands_posted);
+    bad += regs_report();
     printf("%u scenarios, %u differ\n", scenarios, bad);
     if (bad == 0)
         printf("IDENTICAL\n");

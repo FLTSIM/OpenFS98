@@ -18,13 +18,18 @@ src/hg2d/hg2d.c|FS98_KEEP_EDX|texture_create_entry|"_texture_create@8"|8|texture
 src/hg2d/hg2d.c|FS98_KEEP_EDX|texture_pixels_entry|"_texture_pixels@4"|4|texture_pixels_entry->texture_pixels|texture_pixels|c|texture_pixels||
 src/atc/atc.c|FS98_KEEP_ALL|atc_atis_entry|"_atc_atis@4"|4|atc_atis_entry->atc_atis|atc_atis|c|atc_atis||
 src/atc/atc.c|FS98_KEEP_ALL|atc_clear_entry|"_atc_clear"|0|atc_clear_entry->atc_clear|atc_clear|c|atc_clear||
+src/atc/atc.c|FS98_KEEP_ECX_EDX|atc_busy_entry|"_atc_busy"|0|atc_busy_entry->atc_busy|atc_busy|c|atc_busy||
+src/acontain/acontain.c|FS98_KEEP_ECX_EDX|ac_model_kind_entry|"_ac_model_kind@4"|4|ac_model_kind_entry->ac_model_kind|ac_model_kind|c|ac_model_kind||
+src/analysis/analysis.c|FS98_KEEP_ALL|set_count_entry|"_set_count@4"|4|set_count_entry->set_count|set_count|c|set_count||
 src/numeric/numeric.c|FS98_KEEP_ECX|numeric_format_entry|"_fs98_numeric_format@12"|12|numeric_format_entry->fs98_numeric_format|fs98_numeric_format|c|fs98_numeric_format||
 src/numeric/numeric.c|FS98_KEEP_ECX|numeric_parse_entry|"_fs98_numeric_parse@12"|12|numeric_parse_entry->fs98_numeric_parse|fs98_numeric_parse|c|fs98_numeric_parse||
 src/numeric/numeric.c|FS98_KEEP_ECX|numeric_parse_internal_entry|"_fs98_numeric_parse_internal@16"|16|numeric_parse_internal_entry->fs98_numeric_parse_internal|fs98_numeric_parse_internal|c|fs98_numeric_parse_internal||
 src/main/main.c|FS98_KEEP_EDX|clouds_textures_entry|"_clouds_textures@0"|0|clouds_textures_entry->clouds_textures|clouds_textures|c|clouds_textures||
 src/main/main.c|FS98_KEEP_ECX_EDX|nav_eye_entry|"_nav_eye@4"|4|nav_eye_entry->nav_eye|nav_eye|c|nav_eye||
 src/weatherm/weatherm.c|FS98_KEEP_EDX|wx_reset_entry|"_wx_reset"|0|wx_reset_entry->wx_reset|wx_reset|c|wx_reset||
-src/dynamic/dynamic.c|FS98_KEEP_EDX|dyn_frame_entry|"_dyn_frame"|0|dyn_frame_entry->dyn_frame|dyn_frame|c|dyn_frame||
+src/landme/landme.c|FS98_KEEP_ALL|landme_start_entry|"_landme_start"|0|landme_start_entry->landme_start|landme_start|c|landme_start||
+src/slew/slew.c|FS98_KEEP_ALL|slew_update_entry|"_slew_update"|0|slew_update_entry->slew_update|slew_update|c|slew_update||
+src/reality/reality.c|FS98_KEEP_ALL|clear_damage_entry|"_clear_damage@0"|0|clear_damage_entry->clear_damage|clear_damage|c|clear_damage||
 thunk|_palette_select|pushl 4(%esp); call _palette_select_body@4; btl $0,_hg2d_palette_changed; ret $4
 src/util/util_math.c|FS98_KEEP_ECX_EDX|fs98_util_sqrt64_entry|"_fs98_util_sqrt64@4"|4|fs98_util_sqrt64_entry->fs98_util_sqrt64|fs98_util_sqrt64|c|fs98_util_sqrt64|src/util/util.c|0x18
 src/util/util_math.c|FS98_KEEP_ECX_EDX|fs98_util_sqrt32_entry|"_fs98_util_sqrt32@4"|4|fs98_util_sqrt32_entry->fs98_util_sqrt32|fs98_util_sqrt32|c-asm|fs98_util_sqrt32|src/util/util.c|0x1c

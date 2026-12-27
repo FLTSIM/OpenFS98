@@ -1,0 +1,1 @@
+# Story 1.9j5: entries where retail keeps a register and ours does not. "MODULE slot register owning-slice". See tools/difftest/regslots.h.

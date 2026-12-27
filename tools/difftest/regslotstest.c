@@ -13,11 +13,19 @@
 #define ASMFN(n, b) void n(void); __asm__(".text\n_" #n ":\n\t" b)
 ASMFN(keeps_all, "ret $8\n"); ASMFN(good, "movl $7, %eax\n\tret $8\n");
 ASMFN(l_ebx, "xorl %ebx, %ebx\n\tret $8\n"); ASMFN(l_esi, "notl %esi\n\tret $8\n"); ASMFN(l_edi, "notl %edi\n\tret $8\n"); ASMFN(l_ebp, "movl $1, %ebp\n\tret $8\n");
-ASMFN(p0, "ret\n"); ASMFN(p4, "ret $4\n"); ASMFN(p12, "ret $12\n"); ASMFN(p32, "ret $32\n"); ASMFN(p36, "ret $36\n");
+ASMFN(n_ebx, "notl %ebx\n\tret $8\n"); ASMFN(p0, "ret\n"); ASMFN(p4, "ret $4\n"); ASMFN(p12, "ret $12\n"); ASMFN(p32, "ret $32\n"); ASMFN(p36, "ret $36\n");
 /* the mixed path: retail keeps ecx when the first argument is odd and writes it when even; the break writes it always */
 ASMFN(mixed, "testl $1, 4(%esp)\n\tjne 1f\n\tincl %ecx\n1:\tret $8\n"); ASMFN(mixed_bad, "incl %ecx\n\tret $8\n");
 ASMFN(zero, "xorl %eax, %eax\n\tret\n"); ASMFN(seven, "movl $7, %eax\n\tret\n");
 ASMFN(takes_ecx, "movl %ecx, %eax\n\tret $8\n"); ASMFN(loses_ecx, "movl %ecx, %eax\n\tincl %ecx\n\tret $8\n"); ASMFN(clears_edx, "xorl %edx, %edx\n\tret $8\n");
+/* numbers: two near the arguments, two in a module, one in retail's image on both sides, and a leftover of an import */
+uint8_t *pages[2];
+ASMFN(near_a, "leal -16(%esp), %ecx\n\tret $8\n"); ASMFN(near_b, "leal -32(%esp), %ecx\n\tret $8\n");
+ASMFN(code_a, "movl _pages, %ecx\n\taddl $0x1200, %ecx\n\tret $8\n"); ASMFN(code_b, "movl _pages+4, %ecx\n\taddl $0x1300, %ecx\n\tret $8\n");
+ASMFN(leaks, "movl _pages, %ecx\n\taddl $0x10, %ecx\n\tret $8\n");
+void *called;
+ASMFN(calls, "pushl $5\n\tcall *_called\n\tret $8\n");
+static uint32_t all_defined(const struct regs_call *r, uint32_t id) { (void)r; (void)id; return 0; }
 uint32_t chance;                        /* the first run's seed, so retail's write looks kept there and in no other run */
 ASMFN(writes_chance, "movl _chance, %ecx\n\tret $8\n"); ASMFN(writes_other, "xorl %ecx, %ecx\n\tret $8\n");
 /* reads what the harness left under the entry's esp, as FE's +0x84 does */
@@ -77,7 +85,7 @@ static int rule(const struct regs_call *a, const struct regs_call *b, uint32_t i
 /* All that is found and does not stop the program. */
 static void findings(void)
 {
-    static void *const bad[] = { l_ebx, l_esi, l_edi, l_ebp, p0, p4, p12, p32 };
+    static void *const bad[] = { n_ebx, l_esi, l_edi, l_ebp, p0, p4, p12, p32 };
     volatile int guard = 0x5a5a;
     int i, k;
     HANDLE h;
@@ -129,7 +137,7 @@ struct test { const char *name; DWORD exit; const char *const *want; };
 static const struct test tests[] = {
     { "clean", 0, WANT("registers: 0 differ") },
     { "findings", 1, WANT(
-        "TEST slot 10, ours, comparison 0 call 0: ebx 00000000, was", "TEST slot 14, ours, comparison 0 call 0: esi", "TEST slot 18, ours, comparison 0 call 0: edi",
+        "TEST slot 10, ours, comparison 0 call 0: ebx", "TEST slot 14, ours, comparison 0 call 0: esi", "TEST slot 18, ours, comparison 0 call 0: edi",
         "TEST slot 1c, ours, comparison 0 call 0: ebp 00000001, was", "TEST slot 20, ours, comparison 0 call 0: popped 0 bytes, not 8", "TEST slot 24, ours, comparison 0 call 0: popped 4 bytes, not 8",
         "TEST slot 28, ours, comparison 0 call 0: popped 12 bytes, not 8", "TEST slot 2c, ours, comparison 0 call 0: popped 32 bytes, not 8",
         "TEST slot 00: 5050/5050 5050/5050 0/0 5050/5050 kept eax 5050/5050 ecx 5050/5050 edx 5050/5050 ebx 5050/5050",
@@ -159,6 +167,8 @@ static const struct test tests[] = {
     { "table-null", 1, WANT("TABLE slot 18 on our side is not the list's function") },
     { "table-data", 1, WANT("TABLE slot 18 on our side is not the list's function") },
     { "stubs", 0, WANT("registers: 0 differ") },
+    { "numbers", 1, WANT("TEST slot 10, ours, comparison 0 call 0: ecx", "TEST slot 14, ours, comparison 0 call 0: ecx",
+        "TEST slot 18, ours, comparison 0 call 0: ecx", "registers: 3 differ") },
     { "value", 1, WANT("MPCHAT init 04, ours, comparison 0 call 0: eax 00000007, retail 00000000") },
 };
 static int run(const char *name)
@@ -212,6 +222,24 @@ static int run(const char *name)
         link[1] = IS("table-swapped") ? keeps_all : good;
         link[6] = IS("table-swapped") ? good : IS("table-null") ? NULL : IS("table-data") ? (void *)link : keeps_all;
         regs_wrap("TABLE", link, sizeof link, 1);
+    }
+    else if (IS("numbers")) {
+        static void *const retail[] = { near_a, code_a, leaks, calls }, *const ours[] = { near_b, code_b, leaks, calls };
+        for (i = 0; i < 2; i++) pages[i] = (uint8_t *)VirtualAlloc(NULL, 0x2000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        regs_images(pages[0], pages[1], 0x100);
+        /* the CD's memmove: forward aligned and not, too short to align, 8 dwords and over, and backwards */
+#define MOVE(d, s, n) regs_memmove_ecx((const void *)(d), (const void *)(s), n)
+        assert(MOVE(0x1000, 0x2000, 4) == 1 && MOVE(0x1000, 0x2000, 0x10) == 4 && MOVE(0x1000, 0x2000, 0x20) == 0 && MOVE(0x1001, 0x2000, 7) == 1
+               && MOVE(0x1001, 0x2000, 3) == 0xffffffffu && MOVE(0x1004, 0x1000, 8) == 0xfffffffeu && MOVE(0x1004, 0x1000, 0x40) == 0
+               && MOVE(0x1001, 0x1000, 8) == 0xffffffffu && MOVE(0x1001, 0x1000, 2) == 2 && MOVE(0x1001, 0x1000, 0x22) == 0xfffffff9u
+               && MOVE(0x1001, 0x1000, 0x26) == 0);
+        regs_scrap = all_defined;
+        called = regs_stub(import, 0);
+        for (i = 0; i < 4; i++) both(0x10 + 4 * (uint32_t)i, retail[i], ours[i]);
+        for (side = 0; side < 2; side++) {
+            for (k = 0; !side && k < 3; k++) STUB(called, 5);       /* between entries, retail's run only */
+            for (i = 0; i < 4; i++) CALL(0x10 + 4 * (uint32_t)i, 5, 6);
+        }
     }
     else if (IS("ungiven")) regs_give(REGS_EDX, 1);
     else if (IS("value"))

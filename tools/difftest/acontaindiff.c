@@ -47,6 +47,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include "regslots.h"
 
 #define STDCALL __attribute__((stdcall))
 
@@ -272,7 +273,8 @@ static int32_t STDCALL h_free(void **pp)
     return 0;
 }
 
-static int32_t STDCALL h_memset(void *d, int32_t c, uint32_t n)
+REGS_HOST_STUB(h_memset);
+static __attribute__((used)) uint32_t STDCALL h_memset_ecx(void *d, int32_t c, uint32_t n)
 {
     if (counting) cover_short++;
     put(" memset(");
@@ -740,6 +742,7 @@ static uint8_t g3d_blob[0x60], panels_blob[0x20], util_blob[0xa8];
 
 static struct chain_linkage *chain;
 static uint8_t chain_fwd[0x24];
+static uint8_t chain_host[0x320];
 
 static uint32_t STDCALL c_dispatch(uint32_t list, uint32_t a, uint32_t b)
 {
@@ -1070,8 +1073,14 @@ static void check_first_entry(unsigned t)
     printf("tree %u: removed %s from the front of the listing\n", t, d.cFileName);
 }
 
+static void *F_fake_nop, *F_mdl_attach, *F_mdl_state, *F_mdl_detach;     /* one thunk each */
+
 static void make_headers(void)
 {
+    F_fake_nop = regs_stub((const void *)fake_nop, 0);
+    F_mdl_attach = regs_stub((const void *)mdl_attach, 0);
+    F_mdl_state = regs_stub((const void *)mdl_state, 0);
+    F_mdl_detach = regs_stub((const void *)mdl_detach, 0);
     static const char *const bad_tags[] = { "FSIX", "FSAM", "FTIM", "XSIM", "AAF4", "AAG5",
                                             "ABF5", "FAF5", "ASIM", "fsim" };
     unsigned k;
@@ -1088,16 +1097,16 @@ static void make_headers(void)
         }
         /* each fake's Linkage */
         *(uint32_t *)mdl_link[k] = 31;
-        *(void **)(mdl_link[k] + 4) = (void *)fake_nop;
-        *(void **)(mdl_link[k] + 8) = (void *)fake_nop;
-        *(void **)(mdl_link[k] + 0x18) = (void *)mdl_attach;
-        *(void **)(mdl_link[k] + 0x1c) = (void *)mdl_state;
-        *(void **)(mdl_link[k] + 0x20) = (void *)mdl_detach;
+        *(void **)(mdl_link[k] + 4) = F_fake_nop;
+        *(void **)(mdl_link[k] + 8) = F_fake_nop;
+        *(void **)(mdl_link[k] + 0x18) = F_mdl_attach;
+        *(void **)(mdl_link[k] + 0x1c) = F_mdl_state;
+        *(void **)(mdl_link[k] + 0x20) = F_mdl_detach;
     }
     for (k = 0; k < NSIM; k++) {
         *(uint32_t *)sim_link[k] = 25;
-        *(void **)(sim_link[k] + 4) = (void *)fake_nop;
-        *(void **)(sim_link[k] + 8) = (void *)fake_nop;
+        *(void **)(sim_link[k] + 4) = F_fake_nop;
+        *(void **)(sim_link[k] + 8) = F_fake_nop;
     }
 }
 
@@ -1375,7 +1384,15 @@ static void dump_diff(const char *what, const uint8_t *r, const uint8_t *o, unsi
         }
 }
 
-#define SET(blob, off, fn) (*(void **)((blob) + (off)) = (void *)(fn))
+/* ---- the registers (regslots.h, Story 1.9j5) ------------------------------------- */
+
+static uint32_t reg_scrap(const struct regs_call *r, uint32_t slot)
+{
+    (void)r; (void)slot;
+    return 0;
+}
+
+#define SET(blob, off, fn) (*(void **)((blob) + (off)) = regs_stub((const void *)(fn), 0))
 
 int main(int argc, char **argv)
 {
@@ -1410,7 +1427,7 @@ int main(int argc, char **argv)
     SET(host_blob, 0x20c, h_alloc);
     SET(host_blob, 0x210, h_realloc);
     SET(host_blob, 0x214, h_free);
-    SET(host_blob, 0x218, h_memset);
+    *(void **)(host_blob + 0x218) = regs_stub((const void *)h_memset, REGS_ECX);
     SET(host_blob, 0x22c, h_qsort);
     SET(host_blob, 0x26c, h_module_load);
     SET(host_blob, 0x270, h_module_free);
@@ -1434,7 +1451,13 @@ int main(int argc, char **argv)
     if (!ch) { printf("cannot load CHAIN_retail.dll\n"); return 2; }
     chain = (struct chain_linkage *)GetProcAddress(ch, "Linkage");
     for (im = (struct import *)GetProcAddress(ch, "ImportTable"); im->id; im++)
-        im->link = im->id == 1 ? (void *)host_blob : (void *)global_blob;
+        im->link = im->id == 1 ? (void *)chain_host : (void *)global_blob;
+    /* The shared CHAIN allocates on whichever side runs first: its host calls are not counted in the stubs' seeds. */
+    *(uint32_t *)chain_host = 1;
+    *(void **)(chain_host + 0x20c) = (void *)h_alloc;
+    *(void **)(chain_host + 0x210) = (void *)h_realloc;
+    *(void **)(chain_host + 0x214) = (void *)h_free;
+    *(void **)(chain_host + 0x218) = (void *)h_memset;
     *(uint32_t *)chain_fwd = 4;
     SET(chain_fwd, 0x20, c_dispatch);
 
@@ -1451,6 +1474,11 @@ int main(int argc, char **argv)
         for (k = 0; k < 64 && *(uint32_t *)(rdata + 8 * k); k++)
             colour_names[ncolour_names++] = *(const char **)(rdata + 8 * k);
     }
+
+    regs_images(retail.image, ours.image, IMAGE_HI);
+    regs_scrap = reg_scrap;
+    retail.link = regs_wrap("ACONTAIN", retail.link, sizeof *retail.link, 0);
+    ours.link = regs_wrap("ACONTAIN", ours.link, sizeof *ours.link, 1);
 
     make_headers();
     deltree("acfix");
@@ -1471,6 +1499,7 @@ int main(int argc, char **argv)
         rused = arena_used;
         memcpy(rarena, arena, rused);
         run(&ours, &s, 0);
+        regs_compare();
         if (strcmp(rlog, tlog) || memcmp(rimage + IMAGE_LO, ours.image + IMAGE_LO, IMAGE_HI - IMAGE_LO)
             || memcmp(rglobal, global_blob, GLOBAL_SIZE) || memcmp(&raux, &aux, sizeof aux)
             || rused != arena_used || memcmp(rarena, arena, rused)) {
@@ -1511,6 +1540,7 @@ int main(int argc, char **argv)
     printf("chunks: short reads %lu, seeks refused %lu", cover_short, cover_seekfail);
     printf("\nquery hits by key:");
     for (k = 0; k < 14; k++) printf(" %lu", cover_query_hit[k]);
+    bad += regs_report();
     printf("\n%u scenarios, %u differ\n", n, bad);
     if (!bad) printf("IDENTICAL\n");
     return bad != 0;

@@ -212,8 +212,8 @@ All reproduced unless said otherwise.
 run in turn over the same script, driven through Linkage and the three CHAIN
 callbacks.
 
-- **Registers:** the host's memset stub leaves ecx 0, its memmove stub 7 (the
-  CD's runtime), and CHAIN's add the list's new count, all as asm wrappers.
+- **Registers:** the host's memset stub leaves ecx 0, its memmove stub what the
+  CD's runtime leaves (`regs_memmove_ecx`), and CHAIN's add the list's new count, all as asm wrappers.
   Callbacks are called with a chosen ecx, which is also their first argument,
   as CHAIN calls them: 0 mostly, as retail MAIN dispatches list 5, otherwise
   random, with and without a top half. List 5 gets a distinct non-zero second

@@ -80,12 +80,17 @@ static int blk_index(const void *p)
     return -1;
 }
 
+/* what +0x18's host calls did since it was entered: the paths whose registers Story 1.9j5 names */
+enum { A_PLAIN, A_GROWN, A_NO_MEMORY, A_NO_GROWTH, A_PATHS };
+static unsigned add_path;
+static unsigned long adds[A_PATHS][2];
+
 static int32_t STDCALL h_alloc(int32_t fl, uint32_t size, void **out, int32_t tag)
 {
     unsigned char *p;
     nalloc_calls++;
     put("alloc(%d,%#x,tag %d)", fl, size, tag);
-    if (fail_at && nalloc_calls == fail_at) { put("=FAIL "); return -1; }
+    if (fail_at && nalloc_calls == fail_at) { put("=FAIL "); add_path = A_NO_MEMORY; return -1; }
     p = malloc(size);
     memset(p, fill_byte, size);
     if (nblk < MAXBLK) { blk[nblk] = p; blksize[nblk] = size; }
@@ -100,7 +105,8 @@ static int32_t STDCALL h_realloc(int32_t fl, uint32_t size, void **pp)
     unsigned char *q;
     nalloc_calls++;
     put("realloc(#%d,%d,%#x)", i, fl, size);
-    if (fail_at && nalloc_calls == fail_at) { put("=FAIL "); return -1; }
+    if (fail_at && nalloc_calls == fail_at) { put("=FAIL "); add_path = A_NO_GROWTH; return -1; }
+    add_path = A_GROWN;
     q = malloc(size);
     memset(q, fill_byte, size);
     if (i >= 0) {
@@ -195,8 +201,22 @@ static uint32_t dispatch(uint32_t i, uint32_t a, uint32_t b)
 enum { R_ABSENT, R_EMPTY, R_DEFERRED, R_LAST, R_MOVED, R_PATHS };
 static unsigned long removes[R_PATHS][2];
 static struct regs_call removed;
+static void regs_entered(struct regs_call *call, uint32_t offset)
+{
+    (void)call;
+    if (offset == 0x18)
+        add_path = A_PLAIN;
+}
+/* Only +0x18's written registers are compared (DYN-5): the CD defines every one of them. */
+static uint32_t reg_scrap(const struct regs_call *call, uint32_t offset)
+{
+    (void)call;
+    return offset == 0x18 ? 0 : REGS_EAX | REGS_ECX | REGS_EDX;
+}
 static int regs_seen(const struct regs_call *call, uint32_t offset)
 {
+    if (offset == 0x18)
+        adds[add_path][call->side]++;
     if (offset == 0x1c)
         removed = *call;
     if (offset == 0x04)
@@ -491,10 +511,10 @@ int main(int argc, char **argv)
 
     SetUnhandledExceptionFilter(on_fault);
     *(uint32_t *)host_blob = 1;
-    *(void **)(host_blob + 0x20c) = (void *)h_alloc;
-    *(void **)(host_blob + 0x210) = (void *)h_realloc;
-    *(void **)(host_blob + 0x214) = (void *)h_free;
-    *(void **)(host_blob + 0x21c) = (void *)h_memmove;
+    *(void **)(host_blob + 0x20c) = regs_stub((const void *)h_alloc, 0);
+    *(void **)(host_blob + 0x210) = regs_stub((const void *)h_realloc, 0);
+    *(void **)(host_blob + 0x214) = regs_stub((const void *)h_free, 0);
+    *(void **)(host_blob + 0x21c) = regs_stub((const void *)h_memmove, REGS_ECX | REGS_EDX);
     cbs[0] = cb0; cbs[1] = cb1; cbs[2] = cb2; cbs[3] = cb3;
     cbs[4] = cb4; cbs[5] = cb5; cbs[6] = cb6; cbs[7] = cb7;
 
@@ -506,7 +526,9 @@ int main(int argc, char **argv)
         bad++;
     }
 
+    regs_on_entry = regs_entered;
     regs_on_return = regs_seen;
+    regs_scrap = reg_scrap;
     r = regs_wrap("CHAIN", r, 0x24, 0);
     o = regs_wrap("CHAIN", o, 0x24, 1);
     for (v = 0; v < n + 3; v++) {
@@ -556,6 +578,13 @@ int main(int argc, char **argv)
             bad++;
         }
     }
+    printf("adds, retail/ours: plain %lu/%lu, grown %lu/%lu, no memory %lu/%lu, no growth %lu/%lu\n", adds[0][0], adds[0][1], adds[1][0],
+           adds[1][1], adds[2][0], adds[2][1], adds[3][0], adds[3][1]);
+    for (v = 0; v < A_PATHS; v++)
+        if (adds[v][0] == 0 || adds[v][0] != adds[v][1]) {
+            printf("add path not covered alike\n");
+            bad++;
+        }
     printf("%u scenarios, %u differ\n", n, bad);
     if (!bad) printf("IDENTICAL\n");
     return bad != 0;

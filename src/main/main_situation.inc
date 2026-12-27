@@ -80,17 +80,13 @@ typedef uint32_t (FS98_STDCALL *f8)(uint32_t, uint32_t, uint32_t, uint32_t, uint
 #define E_NEXT(e)     M32((e) + 0xa)
 #define E_CALL(e)     M32((e) + 0xe)
 
-/* MAIN routines outside this slice, reached through the Linkage until
- * they are done (the harness sets those slots).  +0xa4 is called with no
- * arguments; +0x74 with (1, the day of the year), the day pushed as a word
- * over two stale bytes, which it reads as a word. */
+/* main_season.inc's, later in the file. */
 /* RETAIL BUG (kept): MAIN-9 (docs/retail-bugs.md). +0x74's day is pushed as a word over two stale bytes. */
-#define MAIN_74       CALL(D + MAIN_LINKAGE, 0x74, f2)
-#define MAIN_A4       CALL(D + MAIN_LINKAGE, 0xa4, f0)
+static uint32_t FS98_STDCALL nav_season(uint32_t a, uint32_t b);
+static uint32_t FS98_STDCALL nav_clock_ascii(void);
 
-/* Exported (as main_text_tail) for the harness, which patches retail's
- * call sites into its seams and has to show this copy the same bytes;
- * the export goes when +0x74 and +0xa4 are done. */
+/* Retail's code from the season table on, which the season code reads as
+ * data past its end. */
 #define AT(off) [(off)] =
 #define U16(x) (uint8_t)(x), (uint8_t)((x) >> 8)
 uint8_t text_tail[0x20800000u - SEASON_TABLE] __asm__("_main_text_tail") = {
@@ -659,7 +655,7 @@ static void set_season(void)
         H_LOCAL_TIME(ADDR(now));
         M16(G + 0x240) = now[0];
     }
-    MAIN_74(1, M16(G + 0x23e));
+    nav_season(1, M16(G + 0x23e));
 }
 
 /* .text+0x12ecb -- six cloud fields: 0x7f0000 means 0x7fffff */
@@ -695,7 +691,7 @@ static uint32_t after_load(void)
     if (M16(G + 0x115c) > 0x7fff || M16(G + 0x115c) == 0)
         M16(G + 0x115c) = 0x7fff;
     CHAIN_SEND(0x14, 0x70, 0);
-    MAIN_A4();
+    nav_clock_ascii();
     M16(G + 0xe62) = 1;
     CALL(CONTROLS, 0x28, f1)(0);
     CALL(CONTROLS, 0x2c, f1)(0);

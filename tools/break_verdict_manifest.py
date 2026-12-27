@@ -56,6 +56,7 @@ entry('MPDIALOG UI', 'mpdialog_ui_breaks.py', [('fn:mpdialog_group', {}), ('fn:m
 entry('MULTIP', 'multip_breaks.py', [('multip', {'label': 'send-one/drain/flush'})])
 entry('OPTIONS', 'options_breaks.py', [('options', {})])
 entry('FE CHAIN', 'fe_chain_breaks.py', [('fn:runner_exit', {}), ('fe', {}), ('fegrid', {}), ('chain', {})])
+entry('Module registers', 'module_regs_breaks.py', [('fn:runner_exit', {}), ('chain', {}), ('analysis', {}), ('reality', {}), ('slew', {}), ('winmsg', {})])
 entry('Register cover', 'regs_breaks.py', [('fn:runner_exit', {}), ('regs', {})])
 entry('FTOL', 'ftol_breaks.py', [('ftol', {}), ('fn:runner_exit', {})])
 entry('MFC', 'mfc_breaks.py', [('mfc', {}), ('fn:runner_exit', {})])

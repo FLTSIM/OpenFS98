@@ -2,7 +2,7 @@
 title: 'Story 1.9j5a: registers of fourteen simulation modules, and the default register check passes'
 type: 'refactor'
 created: '2026-12-23'
-status: 'ready-for-dev'
+status: 'in-progress'
 baseline_commit: 'main after 1.9j2 and 1.9j4 land (traced at 88c8b5e; main is 6a1351b, same sources for these modules)'
 route: 'dispatch'
 review_loop_iteration: 0
@@ -188,15 +188,15 @@ Read down to every exit: all but DEMO `20` and `24`, SOUND `24` and WEATHERM `3c
 ## Tasks & Acceptance
 
 **Checkpoint 1 (1.9j5a1):**
-- [ ] Wrap the tables in the eight harnesses of these modules. **Before any repair, this checkpoint pins its modules' part of two lists,** made on the unchanged DLLs at the full counts. The files are shared by all slices of 1.9j5: `tools/regs_lost.txt` (retail keeps the register, ours does not) and `tools/regs_values.txt` (retail leaves a definite value, ours another). Each row has module, slot, register and **the slice that owns it.**
+- [x] Wrap the tables in the eight harnesses of these modules. **Before any repair, this checkpoint pins its modules' part of two lists,** made on the unchanged DLLs at the full counts. The files are shared by all slices of 1.9j5: `tools/regs_lost.txt` (retail keeps the register, ours does not) and `tools/regs_values.txt` (retail leaves a definite value, ours another). Each row has module, slot, register and **the slice that owns it.**
   - A checkpoint may add rows for its own modules only, and removes rows it owns only. When it ends, it owns no row any more; every other row is as before, and still fails as listed.
   - A run fails if a slot differs without a row, or has a row and does not differ.
   - One more difference that the full counts show gets a row: a loss by Ask First 5, a value for 1.9j5c, and is reported by name.
   - 1.9j5c's slices retire their own rows. At the final gate both files hold no row.
-- [ ] **The import stubs leave the same values on both sides.** Today they leave what their compiler left, often the address of the side under test, and that hides or fakes a difference. After each import returns, its thunk puts seeded values into ecx and edx: the same pair on both sides for the same call, and a new pair for each call. The repeat complements them like the entry seeds. A stub that has a register result keeps it. With that, a slot that only passes on an import's registers matches, and one that does not is a D slot. The helper goes into `regslots.h` first, by itself, if 1.9j4 has not made one.
-- [ ] The 18 repairs. MAIN's two calls and the situations suite.
-- [ ] One new runner, `tools/module_regs_breaks.py`, for the rows above. MAIN's three go into `main_breaks.py`.
-- [ ] DYN-5 and CHAIN `+0x18`, if approved.
+- [x] **The import stubs leave the same values on both sides.** Today they leave what their compiler left, often the address of the side under test, and that hides or fakes a difference. After each import returns, its thunk puts seeded values into ecx and edx: the same pair on both sides for the same call, and a new pair for each call. The repeat complements them like the entry seeds. A stub that has a register result keeps it. With that, a slot that only passes on an import's registers matches, and one that does not is a D slot. The helper goes into `regslots.h` first, by itself, if 1.9j4 has not made one.
+- [x] The 18 repairs. MAIN's two calls and the situations suite.
+- [x] One new runner, `tools/module_regs_breaks.py`, for the rows above. MAIN's three go into `main_breaks.py`.
+- [x] DYN-5 and CHAIN `+0x18`, if approved.
 
 **Checkpoint 2 (1.9j5a2):**
 - [ ] **First, before code: read to every exit** DEMO `+0x20`'s record handlers and `+0x24`'s event handlers (table `20697710`), SOUND `+0x24`'s cases (`208d3afc`), WEATHERM `3c 4c 54`. Their rows go into the tables above.
@@ -221,6 +221,16 @@ Read down to every exit: all but DEMO `20` and `24`, SOUND `24` and WEATHERM `3c
 - **Flights:** all 74 match. One run may serve 1.9j5a and 1.9j5b together, after the second lands.
 - **ABI off:** with an empty `retail_abi.h` the thirteen modules and MAIN compile, except SOUND's and FACIL's known `FS98_RETAIL_PTR` errors, and each slot holds the plain function.
 - **Identity** under the masks, and **lints**: keep entries, arena, retail bugs, divides, break verdicts, break selectors, build wiring.
+
+## Results of checkpoint 1, 1.9j5a1 (2026-12-27)
+
+- **Difftests:** the nine harnesses at N=20000 (SLEW 2000) and `maindiff` `situations`, `quicksave`, `flights`, `start`: 0 differ, registers included. 24 rows for 1.9j5c are left in `regs_values.txt`. The final `analysisdiff` and `dynamicdiff` do not run on the DLLs from before the repairs, because the slot tables name functions only ours has; that comparison was made with earlier versions of the harnesses.
+- **Breaks:** module registers 33 of 33, registers 47 of 47, FE and CHAIN 70 of 70, ANALYSIS 94 caught and 9 equivalent, REALITY 61 and 6, WINMSG 58 and 4 (2 crash, as documented), MAIN situations 66 and 6.
+- **Register check:** passes, in two runs. In the first, run beside the flights and a build, a retail game hung at exit after its last pass in LANDME's and MAIN's `PARIS`, so these two had no verdict; both modules were run again alone on all four flights and exit 0. MAIN `+0x74` and `+0xa4` are called on neither side.
+- **DYN-5:** the ecx entering DYNAMIC `+0x18`, with our MAIN and CHAIN, was 0 or above ffff on all 3600 calls of the four flights.
+- **Flights:** 73 of 74 match. `KENNEDY` differs by the known effect of the test directory's name: in five directories the DLLs before and after this checkpoint gave identical logs (`docs/open-differences.md`). `main-dialogs` and `flights-play` pass.
+- **Identity:** ten DLLs differ from main, all of them this checkpoint's, and they equal the tested ones. Lints pass.
+- **Codex reviews:** three; no finding in the modules, all in the harnesses, break runners and docs, and fixed.
 
 ## Closing Story 1.9
 

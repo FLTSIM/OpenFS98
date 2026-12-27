@@ -49,6 +49,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include "regslots.h"
 
 #define STDCALL __attribute__((stdcall))
 
@@ -110,7 +111,9 @@ static unsigned long cover_ops[16], cover_crashes, cover_codes[0x20], cover_coun
 #define G16(o) (*(uint16_t *)(global + (o)))
 #define G32(o) (*(uint32_t *)(global + (o)))
 #define R32(rec, off) (*(uint32_t *)(uintptr_t)((rec) + (off)))
-#define SET_SLOT(table, off, fn) (*(void **)((table) + (off)) = (void *)(fn))
+/* every import a regs_stub, so both sides get the same leftovers */
+#define SET_KEEP(table, off, fn, keep) (*(void **)((table) + (off)) = regs_stub((const void *)(fn), keep))
+#define SET_SLOT(table, off, fn) SET_KEEP(table, off, fn, 0)
 
 /* ---- utilities ---------------------------------------------------------------- */
 
@@ -353,7 +356,8 @@ static int32_t STDCALL h_free(void **pp)
     return 0;
 }
 
-static int32_t STDCALL h_memset(void *d, int32_t byte, uint32_t n)
+REGS_HOST_STUB(h_memset);
+static __attribute__((used)) uint32_t STDCALL h_memset_ecx(void *d, int32_t byte, uint32_t n)
 {
     put(" memset(");
     put_ptr((uint32_t)(uintptr_t)d);
@@ -811,7 +815,7 @@ static void build_stubs(void)
     SET_SLOT(host, 0x10c, h_dialog);
     SET_SLOT(host, 0x20c, h_alloc);
     SET_SLOT(host, 0x214, h_free);
-    SET_SLOT(host, 0x218, h_memset);
+    SET_KEEP(host, 0x218, h_memset, REGS_ECX);
     SET_SLOT(host, 0x2a0, h_loadstring);
     SET_SLOT(host, 0x2a8, h_strcpy);
     SET_SLOT(host, 0x2b8, h_strlen);
@@ -1120,28 +1124,35 @@ static void run_side(struct side *s)
     faulted = 0;
     in_reality = 1;
     set_precision(pc);
+    regs_mark(fault_jb);
     if (__builtin_setjmp(fault_jb) == 0) {
         uint32_t r = ((s0)SVC(4))();
         put(" =%#x", r);
-    }
+    } else
+        regs_recover(fault_jb);
     in_reality = 0;
     put_state();
     nops = 4 + rnd_n(MAX_OPS);
     for (i = 0; i < nops && !faulted; i++) {
         op_number = i;
         in_reality = 1;
+        regs_mark(fault_jb);
         if (__builtin_setjmp(fault_jb) == 0)
             op();
+        else
+            regs_recover(fault_jb);
         in_reality = 0;
         put_state();
     }
     if (!faulted) {
         put("\n#deinit:");
         in_reality = 1;
+        regs_mark(fault_jb);
         if (__builtin_setjmp(fault_jb) == 0) {
             uint32_t r = ((s0)SVC(8))();
             put(" =%#x", r);
-        }
+        } else
+            regs_recover(fault_jb);
         in_reality = 0;
         put_state();
     }
@@ -1193,6 +1204,12 @@ static LONG WINAPI on_fault(EXCEPTION_POINTERS *e)
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
+static uint32_t reg_scrap(const struct regs_call *r, uint32_t slot)
+{
+    (void)r; (void)slot;
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     uint32_t n = argc > 1 ? (uint32_t)arg_count(argv[1]) : 20000;
@@ -1215,6 +1232,10 @@ int main(int argc, char **argv)
     helper_save(&numeric);
     load_side(&retail, "REALITY_retail.dll", "retail");
     load_side(&ours, "REALITY_ours.dll", "ours");
+    regs_images(retail.image, ours.image, IMAGE_SIZE);
+    regs_scrap = reg_scrap;
+    retail.link = regs_wrap("REALITY", retail.link, 0x20, 0);
+    ours.link = regs_wrap("REALITY", ours.link, 0x20, 1);
 
     for (i = first; i < first + n; i++) {
         scenario = i;
@@ -1224,6 +1245,7 @@ int main(int argc, char **argv)
         run_side(&retail);
         counting = 0;
         run_side(&ours);
+        regs_compare();
         if (getenv("REALITY_DUMP") != NULL) {
             FILE *f = fopen("reality_retail.txt", "wb");
             fwrite(retail.transcript, 1, retail.length, f);
@@ -1242,6 +1264,7 @@ int main(int argc, char **argv)
             fflush(stdout);
         }
     }
+    differ += regs_report();
     printf("realitydiff: %u scenarios, %u differ\n", n, differ);
     printf("  ops:");
     for (i = 0; i < 7; i++)

@@ -35,6 +35,8 @@
 
 #include "fs98/linkage.h"
 #include "fs98/host.h"
+#include "fs98/arena.h"
+#include "fs98/keep.h"
 
 #define AC_DATA_VA    0x20604000u   /* retail .data */
 #define AC_IMAGE_SIZE 0x3b0
@@ -420,7 +422,32 @@ static int32_t FS98_STDCALL ac_complete(const char *dir, int32_t variant)
  * extension it does not know -- so a first entry like that is taken for a
  * folder if the stack happened to hold -2.  It starts at 0 here, which is what
  * retail sees when the stack is clean. */
-static int32_t FS98_STDCALL ac_enumerate(ac_visit_fn visit, void *ctx, int32_t complete)
+#if defined(FS98_RETAIL_ABI)
+/* left: the ecx and edx the retail +0x18 and +0x20 return, one set a call; it starts as the caller's. */
+#define LEFT , uint32_t *left
+#define PASS , left
+#define NOT_LEFT , (uint32_t[2]){ 0 }        /* a caller inside ACONTAIN */
+#define LEAVE(which, value) (left[which] = (value))
+/* A service of up to four stdcall arguments, and what it leaves in ecx and edx. */
+static int32_t ac_call(void *service, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t *left)
+{
+    int32_t result;
+    uint32_t esp;
+
+    __asm__ volatile("movl %%esp, %1\n\tpushl %7\n\tpushl %6\n\tpushl %5\n\tpushl %4\n\tcall *%0\n\tmovl %1, %%esp"
+                     : "=a"(result), "=&b"(esp), "=c"(left[0]), "=d"(left[1])
+                     : "r"(a), "r"(b), "r"(c), "r"(d), "0"(service) : "cc", "memory");
+    return result;
+}
+#else
+#define LEFT
+#define PASS
+#define NOT_LEFT
+#define LEAVE(which, value) ((void)0)
+#endif
+
+/* Retail's ecx and edx are the last of FIND_FIRST's and FIND_CLOSE's here: only +0x20 reads them. */
+static int32_t FS98_STDCALL ac_enumerate(ac_visit_fn visit, void *ctx, int32_t complete LEFT)
 {
     struct fs98_host_find *h;
     struct fs98_host_find_entry e;
@@ -431,7 +458,11 @@ static int32_t FS98_STDCALL ac_enumerate(ac_visit_fn visit, void *ctx, int32_t c
     path[0] = 0;
     e.type = 0;
     FS98_HOST_LOADSTRING(HOST)(S_AIRCRAFT_DIR, root, 0x100);
+#if defined(FS98_RETAIL_ABI)
+    r = ac_call((void *)FS98_HOST_FIND_FIRST(HOST), fs98_handle(&h), fs98_handle(root), 0, FS98_HOST_EXT_ANY, left);
+#else
     r = FS98_HOST_FIND_FIRST(HOST)(&h, root, NULL, FS98_HOST_EXT_ANY);
+#endif
     if (r != 0)
         return r;
     if (FS98_HOST_FIND_NEXT(HOST)(h, &e) == 0) {
@@ -448,7 +479,18 @@ static int32_t FS98_STDCALL ac_enumerate(ac_visit_fn visit, void *ctx, int32_t c
                 break;
         } while (FS98_HOST_FIND_NEXT(HOST)(h, &e) == 0);
     }
+#if defined(FS98_RETAIL_ABI)
+    {
+        uint32_t esp;
+
+        __asm__ volatile("movl %%esp, %1\n\tpushl %4\n\tcall *%0\n\tmovl %1, %%esp"
+                         : "=a"(r), "=&b"(esp), "=c"(left[0]), "=d"(left[1])
+                         : "r"(&h), "0"((void *)FS98_HOST_FIND_CLOSE(HOST)) : "cc", "memory");
+        return r;
+    }
+#else
     return FS98_HOST_FIND_CLOSE(HOST)(&h);
+#endif
 }
 
 /* ---- selecting an aircraft: .text+0x6f0, +0x60 (+0x20), +0x920 (+0x24) -------- */
@@ -520,7 +562,7 @@ static int32_t FS98_STDCALL ac_find_title(const char *dir, void *ctx)
 
 /* .text+0x60 -- +0x20: select the aircraft titled `title` into `a`, which
  * must not hold one.  An empty title clears `a` instead.  1 if found. */
-static int32_t FS98_STDCALL ac_select(struct ac_aircraft *a, const char *title)
+static int32_t __attribute__((used)) FS98_STDCALL ac_select(struct ac_aircraft *a, const char *title LEFT)
 {
     struct ac_find f;
 
@@ -534,7 +576,8 @@ static int32_t FS98_STDCALL ac_select(struct ac_aircraft *a, const char *title)
     }
     f.aircraft = a;
     f.title = title;
-    ac_enumerate(ac_find_title, &f, 0);
+    ac_enumerate(ac_find_title, &f, 0 PASS);
+    LEAVE(0, fs98_handle(a->rec));
     return a->rec != NULL;
 }
 
@@ -752,21 +795,46 @@ static int32_t FS98_STDCALL ac_model_unload(struct ac_aircraft *a)
 }
 
 /* .text+0xf80 -- +0x3c: which model is loaded, 0 if none. */
-static int32_t FS98_STDCALL ac_model_kind(struct ac_aircraft *a)
+static int32_t FS98_STDCALL ac_model_kind(struct ac_aircraft *a);
+FS98_KEEP_ECX_EDX(ac_model_kind_entry, "_ac_model_kind@4", 4)
+int32_t FS98_STDCALL ac_model_kind_entry(struct ac_aircraft *a) __asm__("_ac_model_kind_entry");
+static int32_t __attribute__((used)) FS98_STDCALL ac_model_kind(struct ac_aircraft *a)
 {
     if (a == NULL || a->rec == NULL)
         return 0;
     return a->rec->model;
 }
 
-/* .text+0x12b0 -- +0x18: hand the model to G3D to draw.  1 if there is one. */
-static int32_t FS98_STDCALL ac_draw(struct ac_aircraft *a)
+/* .text+0x12b0 -- +0x18: hand the model to G3D to draw.  1 if there is one.  Retail's ecx and edx: `a`, then the model it
+ * looked at, else what G3D left. */
+static int32_t __attribute__((used)) FS98_STDCALL ac_draw(struct ac_aircraft *a LEFT)
 {
-    if (a == NULL || a->rec == NULL || a->rec->model == 0)
+    LEAVE(0, fs98_handle(a));
+    if (a == NULL || a->rec == NULL)
         return 0;
+    if (a->rec->model == 0) {
+        LEAVE(1, 0);
+        return 0;
+    }
+#if defined(FS98_RETAIL_ABI)
+    ac_call((void *)G3D_DRAW, fs98_handle(P32(a->header, 4)), fs98_handle(a->state), 0, 0, left);
+#else
     G3D_DRAW(P32(a->header, 4), a->state);
+#endif
     return 1;
 }
+
+#if defined(FS98_RETAIL_ABI)
+__asm__(".text\n_ac_draw_entry:\n\t" "pushl %edx\n\tpushl %ecx\n\tpushl %esp\n\tpushl 16(%esp)\n\t"
+        "call _ac_draw@8\n\tpopl %ecx\n\tpopl %edx\n\tret $4\n"
+        "_ac_select_entry:\n\t" "pushl %edx\n\tpushl %ecx\n\tpushl %esp\n\tpushl 20(%esp)\n\tpushl 20(%esp)\n\t"
+        "call _ac_select@12\n\tpopl %ecx\n\tpopl %edx\n\tret $8\n");
+int32_t FS98_STDCALL ac_draw_entry(struct ac_aircraft *a) __asm__("_ac_draw_entry");
+int32_t FS98_STDCALL ac_select_entry(struct ac_aircraft *a, const char *title) __asm__("_ac_select_entry");
+#else
+#define ac_draw_entry ac_draw
+#define ac_select_entry ac_select
+#endif
 
 /* ---- the user's aircraft: .text+0x970 (+0x28), +0xbf0 (+0x2c) ------------------ */
 
@@ -802,16 +870,16 @@ static int32_t FS98_STDCALL ac_load(const char *title)
         ac_unload();
     }
     FS98_HOST_STRCPY(HOST)(wanted, title);
-    if (ac_select(a, wanted) == 0) {
+    if (ac_select(a, wanted NOT_LEFT) == 0) {
         wanted[0] = 0;
         FS98_HOST_CFG_STRING(HOST)(DSTR(0x114), title, wanted, 0x100);
         if (wanted[0] == 0) {
             FS98_HOST_PATH_SPLIT(HOST)(title, NULL, NULL, name, NULL);
             FS98_HOST_CFG_STRING(HOST)(DSTR(0x114), name, wanted, 0x100);
         }
-        if (ac_select(a, wanted) == 0) {
+        if (ac_select(a, wanted NOT_LEFT) == 0) {
             UTIL_ALERT(1, 4, 0xf540, title, 0, 0, 0, 1);
-            if (ac_select(a, previous) == 0) {
+            if (ac_select(a, previous NOT_LEFT) == 0) {
                 UTIL_ALERT(1, 4, 0xf540, previous, 0, 0, 0, 1);
                 return 0;
             }
@@ -914,7 +982,7 @@ static int32_t FS98_STDCALL ac_list(int32_t *count, uint8_t **entries)
     FS98_HOST_ALLOC(HOST)(1, 0, (void **)&l.entries, 0);
     ctx[0] = NULL;
     ctx[1] = &l;
-    ac_enumerate(ac_list_visit, ctx, 1);
+    ac_enumerate(ac_list_visit, ctx, 1 NOT_LEFT);
     if (l.count == 0) {
         *count = 0;
         *entries = NULL;
@@ -955,8 +1023,8 @@ struct ac_image ac_image = {
     },
     {
         FS98_MOD_ACONTAIN, ac_init, ac_deinit, 0, 0, 0,
-        ac_draw, ac_list, ac_select, ac_release, ac_load, ac_unload,
-        ac_query, ac_model_load, ac_model_unload, ac_model_kind
+        ac_draw_entry, ac_list, ac_select_entry, ac_release, ac_load, ac_unload,
+        ac_query, ac_model_load, ac_model_unload, FS98_KEPT(ac_model_kind_entry, ac_model_kind)
     },
     {
         { { 0x2310, 36, 0x0 }, { 0x231e, 0, 0x0 }, { 0x2313, 15, 0x0 }, { 0x2317, -2, 0x231c }, { 0x2317, 36, 0x231c }, { 0x2316, -2, 0x231b }, { 0x2316, 36, 0x231b }, { 0x2315, -2, 0x231a }, { 0x2315, 36, 0x231a }, { 0x2314, -2, 0x2319 }, { 0x2314, 36, 0x2319 }, { 0x2318, 36, 0x0 } },

@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include "regslots.h"
 
 #define GLOBAL_SIZE 0x12a8
 
@@ -180,6 +181,13 @@ static void dump(const unsigned char *in, const unsigned char *ra,
     }
 }
 
+/* The CD keeps every register (Story 1.9j5). */
+static uint32_t reg_scrap(const struct regs_call *r, uint32_t slot)
+{
+    (void)r; (void)slot;
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     static struct subject a, b;
@@ -192,9 +200,9 @@ int main(int argc, char **argv)
     memset(host, 0, sizeof host);
     memset(util_blob, 0, sizeof util_blob);
     *(uint32_t *)util_blob = 20;
-    UTIL_SLOT(0x18) = (void *)fs98_util_sqrt64;
-    UTIL_SLOT(0x2c) = (void *)stub_sincos;
-    UTIL_SLOT(0x44) = (void *)fs98_util_metres_to_longitude;
+    UTIL_SLOT(0x18) = regs_stub((const void *)fs98_util_sqrt64, 0);
+    UTIL_SLOT(0x2c) = regs_stub((const void *)stub_sincos, 0);
+    UTIL_SLOT(0x44) = regs_stub((const void *)fs98_util_metres_to_longitude, 0);
 
     if (!load_subject(&a, "SLEW_retail.dll")) return 2;
     if (!load_subject(&b, "SLEW_ours.dll"))   return 2;
@@ -202,6 +210,15 @@ int main(int argc, char **argv)
 
     bind_imports(&a, host, util_blob);
     bind_imports(&b, host, util_blob);
+
+    regs_scrap = reg_scrap;
+    a.link = regs_wrap("SLEW", a.link, sizeof *a.link, 0);
+    b.link = regs_wrap("SLEW", b.link, sizeof *b.link, 1);
+    a.link->init();
+    b.link->init();
+    a.link->deinit();
+    b.link->deinit();
+    regs_compare();
 
     for (iter = 0; iter < iters; iter++) {
         unsigned off;
@@ -215,6 +232,7 @@ int main(int argc, char **argv)
         trace_tag = ((long)iter == show) ? 2 : 0;
         b.link->update();
         trace_tag = 0;
+        regs_compare();
 
         if (memcmp(a.global, b.global, GLOBAL_SIZE) == 0) {
             if ((long)iter == show) { printf("vector %u (identical):\n", iter);
@@ -241,6 +259,7 @@ int main(int argc, char **argv)
         }
     }
 
+    diffs += regs_report();
     printf("\n%u/%u vectors differ\n", diffs, iters);
     if (diffs == 0)
         printf("IDENTICAL\n");

@@ -338,20 +338,13 @@ Steering, each added because a deliberate break showed the gap:
 UTIL is reached through asm thunks that keep ecx and edx (and eax where
 UTIL does): retail DYNAMIC counts loops in ecx across UTIL calls.
 
-The frame's two ecx values (DYN-5): each scenario fills CHAIN's list 3 with 14
-no-op callbacks after `chain->init()`, so DYNAMIC's add returns K = 15, the
-game's count; the harness's `c_add` is an asm thunk that hands CHAIN's
-registers back and asserts that count on every list-3 add. A registering
-frame with no object array whose time needs more than 15 slices has its frame
-time cut (GLOBAL `+0x2aa`, restored after the call, on a fault too), the case
-the converted frame is exact for. Two directed witnesses run a registering
-frame at exactly 15 slices (must match retail) and at 16 with the cut off
-(by default must differ in `S_CLOCK` and `S_DT` only: retail stops after 15
-slices, ours finishes; `DYN_EXPECT_SAME=1`, for the unconverted module,
-requires a match). Both witnesses assert the frame registered (`S_INITED` 0
-to 1, no object array) with the computed `S_CLOCK` and `S_DT`. Frame counters (ended by time with no object array entered
-with 0 and with a pointer, registering, clamps) are taken from each side's
-own state and compared. The prefill moves CHAIN's heap allocation, and list 3
+The frame's two ecx values (DYN-5, retail's in ours too since Story 1.9j5a1): each scenario fills CHAIN's list 3 with
+14 no-op callbacks after `chain->init()`, so DYNAMIC's add returns K = 15, the game's count; the harness's `c_add` is an
+asm thunk that hands CHAIN's registers back and asserts that count on every list-3 add. A registering frame with no
+object array whose time needs more than 15 slices stops after 15 on both sides. Directed frames run with the caller's
+ecx at 1, 2, 15 and 0, registering at K, K+1 and with a small K, and with objects, where ecx must not matter. Frame
+counters (ended by time with no object array entered with 0 and with a pointer, registering, registering and stopped at
+K) are taken from each side's own state and compared. The prefill moves CHAIN's heap allocation, and list 3
 still dispatches after DYNAMIC removes itself; the pinned fixtures were
 re-derived with it (`docs/tools.md`).
 

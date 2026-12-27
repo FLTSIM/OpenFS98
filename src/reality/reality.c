@@ -33,6 +33,7 @@
 #define FS98_DATA_IMAGE  reality_image
 #define FS98_RDATA_IMAGE reality_rdata
 #include "fs98/arena.h"
+#include "fs98/keep.h"
 
 #define RE_IMAGE_SIZE 0x510
 #define RE_IMPORTS    0x048
@@ -479,8 +480,11 @@ static uint32_t FS98_STDCALL on_list3(uint32_t a, uint32_t b)
     return 0;
 }
 
-/* .text+0x78a -- +0x18: the damage flags that say 1 cleared */
-static void FS98_STDCALL clear_damage(void)
+/* .text+0x78a -- +0x18: the damage flags that say 1 cleared.  Retail's keeps eax, ecx and edx. */
+static void FS98_STDCALL clear_damage(void);
+FS98_KEEP_ALL(clear_damage_entry, "_clear_damage@0", 0)
+void clear_damage_entry(void);
+static void __attribute__((used)) FS98_STDCALL clear_damage(void)
 {
     static const uint16_t flags[] = {
         0xb64, 0xb65, 0xb66, 0xb67, 0xb68, 0xb69, 0xb6a, 0xb6b, 0xb6c, 0xb6d,
@@ -516,8 +520,32 @@ static uint32_t clamp(uint32_t v, uint32_t limit)
     return v;
 }
 
+#if defined(FS98_RETAIL_ABI)
+/* left: the eax, ecx and edx the retail +0x1c returns, one set a call. */
+#define LEFT , uint32_t *left
+#define PASS , left
+#define LEAVE(which, value) (left[which] = (value))
+/* HG2D +0x34, and what it leaves in eax and edx; the line's own routine keeps ecx round it. */
+static void crack_draw(uint32_t s, uint32_t x1, uint32_t y1, uint32_t x2, uint32_t y2, uint32_t *left)
+{
+    const uint32_t args[5] = { s, x1, y1, x2, y2 };
+    uint32_t eax, ecx, edx;
+
+    __asm__ volatile("pushl 16(%3)\n\tpushl 12(%3)\n\tpushl 8(%3)\n\tpushl 4(%3)\n\tpushl (%3)\n\tcall *%0"
+                     : "=a"(eax), "=c"(ecx), "=d"(edx) : "S"(args), "0"((void *)HG2D_LINE) : "cc", "memory");
+    (void)ecx;
+    left[0] = eax;
+    left[2] = edx;
+}
+#else
+#define LEFT
+#define PASS
+#define LEAVE(which, value) ((void)0)
+#define crack_draw HG2D_LINE
+#endif
+
 /* .text+0x988 -- a line (esi, edi)-(ebx, ecx) into the current window */
-static void crack_line(uint32_t x2, uint32_t y2, uint32_t x1, uint32_t y1)
+static void crack_line(uint32_t x2, uint32_t y2, uint32_t x1, uint32_t y1 LEFT)
 {
     uint32_t s = GLB32(0x1194) + 0x80;
 
@@ -525,28 +553,40 @@ static void crack_line(uint32_t x2, uint32_t y2, uint32_t x1, uint32_t y1)
     y2 = clamp(y2, M32(S_YLIMIT));
     x1 = clamp(x1, M32(S_XLIMIT));
     y1 = clamp(y1, M32(S_YLIMIT));
-    HG2D_LINE(s, x1, y1, x2, y2);
+    crack_draw(s, x1, y1, x2, y2 PASS);
 }
 
 /* .text+0x8b0 -- +0x1c: the cracked windscreen, in a cockpit view.  Each
- * stroke is drawn four times a pixel off in colour 0, then once in 0xf. */
+ * stroke is drawn four times a pixel off in colour 0, then once in 0xf.
+ * Retail keeps eax and ecx outside a cockpit view and returns the view in edx;
+ * in one, ecx is the end mark's y and eax and edx are the last line's. */
+#if defined(FS98_RETAIL_ABI)
+static void __attribute__((used)) crack(uint32_t *left)
+#else
 static void FS98_STDCALL crack(void)
+#endif
 {
     uint32_t view, p = S_CRACK, x, y, px = 0, py = 0;
     int32_t sx, sy;
 
     GLB16(0xcc2) = 0xffff;
     view = GLB32(0x1198);
-    if (M32(view + 0x14) != 0 || M32(view + 0x10) == 1)
+    if (M32(view + 0x14) != 0 || M32(view + 0x10) == 1) {
+        LEAVE(2, view);
         return;
+    }
     M32(S_XLIMIT) = M32(view) * 2 - 1;
     M32(S_YLIMIT) = (0 - M32(view + 8) * 2) - 1;
+    LEAVE(0, M32(S_YLIMIT));     /* what a table with no line would leave */
+    LEAVE(2, view);
     for (;;) {
         sx = (int16_t)M16(p);
         sy = (int16_t)M16(p + 2);
         p += 4;
-        if (sx < 0)
+        if (sx < 0) {
+            LEAVE(1, (uint32_t)sy);
             return;
+        }
         x = (uint32_t)sx;
         y = (uint32_t)sy;
         if (sy < 0) {
@@ -558,12 +598,12 @@ static void FS98_STDCALL crack(void)
         }
         crack_place(&x, &y);
         GLB32(0x2ec) = 0;
-        crack_line(x - 1, y, px - 1, py);
-        crack_line(x + 1, y, px + 1, py);
-        crack_line(x, y - 1, px, py - 1);
-        crack_line(x, y + 1, px, py + 1);
+        crack_line(x - 1, y, px - 1, py PASS);
+        crack_line(x + 1, y, px + 1, py PASS);
+        crack_line(x, y - 1, px, py - 1 PASS);
+        crack_line(x, y + 1, px, py + 1 PASS);
         GLB32(0x2ec) = 0xf;
-        crack_line(x, y, px, py);
+        crack_line(x, y, px, py PASS);
         px = x;
         py = y;
     }
@@ -888,6 +928,14 @@ static uint32_t FS98_STDCALL control(uint32_t mode, uint32_t b, uint32_t hwnd)
 
 /* ---- the image -------------------------------------------------------------- */
 
+#if defined(FS98_RETAIL_ABI)
+__asm__(".text\n_crack_entry:\n\t" "pushl %edx\n\tpushl %ecx\n\tpushl %eax\n\tpushl %esp\n\t"
+        "call _crack\n\taddl $4, %esp\n\tpopl %eax\n\tpopl %ecx\n\tpopl %edx\n\tret\n");
+void crack_entry(void);
+#else
+#define crack_entry crack
+#endif
+
 struct reality_image reality_image = {
     .state = { [8] = 0x78, [19] = 0x80 },
     .import = { {1,0},{2,0},{4,0},{16,0},{7,0},{13,0},{3,0},{17,0},{39,0},{20,0},{10,0},{22,0},{0,0} },
@@ -1005,8 +1053,8 @@ static void reality_install(void)
         M32(S_DAMAGE + 4 * i) = fs98_handle(table[i]);
     M32(D + RE_LINKAGE + 0x04) = fs98_handle(reality_init);
     M32(D + RE_LINKAGE + 0x08) = fs98_handle(reality_deinit);
-    M32(D + RE_LINKAGE + 0x18) = fs98_handle(clear_damage);
-    M32(D + RE_LINKAGE + 0x1c) = fs98_handle(crack);
+    M32(D + RE_LINKAGE + 0x18) = fs98_handle(FS98_KEPT(clear_damage_entry, clear_damage));
+    M32(D + RE_LINKAGE + 0x1c) = fs98_handle(crack_entry);
     M32(S_BLOCK + 0x04) = fs98_handle(block_check);
     M32(S_BLOCK + 0x08) = fs98_handle(control);
     M32(S_EXCHANGE + 0x20) = fs98_handle(rate_text);

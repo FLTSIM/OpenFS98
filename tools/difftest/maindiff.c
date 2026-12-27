@@ -2726,50 +2726,6 @@ static uint32_t STDCALL util_88(uint32_t buf, uint32_t desc, uint32_t n)
     return 0;
 }
 
-/* MAIN +0x74 and +0xa4 until they are done: +0x74 reads its second
- * argument as a word, pushed over two stale bytes. */
-static uint32_t STDCALL seam_74(uint32_t a, uint32_t b)
-{
-    put(" MAIN+0x74(%#x,%#x)", a, b & 0xffff);
-    if (getenv("MAIN_SEASON")) put(" season %#x", *(uint16_t *)(global + 0x248));
-    return 0;
-}
-
-static uint32_t STDCALL seam_a4(void)
-{
-    put(" MAIN+0xa4()");
-    return 0;
-}
-
-static void patch_call(struct side *s, uint32_t retail_va, void *target)
-{
-    uint8_t *at = (uint8_t *)s->module + (retail_va - RETAIL_BASE);
-    DWORD old;
-
-    uint8_t *tail = (uint8_t *)GetProcAddress(ours.module, "main_text_tail");
-
-    if (at[0] != 0xe8) { printf("retail: no call at %#x\n", retail_va); exit(2); }
-    VirtualProtect(at, 5, PAGE_EXECUTE_READWRITE, &old);
-    *(int32_t *)(at + 1) = (int32_t)((uint8_t *)target - (at + 5));
-    VirtualProtect(at, 5, old, &old);
-    /* ours reads retail's code bytes from its own copy (the season table
-     * read unbounded): it must see the patch too */
-    if (tail == NULL) { printf("ours has no main_text_tail\n"); exit(2); }
-    if (retail_va >= 0x207f4093u)
-        memcpy(tail + (retail_va - 0x207f4093u), at, 5);
-}
-
-static void seams(struct side *s)
-{
-    if (s == &retail) {
-        patch_call(s, 0x207f3b5f, (void *)seam_a4);
-        patch_call(s, 0x207f40fe, (void *)seam_74);
-    } else {
-        *(void **)(s->link + 0x74) = (void *)seam_74;
-        *(void **)(s->link + 0xa4) = (void *)seam_a4;
-    }
-}
-
 static void build_stubs(void)
 {
     uint32_t i;
@@ -8809,8 +8765,6 @@ int main(int argc, char **argv)
     read_relocs("MAIN_retail.dll");
     load_side(&retail, "MAIN_retail.dll", "retail");
     load_side(&ours, "MAIN_ours.dll", "ours");
-    seams(&retail);
-    seams(&ours);
     memcpy(ours.pristine, ours.image, IMAGE_SIZE);
     if (!strcmp(which, "natives"))
         differ += probe_main();
@@ -8818,6 +8772,8 @@ int main(int argc, char **argv)
         scenario = i;
         rng = 0x9e3779b9u ^ (i * 0x85ebca6bu);
         scenario_seed = rnd() | 1;
+        fe20_seed = scenario_seed * 2654435761u;    /* the season's records, in every suite that reaches +0x74 */
+        fe20_n = scenario_seed % 7;
         counting = 1;
         run_side(&retail);
         counting = 0;

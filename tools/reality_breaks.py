@@ -91,7 +91,7 @@ BREAKS = [
      "at equality both store the limit"),
     ("crack-place", "    *x = (M32(view) * 2 * *x >> 8) + M32(view + 4) - M32(view);",
      "    *x = (M32(view) * 2 * *x >> 8) + M32(view + 4);"),
-    ("crack-shadow", "        crack_line(x, y + 1, px, py + 1);\n", ""),
+    ("crack-shadow", "        crack_line(x, y + 1, px, py + 1 PASS);\n", ""),
     ("crack-colour", "        GLB32(0x2ec) = 0xf;", "        GLB32(0x2ec) = 0xe;"),
     # the analysis
     ("collect-count", "    for (i = 0; i <= 0x18; i++) {", "    for (i = 0; i < 0x18; i++) {"),

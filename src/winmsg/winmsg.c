@@ -735,13 +735,29 @@ static uint32_t FS98_STDCALL clear_slot(uint32_t slot)
     return q;
 }
 
-/* .text+0x1640 -- +0x24: 1 if anything in `slot` is queued */
+/* .text+0x1640 -- +0x24: 1 if anything in `slot` is queued.  Retail returns the queue's end node in ecx, and the slot in edx
+ * unless the queue is empty. */
+#if defined(FS98_RETAIL_ABI)
+/* left: the ecx and edx the retail +0x24 returns; it starts them as the caller's. */
+#define LEFT , uint32_t *left
+#define LEAVE(which, value) (left[which] = (value))
+#else
+#define LEFT
+#define LEAVE(which, value) ((void)0)
+#endif
+
+#if defined(FS98_RETAIL_ABI)
+static uint32_t __attribute__((used)) FS98_STDCALL slot_queued(uint32_t slot LEFT)
+#else
 static uint32_t FS98_STDCALL slot_queued(uint32_t slot)
+#endif
 {
     uint32_t q = M32(S_QUEUE), node = NEXT(HEAD(q)), tail = TAIL(q);
 
+    LEAVE(0, tail);
     if (node == tail)
         return 0;
+    LEAVE(1, slot);
     do {
         if (M32(M32(node + N_DATA) + W_SLOT) == slot)
             return 1;
@@ -749,6 +765,14 @@ static uint32_t FS98_STDCALL slot_queued(uint32_t slot)
     } while (node != tail);
     return 0;
 }
+
+#if defined(FS98_RETAIL_ABI)
+__asm__(".text\n_slot_queued_entry:\n\t" "pushl %edx\n\tpushl %ecx\n\tpushl %esp\n\tpushl 16(%esp)\n\t"
+        "call _slot_queued@8\n\tpopl %ecx\n\tpopl %edx\n\tret $4\n");
+void slot_queued_entry(void);
+#else
+#define slot_queued_entry slot_queued
+#endif
 
 /* ---- the image -------------------------------------------------------------- */
 
@@ -770,7 +794,7 @@ static void winmsg_install(void)
     M32(D + WM_LINKAGE + 0x18) = fs98_handle(show);
     M32(D + WM_LINKAGE + 0x1c) = fs98_handle(clear_slot);
     M32(D + WM_LINKAGE + 0x20) = fs98_handle(clear_all);
-    M32(D + WM_LINKAGE + 0x24) = fs98_handle(slot_queued);
+    M32(D + WM_LINKAGE + 0x24) = fs98_handle(slot_queued_entry);
 }
 
 /* .text+0x1000 */

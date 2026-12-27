@@ -54,6 +54,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include "regslots.h"
 
 #define STDCALL __attribute__((stdcall))
 
@@ -120,7 +121,9 @@ static uint32_t frame_bad;          /* list 5 returned something but its second 
 #define I32(o) (*(uint32_t *)(cur->image + (o)))
 #define I8(o)  (*(uint8_t *)(cur->image + (o)))
 #define R32(rec, off) (*(uint32_t *)(uintptr_t)((rec) + (off)))
-#define SET_SLOT(table, off, fn) (*(void **)((table) + (off)) = (void *)(fn))
+/* Every import is a regs_stub, so both sides get the same leftovers; SET_KEEP's stubs leave a register of their own. */
+#define SET_KEEP(table, off, fn, keep) (*(void **)((table) + (off)) = regs_stub((const void *)(fn), keep))
+#define SET_SLOT(table, off, fn) SET_KEEP(table, off, fn, 0)
 
 /* ---- utilities ---------------------------------------------------------------- */
 
@@ -406,8 +409,11 @@ int32_t STDCALL h_memset_c(void *d, int32_t byte, uint32_t n)
     return 0;
 }
 
-int32_t STDCALL h_memmove_c(void *d, const void *s, uint32_t n)
+REGS_HOST_STUB(h_memmove);
+static __attribute__((used)) uint32_t STDCALL h_memmove_ecx(void *d, const void *s, uint32_t n)
 {
+    const uint32_t ecx = regs_memmove_ecx(d, s, n);
+
     put(" memmove(");
     put_ptr((uint32_t)(uintptr_t)d);
     put(",");
@@ -415,23 +421,16 @@ int32_t STDCALL h_memmove_c(void *d, const void *s, uint32_t n)
     put(",%#x)", n);
     if (n != 0)
         memmove(d, s, n);
-    return 0;
+    return ecx;
 }
 
-/* The host's memset is rep stosd / rep stosb: ecx 0 after.  Its memmove
- * calls MSVCRT's, which for these copies leaves the dword count. */
+/* The host's memset is rep stosd / rep stosb: ecx 0 after. */
 void h_memset(void);
-void h_memmove(void);
 __asm__(".text\n"
         "_h_memset:\n\t"
         "pushl 12(%esp)\n\tpushl 12(%esp)\n\tpushl 12(%esp)\n\t"
         "call _h_memset_c@12\n\t"
         "xorl %ecx, %ecx\n\t"
-        "ret $12\n"
-        "_h_memmove:\n\t"
-        "pushl 12(%esp)\n\tpushl 12(%esp)\n\tpushl 12(%esp)\n\t"
-        "call _h_memmove_c@12\n\t"
-        "movl $7, %ecx\n\t"
         "ret $12");
 
 static char *STDCALL h_strcpy(char *d, const char *s)
@@ -812,13 +811,13 @@ static void build_stubs(void)
     SET_SLOT(host, 0x10c, h_dialog);
     SET_SLOT(host, 0x20c, h_alloc);
     SET_SLOT(host, 0x214, h_free);
-    SET_SLOT(host, 0x218, h_memset);
-    SET_SLOT(host, 0x21c, h_memmove);
+    SET_KEEP(host, 0x218, h_memset, REGS_ECX);
+    SET_KEEP(host, 0x21c, h_memmove, REGS_ECX);
     SET_SLOT(host, 0x2a8, h_strcpy);
     SET_SLOT(host, 0x2b0, h_strcat);
     SET_SLOT(host, 0x2b8, h_strlen);
     *(uint32_t *)chain = 4;
-    SET_SLOT(chain, 0x18, chain_add);
+    SET_KEEP(chain, 0x18, chain_add, REGS_ECX);
     SET_SLOT(chain, 0x1c, chain_remove);
     *(uint32_t *)hg2d = 13;
     SET_SLOT(hg2d, 0x2c, hg2d_h);
@@ -1232,6 +1231,14 @@ static void put_state(void)
     }
 }
 
+/* ---- the registers (regslots.h, Story 1.9j5) ------------------------------------- */
+
+static uint32_t reg_scrap(const struct regs_call *r, uint32_t slot)
+{
+    (void)r; (void)slot;
+    return 0;
+}
+
 static void set_precision(uint32_t pc)
 {
     uint16_t cw;
@@ -1262,18 +1269,24 @@ static void run_side(struct side *s)
     stopped = 0;
     in_analysis = 1;
     set_precision(pc);
+    regs_mark(fault_jb);
     if (__builtin_setjmp(fault_jb) == 0) {
         uint32_t r = ((s0)SVC(4))();
         put(" =%#x", r);
-    }
+        ((s0)SVC(0x18))();              /* does nothing, and nothing else calls it */
+    } else
+        regs_recover(fault_jb);
     in_analysis = 0;
     put_state();
     nops = 4 + rnd_n(MAX_OPS);
     for (i = 0; i < nops && !faulted; i++) {
         op_number = i;
         in_analysis = 1;
+        regs_mark(fault_jb);
         if (__builtin_setjmp(fault_jb) == 0)
             op();
+        else
+            regs_recover(fault_jb);
         in_analysis = 0;
         if (!stopped)
             put_state();
@@ -1281,8 +1294,11 @@ static void run_side(struct side *s)
     if (!faulted) {
         put("\n#deinit:");
         in_analysis = 1;
+        regs_mark(fault_jb);
         if (__builtin_setjmp(fault_jb) == 0)
             ((s0)SVC(8))();
+        else
+            regs_recover(fault_jb);
         in_analysis = 0;
         put_state();
     }
@@ -1362,6 +1378,10 @@ int main(int argc, char **argv)
     helper_save(&numeric);
     load_side(&retail, "ANALYSIS_retail.dll", "retail");
     load_side(&ours, "ANALYSIS_ours.dll", "ours");
+    regs_images(retail.image, ours.image, IMAGE_SIZE);
+    regs_scrap = reg_scrap;
+    retail.link = regs_wrap("ANALYSIS", retail.link, 0x40, 0);
+    ours.link = regs_wrap("ANALYSIS", ours.link, 0x40, 1);
 
     for (i = first; i < first + n; i++) {
         scenario = i;
@@ -1372,6 +1392,7 @@ int main(int argc, char **argv)
         run_side(&retail);
         counting = 0;
         run_side(&ours);
+        regs_compare();
         if (getenv("ANALYSIS_DUMP") != NULL) {
             FILE *f = fopen("analysis_retail.txt", "wb");
             fwrite(retail.transcript, 1, retail.length, f);
@@ -1390,6 +1411,7 @@ int main(int argc, char **argv)
             fflush(stdout);
         }
     }
+    differ += regs_report();
     printf("analysisdiff: %u scenarios, %u differ\n", n, differ);
     printf("  ops:");
     for (i = 0; i < 10; i++)

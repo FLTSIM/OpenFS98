@@ -279,6 +279,7 @@ STATIC = {
     'g3d': summary('g3ddiff'), 'ftol': summary('ftoldiff'), 'mfc': summary('mfcdiff'),
     'fe': Lane([r'\d+ scenarios, (?P<n>\d+) differ'], [r'\d+ scenarios, 0 differ']),
     'chain': Lane([r'\d+ scenarios, (?P<n>\d+) differ'], [r'\d+ scenarios, 0 differ']),
+    'slew': Lane([r'(?P<n>\d+)/\d+ vectors differ'], [r'0/\d+ vectors differ']),
     'fegrid': Lane([r'FE grid: \d+ comparisons, (?P<n>\d+) mismatches'], [r'FE grid: \d+ comparisons, 0 mismatches']),
     'regs': Lane([r'registers: (?P<n>\d+) differ', r'directed \+0x18: 3 paths, (?P<n>\d+) differ'], [r'registers: 0 differ'],
                  vetoes=[r'regslots: .*', r'directed \+0x18, [a-z ]*, retail: .*']),

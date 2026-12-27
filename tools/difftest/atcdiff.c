@@ -37,6 +37,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include "regslots.h"
 
 #define STDCALL __attribute__((stdcall))
 
@@ -240,10 +241,12 @@ static int32_t STDCALL h_free(void **pp)
     return 0;
 }
 
-static int32_t STDCALL h_memmove(void *d, const void *s, uint32_t n)
+REGS_HOST_STUB(h_memmove);
+static __attribute__((used)) uint32_t STDCALL h_memmove_ecx(void *d, const void *s, uint32_t n)
 {
+    const uint32_t ecx = regs_memmove_ecx(d, s, n);
     memmove(d, s, n);
-    return 0;
+    return ecx;
 }
 
 static uint32_t STDCALL h_strlen(const char *s)
@@ -528,6 +531,18 @@ static void call_atis(void *fn, const void *record, void *global)
 static unsigned long cover_steps[3][16], cover_xlt, cover_shows[4], cover_grow,
                      cover_replaced, cover_low_ceiling;
 
+/* The CD defines every register written here (Story 1.9j5) but one: +0x04, once it has loaded the translation tables (HOST's flag, GLOBAL
+ * +0x128c), returns with its table counter in edx (20641e7a, 20641e81). */
+static void reg_entry(struct regs_call *call, uint32_t slot)
+{
+    call->saved[0] = slot == 0x04 && *(const uint32_t *)(global_blob + 0x128c) != 0;
+}
+static uint32_t reg_scrap(const struct regs_call *r, uint32_t slot)
+{
+    (void)slot;
+    return r->saved[0] ? REGS_EDX : 0;
+}
+
 static void run(struct side *sd, const struct scenario *s, int count)
 {
     unsigned i, k;
@@ -691,20 +706,20 @@ int main(int argc, char **argv)
 
     *(uint32_t *)host_blob = 1;
     *(void **)(host_blob + 0x0a8) = (void *)h_config;
-    *(void **)(host_blob + 0x184) = (void *)h_path_join;
-    *(void **)(host_blob + 0x20c) = (void *)h_alloc;
-    *(void **)(host_blob + 0x210) = (void *)h_realloc;
-    *(void **)(host_blob + 0x214) = (void *)h_free;
-    *(void **)(host_blob + 0x21c) = (void *)h_memmove;
+    *(void **)(host_blob + 0x184) = regs_stub((const void *)h_path_join, 0);
+    *(void **)(host_blob + 0x20c) = regs_stub((const void *)h_alloc, 0);
+    *(void **)(host_blob + 0x210) = regs_stub((const void *)h_realloc, 0);
+    *(void **)(host_blob + 0x214) = regs_stub((const void *)h_free, 0);
+    *(void **)(host_blob + 0x21c) = regs_stub((const void *)h_memmove, REGS_ECX);
     *(void **)(host_blob + 0x2a0) = (void *)h_numeric_loadstring;
-    *(void **)(host_blob + 0x2b8) = (void *)h_strlen;
+    *(void **)(host_blob + 0x2b8) = regs_stub((const void *)h_strlen, 0);
     *(uint32_t *)winmsg_blob = 22;
-    *(void **)(winmsg_blob + 0x18) = (void *)w_show;
-    *(void **)(winmsg_blob + 0x1c) = (void *)w_clear;
-    *(void **)(winmsg_blob + 0x24) = (void *)w_active;
+    *(void **)(winmsg_blob + 0x18) = regs_stub((const void *)w_show, 0);
+    *(void **)(winmsg_blob + 0x1c) = regs_stub((const void *)w_clear, 0);
+    *(void **)(winmsg_blob + 0x24) = regs_stub((const void *)w_active, 0);
     *(uint32_t *)weatherm_blob = 27;
-    *(void **)(weatherm_blob + 0x18) = (void *)wx_at;
-    *(void **)(weatherm_blob + 0x1c) = (void *)wx_here;
+    *(void **)(weatherm_blob + 0x18) = regs_stub((const void *)wx_at, 0);
+    *(void **)(weatherm_blob + 0x1c) = regs_stub((const void *)wx_here, 0);
 
     chain = (struct chain_linkage *)load_support("CHAIN_retail.dll", 4);
     numeric_link = load_support("NUMERIC_retail.dll", 17);
@@ -717,9 +732,18 @@ int main(int argc, char **argv)
         im->link = im->id == 1 ? (void *)host_blob : im->id == 2 ? (void *)global_blob : numeric_link;
     numeric_init = *(void (**)(void))((uint8_t *)numeric_link + 4);
     numeric_init();
+    /* The shared NUMERIC reads its strings on first use: read them here, or the first scenario's stub seeds differ by side. */
+    {
+        static const uint32_t ids[] = { 0x20, 0x21, 0x3b, 0x4c };
+        uint32_t value = 0;
+        char text[16];
+        for (k = 0; k < 4; k++)
+            (*(void (STDCALL **)(const void *, uint32_t, char *))((uint8_t *)numeric_link + 0x18))(&value, ids[k], text);
+    }
+    *(void **)(host_blob + 0x2a0) = regs_stub((const void *)h_numeric_loadstring, 0);
     *(uint32_t *)chain_blob = 4;
-    *(void **)(chain_blob + 0x18) = (void *)c_add;
-    *(void **)(chain_blob + 0x1c) = (void *)c_remove;
+    *(void **)(chain_blob + 0x18) = regs_stub((const void *)c_add, 0);
+    *(void **)(chain_blob + 0x1c) = regs_stub((const void *)c_remove, 0);
     /* retail ATC before ours, so it gets its preferred base and its tables'
      * absolute addresses are what the image says */
     if (!load_side(&retail, "ATC_retail.dll", "retail")) return 2;
@@ -728,6 +752,12 @@ int main(int argc, char **argv)
         return 2;
     }
     if (!load_side(&ours, "ATC_ours.dll", "openfs98")) return 2;
+
+    regs_images(retail.image, ours.image, IMAGE_SIZE);
+    regs_on_entry = reg_entry;
+    regs_scrap = reg_scrap;
+    retail.link = regs_wrap("ATC", retail.link, 0x2c, 0);
+    ours.link = regs_wrap("ATC", ours.link, 0x2c, 1);
 
     if (memcmp(retail.pristine + 0x70, ours.pristine + 0x70, IMAGE_SIZE - 0x70)) {
         printf("initial images differ\n");
@@ -743,6 +773,7 @@ int main(int argc, char **argv)
         memcpy(rimage, retail.image, IMAGE_SIZE);
         memcpy(rglobal, global_blob, GLOBAL_SIZE);
         run(&ours, &s, 0);
+        regs_compare();
         if (strcmp(rlog, tlog) || memcmp(rimage + 0x70, ours.image + 0x70, IMAGE_SIZE - 0x70)
             || memcmp(rglobal, global_blob, GLOBAL_SIZE)) {
             if (bad++ < 4) {
@@ -768,6 +799,7 @@ int main(int argc, char **argv)
     for (k = 0; k < 14; k++) printf(" %u:%lu", k, cover_steps[1][k]);
     printf("\nlanding steps seen after a tick:");
     for (k = 0; k < 6; k++) printf(" %u:%lu", k, cover_steps[2][k]);
+    bad += regs_report();
     printf("\n%u scenarios, %u differ\n", n, bad);
     if (!bad) printf("IDENTICAL\n");
     return bad != 0;

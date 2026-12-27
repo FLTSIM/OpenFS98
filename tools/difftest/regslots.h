@@ -64,6 +64,7 @@ static const struct regs_row regs_rows[] = {
 enum { REGS_OPEN, REGS_RETURNED, REGS_UNWOUND, REGS_LOST };
 struct regs_call {
     uint32_t in[7], out[7], carry, slot, side, n, thread, saved[4];     /* eax ecx edx ebx esi edi ebp */
+    uint32_t stubs;                                             /* import calls made so far */
     uint32_t state, excluded, given, wrong, args;               /* wrong: bits 3-6 a register, 7 the popped bytes; args: where they were */
     int32_t popped;
 };
@@ -72,8 +73,11 @@ struct regs_call {
 static void (*regs_on_entry)(struct regs_call *call, uint32_t offset);
 static int (*regs_on_return)(const struct regs_call *call, uint32_t offset);
 static int (*regs_rule)(const struct regs_call *retail, const struct regs_call *ours, uint32_t offset);
+/* Story 1.9j5.  With regs_scrap set, a register retail's call wrote is compared too.  It answers the REGS_* for which the CD defines nothing on the
+ * path taken, from retail's arguments and call->saved; those are counted and printed. */
+static uint32_t (*regs_scrap)(const struct regs_call *retail, uint32_t offset);
 
-struct regs_total { uint32_t tried, returned, unwound, compared, kept[7], excluded[7], given[3]; };
+struct regs_total { uint32_t tried, returned, unwound, compared, kept[7], excluded[7], given[3], unsure[3], lost[3], value[3]; };
 struct regs_open { uint32_t esp, ret, above[REGS_GAP / 4], index, epoch, side; struct regs_call *call; };  /* call NULL: an import stub */
 struct regs_thread_state {
     int top, marks;
@@ -88,6 +92,12 @@ static const char *const regs_names[7] = { "eax", "ecx", "edx", "ebx", "esi", "e
 static uint32_t regs_target[2 * REGS_ROWS + REGS_STUBS];        /* thunk: row * 2 + side, then the stubs */
 static uint32_t regs_keep[REGS_STUBS], regs_nstubs;
 static struct regs_total regs_totals[2][REGS_ROWS];
+/* The differences Story 1.9j5 has pinned, one row each, "MODULE slot register slice" ('#' starts a comment): in regs_lost.txt retail keeps the
+ * register and ours does not, in regs_values.txt it leaves a definite value and ours another.  Such a difference is not counted; a row of an entry
+ * this program answers for that shows none fails the run. */
+static const char *const regs_lists[2] = { "regs_lost.txt", "regs_values.txt" };
+static uint8_t regs_pinned[2][REGS_ROWS], regs_met[2][REGS_ROWS];
+static int regs_pins_read;
 static struct regs_call *regs_calls[2];
 static LONG regs_used[2], regs_unclaimed, regs_threads[2];
 static uint32_t regs_epoch, regs_bad, regs_salt = 0x5bd1e995u, regs_nlosses, regs_room;
@@ -180,11 +190,21 @@ static __attribute__((unused)) void regs_thread(uint32_t side, uint32_t number)
         regs_self()->number[side] = number + 0x10000;
     SetLastError(error);
 }
+/* Values compare as numbers: no register is taken for a pointer unless an entry's harness says so, and none does.  An address in retail's DLL or
+ * data image (regs_images) is never right on our side, even when the two numbers are the same; no seed is one. */
+static const uint8_t *regs_image[2], *regs_module[2];
+static uint32_t regs_image_size, regs_module_size;
+static int regs_retails(uint32_t value)
+{
+    return regs_image[0] && regs_module[0] != regs_module[1]
+        && (value - (uint32_t)(uintptr_t)regs_image[0] < regs_image_size || value - (uint32_t)(uintptr_t)regs_module[0] < regs_module_size);
+}
 static uint32_t regs_seed(uint32_t what, uint32_t thread, uint32_t n, uint32_t reg)
 {
     uint32_t v = ((what * 31 + regs_epoch) * 0x9e3779b1u + (thread << 24) + n) * 0x9e3779b1u + (reg + 1) * 0x85ebca6bu;
     v ^= v >> 15;
-    return v * 0xc2b2ae35u ^ regs_salt;
+    v = v * 0xc2b2ae35u ^ regs_salt;
+    return regs_retails(v) ? v ^ 0x80000000u : v;
 }
 /* The next entry this thread calls gets `value` in `reg`: test input, so the repeat does not complement it. */
 static __attribute__((unused)) void regs_give(uint32_t reg, uint32_t value)
@@ -295,10 +315,20 @@ uint32_t __attribute__((used)) regs_leave_c(struct regs_back *f)
             t->open[i].call->state = REGS_LOST;
     t->top = (int)f->depth;
     if (call == NULL) {                                         /* an import stub: our leftovers, not its compiler's */
-        const uint32_t stub = o->index - 2 * REGS_ROWS, n = t->stubs[o->side]++, thread = regs_number(t, o->side);
+        const uint32_t stub = o->index - 2 * REGS_ROWS;
+        uint32_t side = o->side, n = t->stubs[side]++, thread;
+        /* Comparing values, a leftover must be the same for the same import call of the same entry call on both sides: counted within that
+         * call, not along the thread, where what the harness calls between entries shifts one side. */
+        for (i = t->top - 1; regs_scrap && i >= 0; i--)
+            if (t->open[i].call) {
+                side = t->open[i].call->side;
+                n = (t->open[i].call->slot << 24) + (t->open[i].call->n << 8) + t->open[i].call->stubs++;
+                break;
+            }
+        thread = regs_number(t, side);
         if (!(regs_keep[stub] & REGS_ECX)) back.ecx = regs_seed(1000 + stub, thread, n, 1);
         if (!(regs_keep[stub] & REGS_EDX)) back.edx = regs_seed(1000 + stub, thread, n, 2);
-        t->side = o->side;
+        t->side = side;
     } else {
         const struct regs_row *row = &regs_rows[call->slot];
 
@@ -363,13 +393,35 @@ static uint32_t regs_put(uint32_t index, const void *target)
     regs_target[index] = (uint32_t)(uintptr_t)target;
     return (uint32_t)(uintptr_t)(regs_code + 16 * index);
 }
-/* An import stub that leaves the same seeded ecx and edx on both sides, new ones for each call; `keep` (REGS_ECX, REGS_EDX): its own result. */
+/* An import stub that leaves the same seeded ecx and edx on both sides, new ones for each call (with regs_scrap, the same for the same call of one entry call); `keep` (REGS_ECX, REGS_EDX): its own result. */
 static __attribute__((unused)) void *regs_stub(const void *stub, uint32_t keep)
 {
     if (regs_nstubs == REGS_STUBS)
         regs_die("too many import stubs");
     regs_keep[regs_nstubs] = keep;
     return (void *)(uintptr_t)regs_put(2 * REGS_ROWS + regs_nstubs++, stub);
+}
+
+/* HOST +0x218 and +0x21c leave an ecx of their own, so their stubs keep it (REGS_ECX): 0 after +0x218's rep stos, and after +0x21c what the
+ * CD's MSVCRT memmove (780051ce) leaves, the dwords still to move if under 8, else 0.  REGS_HOST_STUB(name) is the stub; name_ecx does the
+ * work and answers that ecx, and eax is the service's 0. */
+#define REGS_HOST_STUB(name) void name(void); __asm__(".text\n_" #name ":\n\tpushl 12(%esp)\n\tpushl 12(%esp)\n\tpushl 12(%esp)\n\t" \
+    "call _" #name "_ecx@12\n\tmovl %eax, %ecx\n\txorl %eax, %eax\n\tret $12\n")
+static __attribute__((unused)) uint32_t regs_memmove_ecx(const void *d, const void *s, uint32_t n)
+{
+    const uint32_t to = (uint32_t)(uintptr_t)d, from = (uint32_t)(uintptr_t)s;
+    uint32_t dwords;
+
+    if (to > from && to < from + n) {           /* backwards, from the end */
+        if (((to + n) & 3) && n < 4)
+            return n;
+        dwords = (n - ((to + n) & 3)) >> 2;     /* 78009380: the end's odd bytes go first */
+        return dwords < 8 ? 0u - dwords : 0;
+    }
+    if ((to & 3) && n < 4)
+        return n - 4;
+    dwords = (to & 3 ? n - (4 - (to & 3)) : n) >> 2;
+    return dwords < 8 ? dwords : 0;
 }
 
 /* The one function of `module` called `name` (_name or _name@N), by its symbol table. */
@@ -709,10 +761,57 @@ static void regs_wrong_calls(void)
         for (i = 0; i < regs_used[side]; i++)
             regs_wrong_call(&regs_calls[side][i]);
 }
+static __attribute__((unused)) void regs_images(const void *retail, const void *ours, uint32_t size)
+{
+    const void *at[2] = { retail, ours };
+    int side;
+
+    for (side = 0; side < 2; side++) {
+        MEMORY_BASIC_INFORMATION info;
+        if (!VirtualQuery(at[side], &info, sizeof info))
+            regs_die("no image");
+        regs_image[side] = (const uint8_t *)at[side];
+        regs_module[side] = (const uint8_t *)info.AllocationBase;
+    }
+    regs_image_size = size;
+    regs_module_size = 0;
+    if (*(const uint16_t *)regs_module[0] == IMAGE_DOS_SIGNATURE)
+        regs_module_size = ((const IMAGE_NT_HEADERS *)(regs_module[0] + ((const IMAGE_DOS_HEADER *)regs_module[0])->e_lfanew))->OptionalHeader.SizeOfImage;
+}
+static void regs_read_pins(void)
+{
+    uint32_t list, i, r;
+
+    for (list = 0; list < 2; list++) {
+        char path[MAX_PATH + 64], line[200], module[24], reg[8];
+        FILE *f;
+        snprintf(path, sizeof path, "%s/tools/%s", regs_started_in, regs_lists[list]);
+        if ((f = fopen(path, "r")) == NULL) {           /* a harness runs in bin/<directory> */
+            snprintf(path, sizeof path, "%s/../../tools/%s", regs_started_in, regs_lists[list]);
+            if ((f = fopen(path, "r")) == NULL)
+                continue;                               /* no list: nothing is pinned */
+        }
+        while (fgets(line, sizeof line, f)) {
+            unsigned offset;
+            if (line[0] == '#' || line[0] == '\n' || line[0] == '\r')
+                continue;
+            if (sscanf(line, "%23s %x %7s", module, &offset, reg) != 3)
+                regs_die("%s: %s", regs_lists[list], line);
+            for (i = 0; i < REGS_ROWS && !(!strcmp(regs_rows[i].module, module) && !regs_is_factory(i) && regs_rows[i].id == offset); i++);
+            for (r = 0; r < 3 && strcmp(regs_names[r], reg); r++);
+            if (i == REGS_ROWS || r == 3)
+                regs_die("%s: no such entry or register: %s", regs_lists[list], line);
+            regs_pinned[list][i] |= (uint8_t)(1u << r);
+        }
+        fclose(f);
+    }
+    regs_pins_read = 1;
+}
 static void regs_pair(const struct regs_call *a, const struct regs_call *b)
 {
     const struct regs_row *row = &regs_rows[a->slot];
     struct regs_total *ta = &regs_totals[0][a->slot], *tb = &regs_totals[1][b->slot];
+    const uint32_t scrap = regs_scrap ? regs_scrap(a, row->id) : 0;
     int k;
 
     if (a->excluded != b->excluded || a->given != b->given)
@@ -735,6 +834,23 @@ static void regs_pair(const struct regs_call *a, const struct regs_call *b)
             regs_differ(b, "%s given %08x, on retail's side %08x", regs_names[k], b->in[k], a->in[k]);
         ta->kept[k] += (uint32_t)kept[0];
         tb->kept[k] += (uint32_t)kept[1];
+        if (k < 3 && !kept[0] && regs_scrap) {
+            if (scrap >> k & 1) {
+                ta->unsure[k]++;
+                tb->unsure[k]++;
+            } else if (a->out[k] != b->out[k] || regs_retails(b->out[k])) {
+                tb->value[k]++;
+                if (regs_pinned[1][b->slot] >> k & 1)
+                    regs_met[1][b->slot] |= (uint8_t)(1u << k);
+                else {
+                    static uint8_t said[REGS_ROWS][3];
+                    regs_bad++;
+                    if (said[b->slot][k] < 3 && ++said[b->slot][k])
+                        printf("registers: %s, ours, comparison %u call %u: %s %08x, retail %08x (given %08x %08x %08x)\n", regs_name(2 * b->slot + 1),
+                               regs_epoch, b->n, regs_names[k], b->out[k], a->out[k], b->in[0], b->in[1], b->in[2]);
+                }
+            }
+        }
         if (k < 3 && kept[0] && a->given >> k & 1) {
             ta->given[k]++;
             tb->given[k] += (uint32_t)kept[1];
@@ -768,6 +884,8 @@ static __attribute__((noinline, unused)) uint32_t regs_compare(void)
 
     if (regs_code == NULL)
         regs_die("a comparison with nothing wrapped");
+    if (!regs_pins_read)
+        regs_read_pins();
     EnterCriticalSection(&regs_lock);
     for (t = regs_list; t; t = t->next) {
         /* a call of this thread whose frame is gone was unwound past and not declared: a finding below.  Were it open, this function's
@@ -873,6 +991,11 @@ static uint32_t regs_repeat(void)
             k++;
         if (k == m || regs_loss_order(&again[k], &regs_losses[i]))
             continue;
+        regs_totals[1][regs_losses[i].slot].lost[regs_losses[i].reg]++;
+        if (regs_pinned[0][regs_losses[i].slot] >> regs_losses[i].reg & 1) {
+            regs_met[0][regs_losses[i].slot] |= (uint8_t)(1u << regs_losses[i].reg);
+            continue;
+        }
         per[regs_losses[i].reg]++;
         confirmed++;
         if (said[regs_losses[i].slot]++ < 4)
@@ -919,6 +1042,9 @@ static __attribute__((unused)) uint32_t regs_report_for(const char *program)
             if (a->excluded[k] | b->excluded[k])
                 printf(" [%s left out %u/%u]", regs_names[k], a->excluded[k], b->excluded[k]);
         }
+        for (k = 0; k < 3; k++)
+            if (b->unsure[k])
+                printf(" [%s no definite value %u]", regs_names[k], b->unsure[k]);
         printf("%s\n", wrong);
         regs_bad += *wrong != 0;
     }
@@ -928,6 +1054,23 @@ static __attribute__((unused)) uint32_t regs_report_for(const char *program)
     }
     i = regs_repeat();                          /* which may add to regs_bad itself */
     regs_bad += i;
+    for (i = 0; i < REGS_ROWS && !getenv("REGS_REPEAT"); i++) {
+        const char *at = strstr(regs_rows[i].harness, name);
+        const int ours = at != NULL && strchr(",", at[strlen(name)]) != NULL && (at == regs_rows[i].harness || at[-1] == ',');
+        uint32_t list;
+
+        for (list = 0; list < 2; list++)
+            for (k = 0; k < 3; k++) {
+                const uint32_t calls = list ? regs_totals[1][i].value[k] : regs_totals[1][i].lost[k];
+                if (calls)
+                    printf("registers: %s %s %s %s on %u calls%s\n", regs_name(2 * i), regs_names[k], list ? "differs in value" : "lost", regs_lists[list],
+                           calls, regs_pinned[list][i] >> k & 1 ? " (pinned)" : "");
+                if (ours && regs_pinned[list][i] >> k & 1 && !(regs_met[list][i] >> k & 1)) {
+                    printf("registers: %s %s has a row in %s and does not differ\n", regs_name(2 * i), regs_names[k], regs_lists[list]);
+                    regs_bad++;
+                }
+            }
+    }
     regs_summary(regs_bad);
     return regs_bad;
 }

@@ -339,15 +339,13 @@ __declspec(dllexport) uint32_t FS98_STDCALL main_save_records(uint32_t file)
     return save_records(file);
 }
 
-/* +0x74 is still reached through the seam in the situations suite; the season
- * suite drives it directly through this export. */
+/* +0x74, which the season suite drives directly through this export. */
 __declspec(dllexport) uint32_t FS98_STDCALL main_season(uint32_t a, uint32_t b)
 {
     return nav_season(a, b);
 }
 
-/* +0xa4 is still reached through the seam in the situations suite; the clock
- * suite drives it directly through this export. */
+/* +0xa4, which the clock suite drives directly through this export. */
 __declspec(dllexport) uint32_t FS98_STDCALL main_clock(void)
 {
     return nav_clock_ascii();

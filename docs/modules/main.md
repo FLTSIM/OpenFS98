@@ -9,7 +9,7 @@ harness, `tools/difftest/maindiff.c`, with a suite per slice.
 | slice | services | suite | status |
 | --- | --- | --- | --- |
 | 1, situation records | `+0x54`..`+0x6c`, and `.text+0x15c80`/`+0x15d50` | `records` | verified: 20,000 scenarios, 0 differ; 38 of 40 breaks caught, 2 proven equivalent |
-| 2, the situation reader and writer | `+0x38`..`+0x4c` (assembly, `.text+0x11cd2`..`+0x13104`) | `situations` | verified: 20,000 scenarios, 0 differ; 63 of 69 breaks caught, 6 proven equivalent |
+| 2, the situation reader and writer | `+0x38`..`+0x4c` (assembly, `.text+0x11cd2`..`+0x13104`) | `situations` | verified: 20,000 scenarios, 0 differ; 66 of 72 breaks caught, 6 proven equivalent |
 | 3, range and bearing | `+0x70` (assembly, `.text+0x19507`..`+0x1972f`) | `nav` | verified: 20,000 scenarios, 0 differ; 13 of 14 breaks caught, 1 proven equivalent |
 | 4, the nav read-outs | `+0x78`, `+0x80` (assembly, `.text+0x19c94`, `+0x19f10`) | `navio` | verified: 20,000 scenarios, 0 differ; 12 of 12 breaks caught |
 | 5, the station descriptor | `+0x7c` (assembly, `.text+0x19cd5`..`+0x19db9`) | `navdesc` | verified: 20,000 scenarios, 0 differ; 12 of 12 breaks caught |
@@ -286,22 +286,18 @@ Retail behaviour worth knowing, all reproduced:
   transliteration put both under the test; the harness caught it.)
 - **The load leaves `.data+0x41e1` naming a file it has closed.**
 
-MAIN `+0x74` (the season and date, **slice 6** below) and `+0xa4`, which
-loading calls, are still seams *in the situations suite*: retail's two call
-sites (`.text+0x12b5f`, `+0x130fe`) are patched in the harness to stubs, and
-ours calls them through its Linkage, which the harness points at the same
-stubs. Both are now transliterated and verified on their own -- the `season`
-suite drives `+0x74` directly and the `clock` suite drives `+0xa4` (slice 7),
-each past the seam. Un-seaming them in the load path waits on FE being
-modelled there (`+0x74` needs it; `+0xa4` has no dependencies and could be
-un-seamed on its own). `+0x74` is pushed the day as a word over two stale
+Loading calls MAIN `+0x74` (the season and date, **slice 6** below) and `+0xa4`
+directly, as retail does (Story 1.9j5a1; until then the `situations` suite
+stubbed both at their call sites). The load path now runs them on both sides,
+with FE's season records seeded per scenario; the `season` and `clock` suites
+still drive each alone. `+0x74` is pushed the day as a word over two stale
 bytes, which the slice confirms it reads only the low word of.
 
 ### Verifying the reader and writer
 
 `tools/ofs maindiff-run SUITE=situations` runs 20,000 scenarios and reports 0
-differences; `tools/ofs main-breaks SUITE=situations` applies 69 deliberate breaks,
-63 caught and 6 proven equivalent (none missed). The equivalences are all
+differences; `tools/ofs main-breaks SUITE=situations` applies 72 deliberate breaks,
+66 caught and 6 proven equivalent (none missed). The equivalences are all
 "retail's table never reaches this": no size code outside `0x80`..`0x83`/`0x20`
 (`field-low`), no tag `1000` (`write-hdr`), no entry of kind 5 (`write-kind5`)
 or mode `0xe` (`take-e`), GLOBAL `+0x5f4` never 4 at the one byte that is read
@@ -465,8 +461,8 @@ Retail details, reproduced:
 ### Verifying the season, zone and clock
 
 `tools/ofs maindiff-run SUITE=season`: 20,000 scenarios, 0 differences. The suite
-drives `+0x74` directly through the export `main_season`, past the seam the
-situations suite still uses, over random position, clock and day inputs. FE
+drives `+0x74` directly through the export `main_season`, over random position,
+clock and day inputs. FE
 `+0x54` (which sets the enumeration going) and FE `+0x20` (which hands back a
 deterministic run of records, some of them `d' records) are **logging models**,
 their records in shared fixture memory so a record pointer is the same on both

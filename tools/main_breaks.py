@@ -1538,7 +1538,7 @@ BREAKS = {
         ("parse-callback", "main_situation.inc", "            table_call(E_CALL(e), E_TAG(e), 0);", "            table_call(E_CALL(e), E_TAG(e), 1);"),
         ("season-table", "main_situation.inc", "        a = SEASON_TABLE + 2 * (uint32_t)M16(G + 0x248);", "        a = SEASON_TABLE + 2 * (uint32_t)M8(G + 0x248);"),
         ("season-year", "main_situation.inc", "        M16(G + 0x240) = now[0];", "        M16(G + 0x240) = now[1];"),
-        ("season-call", "main_situation.inc", "    MAIN_74(1, M16(G + 0x23e));", "    MAIN_74(0, M16(G + 0x23e));"),
+        ("season-call", "main_situation.inc", "    nav_season(1, M16(G + 0x23e));", "    nav_season(0, M16(G + 0x23e));"),
         ("clouds-value", "main_situation.inc", "            M32(G + fields[i]) = 0x7fffff;", "            M32(G + fields[i]) = 0x7ffff0;"),
         ("after-c00", "main_situation.inc", "    if (w != 0)\n        M16(G + 0xc00) = w;", "    M16(G + 0xc00) = w;"),
         ("after-5f4", "main_situation.inc", "    else if (M32(G + 0x5f4) >= 4)", "    else if (M32(G + 0x5f4) > 4)",
@@ -2343,6 +2343,14 @@ BREAKS = {
         ('install-check', 'main.c', 'M32(V(0x208035ec)) = ADDR(save_dialog_check);\n', ''),
     ],
 }
+
+# Story 1.9j5a1: MAIN's direct calls.
+DIRECT_CALLS = [
+    ("day-zero", "main_situation.inc", "    nav_season(1, M16(G + 0x23e));", "    nav_season(1, 0);"),
+    ("season-omitted", "main_situation.inc", "    nav_season(1, M16(G + 0x23e));\n", ""),
+    ("clock-omitted", "main_situation.inc", "    nav_clock_ascii();\n    M16(G + 0xe62) = 1;", "    M16(G + 0xe62) = 1;"),
+]
+BREAKS["situations"] += DIRECT_CALLS
 
 
 def cc_argv(flags, copy, out):

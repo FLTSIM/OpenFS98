@@ -150,22 +150,22 @@ act on these returns only. After any other, no register of the caller's is left 
 retail wrote or its last call returned, and ours are not modelled there. No caller on the CD reads them. The evidence for both, and the callers,
 are in [window.md](modules/window.md).
 
-**The default `tools/reg_contracts.sh` still exits 1.** The 900 passes show three losses that 300 did not, in other
-modules and open until slice 1.9j5a: ACONTAIN `+0x3c` edx, DYNAMIC `+0x18` ecx and REALITY `+0x1c` eax. There is no exception for them.
-It also fails on MAIN `+0x74` and `+0xa4`: ours reaches each once a flight through its Linkage, retail never does. That is as old as the
-first full run; the rule that a slot only one side calls is a failure is Story 1.9j2's.
+**The simulation modules and MAIN's direct calls (Story 1.9j5a1).** ACONTAIN, ANALYSIS, ATC, DYNAMIC, LANDME, REALITY,
+SLEW, WINMSG and CHAIN `+0x18` are now repaired and compared, lost registers and values left, by `acontaindiff`,
+`analysisdiff`, `atcdiff`, `dynamicdiff`, `landmediff`, `realitydiff`, `slewdiff`, `winmsgdiff` and `chaindiff`. MAIN calls its
+own `+0x74` and `+0xa4` directly, as retail does, so no flight reaches those slots through its Linkage. The three losses
+of the 900-pass check (ACONTAIN `+0x3c` edx, DYNAMIC `+0x18` ecx, REALITY `+0x1c` eax) are part of these repairs;
+`tools/reg_contracts.sh` and the flights have not been rerun on the result.
 
-| entry | seen | retail / ours |
-| --- | --- | --- |
-| ACONTAIN `+0x3c` | `PARIS`, 1 call | keeps edx / does not |
-| DYNAMIC `+0x18` | all four flights, 900 calls each | keeps ecx on all 900 calls in `PARIS` and `KAUAI` / on 898; in `LEARLON` and `NEWYORK` both keep it once |
-| REALITY `+0x1c` | `PARIS`, 147 calls | keeps eax / never |
+| repaired (compared with retail) | without a definite value on the CD |
+| --- | --- |
+| ACONTAIN `+0x18 20 3c`; ANALYSIS `+0x1c 20 24 28 30`; ATC `+0x18 1c 28`; DYNAMIC `+0x08 18`; LANDME `+0x18`; REALITY `+0x18 1c`; SLEW `+0x18`; WINMSG `+0x24`; CHAIN `+0x18` | DYNAMIC `+0x18` eax and edx on a frame that steps at least one live object; ATC `+0x04` edx once it has loaded the translation tables, its table counter (`dynamicdiff.c` and `atcdiff.c`, `reg_scrap`) |
+
+Every other difference in a value left in eax, ecx or edx is a row of `tools/regs_values.txt` owned by 1.9j5c. The
+harnesses fail on a difference with no row and on a row with no difference.
 
 Not reproduced, with no reader found:
 - FE `+0x40` with a kind other than 0 and no file open: ecx and edx. The host's services are fatal there, so only the harness gets this far.
-- CHAIN `+0x18`: after a successful add retail leaves ecx the new count and edx the callback (`20661114`), so edx looks
-  kept only to a caller that had the callback in it (16 calls against 8). That holds for successful adds only: when the
-  list's allocation or growth fails, retail returns -1 with what the host's call left in both. Story 1.9j2's spec keeps add unchanged.
 - The leftovers of entries where retail does not always keep the register.
 
 Class is pinned by `tools/keep_entries.txt` and `tools/check_keep_entries.py` (Story 1.9b): **c** means
@@ -366,18 +366,19 @@ which retail's add leaves as the list's new count. Ours sets ecx to 0 after the 
 successful add whose new count is below 65536; it differs at or above that count, and when a substitute host's
 allocator returns an error (which bypasses retail's count load). The stock host terminates or faults first.
 
-**DYNAMIC's frame ecx (Story 1.9e, DYN-5).** With no object array `+0x18`'s slice loop counts down ecx. Retail's entry
+**DYNAMIC's frame ecx (Story 1.9e, DYN-5; ABI off only since Story 1.9j5a1).** With the retail ABI ours takes retail's two
+values and is compared. With no object array `+0x18`'s slice loop counts down ecx. Retail's entry
 ecx is what MAIN's list-1 dispatch returns (MAIN calls `+0x18` straight after it, at top level): 0, or a compaction's
-heap pointer, at least `0x10000`. Ours starts at 0, which is exact: a frame is at most 171 slices (sim rate at most
+heap pointer, at least `0x10000`. With the ABI off ours starts at 0, which is exact: a frame is at most 171 slices (sim rate at most
 `0x8000`, frame time at most `0x7fff`, time `T = floor(rate * frame time / 256)` at most `0x3fff80`, slices of
 `s = floor(T/(floor(T/0x6000)+1))+1`), never the 2^32 that bring it to zero. On the frame that registers, retail's
-ecx is CHAIN's new list-3 count K (`0x20661128-0x20661133`); ours is 0. This is exact when that frame needs at most
+ecx is CHAIN's new list-3 count K (`0x20661128-0x20661133`); ABI off, ours is 0. This is exact when that frame needs at most
 K slices (`T <= K*s`); K was 15 in every one of the 18 flights that register (the other 56 never do: all four
 switches are off). Otherwise retail runs K slices of `s` and stops, and ours finishes the remaining time, so `S_CLOCK`
 (`+0x20c`) ends larger than retail's, by the unrun time, and the final `S_DT` (`+0x208`) is at most `s` (the K+1 witness:
 clock `0x5460f` retail, `0x5a000` ours; step `0x5a01` retail, `0x59f1` ours). Nothing else differs: with no object array the
-slices step nothing. The harness covers it (`dynamicdiff.c`): list 3 is filled to K=15, a registering frame's time is
-cut to fit, and two witnesses run a registering frame at exactly K and K+1 slices.
+slices step nothing. `dynamicdiff.c` runs the retail ABI build, where the two sides match: list 3 is filled to K=15, and
+directed frames run at K, at K+1, with a small K and with the caller's ecx at 1, 2, 15 and 0.
 
 and one the other way: retail ATC `+0x20` reads GLOBAL through the caller's edi, which our MAIN's
 COM tuning now loads (`main_call_edi1`); without it MAIN alone faulted in retail ATC on `KAUAI`.
@@ -503,6 +504,8 @@ The `radios` suite's stand-in now logs edi, and catches the old call.
   it: with equally long paths retail and ours still differ in some directories and match in others. It is
   not from Story 1.9h2b2: the code before and after it gives identical logs in every setup compared.
   Evidence: `/media/steve/Data/openfs98/p19h2b2/flights/kennedy` (`rerun.log`, `equal.log`).
+  Story 1.9j5a1 (2026-12-27): it differed in the 74-flight run; in five directories the DLLs before and after the story gave
+  identical logs, and two of the logs came from both retail and ours. Evidence: `/media/steve/Data/openfs98/p19j5a1/keq`.
   **`HELIYORK` with the `views` script does the same (found 2026-12-26, unsolved).** One red pixel at frame 360 or 361, a light
   above an aircraft's tail (probably its flashing anti-collision light; picture compared), is lit in one and not in the other. Retail changes with the directory; ours changes too, and
   in one directory gave different logs when only an environment variable was added. Story 1.9j4's DLLs and those before it gave

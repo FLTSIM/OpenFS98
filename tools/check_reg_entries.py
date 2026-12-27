@@ -18,8 +18,13 @@ LIST = "tools/difftest/regs_entries.inc"
 FILES = {"ADVDRV": "Modules/ADVDRV.DLL", "MPCHAT": "Modules/mpchat.DLL", "FE": "Modules/FE.DLL", "CHAIN": "Modules/CHAIN.DLL",
          "WINDOW": "Modules/WINDOW.DLL", "WORLD": "English/World.DLL", "ALERTS": "English/Alerts.DLL", "HELP": "English/Help.DLL",
          "SIM": "English/Sim.DLL", "VIEWS": "English/Views.DLL", "FLIGHTS": "English/Flights.DLL",
-         "MP_DIALOG": "English/mpdialog.dll", "OPTIONS": "English/Options.DLL"}
-SERVICES = {"ADVDRV": 0x34, "FE": 0x8c, "CHAIN": 0x24, "WINDOW": 0x90}      # the Linkage's size; the others end at +0x18
+         "MP_DIALOG": "English/mpdialog.dll", "OPTIONS": "English/Options.DLL",
+         "ACONTAIN": "Modules/ACONTAIN.DLL", "ANALYSIS": "Modules/ANALYSIS.DLL", "ATC": "Modules/ATC.DLL",
+         "DYNAMIC": "Modules/DYNAMIC.DLL", "LANDME": "Modules/LANDME.DLL", "REALITY": "Modules/REALITY.DLL",
+         "SLEW": "Modules/SLEW.DLL", "WINMSG": "Modules/WINMSG.DLL"}
+SERVICES = {"ADVDRV": 0x34, "FE": 0x8c, "CHAIN": 0x24, "WINDOW": 0x90,      # the Linkage's size; the others end at +0x18
+            "ACONTAIN": 0x40, "ANALYSIS": 0x40, "ATC": 0x2c, "DYNAMIC": 0x1c, "LANDME": 0x1c, "REALITY": 0x20, "SLEW": 0x1c,
+            "WINMSG": 0x28}                                                        # DYNAMIC's +0x20 on is its dispatch table
 ROW = re.compile(r'\{ "(\w+)", "(\w+)", (\w+), (\w+), (\d+), (\w+), "([\w,]+)", ([^"]*?), (NULL|"\w+"), (\w+), (\w+), (\w+), (\w+), (\w+) \},$')
 
 

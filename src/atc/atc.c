@@ -399,8 +399,27 @@ static char *atc_translate(const char *text)
 #include "fs98/keep.h"
 FS98_KEEP_ALL(atc_atis_entry, "_atc_atis@4", 4)
 FS98_KEEP_ALL(atc_clear_entry, "_atc_clear", 0)
+FS98_KEEP_ECX_EDX(atc_busy_entry, "_atc_busy", 0)
 void atc_atis_entry(void);
 void atc_clear_entry(void);
+uint32_t atc_busy_entry(void);
+
+#if defined(FS98_RETAIL_ABI)
+/* +0x18 and +0x1c keep eax and return ecx and edx as CHAIN's add left them.  left: that ecx and edx, starting as the caller's. */
+#define ATC_ENTRY(entry, function) \
+    __asm__(".text\n_" #entry ":\n\t" "pushl %eax\n\tpushl %edx\n\tpushl %ecx\n\tpushl %esp\n\t" \
+            "call _" #function "\n\taddl $4, %esp\n\tpopl %ecx\n\tpopl %edx\n\tpopl %eax\n\tret\n"); \
+    void entry(void)
+ATC_ENTRY(atc_takeoff_entry, atc_takeoff);
+ATC_ENTRY(atc_landing_entry, atc_landing);
+#define LEFT uint32_t *left
+#define PASS left
+#else
+#define atc_takeoff_entry atc_takeoff
+#define atc_landing_entry atc_landing
+#define LEFT void
+#define PASS
+#endif
 
 /* ---- messages ---------------------------------------------------------------- */
 
@@ -414,7 +433,7 @@ static __attribute__((used)) void atc_clear(void)
 
 /* .text+0xb41 -- Linkage +0x28: is a tower message (slot 2) or an intro
  * (slot 1) still up? */
-static uint32_t atc_busy(void)
+static uint32_t __attribute__((used)) atc_busy(void)
 {
     uint32_t tower = WINMSG_ACTIVE(2);
     return WINMSG_ACTIVE(1) | tower;
@@ -893,7 +912,7 @@ static void FS98_STDCALL atc_tick(uint32_t a, uint32_t b)
 
 /* .text+0x79f -- the mode's request ("Microsoft Flight Simulator requesting
  * takeoff clearance... "), then step 1 every frame. */
-static void atc_start(void)
+static void atc_start(LEFT)
 {
     uint32_t request;
 
@@ -905,25 +924,34 @@ static void atc_start(void)
     atc_say(ATC_PTR(request), 1);
     /* RETAIL BUG (kept): ATC-2 -- registers the step callback on every call, so two starts before a finish step
      * the exchange twice a frame. */
+#if defined(FS98_RETAIL_ABI)
+    {
+        void *add = (void *)CHAIN_ADD;
+
+        __asm__ volatile("pushl %3\n\tpushl $3\n\tcall *%0" : "+a"(add), "=c"(left[0]), "=d"(left[1]) : "r"(atc_tick)
+                         : "cc", "memory");
+    }
+#else
     CHAIN_ADD(3, atc_tick);
+#endif
 }
 
 /* .text+0x76f -- Linkage +0x18. */
-static void atc_takeoff(void)
+static void __attribute__((used)) atc_takeoff(LEFT)
 {
     G32(0x27c) = 1;
     ATC_MODE = 1;
     ATC_STEP = 0;
-    atc_start();
+    atc_start(PASS);
 }
 
 /* .text+0x73f -- Linkage +0x1c. */
-static void atc_landing(void)
+static void __attribute__((used)) atc_landing(LEFT)
 {
     G32(0x27c) = 1;
     ATC_MODE = 2;
     ATC_STEP = 0;
-    atc_start();
+    atc_start(PASS);
 }
 
 /* ---- the module ---------------------------------------------------------------- */
@@ -941,9 +969,9 @@ struct atc_image atc_image = {
     },
     {
         FS98_MOD_ATC, atc_load_translations, atc_unload_translations, 0, 0, 0,
-        atc_takeoff, atc_landing,
+        atc_takeoff_entry, atc_landing_entry,
         (void (FS98_STDCALL *)(const uint8_t *))FS98_KEPT(atc_atis_entry, atc_atis),
-        (void (*)(void))FS98_KEPT(atc_clear_entry, atc_clear), atc_busy
+        (void (*)(void))FS98_KEPT(atc_clear_entry, atc_clear), FS98_KEPT(atc_busy_entry, atc_busy)
     },
     0,
     {

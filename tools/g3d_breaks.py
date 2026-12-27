@@ -2470,12 +2470,126 @@ G2Q1_ROWS = [
     ("light-size-word", "L", r"light-cap-60 f50f6 0 leax:"),
     ("strip-global-late", "L", r"global-by-table f4a34 0 leax:"), ("strip-global-early", "L", r"global-by-colour end 0 path:"),
 ]
-POSITION_D = frozenset(name for name, lane, _ in POSITION_ROWS + G2O_ROWS + G2P_ROWS + G2Q1_ROWS if lane == "D")
-POSITION_WITNESS = {name: witness for name, _, witness in POSITION_ROWS + G2O_ROWS + G2P_ROWS + G2Q1_ROWS}
+# --- 1.9g2q2: the generic buildings (0x49, its four kinds, the scattered ones) -------------------------------------------
+# Typed in the candidate, which G2Q2_TYPED marks.  The 17 bld- rows of BREAKS keep their names, order and reasons; their
+# candidate forms are here, and all but bld-wall-len (equivalent) are scored in the companion lane with the new ones, each
+# with its own witness.  bld-colour-none and bld-1174 are equivalent in the walk only: the lane stops inside the building.
+G2Q2_TYPED = "static void building_registers(uint32_t kind)"
+_G2Q2_SHARED = {
+    "bld-size-colour": ("    if (M16(V(0x206f931a)) >= 5 && M16(V(0x206f931a)) <= 6) {",
+                        "    if (M16(V(0x206f931a)) >= 5 && M16(V(0x206f931a)) <= 7) {"),
+    "bld-90f6": ("    if (kind != 3)\n        M16(V(0x206f90f6)) = 1;", "    M16(V(0x206f90f6)) = 1;"),
+    "bld-scatter-colours": ("SCATTERED(scattered_eb48e, 2, 1)", "SCATTERED(scattered_eb48e, 3, 1)"),
+    "bld-scatter-kind": ("SCATTERED(scattered_eb48e, 2, 1)", "SCATTERED(scattered_eb48e, 2, 0)"),
+}
+G2Q2_CANDIDATE_EDITS = {
+    **_G2Q2_SHARED,
+    "bld-detail": ("    if (mean < height) {\n        M16(t + 0x10) = 0x5f;", "    if (mean <= height) {\n        M16(t + 0x10) = 0x5f;"),
+    "bld-inside": ("(int16_t)M16(V(0x206f9190)) <= (int16_t)(b.z + depth))", "(int16_t)M16(V(0x206f9190)) < (int16_t)(b.z + depth))"),
+    "bld-radius": ("    if (radius < depth)\n        radius = depth;", "    if (radius < depth)\n        radius = width;"),
+    "bld-shade-sign": ("    if (!(light & 0x8000))\n        light = 0;", "    if (light & 0x8000)\n        light = 0;"),
+    "bld-wall-min": ("        if (length < 4)\n            length = 4;", "        if (length < 3)\n            length = 3;"),
+    "bld-wall-len": ("    if (length >= 0x1e)\n        length = 0x1e;", "    if (length >= 0x1f)\n        length = 0x1f;"),
+    "bld-double": ("    if (d < 0x10)\n        d += d;", "    if (d < 0x0f)\n        d += d;"),
+    "bld-quarter": ("        w = half.width - (half.width >> 2);", "        w = half.width - (half.width >> 1);"),
+    "bld-ridge": ("        M16(t + 0x4a) += w;", "        M16(t + 0x4a) += w >> 1;"),
+    "bld-oct-plus": ("    d = d2 + 4;", "    d = d2 + 2;"),
+    "bld-oct-diag": ("building_wall(t, w, height, 0x5a82, 0x5a82, t + 0x1e8);", "building_wall(t, d, height, 0x5a82, 0x5a82, t + 0x1e8);"),
+    "bld-colour-none": ("        M8(V(0x206f9125)) = 0;\n    } else {", "        M8(V(0x206f9125)) = 1;\n    } else {"),
+    "bld-colour-max": ("        if (colour > 7)\n            colour = 7;", "        if (colour > 6)\n            colour = 6;"),
+    "bld-kind-neg": ("        kind = colours & 3;", "        kind = colours & 2;"),
+    "bld-1174": ("    if (M16(g + 0xdca) == 0)\n        M16(g + 0x1174) = 1;", "    M16(g + 0x1174) = 1;"),
+    "bld-template-edi": ("    run_program(t + 4, g);", "    run_program(t + 4, (g & 0xffff0000u) | M16(t + 0xe));"),
+    "bld-colour-edi": ("+ colour * 4), destination);", "+ colour * 4), G);"),
+    "bld-colour-edi-kept": ("        destination = G;\n", "        destination = edi;\n"),
+    "bld-colour-context": ("        M32(V(0x206f919c)) = 0;\n        run_nested(", "        run_nested("),
+    "bld-context-lost": ("        M32(V(0x206f919c)) = keep_context;\n        M8(V(0x206f9125)) = 0;", "        M8(V(0x206f9125)) = 0;"),
+    "bld-colour-global": ('        keep_context = M32(V(0x206f919c));\n        M32(V(0x206f919c)) = 0;\n        run_nested(M32(V(0x206fdb7c) + colour * 4), destination);\n        M32(V(0x206f919c)) = keep_context;\n        M8(V(0x206f9125)) = 0;\n    }\n    g = G;\n', '        keep_context = M32(V(0x206f919c));\n        M32(V(0x206f919c)) = 0;\n        g = G;\n        run_nested(M32(V(0x206fdb7c) + colour * 4), destination);\n        M32(V(0x206f919c)) = keep_context;\n        M8(V(0x206f9125)) = 0;\n    }\n    if (M16(V(0x206f931a)) == 0xffff)\n        g = G;\n'),
+    "bld-size-height": ("scale = M32(M32(G + 0x1198) + 8);", "scale = M32(M32(G + 0x1198) + 4);"),
+    "bld-scatter-sizes": ("        building_registers(kind);", "        ebp = esi, esi = edi, edi = ebp; building_registers(kind);"),
+    "bld-scatter-base": ("        building_registers(kind);", "        ebp = ebx, ebx = edx, edx = ebp; building_registers(kind);"),
+    "bld-entry-base": ("SET_DX(b.base), SET_SI(b.width);", "SET_DX(b.x), SET_SI(b.width);"),
+    "bld-colour-ebx": ("        ebx = (uint32_t)b.ebx_high << 16 | b.base;\n", ""),
+    "bld-colour-ecx": ("        ecx = (uint32_t)b.ecx_high << 16 | b.z;\n", ""),
+    "bld-colour-edx": ("        edx = (uint32_t)b.edx_high << 16 | b.height;\n", ""),
+    "bld-colour-ebp": ("        ebp = colour;\n", ""),
+    "bld-template-ebx": ("    ebx = (scale & 0xffff0000u) | (uint16_t)((0x7fff - M16(V(0x206f91bb))) << 1);\n", ""),
+    "bld-template-ebp": ("    ebp = (uint32_t)b.ebp_high << 16 | height;\n", ""),
+    "bld-template-scale": ("        height = size_quotient(scale, height).quotient << 1;\n",
+                           "        height = size_quotient(scale, height).quotient << 1;\n        scale = M32(M32(G + 0x1198));\n"),
+    "bld-entry-high": ("        eax = far_eax, ecx = far_ecx, edx = far_edx, ebp = kind * 4;\n", ""),
+}
+G2Q2_BASELINE_EDITS = {
+    **_G2Q2_SHARED,
+    **{entry[0]: entry[1:3] for entry in BREAKS if entry[0].startswith("bld-")},
+    "bld-colour-edi": ("+ ebp * 4);\n        interpret();", "+ ebp * 4);\n        edi = G;\n        interpret();"),
+    "bld-colour-edi-kept": ("        ecx = G + 0x5b0;\n        edi = G;\n    }", "        ecx = G + 0x5b0;\n    }"),
+    "bld-colour-context": ("        M32(V(0x206f919c)) = 0;\n        keep_pc = M32(V(0x206f9126));\n        M32(V(0x206f9126)) = M32(V(0x206fdb7c)",
+                           "        keep_pc = M32(V(0x206f9126));\n        M32(V(0x206f9126)) = M32(V(0x206fdb7c)"),
+    "bld-context-lost": ("        M32(V(0x206f919c)) = keep_context;\n        M8(V(0x206f9125)) = 0;\n        edi = G;", "        M8(V(0x206f9125)) = 0;\n        edi = G;"),
+    "bld-colour-global": ("        interpret();\n        M32(V(0x206f9126)) = keep_pc;\n        M32(V(0x206f919c)) = keep_context;\n"
+                          "        M8(V(0x206f9125)) = 0;\n        edi = G;\n",
+                          "        uint32_t early = G;\n        interpret();\n        M32(V(0x206f9126)) = keep_pc;\n        M32(V(0x206f919c)) = keep_context;\n"
+                          "        M8(V(0x206f9125)) = 0;\n        edi = early;\n"),
+    "bld-size-height": ("ebx = M32(M32(G + 0x1198) + 8);", "ebx = M32(M32(G + 0x1198) + 4);"),
+    "bld-scatter-sizes": ("        building_kind(kind);", "        ebp = esi, esi = edi, edi = ebp; building_kind(kind);"),
+    "bld-scatter-base": ("        building_kind(kind);", "        ebp = ebx, ebx = edx, edx = ebp; building_kind(kind);"),
+    "bld-entry-base": ("    SET_DX(M16(esi + 8));\n    SET_CX(M16(esi + 0xc));", "    SET_DX(M16(esi + 6));\n    SET_CX(M16(esi + 0xc));"),
+    "bld-colour-ebx": ("+ ebp * 4);\n        interpret();", "+ ebp * 4);\n        ebx = 0;\n        interpret();"),
+    "bld-colour-ecx": ("+ ebp * 4);\n        interpret();", "+ ebp * 4);\n        ecx = 0;\n        interpret();"),
+    "bld-colour-edx": ("+ ebp * 4);\n        interpret();", "+ ebp * 4);\n        edx = 0;\n        interpret();"),
+    "bld-colour-ebp": ("+ ebp * 4);\n        interpret();", "+ ebp * 4);\n        ebp = p;\n        interpret();"),
+    "bld-template-ebx": ("    run_program(t + 4, edi);", "    ebx = 0;\n    run_program(t + 4, edi);"),
+    "bld-template-ebp": ("    run_program(t + 4, edi);", "    ebp = 0;\n    run_program(t + 4, edi);"),
+    "bld-template-scale": ("        SET_SI(s), SET_DI(d), SET_BP(p);\n    }\n    M16(t + 2) = AX;",
+                           "        SET_SI(s), SET_DI(d), SET_BP(p);\n        ebx = M32(M32(G + 0x1198));\n    }\n    M16(t + 2) = AX;"),
+    "bld-entry-high": ("    publish_eye_turned(eye_done, turned, depth, entry_ecx, entry_edx);\n    esi = keep_esi;\n    SET_AX(M16(esi + 4));",
+                       "    publish_eye_turned(eye_done, turned, depth, entry_ecx, entry_edx);\n    ecx = entry_ecx, edx = entry_edx;\n    esi = keep_esi;\n    SET_AX(M16(esi + 4));"),
+}
+G2Q2_ROWS = [
+    ("bld-detail", "L", r"detail-tie-\S+ (?:f5a0c|f626c|f6adc|f7930) \d+ template:"),
+    ("bld-inside", "L", r"face\d-in-\S+ (?:f5a0c|f626c|f6adc|f7930) \d+ g832:"),
+    ("bld-radius", "L", r"size\d-\S+ (?:f5a0c|f626c|f6adc|f7930) \d+ template:"),
+    ("bld-size-colour", "L", r"build\d-7-\S+ (?:f5a0c|f626c|f6adc|f7930) \d+ template:"),
+    ("bld-shade-sign", "L", r"build\d-\S+ (?:f5a0c|f626c|f6adc|f7930) \d+ template:"),
+    ("bld-wall-min", "L", r"limit-\S+ (?:f5a0c|f626c|f6adc|f7930) \d+ template:"),
+    ("bld-double", "L", r"size\d-\S+ (?:f5a0c|f626c|f6adc|f7930) \d+ template:"),
+    ("bld-quarter", "L", r"build2-\S+ f6adc \d+ template:"),
+    ("bld-ridge", "L", r"build1-\S+ f626c \d+ template:"),
+    ("bld-oct-plus", "L", r"build3-\S+ f7930 \d+ template:"),
+    ("bld-oct-diag", "L", r"build3-\S+ f7930 \d+ template:"),
+    ("bld-colour-none", "L", r"\S+ e9801 \d+ i9125:"),
+    ("bld-colour-max", "L", r"build\d-7-off e9850 \d+ p9126:"),
+    ("bld-kind-neg", "L", r"build3-f-on e70\w+ \d+ i90f6:"),
+    ("bld-1174", "L", r"build\d-\S+-on (?:f5a0c|f626c|f6adc|f7930) \d+ g1174:"),
+    ("bld-90f6", "L", r"build3-\S+ f7930 \d+ i90f6:"),
+    ("bld-template-edi", "L", r"build\d-\S+ (?:f5a0c|f626c|f6adc|f7930) \d+ ledi:"),
+    ("bld-colour-edi", "L", r"build\d-\S+ e9850 \d+ ledi:"),
+    ("bld-colour-edi-kept", "L", r"eye-computed\S* e9850 \d+ ledi:"),
+    ("bld-colour-context", "L", r"build\d-\S+ e9850 \d+ i919c:"),
+    ("bld-context-lost", "L", r"build\d-\S+ e9887 \d+ i919c:"),
+    ("bld-colour-global", "L", r"colours-move-\S+ e9887 \d+ gc90:"),
+    ("bld-size-height", "L", r"size\d-\S+ (?:f5a0c|f626c|f6adc|f7930) \d+ template:"),
+    ("bld-scatter-colours", "L", r"scattered-\S+ e97d6 \d+ i931a:"),
+    ("bld-scatter-kind", "L", r"scattered-b48e e70\w+ \d+ template:"),
+    ("bld-scatter-sizes", "L", r"scattered-\S+ e97d6 \d+ lesi:"),
+    ("bld-scatter-base", "L", r"scattered-\S+ e97d6 \d+ lebx:"),
+    ("bld-entry-base", "L", r"recorder-\d recorder \d+ ledx:"),
+    ("bld-colour-ebx", "L", r"colours\S+ native \d+ lebx:"),
+    ("bld-colour-ecx", "L", r"colours\S+ native \d+ lecx:"),
+    ("bld-colour-edx", "L", r"colours\S+ native \d+ ledx:"),
+    ("bld-colour-ebp", "L", r"colours\S+ native \d+ lebp:"),
+    ("bld-template-ebx", "L", r"template\S+ native \d+ lebx:"),
+    ("bld-template-ebp", "L", r"template\S+ native \d+ lebp:"),
+    ("bld-template-scale", "L", r"template[12]-copy native \d+ lebx:"),
+    ("bld-entry-high", "L", r"entry-stub native \d+ l(?:ecx|edx):"),
+]
+POSITION_D = frozenset(name for name, lane, _ in POSITION_ROWS + G2O_ROWS + G2P_ROWS + G2Q1_ROWS + G2Q2_ROWS if lane == "D")
+POSITION_WITNESS = {name: witness for name, _, witness in POSITION_ROWS + G2O_ROWS + G2P_ROWS + G2Q1_ROWS + G2Q2_ROWS}
 
 
 def position_entries(source_text, lane="D"):
-    """The g2n, g2o, g2p and g2q1 rows of one lane for this source's form (D: scored here, plus rel-alt-early)."""
+    """The g2n, g2o, g2p, g2q1 and g2q2 rows of one lane for this source's form (D: scored here, plus rel-alt-early)."""
     typed = POSITION_TYPED in source_text
     edits = POSITION_CANDIDATE_EDITS if typed else POSITION_BASELINE_EDITS
     names = [name for name, row_lane, _ in POSITION_ROWS if row_lane == lane]
@@ -2492,6 +2606,8 @@ def position_entries(source_text, lane="D"):
     rows.update((name, (name, *g2p[name])) for name, row_lane, _ in G2P_ROWS if row_lane == lane)
     g2q1 = G2Q1_CANDIDATE_EDITS if G2Q1_TYPED in source_text else G2Q1_BASELINE_EDITS
     rows.update((name, (name, *g2q1[name])) for name, row_lane, _ in G2Q1_ROWS if row_lane == lane)
+    g2q2 = G2Q2_CANDIDATE_EDITS if G2Q2_TYPED in source_text else G2Q2_BASELINE_EDITS
+    rows.update((name, (name, *g2q2[name])) for name, row_lane, _ in G2Q2_ROWS if row_lane == lane and name in g2q2)
     return rows
 
 
@@ -2534,6 +2650,8 @@ def entries_for_source(source_text, broad=False):
     available.update(mesh_entries(source_text))
     available.update(program_entries(source_text))
     available.update(position_entries(source_text))
+    if G2Q2_TYPED in source_text:   # the inherited building rows, re-anchored on the typed code; reasons kept
+        available.update((entry[0], (entry[0], *G2Q2_CANDIDATE_EDITS[entry[0]], *entry[3:])) for entry in BREAKS if entry[0].startswith("bld-"))
     return [entry for name, entry in available.items()
             if all(observer in source_text for observer in ENTRY_OBSERVERS.get(name, ()))
             and (name != "ground-count-word" or "_g3dtfb" in source_text)

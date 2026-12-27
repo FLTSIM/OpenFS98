@@ -801,6 +801,9 @@ ADDED['tools/g3d_breaks.py'] += ('G2P_TYPED', '_G2P_SHARED', 'G2P_CANDIDATE_EDIT
 # Story 1.9g2q1: the strip and light rows, both forms each, all in the companion lane; no inherited verdict changed.
 ADDED['tools/g3d_breaks.py'] += ('G2Q1_TYPED', '_G2Q1_SHARED', '_STRIP_ENDS', 'G2Q1_CANDIDATE_EDITS', 'G2Q1_BASELINE_EDITS', 'G2Q1_ROWS')
 CHANGED_FUNCTIONS['tools/g3d_breaks.py'] += ('transform_entries',)  # where rotate32-hoist-row finds the transform's body, no verdict effect
+# Story 1.9g2q2: the building rows in the companion lane, both forms but for bld-template-edi (the baseline has that fault), and
+# entries_for_source re-anchoring BREAKS' 17 bld- rows on the typed code; no inherited verdict changed.
+ADDED['tools/g3d_breaks.py'] += ('G2Q2_TYPED', '_G2Q2_SHARED', 'G2Q2_CANDIDATE_EDITS', 'G2Q2_BASELINE_EDITS', 'G2Q2_ROWS')
 CHANGED_ENTRIES = {'tools/g3d_breaks.py': {'SURFACE_WITNESSES': ('facet-gate-word',)},
                    # Story 1.9h2b2: callback-edx-result without CONTROLS_EDX=1, and the new axis-reset-edx row's witness
                    'tools/controls_breaks.py': {'WITNESS': ('callback-edx-result', 'axis-reset-edx')},

@@ -200,8 +200,6 @@ its caller is converted:
   entry `+4`) and the tile scatter (EAX's high half reaches `SET_AX`, not
   audited; g2s, tile scatter in the g2g plan), and for uniformity at `op_object_scale`, `place_object`
   and `object_check` (g2o).
-- `publish_eye_turned` (op_building, after the turned call; conservative):
-  the 0x49 building code runs with the routine's high halves. Owner: g2q.
 
 Every other residue is audited dead (the interpreter and `tile_eye` restore
 all seven registers, queue_prepare restores EDI, every routine keeps ESI).
@@ -320,6 +318,44 @@ program can see it:
   while `transform_to`, `crossing`, `project` and `polygon_close` keep writing
   `ebx` and `ebp`. No register reaches the opcode after a strip.
 - A half width of 0, or a multiple of `0x800`, still gives a count of 0: G3D-24.
+
+### Buildings (Story 1.9g2q2)
+
+Opcode `0x49`, its colours and its four kinds pass a `struct building` (position,
+base, height, width, depth) instead of register-model globals.
+
+| CD | Ours | Form |
+| --- | --- | --- |
+| `206e97d6` | `building_colours` | `void building_colours(struct building b, uint32_t destination)` |
+| `206f5200`, `206f5a30`, `206f6290` | `building_box` | the kind and the building; with `building_head`, `building_size`, `building_wall`, `building_run` |
+| `206f6b00` | `building_octagon` | the building |
+| `206e9888`, `98a2`, `98bc`, `98d6` | `building_kind` | the kind, the building and the colour program's EDI |
+| `206e997d` | `op_building` | decodes the operands and picks the kind through `206fdb9c` |
+
+`building_0` to `building_3` (what `routine()` returns for the four addresses) and
+the scattered buildings read AX, BX, CX, DX, SI and EDI once, in
+`building_registers`. `publish_eye_turned` is gone.
+
+Kept on purpose, or changed towards the CD:
+
+- The template now runs with GLOBAL as its destination, as the CD loads it at
+  `206f59e7`, `206f6247`, `206f6ab7` and `206f790b`. Before this slice it was
+  GLOBAL's high half over the depth (decided 2026-12-21).
+- The colour program's EDI is the CD's leftover: the depth, under the high half
+  of GLOBAL, or of the EDI `0x49` was entered with when `206f917e` was already
+  set. No program on the CD is known to read it.
+- An address in `206fdb9c` other than the CD's four is called with
+  the CD's seven registers published, upper halves included.
+- GLOBAL is read again after the colour program and after the template, for
+  `+0xc90`, `+0xca0` and `+0x1174`: a program can move the pointer.
+- G3D-14 stays fixed: kind 1 with the eye inside, off the map, goes on where
+  the CD returns to a wild address. The lane runs that vector on our side only.
+- A native `0x8c` in an overwritten colour program or template gets the CD's
+  registers. Before the colour program EBX, ECX and EDX hold the base, z and
+  the height, and EBP the colour; before the template EBX holds the walls' light
+  factor and EBP the height. Their high halves are what the CD has there: from
+  `0x49`'s entry, the eye's routine or the view's scale, kept in `struct
+  building` until the run. The CD's own programs hold no `0x8c`.
 
 ## Retail behaviour worth knowing
 

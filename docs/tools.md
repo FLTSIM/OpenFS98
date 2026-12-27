@@ -492,6 +492,10 @@ tools/ofs main-dialogs                    # 47 menu commands and dialog steps in
 # every g2p key kept; vectors in tools/difftest/g3d_position_strips.inc). With the inherited scored 166/167 and the 68 earlier rows the target is
 # 263/264 on both trees (sole miss plane-facet-skip). The g2p exception ended with its baseline. Two rules replace it: the baseline's 4 overlap-6a and
 # overlap-78 records differ in 20710ac4..5 only, and bits 16-31 of ECX into the dash program are not compared with the candidate's after a line.
+# Story 1.9g2q2: 36 building rows (G2Q2_ROWS), all L rows in the companion lane (41322 keys over both placements; every g2q1 key kept; vectors in
+# tools/difftest/g3d_position_buildings.inc). 16 of them are the inherited bld- rows, which had been in the broad catalogue only; bld-wall-len stays
+# there, equivalent. The baseline has 35: bld-template-edi is its own fault. With the inherited scored 166/167 and the 97 earlier rows the target is
+# 299/300 on the candidate and 298/299 on the baseline (sole miss plane-facet-skip). One rule: the baseline's EDI in a template's run must differ.
 tools/ofs hostdiff-run N=20000            # HOST (id 1, FLTSIM98.EXE) slices 1-28, all 194 services, real files in bin/difftest/hostfs -> 0 differ (~11 min)
 tools/ofs host-breaks                     # HOST broken on purpose -> 505 breaks (498 ran until the 2026-11-24 anchor repair), 467 caught, 15 proven equivalent, 21 crash, 2 rare display paths missed at N=2000 (caught at N=3000) (~5 h)
 python3 tools/check_raw_dumps.py  # no raw retail dump in git (`src/`, `include/`, `tools/difftest/`) beyond tools/raw_dumps_allowed.txt (may only shrink, bar an entry newly detected by a stricter rule, with its reason on its line; Story 1.4; the shrink rule is enforced against `git show HEAD:` of the allowlist, pending edits only, skipped with a note when HEAD has none; (c) also follows the `tools/*.sh` wrappers' own `python3 tools/x.py` lines; `--self-test` covers the ratchet and the wrappers) -> raw dumps: 6 allowed dump files, 54 scripts reading orig/ (1 gen, 17 resource, 36 oracle), none new, exit 0

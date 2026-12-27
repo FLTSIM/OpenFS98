@@ -2,7 +2,7 @@
 title: "Story 1.9, slice g2q2: G3D's buildings pass typed values"
 type: 'refactor'
 created: '2026-12-21'
-status: 'ready-for-dev'
+status: 'done'
 route: 'dispatch'
 baseline_commit: ''   # main, once 1.9g2q1 is committed
 review_loop_iteration: 1
@@ -53,6 +53,8 @@ context: []
 
 **Decided (2026-12-21, user):** approved at Checkpoint 1. Ask First 1: pass GLOBAL, as retail does. Ask First 2: pass retail's value through one parameter. Later the same day the user approved one addition, for the address rule all G3D slices share (g2s Ask First 1): the Dispatch sentence on any other address, and its lane vector.
 
+**Decided (2026-12-25, user):** EBX, ECX, EDX and EBP as a 0x8c callback in an overwritten colour program or template sees them are restored to the CD's values, by named mirrors just before the two nested runs. The Leftovers criterion allows these mirrors.
+
 </frozen-after-approval>
 
 ## Code Map
@@ -71,12 +73,12 @@ Line numbers are from the uncommitted g2o tree; later slices move them. Recheck 
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] Worktree from main after 1.9g2q1; re-derive line numbers, pins, totals and the identity reference.
-- [ ] Reach first: count executions and branches of 0x49 by kind, colour and map state at N=20000, before any row is written.
-- [ ] `src/g3d/g3d.c` -- the conversions, then a paired N=200 checkpoint.
-- [ ] `g3d_position_suite.inc` -- traps and vectors; freeze the inventory with its negative controls.
-- [ ] `tools/g3d_breaks.py`, `check_break_verdicts.py`, `break_selection_snapshot.json` -- two-tree forms for the 17 rows, and new rows for the two EDI values, the colour context and the scatter arguments. The template-EDI row has a candidate form only: the baseline already has that fault.
-- [ ] Queue and helpers; `docs/modules/g3d.md`, `docs/tools.md`, `deferred-work.md`.
+- [x] Worktree from main after 1.9g2q1; re-derive line numbers, pins, totals and the identity reference.
+- [x] Reach first: count executions and branches of 0x49 by kind, colour and map state at N=20000, before any row is written.
+- [x] `src/g3d/g3d.c` -- the conversions, then a paired N=200 checkpoint.
+- [x] `g3d_position_suite.inc` -- traps and vectors; freeze the inventory with its negative controls.
+- [x] `tools/g3d_breaks.py`, `check_break_verdicts.py`, `break_selection_snapshot.json` -- two-tree forms for the 17 rows, and new rows for the two EDI values, the colour context and the scatter arguments. The template-EDI row has a candidate form only: the baseline already has that fault.
+- [x] Queue and helpers; `docs/modules/g3d.md`, `docs/tools.md`, `deferred-work.md`.
 
 **Acceptance Criteria:**
 - **Checkpoint and walk:** Given both trees, when they run paired at N=200 and then N=20000 (observed x87, plain x87, mesh-C), then there are 0 differences and both footers equal 1.9g2q1's final counts.
@@ -108,3 +110,11 @@ Line numbers are from the uncommitted g2o tree; later slices move them. Recheck 
 **Commands:**
 - `python3 -B tools/check_break_verdicts.py`, `check_break_selectors.py`, `check_raw_dumps.py`, `check_retail_bugs.py`, `git diff --check` -- expected: pass
 - the full queue -- expected: PASS with a verified seal, timing reported against 1.9g2q1's
+
+The quick queue passed on 2026-12-26: `/media/steve/Data/openfs98/p19g2q2/run.NY0SpZ`, `queue.done` -> `acceptance.sha256` = `60674a3c5289697099f707da5b91355957310cdef47c5fbd67ac83b3dfafc30f` (231 files). A quick run is not a full acceptance.
+
+- **Totals:** this slice's rows 35/35 on the baseline and 36/36 on the candidate. Walks on both trees at N=20000 with 0 differences and equal counts.
+- **Companion lane:** 41,322 keys, 0 differences; 1.9g2q1's keys are unchanged.
+- **Direct3D and registers:** the candidate's contracts pass.
+- **Left out:** flights, matrices, the inherited rows and poison modes, sound extras, width parity, the mutated probes, the WINDOW step, and the baseline's Direct3D and register steps. 1.9g2r1's full queue tests both slices together.
+- **Landing:** tested on 7272b5a plus g2o, g2p and g2q1, merged onto dc008cd. `src/g3d`, the lane and the rows equal the tested files.

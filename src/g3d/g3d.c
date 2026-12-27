@@ -5394,17 +5394,6 @@ static struct apparent_size_result size_quotient(uint16_t scale, uint16_t operan
     return (struct apparent_size_result){quotient, remainder, low_product, globals};
 }
 
-static void apparent_size(void)
-{
-    struct apparent_size_result result = size_quotient(BX, AX);
-
-    edi = result.globals;
-    SET_BX(result.low_product);
-    SET_CX(result.low_product >> 16);
-    eax = result.quotient;
-    edx = (result.remainder << 16) | (result.quotient >> 16);
-}
-
 /* 0x206f1e73 / 0x206f1eae -- 0x5f and 0x6d, on to the target when the
  * operand at the view's scale (+8, y's, for 0x5f; +0, x's, for 0x6d) is
  * below the threshold word; past the instruction otherwise. */
@@ -9662,6 +9651,17 @@ static void approach_lights_svc_body(const uint32_t *arg)
  *                0x2c, +0x10/+0x14 its detail opcode (0x5f or 0x6d) and
  *                operand, then the corners and the walls' faces. */
 
+/* A building's operands, by value: the position (base its foot), then the sizes. */
+struct building {
+    uint16_t x, base, z, height, width, depth;
+    uint16_t ebx_high, ecx_high, edx_high, ebp_high;    /* for the register mirrors of the two nested programs */
+};
+
+/* Its half sizes and its top's y, from building_head(). */
+struct building_half {
+    uint16_t width, depth, top;
+};
+
 static void corner(uint32_t at, uint16_t x, uint16_t y, uint16_t z)
 {
     M16(at) = x;
@@ -9671,366 +9671,308 @@ static void corner(uint32_t at, uint16_t x, uint16_t y, uint16_t z)
 
 /* 0x206e97d6 -- the building's colours: with 0x206f931a 0xffff the drawing
  * state only (0x206f9125, GLOBAL +0xc90, +0xca0); else, off the map, the
- * built-in program 0x206fdb7c[min(0x206f931a, 7)] run without a context,
- * every register kept. */
-static void building_colours(void)
+ * built-in program 0x206fdb7c[min(0x206f931a, 7)] run without a context.
+ * That run's destination is retail's leftover EDI, which nothing reads.
+ * EBX, ECX, EDX and EBP mirror retail's: a native callback (0x8c) gets them. */
+static void building_colours(struct building b, uint32_t destination)
 {
+    uint32_t colour, keep_context, g;
+
     if (M16(V(0x206f931a)) == 0xffff) {
         M8(V(0x206f9125)) = 0;
-        M16(G + 0xc90) = 0;
-        M16(G + 0xca0) = 0;
-        return;
-    }
-    if (M16(G + 0xdca) != 0)
-        return;
-    {
-        uint32_t a = eax, b = ebx, c = ecx, d = edx, s = esi, i = edi, p = ebp;
-        uint32_t keep_context, keep_pc;
-
-        ebp = M16(V(0x206f931a));
-        if (ebp > 7)
-            ebp = 7;
+    } else {
+        if (M16(G + 0xdca) != 0)
+            return;
+        colour = M16(V(0x206f931a));
+        if (colour > 7)
+            colour = 7;
+        ebx = (uint32_t)b.ebx_high << 16 | b.base;
+        ecx = (uint32_t)b.ecx_high << 16 | b.z;
+        edx = (uint32_t)b.edx_high << 16 | b.height;
+        ebp = colour;
         keep_context = M32(V(0x206f919c));
         M32(V(0x206f919c)) = 0;
-        keep_pc = M32(V(0x206f9126));
-        M32(V(0x206f9126)) = M32(V(0x206fdb7c) + ebp * 4);
-        interpret();
-        M32(V(0x206f9126)) = keep_pc;
+        run_nested(M32(V(0x206fdb7c) + colour * 4), destination);
         M32(V(0x206f919c)) = keep_context;
         M8(V(0x206f9125)) = 0;
-        edi = G;
-        M16(edi + 0xc90) = 0;
-        M16(edi + 0xca0) = 0;
-        eax = a, ebx = b, ecx = c, edx = d, esi = s, edi = i, ebp = p;
     }
+    g = G;
+    M16(g + 0xc90) = 0;
+    M16(g + 0xca0) = 0;
 }
 
-/* The opening every kind shares: half the width (si) and depth (di), the
- * height (dx) times 4; the base and top points at base and base + 6; the
- * detail jump (0x5f by the height, or 0x6d by a quarter of the mean width
- * plus one, when that half is the larger); GLOBAL +0x832 0xe with the eye
+/* The opening every kind shares: half the width and depth, the height times
+ * 4; the base and top points at `points` and `points` + 6; the detail jump
+ * (0x5f by the height, or 0x6d by a quarter of the mean width plus one,
+ * when that half is the larger); GLOBAL +0x832 0xe with the eye
  * (0x206f9184, 0x206f918c, 0x206f9190) inside, off the map; the sphere,
- * radius the largest of half the height and the half sizes.  dx the top. */
-static void building_head(uint32_t t, uint32_t base)
+ * radius the largest of half the height and the half sizes. */
+static struct building_half building_head(uint32_t t, uint32_t points, struct building b)
 {
-    SET_SI(SI >> 1);
-    SET_DI(DI >> 1);
-    SET_DX(DX + DX);
-    SET_DX(DX + DX);
-    corner(base, AX, BX, CX);
-    corner(base + 6, AX, DX + BX, CX);
-    SET_BP(SI + DI);
-    SET_BP(BP >> 1);
-    if (BP < DX) {
+    uint16_t width = b.width >> 1, depth = b.depth >> 1, height = b.height << 2;
+    uint16_t mean = (width + depth) >> 1, radius = height >> 1;
+
+    corner(points, b.x, b.base, b.z);
+    corner(points + 6, b.x, height + b.base, b.z);
+    if (mean < height) {
         M16(t + 0x10) = 0x5f;
-        M16(t + 0x14) = DX;
+        M16(t + 0x14) = height;
     } else {
-        SET_BP((BP >> 1) + 1);
         M16(t + 0x10) = 0x6d;
-        M16(t + 0x14) = BP;
+        M16(t + 0x14) = (mean >> 1) + 1;
     }
     if (M16(G + 0xdca) == 0 &&
-        (int16_t)M16(V(0x206f918c)) >= (int16_t)BX &&
-        (int16_t)M16(V(0x206f918c)) <= (int16_t)(uint16_t)(BX + DX) &&
-        (int16_t)M16(V(0x206f9184)) >= (int16_t)(uint16_t)(AX - SI) &&
-        (int16_t)M16(V(0x206f9184)) <= (int16_t)(uint16_t)(AX + SI) &&
-        (int16_t)M16(V(0x206f9190)) >= (int16_t)(uint16_t)(CX - DI) &&
-        (int16_t)M16(V(0x206f9190)) <= (int16_t)(uint16_t)(CX + DI))
+        (int16_t)M16(V(0x206f918c)) >= (int16_t)b.base &&
+        (int16_t)M16(V(0x206f918c)) <= (int16_t)(b.base + height) &&
+        (int16_t)M16(V(0x206f9184)) >= (int16_t)(b.x - width) &&
+        (int16_t)M16(V(0x206f9184)) <= (int16_t)(b.x + width) &&
+        (int16_t)M16(V(0x206f9190)) >= (int16_t)(b.z - depth) &&
+        (int16_t)M16(V(0x206f9190)) <= (int16_t)(b.z + depth))
         /* RETAIL BUG (fixed, not kept): G3D-14 -- retail's kind 1 marks +0x832 after a push edi that is never
          * popped, then returns to edi's value; ours marks it and goes on (see building_box). */
         M16(G + 0x832) = 0xe;
-    {
-        uint16_t height = DX;
-
-        SET_DX(DX >> 1);
-        SET_BP(DX);
-        if (BP < SI)
-            SET_BP(SI);
-        if (BP < DI)
-            SET_BP(DI);
-        SET_DX(DX + BX);
-        corner(t + 8, AX, DX, CX);
-        M16(t + 0xe) = BP;
-        SET_DX(height + BX);
-    }
+    if (radius < width)
+        radius = width;
+    if (radius < depth)
+        radius = depth;
+    corner(t + 8, b.x, (height >> 1) + b.base, b.z);
+    M16(t + 0xe) = radius;
+    return (struct building_half){width, depth, height + b.base};
 }
 
-/* The apparent width (the mean of the sizes in si and di) and, for
- * 0x206f931a 5 and 6, height (bp), at the view's scale (its block's first
- * and third dwords), doubled, to t +0 and +2; with other colours +2 the
- * height itself.  si, di and bp kept. */
-static void building_size(uint32_t t)
+/* The apparent width (of the mean of the two sizes) and, for 0x206f931a 5
+ * and 6, height, at the view's scale (its block's first and third dwords),
+ * doubled, to t +0 and +2; with other colours +2 the height itself.
+ * Returns the last scale it read. */
+static uint32_t building_size(uint32_t t, uint16_t width, uint16_t depth, uint16_t height)
 {
-    uint16_t s = SI, d = DI, p = BP;
+    uint16_t mean = (uint16_t)(width + depth) >> 1;
+    uint32_t scale = M32(M32(G + 0x1198));
 
-    SET_AX(SI + DI);
-    SET_AX(AX >> 1);
-    ebx = M32(M32(G + 0x1198));
-    apparent_size();
-    SET_SI(s), SET_DI(d), SET_BP(p);
-    SET_AX(AX + AX);
-    M16(t) = AX;
-    SET_AX(BP);
+    M16(t) = size_quotient(scale, mean).quotient << 1;
     if (M16(V(0x206f931a)) >= 5 && M16(V(0x206f931a)) <= 6) {
-        ebx = M32(M32(G + 0x1198) + 8);
-        apparent_size();
-        SET_AX(AX + AX);
-        SET_SI(s), SET_DI(d), SET_BP(p);
+        scale = M32(M32(G + 0x1198) + 8);
+        height = size_quotient(scale, height).quotient << 1;
     }
-    M16(t + 2) = AX;
+    M16(t + 2) = height;
+    return scale;
 }
 
 /* A wall facing (nx, nz): its shade from the sun (GLOBAL +0xb2a, +0xb32;
  * dark when facing away, through 0x206f91bb's ambient), in 0x20 steps, as
- * u; its texture extents from half its length (si or di, at most 0x1e)
- * and half the height (bp), each cut to the apparent size at t +0/+2 (but
- * not below 4), even less one -- four (u, v) at `at`.  si, di and bp kept;
- * ax, bx, cx and dx as retail leaves them. */
-static void building_wall(uint32_t t, int along_si, uint16_t nx, uint16_t nz, uint32_t at)
+ * u; its texture extents from half its length (at most 0x1e) and half the
+ * height, each cut to the apparent size at t +0/+2 (but not below 4), even
+ * less one -- four (u, v) at `at`. */
+static void building_wall(uint32_t t, uint16_t length, uint16_t height, int16_t nx, int16_t nz, uint32_t at)
 {
-    uint16_t s = SI, d = DI, p = BP, len, limit;
-    uint32_t prod;
+    uint32_t g = G;
+    uint16_t light, lit, u, u_end, v_end, limit;
 
-    len = (along_si ? SI : DI) >> 1;
-    SET_BP(BP >> 1);
-    if (len >= 0x1e)
-        len = 0x1e;
-    SET_AX(nx);
-    imul16(M16(G + 0xb2a));
-    SET_CX(DX);
-    SET_AX(nz);
-    imul16(M16(G + 0xb32));
-    SET_CX(CX + DX);
-    SET_AX(CX + CX);
-    if (!(AX & 0x8000))
-        SET_AX(0);
-    SET_AX(-AX);
-    SET_BX(0x7fff - M16(V(0x206f91bb)));
-    SET_BX(BX + BX);
-    SET_AX(AX + AX);
-    prod = (uint32_t)AX * BX;
-    SET_AX(prod);
-    SET_DX(prod >> 16);
-    SET_DX(DX + M16(V(0x206f91bb)));
-    SET_DX(DX + M16(V(0x206f91bb)));
-    SET_DX(~DX);
-    SET_AX(DH & 0xe0);
+    length >>= 1;
+    height >>= 1;
+    if (length >= 0x1e)
+        length = 0x1e;
+    light = (uint32_t)(nx * (int16_t)M16(g + 0xb2a)) >> 16;
+    light += (uint32_t)(nz * (int16_t)M16(g + 0xb32)) >> 16;
+    light <<= 1;
+    if (!(light & 0x8000))
+        light = 0;
+    light = -light;
+    lit = 0x7fff - M16(V(0x206f91bb));
+    lit = (uint32_t)(uint16_t)(light << 1) * (uint16_t)(lit << 1) >> 16;
+    lit += M16(V(0x206f91bb));
+    lit += M16(V(0x206f91bb));
+    u = (uint16_t)~lit >> 8 & 0xe0;
     limit = M16(t);
-    if (len > limit) {
-        len = limit;
-        if (len < 4)
-            len = 4;
+    if (length > limit) {
+        length = limit;
+        if (length < 4)
+            length = 4;
     }
     limit = M16(t + 2);
-    if (BP > limit) {
-        SET_BP(limit);
-        if (BP < 4)
-            SET_BP(4);
+    if (height > limit) {
+        height = limit;
+        if (height < 4)
+            height = 4;
     }
-    SET_DX(((AX + len) & 0xfffe) - 1);
-    SET_BP((BP & 0xfffe) - 1);
-    M16(at) = AX;
+    u_end = ((u + length) & 0xfffe) - 1;
+    v_end = (height & 0xfffe) - 1;
+    M16(at) = u;
     M16(at + 2) = 0;
-    M16(at + 6) = DX;
+    M16(at + 6) = u_end;
     M16(at + 8) = 0;
-    M16(at + 0xc) = DX;
-    M16(at + 0xe) = BP;
-    M16(at + 0x12) = AX;
-    M16(at + 0x14) = BP;
-    SET_SI(s), SET_DI(d), SET_BP(p);
+    M16(at + 0xc) = u_end;
+    M16(at + 0xe) = v_end;
+    M16(at + 0x12) = u;
+    M16(at + 0x14) = v_end;
 }
 
 /* Run the filled template, GLOBAL +0x1174 1 meanwhile off the map, the
- * program counter kept. */
-static void building_run(uint32_t t)
+ * program counter kept.  EBX and EBP mirror retail's, for a native callback
+ * (0x8c): the scale's high half with the walls' light factor, and the height. */
+static void building_run(uint32_t t, struct building b, uint32_t scale, uint16_t height)
 {
-    uint32_t keep_pc;
+    uint32_t g = G, keep_pc;
 
-    if (M16(G + 0xdca) == 0)
-        M16(G + 0x1174) = 1;
-    keep_pc = M32(V(0x206f9126));
-    run_program(t + 4, edi);
-    M32(V(0x206f9126)) = keep_pc;
+    if (M16(g + 0xdca) == 0)
+        M16(g + 0x1174) = 1;
+    keep_pc = M32(PROGRAM_PC);
+    ebx = (scale & 0xffff0000u) | (uint16_t)((0x7fff - M16(V(0x206f91bb))) << 1);
+    ebp = (uint32_t)b.ebp_high << 16 | height;
+    run_program(t + 4, g);
+    M32(PROGRAM_PC) = keep_pc;
     M16(G + 0x1174) = 0;
 }
 
 /* 0x206f5200, 0x206f5a30, 0x206f6290 -- the boxes, kinds 0, 1 and 2, each
- * its template (0x20710ad0 + 0x200 * kind): ax, bx, cx the position (bx
- * the base), si the width, di the depth, dx the height.  Kind 1 raises
- * the roof's ridge and its walls' texture by si; kind 2 widens the base by
- * a quarter and narrows the top by one.
+ * its template (0x20710ad0 + 0x200 * kind).  Kind 1 raises the roof's
+ * ridge and its walls' texture by the width; kind 2 widens the base by a
+ * quarter and narrows the top by one.
  *
  * Retail's kind 1 (0x206f5b07) pushes edi before setting GLOBAL +0x832 and
  * never pops it, so with the eye inside it returns to edi's value and
  * crashes; this one goes on as the others do (docs/modules/g3d.md). */
-static void building_box(uint32_t kind)
+static void building_box(uint32_t kind, struct building b)
 {
     uint32_t t = V(0x20710ad0) + 0x200 * kind;
-    uint16_t s, d;
+    struct building_half half = building_head(t, t + 0x1de, b);
+    uint16_t w = half.width, d = half.depth, top = half.top, height;
+    uint32_t scale;
 
-    building_head(t, t + 0x1de);
-    s = SI, d = DI;
     if (kind == 2) {
-        SET_SI(SI + (SI >> 2));
-        SET_DI(DI + (DI >> 2));
+        w += w >> 2;
+        d += d >> 2;
     }
-    corner(t + 0x1e, AX + SI, BX, CX + DI);
-    corner(t + 0x24, AX - SI, BX, CX + DI);
-    corner(t + 0x2a, AX - SI, BX, CX - DI);
-    corner(t + 0x30, AX + SI, BX, CX - DI);
+    corner(t + 0x1e, b.x + w, b.base, b.z + d);
+    corner(t + 0x24, b.x - w, b.base, b.z + d);
+    corner(t + 0x2a, b.x - w, b.base, b.z - d);
+    corner(t + 0x30, b.x + w, b.base, b.z - d);
     if (kind == 2) {
-        SET_SI(s), SET_DI(d);
-        SET_SI(SI - (SI >> 2));
-        SET_DI(DI - (DI >> 2));
+        w = half.width - (half.width >> 2);
+        d = half.depth - (half.depth >> 2);
     }
-    corner(t + 0x36, AX + SI, DX, CX + DI);
-    corner(t + 0x3c, AX - SI, DX, CX + DI);
-    corner(t + 0x42, AX - SI, DX, CX - DI);
-    corner(t + 0x48, AX + SI, DX, CX - DI);
-    corner(t + 0xf8, AX + SI, DX, CX + DI);
-    corner(t + 0x12a, AX - SI, DX, CX + DI);
-    corner(t + 0x15c, AX - SI, DX, CX - DI);
-    corner(t + 0x18e, AX + SI, DX, CX - DI);
-    corner(t + 0x1be, AX + SI, DX, CX + DI);
-    corner(t + 0x6c, AX + SI, DX, CX + DI);
-    corner(t + 0x8c, AX - SI, DX, CX + DI);
-    corner(t + 0xac, AX - SI, DX, CX - DI);
-    corner(t + 0xcc, AX + SI, DX, CX - DI);
-    if (SI < 0x10)
-        SET_SI(SI + SI);
-    if (DI < 0x10)
-        SET_DI(DI + DI);
-    SET_BP(DX & 0xfffe);
-    SET_SI(SI & 0xfffe);
-    SET_DI(DI & 0xfffe);
-    building_size(t);
-    building_wall(t, 0, 0x7fff, 0, t + 0x106);
-    building_wall(t, 0, 0x8001, 0, t + 0x16a);
-    building_wall(t, 1, 0, 0x7fff, t + 0x138);
-    building_wall(t, 1, 0, 0x8001, t + 0x19c);
+    corner(t + 0x36, b.x + w, top, b.z + d);
+    corner(t + 0x3c, b.x - w, top, b.z + d);
+    corner(t + 0x42, b.x - w, top, b.z - d);
+    corner(t + 0x48, b.x + w, top, b.z - d);
+    corner(t + 0xf8, b.x + w, top, b.z + d);
+    corner(t + 0x12a, b.x - w, top, b.z + d);
+    corner(t + 0x15c, b.x - w, top, b.z - d);
+    corner(t + 0x18e, b.x + w, top, b.z - d);
+    corner(t + 0x1be, b.x + w, top, b.z + d);
+    corner(t + 0x6c, b.x + w, top, b.z + d);
+    corner(t + 0x8c, b.x - w, top, b.z + d);
+    corner(t + 0xac, b.x - w, top, b.z - d);
+    corner(t + 0xcc, b.x + w, top, b.z - d);
+    if (w < 0x10)
+        w += w;
+    if (d < 0x10)
+        d += d;
+    height = top & 0xfffe;
+    w &= 0xfffe;
+    d &= 0xfffe;
+    scale = building_size(t, w, d, height);
+    building_wall(t, d, height, 0x7fff, 0, t + 0x106);
+    building_wall(t, d, height, -0x7fff, 0, t + 0x16a);
+    building_wall(t, w, height, 0, 0x7fff, t + 0x138);
+    building_wall(t, w, height, 0, -0x7fff, t + 0x19c);
     if (kind == 1) {
-        M16(t + 0x44) += SI;
-        M16(t + 0x4a) += SI;
-        M16(t + 0x11a) += SI >> 1;
-        M16(t + 0x178) += SI >> 1;
-        M16(t + 0x1aa) += SI >> 1;
-        M16(t + 0x1b0) += SI >> 1;
+        M16(t + 0x44) += w;
+        M16(t + 0x4a) += w;
+        M16(t + 0x11a) += w >> 1;
+        M16(t + 0x178) += w >> 1;
+        M16(t + 0x1aa) += w >> 1;
+        M16(t + 0x1b0) += w >> 1;
     }
-    building_run(t);
+    building_run(t, b, scale, height);
 }
 
 /* 0x206f6b00 -- the octagon, kind 3 (0x207110d0): its eight corners at
  * the half sizes and half of them again, bottom and top, and eight walls;
  * its sizes halved and four more before the walls. */
-static void building_octagon(void)
+static void building_octagon(struct building b)
 {
     uint32_t t = V(0x207110d0);
-    uint16_t s, d, top;
+    struct building_half half = building_head(t, t + 0x35e, b);
+    uint16_t w = half.width, d = half.depth, top = half.top, w2 = w >> 1, d2 = d >> 1, height;
+    uint32_t scale;
 
-    building_head(t, t + 0x35e);
-    top = DX;
-    s = SI, d = DI;
-    SET_DX(SI >> 1);
-    SET_BP(DI >> 1);
-    corner(t + 0x1e, AX + SI, BX, CX + BP);
-    corner(t + 0x24, AX + DX, BX, CX + DI);
-    corner(t + 0x2a, AX - DX, BX, CX + DI);
-    corner(t + 0x30, AX - SI, BX, CX + BP);
-    corner(t + 0x36, AX - SI, BX, CX - BP);
-    corner(t + 0x3c, AX - DX, BX, CX - DI);
-    corner(t + 0x42, AX + DX, BX, CX - DI);
-    corner(t + 0x48, AX + SI, BX, CX - BP);
-    SET_BX(top);
-    corner(t + 0x4e, AX + SI, BX, CX + BP);
-    corner(t + 0x54, AX + DX, BX, CX + DI);
-    corner(t + 0x5a, AX - DX, BX, CX + DI);
-    corner(t + 0x60, AX - SI, BX, CX + BP);
-    corner(t + 0x66, AX - SI, BX, CX - BP);
-    corner(t + 0x6c, AX - DX, BX, CX - DI);
-    corner(t + 0x72, AX + DX, BX, CX - DI);
-    corner(t + 0x78, AX + SI, BX, CX - BP);
-    corner(t + 0x1a8, AX + SI, BX, CX + BP);
-    corner(t + 0x1da, AX + SI, BX, CX + BP);
-    corner(t + 0x20c, AX - DX, BX, CX + DI);
-    corner(t + 0x23e, AX - DX, BX, CX + DI);
-    corner(t + 0x270, AX - SI, BX, CX - BP);
-    corner(t + 0x2a2, AX - SI, BX, CX - BP);
-    corner(t + 0x2d4, AX + DX, BX, CX - DI);
-    corner(t + 0x306, AX + DX, BX, CX - DI);
-    corner(t + 0x336, AX + DX, BX, CX - DI);
-    corner(t + 0x9c, AX + SI, BX, CX + BP);
-    corner(t + 0xbc, AX + SI, BX, CX + BP);
-    corner(t + 0xdc, AX - DX, BX, CX + DI);
-    corner(t + 0xfc, AX - DX, BX, CX + DI);
-    corner(t + 0x11c, AX - SI, BX, CX - BP);
-    corner(t + 0x13c, AX - SI, BX, CX - BP);
-    corner(t + 0x15c, AX + DX, BX, CX - DI);
-    corner(t + 0x17c, AX + DX, BX, CX - DI);
-    SET_SI(s), SET_DI(d), SET_DX(top);
-    SET_SI((SI >> 1) + 4);
-    SET_DI((DI >> 1) + 4);
-    SET_BP(DX & 0xfffc);
-    SET_SI(SI & 0xfffc);
-    SET_DI(DI & 0xfffc);
-    building_size(t);
-    building_wall(t, 0, 0x7fff, 0, t + 0x1b6);
-    building_wall(t, 1, 0x5a82, 0x5a82, t + 0x1e8);
-    building_wall(t, 1, 0, 0x7fff, t + 0x21a);
-    building_wall(t, 1, 0xa57e, 0x5a82, t + 0x24c);
-    building_wall(t, 0, 0x8001, 0, t + 0x27e);
-    building_wall(t, 1, 0xa57e, 0xa57e, t + 0x2b0);
-    building_wall(t, 1, 0, 0x8001, t + 0x2e2);
-    building_wall(t, 1, 0x5a82, 0xa57e, t + 0x314);
-    building_run(t);
+    corner(t + 0x1e, b.x + w, b.base, b.z + d2);
+    corner(t + 0x24, b.x + w2, b.base, b.z + d);
+    corner(t + 0x2a, b.x - w2, b.base, b.z + d);
+    corner(t + 0x30, b.x - w, b.base, b.z + d2);
+    corner(t + 0x36, b.x - w, b.base, b.z - d2);
+    corner(t + 0x3c, b.x - w2, b.base, b.z - d);
+    corner(t + 0x42, b.x + w2, b.base, b.z - d);
+    corner(t + 0x48, b.x + w, b.base, b.z - d2);
+    corner(t + 0x4e, b.x + w, top, b.z + d2);
+    corner(t + 0x54, b.x + w2, top, b.z + d);
+    corner(t + 0x5a, b.x - w2, top, b.z + d);
+    corner(t + 0x60, b.x - w, top, b.z + d2);
+    corner(t + 0x66, b.x - w, top, b.z - d2);
+    corner(t + 0x6c, b.x - w2, top, b.z - d);
+    corner(t + 0x72, b.x + w2, top, b.z - d);
+    corner(t + 0x78, b.x + w, top, b.z - d2);
+    corner(t + 0x1a8, b.x + w, top, b.z + d2);
+    corner(t + 0x1da, b.x + w, top, b.z + d2);
+    corner(t + 0x20c, b.x - w2, top, b.z + d);
+    corner(t + 0x23e, b.x - w2, top, b.z + d);
+    corner(t + 0x270, b.x - w, top, b.z - d2);
+    corner(t + 0x2a2, b.x - w, top, b.z - d2);
+    corner(t + 0x2d4, b.x + w2, top, b.z - d);
+    corner(t + 0x306, b.x + w2, top, b.z - d);
+    corner(t + 0x336, b.x + w2, top, b.z - d);
+    corner(t + 0x9c, b.x + w, top, b.z + d2);
+    corner(t + 0xbc, b.x + w, top, b.z + d2);
+    corner(t + 0xdc, b.x - w2, top, b.z + d);
+    corner(t + 0xfc, b.x - w2, top, b.z + d);
+    corner(t + 0x11c, b.x - w, top, b.z - d2);
+    corner(t + 0x13c, b.x - w, top, b.z - d2);
+    corner(t + 0x15c, b.x + w2, top, b.z - d);
+    corner(t + 0x17c, b.x + w2, top, b.z - d);
+    w = w2 + 4;
+    d = d2 + 4;
+    height = top & 0xfffc;
+    w &= 0xfffc;
+    d &= 0xfffc;
+    scale = building_size(t, w, d, height);
+    building_wall(t, d, height, 0x7fff, 0, t + 0x1b6);
+    building_wall(t, w, height, 0x5a82, 0x5a82, t + 0x1e8);
+    building_wall(t, w, height, 0, 0x7fff, t + 0x21a);
+    building_wall(t, w, height, -0x5a82, 0x5a82, t + 0x24c);
+    building_wall(t, d, height, -0x7fff, 0, t + 0x27e);
+    building_wall(t, w, height, -0x5a82, -0x5a82, t + 0x2b0);
+    building_wall(t, w, height, 0, -0x7fff, t + 0x2e2);
+    building_wall(t, w, height, 0x5a82, -0x5a82, t + 0x314);
+    building_run(t, b, scale, height);
 }
 
 /* 0x206e9888, 0x206e98a2, 0x206e98bc, 0x206e98d6 -- 0x49's four kinds,
- * through 0x206fdb9c: bx, cx, dx from the operand's dx, bx, cx, 0x206f90f6
- * 1 for the boxes, the colours, the building. */
-static void building_kind(uint32_t kind)
+ * through 0x206fdb9c: 0x206f90f6 1 for the boxes, the colours, the
+ * building. */
+static void building_kind(uint32_t kind, struct building b, uint32_t destination)
 {
-    uint16_t b = BX, c = CX, d = DX;
-
-    SET_BX(d), SET_CX(b), SET_DX(c);
     if (kind != 3)
         M16(V(0x206f90f6)) = 1;
-    building_colours();
+    building_colours(b, destination);
     if (kind == 3)
-        building_octagon();
+        building_octagon(b);
     else
-        building_box(kind);
+        building_box(kind, b);
 }
 
-static void building_0(void) { building_kind(0); }
-static void building_1(void) { building_kind(1); }
-static void building_2(void) { building_kind(2); }
-static void building_3(void) { building_kind(3); }
-
-/* 0x206e6aa8's registers as retail leaves them for the building code,
- * which runs with their high halves (conservative; deleted when g2q
- * converts op_building).  The flags and ECX/EDX are as at the call. */
-static void publish_eye_turned(uint16_t eye_done, uint16_t turned, uint16_t depth,
-                               uint32_t entry_ecx, uint32_t entry_edx)
+/* The kinds as routine() enters them, with retail's registers. */
+static void building_registers(uint32_t kind)
 {
-    ecx = entry_ecx;
-    edx = entry_edx;
-    if (eye_done == 0) {
-        eax = M32(V(0x206f9192));
-        ecx = G + 0x5b0;
-        edi = G;
-    }
-    if (turned != 0)
-        return;
-    if (depth == 0) {
-        eax = M32(V(0x206f9192));
-        return;
-    }
-    SET_BX(M16(V(0x206f9198)));
-    if (BX == 0)
-        return;
-    eax = M32(V(0x206fd1c8)) + M32(V(0x206fd1d0));
-    edx = M32(V(0x206f918e));
+    building_kind(kind, (struct building){.x = AX, .base = DX, .z = BX, .height = CX, .width = SI, .depth = DI,
+                                          .ebx_high = ebx >> 16, .ecx_high = ecx >> 16, .edx_high = edx >> 16,
+                                          .ebp_high = ebp >> 16}, edi);
 }
+
+static void building_0(void) { building_registers(0); }
+static void building_1(void) { building_registers(1); }
+static void building_2(void) { building_registers(2); }
+static void building_3(void) { building_registers(3); }
 
 /* 0x206e997d -- 0x49, a building: the eye in the object (0x206e6aa8); the
  * operand's +4 to 0x206f931c; its first word the colours (0x206f931a: the
@@ -10038,33 +9980,54 @@ static void publish_eye_turned(uint16_t eye_done, uint16_t turned, uint16_t dept
  * the low two when negative); position, sizes from the next six words. */
 static void op_building(void)
 {
-    uint32_t keep_esi = esi, entry_ecx = ecx, entry_edx = edx;
-    uint16_t eye_done = M16(V(0x206f917e)), turned = M16(V(0x206f9180));
-    uint16_t depth = M16(V(0x206f9196));
+    uint32_t operand = esi, destination = edi, kind, target;
+    uint32_t far_eax = eax, far_ecx = ecx, far_edx = edx;
+    uint16_t eye_done = M16(V(0x206f917e)), turned = M16(V(0x206f9180)), distance = M16(V(0x206f9196)), colours;
+    struct building b = {.ebx_high = ebx >> 16};        /* ebp's is 0: the kind */
 
     (void)eye_in_object_turned();
-    publish_eye_turned(eye_done, turned, depth, entry_ecx, entry_edx);
-    esi = keep_esi;
-    SET_AX(M16(esi + 4));
-    M16(V(0x206f931c)) = AX;
-    SET_AX(M16(esi + 2));
-    if (AX & 0x8000) {
-        ebp = (uint32_t)(AX & 3) << 1;
-        SET_AX(0xffff);
-    } else {
-        ebp = ((uint32_t)AX >> 2) & 6;
-        SET_AX(AX & 7);
+    if (eye_done == 0) {        /* 0x206e69cd leaves GLOBAL in edi and ecx, but only when it computes the eye */
+        destination = G;
+        far_eax = M32(V(0x206f9192));
+        far_ecx = G + 0x5b0;
     }
-    M16(V(0x206f931a)) = AX;
-    SET_AX(M16(esi + 6));
-    SET_BX(M16(esi + 0xa));
-    SET_DX(M16(esi + 8));
-    SET_CX(M16(esi + 0xc));
-    SET_DI(M16(esi + 0x10));
-    SET_SI(M16(esi + 0xe));
-    M32(V(0x206f9126)) += 0x12;
-    ebp <<= 1;
-    routine(M32(V(0x206fdb9c) + ebp))();
+    if (turned == 0 && distance == 0) {
+        far_eax = M32(V(0x206f9192));
+    } else if (turned == 0 && M16(V(0x206f9198)) != 0) {    /* and 0x206e6aa8 z in edx:eax when it turns it */
+        far_eax = M32(V(0x206fd1c8)) + M32(V(0x206fd1d0));
+        far_edx = M32(V(0x206f918e));
+    }
+    b.ecx_high = far_ecx >> 16, b.edx_high = far_edx >> 16;
+    M16(V(0x206f931c)) = M16(operand + 4);
+    colours = M16(operand + 2);
+    if (colours & 0x8000) {
+        kind = colours & 3;
+        colours = 0xffff;
+    } else {
+        kind = colours >> 3 & 3;
+        colours &= 7;
+    }
+    M16(V(0x206f931a)) = colours;
+    b.x = M16(operand + 6);
+    b.z = M16(operand + 0xa);
+    b.base = M16(operand + 8);
+    b.height = M16(operand + 0xc);
+    b.depth = M16(operand + 0x10);
+    b.width = M16(operand + 0xe);
+    destination = (destination & 0xffff0000u) | b.depth;
+    M32(PROGRAM_PC) += 0x12;
+    target = M32(V(0x206fdb9c) + kind * 4);
+    switch (target) {
+    case 0x206e9888: building_kind(0, b, destination); break;
+    case 0x206e98a2: building_kind(1, b, destination); break;
+    case 0x206e98bc: building_kind(2, b, destination); break;
+    case 0x206e98d6: building_kind(3, b, destination); break;
+    default:                    /* not one of retail's: the registers it would be called with */
+        eax = far_eax, ecx = far_ecx, edx = far_edx, ebp = kind * 4;
+        SET_AX(b.x), SET_BX(b.z), SET_CX(b.height), SET_DX(b.base), SET_SI(b.width);
+        edi = destination;
+        routine(target)();
+    }
 }
 
 /* ---- grids: .text+0x7d73..+0x87d5 ---------------------------------------------------- */
@@ -12766,7 +12729,7 @@ static void tile_scatter_eye(void)
     static void name(void)                                                    \
     {                                                                         \
         M16(V(0x206f931a)) = colours;                                         \
-        building_kind(kind);                                                  \
+        building_registers(kind);                                             \
     }
 SCATTERED(scattered_eb448, 7, 0)
 SCATTERED(scattered_eb456, 0, 0)

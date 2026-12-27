@@ -342,7 +342,7 @@ routines call UTIL `+0x2c/+0x48/+0x4c` through `import_call`, which
 captures ECX and EDX after the call. In ABI-off builds the UTIL slots hold
 plain C functions, so those values are compiler residue and differ from
 the ABI-off baseline. Nothing reads them: the values that a caller reads
-(`+0x38`'s ECX/EDX and 0x49's registers) are now published explicitly and
+(`+0x38`'s ECX/EDX) are now published explicitly and
 follow retail in both ABIs, which also differs from the ABI-off baseline.
 
 **MAIN register boundaries (Story 1.9g).** `+0xc0` restores incoming ecx

@@ -369,7 +369,7 @@
 ## Story 1.9g2n (2026-12-17)
 
 - source_spec: `docs/implementation/spec-1-9g2n-g3d-geographic-position-and-basis.md`
-- Register publications to delete when their callers are converted: `publish_relative` and `eax = object_distance()` in `queue_prepare` (g2x, with the `+0x38` exits); `eax = object_distance()` at `op_object_scale`, `place_object` and `object_check` (g2o); `publish_eye_turned` in `op_building` (g2q); `eax = object_distance()` in the tile scatter (g2s, the tile-scatter checkpoint of the g2g plan; its EAX high half is not audited).
+- Register publications to delete when their callers are converted: `publish_relative` and `eax = object_distance()` in `queue_prepare` (g2x, with the `+0x38` exits); `eax = object_distance()` at `op_object_scale`, `place_object` and `object_check` (g2o); `eax = object_distance()` in the tile scatter (g2s, the tile-scatter checkpoint of the g2g plan; its EAX high half is not audited).
 - `load48`/`store48` adopters: the same 48-bit idiom is still inline in `op_shadow` (the two 48-bit subtractions) and the tile height (`tile_scatter_cell`); left alone by the spec.
 - The aliased-record fixture (a `0x3a`/`0x4c` variable record at GLOBAL `+0x2e5..0x2ec` aliasing the relative outputs) was not built, by the user's decision (D6): retail read order is kept exactly and the lane tests image records only. The default walk's variable table already draws those addresses.
 - "Dead" register residues are dead in the companion lane, the default walk at N=2000, g2m's stock pass and one N=20000 run, not in every reachable state.
@@ -401,6 +401,14 @@
 - Converting `transform_to`, `crossing`, `project`, `polygon_close` or the line code: keep their writes of `ebp` and `ebx`, or return the values; the strip's dash program passes them to a native callback.
 - The same slices (clip, polygon and line code) must remove the poison control's exemption for EBP and EBX bits 16-31 (`CARRY`, `STRIP_CARRY` and `table_point_strip` in `poison_turned.py`; user's decision of 2026-12-23, in the spec).
 - `IMPn(LINKAGE, off, ...)` in `g3d.c` reads the import cell twice and before the arguments; the CD reads it once, after them. Strips and lights use a local now. Left, all in `src/g3d/g3d.c`: 100 calls in 58 functions (HOST 26, FE 20, CHAIN 19, UTIL 16, HG2D 15, WINDOW 3, WEATHERM 1; 36 macros wrap them) and 5 direct `import_call(M32(HG2D + off), ..., HG2D)` (`+0x28`, `+0x38`, `+0x48`, `+0x50`, `+0x74`). It shows only if an argument's evaluation writes the cell. Fix: evaluate `m` once in the macro, then check each caller's argument order against the CD.
+
+## Story 1.9g2q2 (2026-12-23, code only)
+
+- source_spec: `docs/implementation/spec-1-9g2q2-g3d-buildings.md`
+- Quick queue passed (2026-12-26). It leaves out the flights, the inherited rows and the inherited poison modes; 1.9g2r1's full queue runs them on both slices together.
+- Register mirrors to delete with the interpreter's register model (g2ab2): `ebx`, `ecx`, `edx`, `ebp` in `building_colours` and `ebx`, `ebp` in `building_run`, all seven in `op_building`'s default case, with `struct building`'s `*_high` fields.
+- Open: every slice that shrinks the plain `G3D.DLL` can move its data below RVA `0x20000`, outside the range `[0x20000,0x40000)` that `g3ddiff` keeps free of register seeds; with `G3D_LAYOUT_PINNED=1` the harness then refuses it (exit 2). This slice stays inside by 0x114 bytes of code. The answer is a lower fixed bound in the harness, for both trees. Not a gap or filler in the DLL: Windows' loader refuses a page between two sections.
+- The `SCATTERED` stubs still read the register model through `building_registers`: the tile scatter (g2s) converts them.
 
 ## Deferred from: FRAMELOCK +0x10 flag-word fix (2026-12-18)
 

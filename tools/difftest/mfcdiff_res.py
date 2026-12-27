@@ -17,5 +17,6 @@ def text(n, ident):
 for n in range(4):
     rows = ['%d "%s"' % (i, text(n, i)) for i in sorted(LENGTHS)]
     rows += ['%d "%s"' % (i, f) for i, f in sorted(FORMATS.items())]
+    rows += ['61472 "F020.%d"' % n, '61473 "F021.%d"' % n]    # #5651's default 0xf020, and its neighbour
     with open(os.path.join(sys.argv[1], "res%d.rc" % n), "w") as f:
         f.write("STRINGTABLE\nBEGIN\n" + "".join("    %s\n" % r for r in rows) + "END\n")

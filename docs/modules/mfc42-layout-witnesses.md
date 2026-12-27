@@ -72,6 +72,10 @@ rows from FS98 show where its code relies on it. A vtable ends where the next dw
 | CUIntArray +4 | SIMSUI.DLL | `20479b2d` | 8b 47 60 | `mov eax,DWORD PTR [edi+0x60]` | `array.data` | the array is at font +0x5c |
 | CUIntArray +8 | mfc42.dll | `5f45d362` | 3b 77 08 | `cmp esi,DWORD PTR [edi+0x8]` | `array.count` | #5862 |
 | CUIntArray +8 | SIMSUI.DLL | `20479dd9` | 8b 4e 08 | `mov ecx,DWORD PTR [esi+0x8]` | `array.count` | before #5862 |
+| CObArray +0xc | mfc42.dll | `5f45c9fe` | 89 7e 0c | `mov DWORD PTR [esi+0xc],edi` | `array.max` | #6141 |
+| CUIntArray +0xc | mfc42.dll | `5f45d1e5` | 89 7e 0c | `mov DWORD PTR [esi+0xc],edi` | `array.max` | #6144 |
+| CObArray +0x10 | mfc42.dll | `5f45c9b7` | 89 46 10 | `mov DWORD PTR [esi+0x10],eax` | `array.grow` | #6141 |
+| CUIntArray +0x10 | mfc42.dll | `5f45d19e` | 89 46 10 | `mov DWORD PTR [esi+0x10],eax` | `array.grow` | #6144 |
 | CFileException +8 | SIMSUI.DLL | `204771f6` | c7 44 24 20 00 00 00 00 | `mov DWORD PTR [esp+0x20],0x0` | `file_exception.cause` | see Sizes |
 | CFileException +0xc | SIMSUI.DLL | `204771fe` | c7 44 24 24 ff ff ff ff | `mov DWORD PTR [esp+0x24],0xffffffff` | `file_exception.os_error` |  |
 | CFileException +0x10 | SIMSUI.DLL | `204771d5` | 8d 4c 24 24 | `lea ecx,[esp+0x24]` | `file_exception.file_name` | then #540 |
@@ -92,6 +96,7 @@ rows from FS98 show where its code relies on it. A vtable ends where the next dw
 | Module state +0x15 | mfc42.dll | `5f40176f` | 80 78 15 00 | `cmp BYTE PTR [eax+0x15],0x0` | `module_state.resources_late` | #1194 |
 | Module state +0x1048 | mfc42.dll | `5f4017bd` | 8b b8 48 10 00 00 | `mov edi,DWORD PTR [eax+0x1048]` | `module_state.libraries` | #1194 |
 | Module state +0x1050 | mfc42.dll | `5f4017d1` | 8b b8 50 10 00 00 | `mov edi,DWORD PTR [eax+0x1050]` | `module_state.localised` | #1194 |
+| Module state +4 | mfc42.dll | `5f46aae1` | 8b 40 04 | `mov eax,DWORD PTR [eax+0x4]` | `module_state.app` | #1199, after #1168 |
 | CDynLinkLibrary +0x24 | mfc42.dll | `5f40184d` | 8b 5f 24 | `mov ebx,DWORD PTR [edi+0x24]` | `dyn_link_library.resources` | #1194 |
 | CDynLinkLibrary +0x38 | mfc42.dll | `5f401834` | 83 7f 38 00 | `cmp DWORD PTR [edi+0x38],0x0` | `dyn_link_library.is_system` | #1194 |
 | CDynLinkLibrary +0x3c | mfc42.dll | `5f40183e` | 8b 7f 3c | `mov edi,DWORD PTR [edi+0x3c]` | `dyn_link_library.next` | #1194 |
@@ -199,6 +204,8 @@ rows from FS98 show where its code relies on it. A vtable ends where the next dw
 | CFile +0x14 | SIMSUI.DLL | `20476d92` | ff 56 14 | `call DWORD PTR [esi+0x14]` | `FILE_POSITION` |  |
 | CFile +0x30 | SIMSUI.DLL | `20476df9` | ff 56 30 | `call DWORD PTR [esi+0x30]` | `FILE_SEEK` |  |
 | CFile +0x3c | SIMSUI.DLL | `20476d95` | 8b 5e 3c | `mov ebx,DWORD PTR [esi+0x3c]` | `FILE_READ` |  |
+| CWinApp +0x94 | mfc42.dll | `5f46aaef` | ff 92 94 00 00 00 | `call DWORD PTR [edx+0x94]` | `WIN_APP_DO_MESSAGE_BOX` | #1199 |
+| CException +0x14 | mfc42.dll | `5f45efa0` | ff 50 14 | `call DWORD PTR [eax+0x14]` | `EXCEPTION_GET_ERROR_MESSAGE` | #5651 |
 | CWinApp +0x70 | FLTSIM98.EXE | `00401131` | ff 50 70 | `call DWORD PTR [eax+0x70]` | `WIN_APP_CALLED_BY_EXE` |  |
 
 ## Module state +0x20 in the other raw DllMains

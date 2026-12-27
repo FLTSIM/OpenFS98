@@ -8,6 +8,7 @@
 #define CRT __declspec(dllimport) __cdecl
 CRT void *malloc(uint32_t size);
 CRT void free(void *block);
+CRT void *memset(void *to, int value, uint32_t size);
 CRT void *memcpy(void *to, const void *from, uint32_t size);
 CRT int vsprintf(char *to, const char *format, va_list args);
 CRT int atoi(const char *text);

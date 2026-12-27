@@ -1159,8 +1159,11 @@ static void seen_mix(const struct call *call)
     {"strings made by ours", 0, 20, 'n', 0, 0, mix_under, 1, {0}, NULL, mixed, 0, seen_mix}
 /* the comparisons for each seed and order of the rows above, one each */
 #define EXPECTED_23A 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
-/* the internals' places in the CD's DLL (docs/implementation/inventory-2-3.md) */
-static const struct { uint16_t ordinal; uint32_t offset; } s_internal_offsets[] = {
+/* the internals' places in the CD's DLL (docs/implementation/inventory-2-3.md), 2.3b's from #4045 on */
+static const struct { uint32_t ordinal, offset; } s_internal_offsets[] = {
     {1158, 0x141d}, {1194, 0x1754}, {1584, 0x368a}, {1585, 0x33a5}, {1589, 0xf803}, {1636, 0x365d}, {2027, 0xe7a9}, {2028, 0xe7e8},
     {2068, 0x28e3}, {2827, 0x1dfe}, {5513, 0x2c46}, {5514, 0x2896},
+    {4045, 0x297a}, {0xbde4, 0xbde4}, {0x219d7, 0x219d7}, {1635, 0x219f9}, {2596, 0x219fa}, {0x219fd, 0x219fd}, {827, 0x21a51},
+    {3126, 0x5ef64}, {0x73d21, 0x73d21}, {3613, 0x73d27}, {2225, 0x73e4b}, {0x73e7d, 0x73e7d}, {3662, 0x73e83}, {0x73efd, 0x73efd},
+    {3735, 0x73f03}, {0x8e0e7, 0x8e0e7}, {0x8e4b0, 0x8e4b0}, {664, 0x8f186}, {714, 0x8f1d2}, {1199, 0x6aaae},
 };

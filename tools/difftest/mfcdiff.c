@@ -3,7 +3,7 @@
  *   mfcdiff.exe [real|base] [seeds] [first seed]     base: Story 2.2's operations alone, for the test DLL of tools/mfc_breaks.py
  *
  * Run from a folder with MFC42.DLL (ours, the count build), MFC42CD.DLL (the CD's, behind ours), MFC42RT.DLL (the CD's again:
- * retail) and res0.dll .. res3.dll (tools/difftest/mfcdiff_res.py). Story 2.3a's operations are in mfcdiff_23a.inc.
+ * retail) and res0.dll .. res3.dll (tools/difftest/mfcdiff_res.py). Story 2.3a's operations are in mfcdiff_23a.inc, 2.3b's in mfcdiff_23b.inc.
  * Each copy's import slots are replaced before its DllMain, so its whole life runs on the stubs below: their state, and an
  * arena that holds every allocation, exist once per side. Every seed runs each operation of s_ops retail first, then ours first.
  *
@@ -1174,8 +1174,9 @@ struct op {
     uint32_t steps, stays[4];           /* calls in a row on the same state, and the allocations each leaves by design */
     const struct op *sub;               /* real: the steps are different calls, one row each, and stays[0] is the row's */
     void *shim;                         /* called instead of the export; `ordinal` is the one it has to reach */
-    uint16_t internal;                  /* or an internal function, by its ordinal */
+    uint32_t internal;                  /* or an internal function, by its ordinal or, without one, its offset */
     void (*seen)(const struct call *call);      /* what retail must have done; such a row's blocks stay, live or not */
+    uint8_t pointers;                   /* the blocks the call makes hold addresses */
 };
 
 static uint32_t s_held[2][2], s_held_count[2];          /* the string data the fixture made */
@@ -1334,6 +1335,7 @@ static void window(int k, struct call *call)            /* one, the same again, 
 }
 
 #include "mfcdiff_23a.inc"
+#include "mfcdiff_23b.inc"
 
 static const struct op s_ops[] = {
     {"#540 CString()", 540, 0, 'p', 0, SELF, string_new, 1, {0}, NULL, NULL},
@@ -1348,7 +1350,8 @@ static const struct op s_ops[] = {
     {"#1168 AfxGetModuleState", 1168, 0, 'p', 0, 0, nothing, 1, {0}, NULL, NULL},
     {"#4083 IsKindOf", 4083, 4, 'n', 0, 0, object_and_class, 1, {0}, NULL, NULL},
     {"#2864 CWnd::FromHandle", 2864, 4, 'p', 0, 0, window, 4, {5, 5, 6, 6}, NULL, NULL},
-    ROWS_23A
+    ROWS_23A,
+    ROWS_23B
 };
 #define BASE_OPS 12u
 #define OPS (sizeof s_ops / sizeof *s_ops)
@@ -1471,7 +1474,7 @@ static const uint8_t s_real_expected[] = {6, 1};
 _Static_assert(sizeof s_real_ops / sizeof *s_real_ops == sizeof s_real_expected, "an operation without its expected count");
 
 /* comparisons for each seed and order, written down apart from the rows above, whose `steps` drives the loop */
-static const uint8_t s_expected[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 4, EXPECTED_23A};
+static const uint8_t s_expected[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 4, EXPECTED_23A, EXPECTED_23B};
 _Static_assert(OPS == sizeof s_expected, "an operation without its expected count");
 
 /* handles that a call puts into its own allocations: the step that makes the allocation, its number since start-up, the offset */
@@ -1686,7 +1689,7 @@ static void run_side(const struct op *op, int k, struct call *call)
         s_internal_ran[i] |= op->internal == s_internal_offsets[i].ordinal;
     if (s_real)
         leave_windows(k);
-    for (i = block_count; op->seen && i < s_sides[k].state.block_count; i++)
+    for (i = block_count; op->seen && !op->pointers && i < s_sides[k].state.block_count; i++)
         if (s_sides[k].state.blocks[i].area == HEAP)      /* a string's or a new block: no address in it */
             declare(k, U(s_sides[k].arena) + s_sides[k].state.blocks[i].offset, s_sides[k].state.blocks[i].size, AS_BYTES);
     if (k == OURS && op->ordinal && U(GetProcAddress(s_ours, (const char *)op->ordinal)) - U(s_ours) < s_ours_size && (!entered || entered[op->ordinal] == before))
@@ -1921,7 +1924,8 @@ static void controls(void)
 /* --- reach: the ordinals that are ours, ran --- */
 /* the finished slices' ordinals, as the specs name them: not the DLL's own list, which could lose one with its export */
 static const uint16_t s_must_be_ours[] = {535, 537, 540, 800, 823, 825, 858, 860, 924, 925, 939, 940, 941, 1187, 2614, 2763, 2764, 2784,
-                                          2817, 2818, 2915, 4129, 4160, 4277, 4278, 4317, 5572, 5710};
+                                          2817, 2818, 2915, 4129, 4160, 4277, 4278, 4317, 5572, 5710,
+                                          350, 414, 559, 713, 812, 3663, 4083, 5651, 5859, 5862, 6141, 6144};
 
 static int in_our_code(uint32_t address)
 {
@@ -1935,7 +1939,7 @@ static int in_our_code(uint32_t address)
     return 0;
 }
 
-/* the whole of 2.3a before anything runs: those ordinals in our code and listed, and one table row for each internal, in our code */
+/* the whole of 2.3 before anything runs: those ordinals in our code and listed, and one table row for each internal, in our code */
 static void check_ours(void)
 {
     const uint16_t *replaced = (void *)GetProcAddress(s_ours, (const char *)FS98MFC_EXPORT_REPLACED);

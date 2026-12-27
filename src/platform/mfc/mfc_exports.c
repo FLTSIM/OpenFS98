@@ -7,6 +7,7 @@
 #include "fs98mfc_count.h"
 #include "mfc_cstring.h"
 #include "mfc_memory.h"
+#include "mfc_object.h"
 
 #ifdef FS98_RETAIL_ABI
 #include <stdarg.h>
@@ -17,7 +18,8 @@
 #include "mfc_reach.h"
 uint32_t fs98mfc_calls[FS98MFC_ORDINALS];
 const uint16_t fs98mfc_replaced[] = {535, 537, 540, 800, 823, 825, 858, 860, 924, 925, 939, 940, 941, 1187, 2614, 2763, 2764, 2784,
-                                     2817, 2818, 2915, 4129, 4160, 4277, 4278, 4317, 5572, 5710, 0};
+                                     2817, 2818, 2915, 4129, 4160, 4277, 4278, 4317, 5572, 5710,
+                                     350, 414, 559, 713, 812, 3663, 4083, 5651, 5859, 5862, 6141, 6144, 0};
 /* one atomic count, so that two threads neither lose a call nor both write the first one */
 #define ENTER(ordinal) do { if (__atomic_add_fetch(&fs98mfc_calls[ordinal], 1, __ATOMIC_SEQ_CST) == 1) fs98mfc_reach_line(ordinal); } while (0)
 #else
@@ -72,6 +74,20 @@ void THISCALL fs98mfc_export_4317(fs98_addr self) { ENTER(4317); fs98mfc_4317_no
 void THISCALL fs98mfc_export_5572(fs98_addr self, int32_t length) { ENTER(5572); fs98mfc_5572_release_buffer(self, length); }
 fs98_addr THISCALL fs98mfc_export_5710(fs98_addr self, fs98_addr result, int32_t count) { ENTER(5710); return fs98mfc_5710_right(self, result, count); }
 
+/* Story 2.3b */
+fs98_addr THISCALL fs98mfc_export_350(fs98_addr self) { ENTER(350); return fs98mfc_350_exception(self); }
+fs98_addr THISCALL fs98mfc_export_414(fs98_addr self) { ENTER(414); return fs98mfc_414_obarray(self); }
+fs98_addr THISCALL fs98mfc_export_559(fs98_addr self) { ENTER(559); return fs98mfc_559_uintarray(self); }
+void THISCALL fs98mfc_export_713(fs98_addr self) { ENTER(713); fs98mfc_713_obarray_destroy(self); }
+void THISCALL fs98mfc_export_812(fs98_addr self) { ENTER(812); fs98mfc_812_uintarray_destroy(self); }
+fs98_addr THISCALL fs98mfc_export_3663(fs98_addr self) { ENTER(3663); (void)self; return fs98mfc_3663_get_runtime_class(); }
+int THISCALL fs98mfc_export_4083(fs98_addr self, fs98_addr record) { ENTER(4083); return fs98mfc_4083_is_kind_of(self, record); }
+int THISCALL fs98mfc_export_5651(fs98_addr self, uint32_t type, uint32_t message) { ENTER(5651); return fs98mfc_5651_report_error(self, type, message); }
+void THISCALL fs98mfc_export_5859(fs98_addr self, int32_t index, uint32_t element) { ENTER(5859); fs98mfc_5859_obarray_set_at_grow(self, index, element); }
+void THISCALL fs98mfc_export_5862(fs98_addr self, int32_t index, uint32_t element) { ENTER(5862); fs98mfc_5862_uintarray_set_at_grow(self, index, element); }
+void THISCALL fs98mfc_export_6141(fs98_addr self, int32_t size, int32_t grow) { ENTER(6141); fs98mfc_6141_obarray_set_size(self, size, grow); }
+void THISCALL fs98mfc_export_6144(fs98_addr self, int32_t size, int32_t grow) { ENTER(6144); fs98mfc_6144_uintarray_set_size(self, size, grow); }
+
 #ifdef FS98MFC_COUNT
 /* The internals as the CD's are called, for the harness alone: they are no exports, and the reach check does not scan them. */
 static fs98_addr internal_1158(void) { return fs98mfc_1158_empty_string(); }
@@ -87,8 +103,33 @@ static void THISCALL internal_2827(fs98_addr self, fs98_addr format, fs98_addr a
 static void THISCALL internal_5513(fs98_addr self) { fs98mfc_5513_release(self); }
 static void __stdcall internal_5514(fs98_addr header) { fs98mfc_5514_release_data(header); }
 
+/* 2.3b's */
+static int THISCALL internal_4045(fs98_addr record, fs98_addr base) { return fs98mfc_4045_is_derived_from(record, base); }
+static fs98_addr internal_bde4(void) { return fs98mfc_bde4_no_base(); }
+static fs98_addr THISCALL internal_219d7(fs98_addr self, uint32_t flags) { return fs98mfc_219d7_delete_object(self, flags); }
+static void internal_1635(void) { fs98mfc_1635_assert_valid(); }
+static void __stdcall internal_2596(uint32_t context) { fs98mfc_2596_dump(context); }
+static fs98_addr THISCALL internal_219fd(fs98_addr self, uint32_t flags) { return fs98mfc_219fd_delete_exception(self, flags); }
+static void __stdcall internal_827(fs98_addr block) { fs98mfc_827_operator_delete(block); }
+static int __stdcall internal_3126(fs98_addr text, uint32_t room, fs98_addr help) { return fs98mfc_3126_get_error_message(text, room, help); }
+static fs98_addr internal_73d21(void) { return fs98mfc_73d21_exception_base(); }
+static fs98_addr internal_3613(void) { return fs98mfc_3613_exception_class(); }
+static fs98_addr internal_2225(void) { return fs98mfc_2225_create_obarray(); }
+static fs98_addr internal_73e7d(void) { return fs98mfc_73e7d_obarray_base(); }
+static fs98_addr internal_3662(void) { return fs98mfc_3662_obarray_class(); }
+static fs98_addr internal_73efd(void) { return fs98mfc_73efd_uintarray_base(); }
+static fs98_addr internal_3735(void) { return fs98mfc_3735_uintarray_class(); }
+static fs98_addr THISCALL internal_8e0e7(fs98_addr self, uint32_t flags) { return fs98mfc_8e0e7_delete_obarray(self, flags); }
+static fs98_addr THISCALL internal_8e4b0(fs98_addr self, uint32_t flags) { return fs98mfc_8e4b0_delete_uintarray(self, flags); }
+static void THISCALL internal_664(fs98_addr self) { fs98mfc_664_exception_destroy(self); }
+static void THISCALL internal_714(fs98_addr self) { fs98mfc_714_object_destroy(self); }
+static int __stdcall internal_1199(uint32_t id, uint32_t type, uint32_t help) { return fs98mfc_1199_message_box(id, type, help); }
+
 const struct fs98mfc_internal fs98mfc_internals[] = {
 #define ROW(ordinal) {ordinal, (void *)internal_##ordinal}
-    ROW(1158), ROW(1194), ROW(1584), ROW(1585), ROW(1589), ROW(1636), ROW(2027), ROW(2028), ROW(2068), ROW(2827), ROW(5513), ROW(5514), {0, 0}};
+    ROW(1158), ROW(1194), ROW(1584), ROW(1585), ROW(1589), ROW(1636), ROW(2027), ROW(2028), ROW(2068), ROW(2827), ROW(5513), ROW(5514),
+#define AT(offset) {0x##offset, (void *)internal_##offset}          /* no ordinal: its offset in the CD's DLL */
+    ROW(4045), AT(bde4), AT(219d7), ROW(1635), ROW(2596), AT(219fd), ROW(827), ROW(3126), AT(73d21), ROW(3613), ROW(2225),
+    AT(73e7d), ROW(3662), AT(73efd), ROW(3735), AT(8e0e7), AT(8e4b0), ROW(664), ROW(714), ROW(1199), {0, 0}};
 #endif
 #endif

@@ -67,7 +67,8 @@ struct fs98mfc_array {          /* CObArray and CUIntArray */
     struct fs98mfc_object object;
     uint32_t data;
     int32_t count;
-    uint32_t unknown_0c[2];
+    int32_t max;
+    int32_t grow;               /* 0: an eighth of the size */
 };
 
 struct fs98mfc_wnd {            /* the control classes but CCheckListBox add nothing */
@@ -143,6 +144,10 @@ _Static_assert(offsetof(struct fs98mfc_array, data) == 4, "field CObArray");
 _Static_assert(offsetof(struct fs98mfc_array, data) == 4, "field CUIntArray");
 _Static_assert(offsetof(struct fs98mfc_array, count) == 8, "field CObArray");
 _Static_assert(offsetof(struct fs98mfc_array, count) == 8, "field CUIntArray");
+_Static_assert(offsetof(struct fs98mfc_array, max) == 0xc, "field CObArray");
+_Static_assert(offsetof(struct fs98mfc_array, max) == 0xc, "field CUIntArray");
+_Static_assert(offsetof(struct fs98mfc_array, grow) == 0x10, "field CObArray");
+_Static_assert(offsetof(struct fs98mfc_array, grow) == 0x10, "field CUIntArray");
 _Static_assert(sizeof(struct fs98mfc_wnd) == 0x40, "size CWnd");
 _Static_assert(sizeof(struct fs98mfc_wnd) == 0x40, "size CStatic");
 _Static_assert(sizeof(struct fs98mfc_wnd) == 0x40, "size CButton");
@@ -164,7 +169,8 @@ _Static_assert(sizeof(struct fs98mfc_dyn_link_library) == 0x40, "size CDynLinkLi
 
 /* --- the module state: only the fields FS98 touches; its size is not known here --- */
 struct fs98mfc_module_state {
-    uint32_t unknown_00[2];
+    uint32_t unknown_00;
+    uint32_t app;               /* the current CWinApp */
     uint32_t instance;
     uint32_t resources;
     uint32_t unknown_10;
@@ -183,6 +189,7 @@ struct fs98mfc_module_state {
     uint32_t unknown_104c;
     uint32_t localised;         /* one more resource module */
 };
+_Static_assert(offsetof(struct fs98mfc_module_state, app) == 4, "field Module state");
 _Static_assert(offsetof(struct fs98mfc_module_state, instance) == 8, "field Module state");
 _Static_assert(offsetof(struct fs98mfc_module_state, resources) == 0xc, "field Module state");
 _Static_assert(offsetof(struct fs98mfc_module_state, is_dll) == 0x14, "field Module state");
@@ -329,7 +336,9 @@ enum {
     FS98MFC_FILE_POSITION = 0x14,
     FS98MFC_FILE_SEEK = 0x30,
     FS98MFC_FILE_READ = 0x3c,
-    FS98MFC_WIN_APP_CALLED_BY_EXE = 0x70
+    FS98MFC_WIN_APP_CALLED_BY_EXE = 0x70,
+    FS98MFC_WIN_APP_DO_MESSAGE_BOX = 0x94,
+    FS98MFC_EXCEPTION_GET_ERROR_MESSAGE = 0x14
 };
 _Static_assert(FS98MFC_SLOTS_EXCEPTION == 7, "slots CException");
 _Static_assert(FS98MFC_SLOTS_FILE_EXCEPTION == 7, "slots CFileException");
@@ -361,6 +370,8 @@ _Static_assert(FS98MFC_FILE_POSITION == 0x14, "slot CFile");
 _Static_assert(FS98MFC_FILE_SEEK == 0x30, "slot CFile");
 _Static_assert(FS98MFC_FILE_READ == 0x3c, "slot CFile");
 _Static_assert(FS98MFC_WIN_APP_CALLED_BY_EXE == 0x70, "slot CWinApp");
+_Static_assert(FS98MFC_WIN_APP_DO_MESSAGE_BOX == 0x94, "slot CWinApp");
+_Static_assert(FS98MFC_EXCEPTION_GET_ERROR_MESSAGE == 0x14, "slot CException");
 
 /* --- offsets in the CD's image --- */
 enum {

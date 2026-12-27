@@ -2,10 +2,10 @@
 title: 'Story 2.3b: CObject, the arrays and CException'
 type: 'feature'
 created: '2026-12-26'
-status: 'ready-for-dev'
+status: 'done'
 route: ''
-baseline_commit: '5ca9ae6'
-review_loop_iteration: 0
+baseline_commit: 'dc008cd'
+review_loop_iteration: 1
 context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/method.md']
 ---
 
@@ -47,8 +47,8 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/met
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] sources, `.def`, private-table rows, witnesses.
-- [ ] `mfcdiff.c` operations; `mfc_breaks.py` rows; `docs/modules/mfc42.md`, `docs/tools.md`.
+- [x] sources, `.def`, private-table rows, witnesses.
+- [x] `mfcdiff.c` operations; `mfc_breaks.py` rows; `docs/modules/mfc42.md`, `docs/tools.md`.
 
 **Acceptance Criteria:**
 - Given our DLL, when `mfcdiff-run` runs at N=20000, then 0 differ, the 40 addresses of 2.3 are ours and called. (`mfcdiff.c`)
@@ -63,6 +63,14 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/met
 - Given `main-dialogs` with the count build, then it passes and `mfc42.md` lists what it never ran.
 
 ## Spec Change Log
+
+## Results (2026-12-26)
+
+- `mfcdiff-run` N=20000: 5,520,001 scenarios, 0 differ. `mfcdiff-real-run`: 280,001, 0 differ. `mfc-breaks`: 102 of 102 caught. `mfc42fwd-run`: 40 ours, 200 forwarded, 0 failures; give it a Wine server that was started with a display.
+- World's booster harness: `new` and `forwarded` keep 2.3a's counts (386,064 comparisons, 364,064 throws), 0 differ; `normal`, `unwind` and `typed` 0 differ; breaks 13 of 13 and 3 of 3.
+- `main-dialogs` and `flights-play` pass with the normal and the count build. The game never ran #350, #3663 and #5651.
+- 7 layout witness rows added (182 to 189).
+- Codex review: nothing in the 12 exports and 20 internal functions; two tests that could pass without the thing they test (growth within room, #5651's virtual call) fixed, and the comparisons and breaks run again.
 
 ## Verification
 

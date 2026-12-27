@@ -506,3 +506,9 @@
 - source_spec: `docs/implementation/spec-2-3a-cstring-new-and-delete.md`
   summary: `tools/ofs mfc42fwd-run` creates real windows and has no X server of its own, so it fails on a machine or shell without a display; run it under `xvfb-run`.
   evidence: four `FAIL: CWnd::...` lines without `DISPLAY`, 0 failures under `xvfb-run`.
+
+## Deferred from: Story 2.3b (2026-12-26)
+
+- source_spec: `docs/implementation/spec-2-3b-cobject-arrays-and-cexception.md`
+  summary: Story 2.8a takes the eight vtable and class-record rows out of the private table and points the tables at the 2.3b functions; until then only the ordinals FS98 imports and SIMSUI's import thunks reach ours.
+  evidence: `src/platform/mfc/mfc_private.h`, `docs/implementation/inventory-2-3.md`.

@@ -10,7 +10,7 @@
 #define FS98MFC_EXPORT_CALLS 7000
 #define FS98MFC_EXPORT_REPLACED 7001
 #define FS98MFC_EXPORT_INTERNALS 7003      /* 7002 is tools/mfc_breaks.py's */
-struct fs98mfc_internal { uint32_t ordinal; void *function; };     /* the internals' table, {0, 0} at the end; called as the CD's are */
+struct fs98mfc_internal { uint32_t ordinal; void *function; };    /* an internal without an ordinal has its offset in the CD's DLL */     /* the internals' table, {0, 0} at the end; called as the CD's are */
 
 #ifdef FS98MFC_COUNT
 extern uint32_t fs98mfc_calls[FS98MFC_ORDINALS];

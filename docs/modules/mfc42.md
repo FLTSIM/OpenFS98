@@ -4,6 +4,7 @@ The CD's `mfc42.dll` (sha256 `59557efa9a9864d0a46fa41db45bd1ab9e4277a9e4d036f418
 base `5f400000`) is Microsoft's class library. FS98 imports 240 of its ordinals. Epic 2 replaces it slice by slice. **Story 2.1
 (2026-12-22)** put a DLL of ours in its place that forwards every one of the 240 to the CD's copy. **Story 2.3a (2026-12-26)**
 made 28 of them ours: CString, `new` and `delete`, and `CRect::NormalizeRect()`.
+**Story 2.3b (2026-12-26)** added 12: `CObject`'s class test, `CObArray`, `CUIntArray` and `CException`.
 
 ## The DLL
 
@@ -48,8 +49,22 @@ through imports, in the CD's order.
   each ordinal's first call. `tools/main_dialogs.sh` and `tools/flights_play.sh` place it with `FS98MFC_DLL=bin/mfc42/count/MFC42.DLL`
   and set the path for each of our runs. Without the variable the calls are only counted in memory.
 
-**Ordinals the game drivers never ran:** #924, #940, #2614, #2764, #2817 and #2818 (main-dialogs and flights-play with the count
-build, 2026-12-26). `mfcdiff` alone covers them; the other 22 ran in the game.
+**Ordinals the game drivers never ran:** 2.3a's #924, #940, #2614, #2764, #2817 and #2818, and 2.3b's #350, #3663 and
+#5651 (main-dialogs and flights-play with the count build, 2026-12-26). `mfcdiff` alone covers them; the other 31 ran in the game.
+
+**2.3b.** `mfc_object.c`, `mfc_array.c` and `mfc_exception.c`: the 12 ordinals and the 20 internal functions of
+[inventory-2-3.md](../implementation/inventory-2-3.md), which the CD's vtables and class records reach (the other 8 rows there are
+unwind code, part of their functions' bodies). One without a CD ordinal is named by its offset (`fs98mfc_219d7_delete_object`).
+The vtables and class records that the code writes and returns are the CD's, as storage rows of the private table (2.8a removes them).
+#1168 and #1200 are ordinals of the 240 and are imported.
+
+- **Virtual calls stay virtual:** #4083 calls the object's slot 0 and each record's base getter, #5651 the slot `+0x14`, #1199 the
+  application's slot `+0x94` (module state `+4`). SIMSUI's vtables hold import thunks to #3663 and #5651, so virtual calls on those
+  objects land in ours.
+- **SetSize** grows by the given step, or by an eighth of the size held to 4..0x400. No index is checked. A failed allocation throws
+  from #823 with the array unchanged, but for a given grow-by, which is stored first (`5f45c9b7`, `5f45d19e`).
+- **Cleanup:** #1199's, for the loaded text across the message box (`world_unwind.h`). The destructors' cover a `free` alone and
+  #2225's a constructor that cannot throw; the code says so.
 
 ## The layouts
 
@@ -61,11 +76,15 @@ sizes of the throw record and of a catchable type have no row, so they are not a
 
 ## The difftest
 
-`tools/difftest/mfcdiff.c` and `mfcdiff_23a.inc` (`tools/ofs mfcdiff-run`) call one ordinal in the CD's DLL and in ours with the same input and compare everything.
+`tools/difftest/mfcdiff.c`, `mfcdiff_23a.inc` and `mfcdiff_23b.inc` (`tools/ofs mfcdiff-run`) call one ordinal in the CD's DLL and in ours with the same input and compare everything.
 Story 2.3a added an operation for every ordinal of ours and for every internal function (retail's at its image offset, ours through
 export 7003 of the count build), strings made by one DLL and changed by the other, both ways, and allocations forced to fail: the
 harness's `malloc` returns 0 for the chosen request and the thread's handler calls the CD's, which throws its static memory exception.
 Each of these rows states what retail must have done. The string resources are four DLLs made by `tools/difftest/mfcdiff_res.py`.
+Story 2.3b added the same for its ordinals and internals: arrays made by one DLL, grown and destroyed by the other; SetSize's
+allocation failing on an empty array and on a grown one; and objects, class records and an application object of the harness's, whose
+slots log each call and whose message box can throw (the CD copy's `AfxThrowMemoryException`). Every other slot of those vtables logs
+a wrong call. The `#1199` temporary must be freed exactly once after such a throw.
 
 - **What Format's vectors leave out.** Retail writes into a block it sizes by its own estimate (MFC-2), so a vector whose whole output
   is longer than that block is refused before either DLL is called, and the run prints how many were. The generator also never makes:
@@ -90,7 +109,7 @@ Each of these rows states what retail must have done. The string resources are f
 - **Reach:** the count build of ours (`-DFS98MFC_COUNT`, `src/platform/mfc/fs98mfc_count.h`) lists the ordinals it replaces and counts their
   calls. The run fails if one is not in our DLL, was never called, or did not count a call the harness made. The number of
   comparisons for a seed and order is written down in `s_expected`, apart from the table that drives the loop.
-- **To add an operation:** a row in `s_ops` (or `ROWS_23A`), its count in `s_expected` and, for a new import, a stub that logs every argument (`place()` for
+- **To add an operation:** a row in `s_ops` (or `ROWS_23A`, `ROWS_23B`), its count in `s_expected` and, for a new import, a stub that logs every argument (`place()` for
   an address that may be on the stack).
 
 ### Mode `real`

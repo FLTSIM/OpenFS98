@@ -154,6 +154,31 @@ SOURCE_BREAKS = [
     ('5710-wrong-start', 'mfc_cstring.c', ('fs98mfc_5710_right', 'count, LENGTH(M32(self)) - count', 'count, LENGTH(M32(self)) - count - (count < (int32_t)LENGTH(M32(self)))'), ('#5710 Right', 'heap')),
     ('missing-lock', 'mfc_cstring.c', ('fs98mfc_1194_load_string', 'fs98_call(fs98mfc_cd + FS98MFC_PRIVATE_lock, mfc_lock_fn)(0);\n    for (library = MODULE_STATE(libraries); library; library = LIBRARY(next))\n        if (!LIBRARY', 'for (library = MODULE_STATE(libraries); library; library = LIBRARY(next))\n        if (!LIBRARY'), ('#4160 LoadString', 'calls')),
     ('format-estimate', 'mfc_cstring.c', ('fs98mfc_2827_format_v', 'item = 2;', 'item = 3;'), ('internal #2827', 'heap')),
+    # Story 2.3b
+    ('350-field', 'mfc_exception.c', ('fs98mfc_350_exception', 'M32(self + 4) = 1;', 'M32(self + 4) = 0;'), ('#350 CException()', 'object')),
+    ('414-vtable', 'mfc_array.c', ('fs98mfc_414_obarray', 'obarray_vtable', 'uintarray_vtable'), ('#414 CObArray()', 'object')),
+    ('559-vtable', 'mfc_array.c', ('fs98mfc_559_uintarray', 'uintarray_vtable', 'obarray_vtable'), ('#559 CUIntArray()', 'object')),
+    ('713-missing-free', 'mfc_array.c', ('fs98mfc_713_obarray_destroy', 'destroy(self, fs98mfc_cd + FS98MFC_PRIVATE_obarray_vtable);', 'M32(self) = fs98mfc_cd + FS98MFC_PRIVATE_object_vtable;'), ('#713 ~CObArray', 'heap')),
+    ('812-vtable', 'mfc_array.c', ('fs98mfc_812_uintarray_destroy', 'uintarray_vtable);', 'uintarray_vtable); M32(self) = fs98mfc_cd + FS98MFC_PRIVATE_uintarray_vtable;'), ('#812 ~CUIntArray', 'object')),
+    ('3663-record', 'mfc_object.c', ('fs98mfc_3663_get_runtime_class', 'object_class', 'exception_class'), ('#3663 GetRuntimeClass', 'result')),
+    ('4083-result', 'mfc_object.c', ('fs98mfc_4083_is_kind_of', 'return fs98mfc_4045', 'return !fs98mfc_4045'), ('#4083 match', 'result')),
+    ('4083-miss-result', 'mfc_object.c', ('fs98mfc_4045_is_derived_from', 'return 0;', 'return 2;'), ('#4083 miss', 'result')),
+    ('5651-default-id', 'mfc_exception.c', ('fs98mfc_5651_report_error', 'message : DEFAULT_MESSAGE', 'message : DEFAULT_MESSAGE + 1'), ('#5651 message FALSE', 'calls')),
+    ('5651-slot', 'mfc_exception.c', ('fs98mfc_5651_report_error', 'FS98MFC_EXCEPTION_GET_ERROR_MESSAGE', '(FS98MFC_EXCEPTION_GET_ERROR_MESSAGE - 4)'), ('#5651 message TRUE', 'calls')),
+    ('1199-slot', 'mfc_exception.c', ('fs98mfc_1199_message_box', 'FS98MFC_WIN_APP_DO_MESSAGE_BOX', '(FS98MFC_WIN_APP_DO_MESSAGE_BOX + 4)'), ('internal #1199', 'calls')),
+    ('1199-help', 'mfc_exception.c', ('fs98mfc_1199_message_box', 'help = id;', 'help = id + 1;'), ('internal #1199', 'calls')),
+    ('1199-no-cleanup', 'mfc_exception.c', ('delete_message', 'fs98mfc_800_cstring_delete(fs98_handle(&((struct message_frame *)frame)->temp));', '(void)frame;'), ('#5651 the box throws', 'heap')),
+    ('5859-element', 'mfc_array.c', ('fs98mfc_5859_obarray_set_at_grow', '= element;', '= element ^ 1;'), ('#5859 SetAtGrow within', 'heap')),
+    ('5862-element', 'mfc_array.c', ('fs98mfc_5862_uintarray_set_at_grow', '= element;', '= element ^ 1;'), ('#5862 SetAtGrow past', 'heap')),
+    ('6141-grow-by', 'mfc_array.c', ('fs98mfc_6141_obarray_set_size', 'set_size(self, size, grow);', 'set_size(self, size, -1);'), ('#6141 past room, given', 'object')),
+    ('6144-count', 'mfc_array.c', ('fs98mfc_6144_uintarray_set_size', 'set_size(self, size, grow);', 'set_size(self, size + (size != 0), grow);'), ('#6144 within room', 'object')),
+    ('size-no-zeroing-first', 'mfc_array.c', ('set_size', 'memset(fs98_ptr(data), 0, (uint32_t)size << 2);', ''), ('#6141 first', 'heap')),
+    ('size-no-zeroing-grown', 'mfc_array.c', ('set_size', 'memset(fs98_ptr(data + ((uint32_t)count << 2)), 0, (uint32_t)(size - count) << 2);', ''), ('#6144 past room, default', 'heap')),
+    ('size-step-four', 'mfc_array.c', ('set_size', 'step < 4 ? 4', 'step < 4 ? 5'), ('#6141 step 4', 'heap')),
+    ('size-step-most', 'mfc_array.c', ('set_size', '0x400 ? 0x400', '0x400 ? 0x401'), ('#6144 step 0x400', 'heap')),
+    ('size-missing-free', 'mfc_array.c', ('set_size', 'fs98mfc_825_delete(ARRAY(self, data));\n        ARRAY(self, data) = data;', 'ARRAY(self, data) = data;'), ('#6141 past room, default', 'heap')),
+    ('size-grow-by-late', 'mfc_array.c', ('set_size', 'max = size;\n        data = fs98mfc_823_new((uint32_t)max << 2);', 'max = size;\n        step = ARRAY(self, grow); ARRAY(self, grow) = 0; data = fs98mfc_823_new((uint32_t)max << 2); ARRAY(self, grow) = step;'), ('#6141 no memory, grow, given', 'object')),
+    ('vector-destroy-order', 'mfc_array.c', ('delete_arrays', 'for (n = M32(self - 4); --n >= 0;)\n            one(self + (uint32_t)n * sizeof(struct fs98mfc_array));', 'for (n = 0; n < (int32_t)M32(self - 4); n++)\n            one(self + (uint32_t)n * sizeof(struct fs98mfc_array));'), ('internal 48e0e7 array', 'calls')),
 ]
 
 
@@ -167,7 +192,7 @@ def source_run(name, edits, n):
     for file, edit in edits:
         (mfc / file).write_text(edited((mfc / file).read_text(), edit))
     (tree / 'mfc42.def').write_text(preprocessed('-include', 'fs98/retail_abi.h', '-DFS98MFC_COUNT', source=mfc / 'mfc42.def'))
-    (tree / 'cd.def').write_text('LIBRARY MFC42CD.DLL\nEXPORTS\n    fs98_mfc42cd_anchor@0 @1168 NONAME\n')
+    (tree / 'cd.def').write_text('LIBRARY MFC42CD.DLL\nEXPORTS\n    fs98_mfc42cd_anchor@0 @1168 NONAME\n    fs98_mfc42cd_1200@12 @1200 NONAME\n')
     subprocess.run(['i686-w64-mingw32-dlltool', '-d', 'cd.def', '-l', 'libcd.a'], cwd=tree, check=True)
     subprocess.run(['i686-w64-mingw32-gcc', *module_flags.FLAGS, '-std=c99', '-O2', '-fno-builtin', '-fno-tree-loop-distribute-patterns',
                     '-DFS98MFC_COUNT', '-I' + str(ROOT / 'include'), '-shared', '-nostdlib', '-Wl,--entry=_DllMain@12',
@@ -236,7 +261,8 @@ def run(name, text, ordinals, n, harness=None, real=False):
         shutil.copyfile(ROOT / 'cd/mfc42.dll', tree / copy)
     if harness:
         (tree / 'mfcdiff.c').write_text(harness.replace('"../../src/', '"%s/src/' % ROOT)
-                                        .replace('"mfcdiff_23a.inc"', '"%s/tools/difftest/mfcdiff_23a.inc"' % ROOT))
+                                        .replace('"mfcdiff_23a.inc"', '"%s/tools/difftest/mfcdiff_23a.inc"' % ROOT)
+                                        .replace('"mfcdiff_23b.inc"', '"%s/tools/difftest/mfcdiff_23b.inc"' % ROOT))
         subprocess.run(['i686-w64-mingw32-gcc', *module_flags.FLAGS, '-std=c99', '-O2', '-o', 'mfcdiff.exe', 'mfcdiff.c'], cwd=tree, check=True)
     else:
         shutil.copyfile(OUTPUT / 'mfcdiff.exe', tree / 'mfcdiff.exe')
@@ -276,10 +302,10 @@ def main():
 
     def unbroken_source():
         done = source_run('unbroken-source', [], n)
-        if (not lane.clean(done.returncode, done.stdout, done.stderr) or 'reach: 28 replaced ordinals, 0 bad\n' not in done.stdout
+        if (not lane.clean(done.returncode, done.stdout, done.stderr) or 'reach: 40 replaced ordinals, 0 bad\n' not in done.stdout
                 or ', 0 differ\n' not in done.stdout.split('mfcdiff: ')[-1]):
             raise SystemExit('unbroken source: exit %d\n%s%s' % (done.returncode, done.stdout, done.stderr))
-        print('unbroken source: 0 differ, 28 ordinals ours and called')
+        print('unbroken source: 0 differ, 40 ordinals ours and called')
 
     def unbroken_real():
         done = run('unbroken-real', text, real_ordinals, n, real=True)

@@ -14,7 +14,15 @@
     X(FUNCTION, unlock, 0x12e2, "2.4a")         /* #1569, stdcall, the lock's number */ \
     X(STORAGE, empty_data, 0xc86c0, "2.8b")     /* holds the address of the empty string's header */ \
     X(STORAGE, empty_string, 0xc86c4, "2.8b")   /* the empty CString */ \
-    X(STORAGE, empty_text, 0xcbe90, "2.8b")     /* the empty C text */
+    X(STORAGE, empty_text, 0xcbe90, "2.8b")     /* the empty C text */ \
+    X(STORAGE, object_vtable, 0x980c4, "2.8a")  /* the vtables and class records that the code of 2.3b writes and returns */ \
+    X(STORAGE, object_class, 0x98000, "2.8a") \
+    X(STORAGE, exception_vtable, 0x980a4, "2.8a") \
+    X(STORAGE, exception_class, 0x98020, "2.8a") \
+    X(STORAGE, obarray_vtable, 0x985f4, "2.8a") \
+    X(STORAGE, obarray_class, 0xc8440, "2.8a") \
+    X(STORAGE, uintarray_vtable, 0x9865c, "2.8a") \
+    X(STORAGE, uintarray_class, 0x98630, "2.8a")
 
 #define FS98MFC_PRIVATE_ENUM(kind, name, offset, owner) FS98MFC_PRIVATE_##name = offset,
 enum { FS98MFC_PRIVATE_TABLE(FS98MFC_PRIVATE_ENUM) };

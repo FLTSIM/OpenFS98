@@ -7,7 +7,7 @@
 The DLL: a PE32 DLL for i386, whole, its sections and data directories where the headers say, its entry point in code; 240 exports
 without names; base 5f300000, no dynamic base, no resources. The ordinals of the finished slices (DONE, rows of docs/modules/mfc42.md)
 are functions in its code; every other one is a forward to its own number in MFC42CD.DLL. With --abi-off all 240 forward. It imports
-MFC42CD.DLL #1168 and only the functions of ALLOWED. The numbers must be the union of what the ten retail binaries import, exports of
+MFC42CD.DLL #1168 (and #1200) and only the functions of ALLOWED. The numbers must be the union of what the ten retail binaries import, exports of
 cd/mfc42.dll, and the rows of the table, which may not repeat one. A private function row (mfc_private.h) whose owner slice is done
 fails."""
 import os, re, shutil, struct, subprocess, sys, tempfile
@@ -20,11 +20,12 @@ RETAIL = ["orig/FLTSIM98.EXE", "orig/SIMSUI.DLL"] + ["orig/English/%s" % n for n
     "Alerts.DLL", "Flights.DLL", "Help.DLL", "mpdialog.dll", "Options.DLL", "Sim.DLL", "Views.DLL", "World.DLL")]
 CD, DOC, DEF = "cd/mfc42.dll", "docs/modules/mfc42.md", "src/platform/mfc/mfc42.def"
 PRIVATE = "src/platform/mfc/mfc_private.h"
-SOURCES = ["src/platform/mfc/%s.c" % n for n in ("mfc42", "mfc_private", "mfc_memory", "mfc_cstring", "mfc_exports", "mfc_reach")]
-DONE = ["2.3a"]                 # the slices whose ordinals are ours
+SOURCES = ["src/platform/mfc/%s.c" % n for n in ("mfc42", "mfc_private", "mfc_memory", "mfc_cstring",
+                                               "mfc_object", "mfc_array", "mfc_exception", "mfc_exports", "mfc_reach")]
+DONE = ["2.3a", "2.3b"]                 # the slices whose ordinals are ours
 ALLOWED = {
-    "MFC42CD.DLL": {1168},
-    "msvcrt.dll": {"malloc", "free", "memcpy", "vsprintf", "atoi", "_ismbcdigit", "_mbclen", "_mbsinc", "_mbschr", "_mbsstr",
+    "MFC42CD.DLL": {1168, 1200},
+    "msvcrt.dll": {"malloc", "free", "memcpy", "memset", "vsprintf", "atoi", "_ismbcdigit", "_mbclen", "_mbsinc", "_mbschr", "_mbsstr",
                    "_mbspbrk", "wcslen"},
     "KERNEL32.dll": {"InterlockedIncrement", "InterlockedDecrement", "lstrlenA", "FindResourceA", "IsBadReadPtr", "IsBadWritePtr",
                      "GetModuleHandleA", "GetModuleFileNameA", "CreateFileA", "ReadFile", "CloseHandle"},   # the last five: the load check
@@ -244,7 +245,7 @@ def build(d, change, *flags, stub=False, abi_off=False):
     new = change(pre)
     anchor, lib, defs, dll = (os.path.join(d, n) for n in ("a.def", "liba.a", "m.def", "MFC42.DLL"))
     with open(anchor, "w") as f:
-        f.write("LIBRARY MFC42CD.DLL\nEXPORTS\n    fs98_mfc42cd_anchor@0 @1168 NONAME\n")
+        f.write("LIBRARY MFC42CD.DLL\nEXPORTS\n    fs98_mfc42cd_anchor@0 @1168 NONAME\n    fs98_mfc42cd_1200@12 @1200 NONAME\n")
     with open(defs, "w") as f:
         f.write(new)
     subprocess.run(["i686-w64-mingw32-dlltool", "-d", anchor, "-l", lib], check=True)
@@ -256,17 +257,17 @@ def build(d, change, *flags, stub=False, abi_off=False):
 
 
 def self_test():
-    row = '    fwd350 = "MFC42CD.#350" @350 NONAME\n'
+    row = '    fwd354 = "MFC42CD.#354" @354 NONAME\n'
     ours = '    fs98mfc_export_540 @540 NONAME\n'
     cases = [
         ("unchanged", lambda s: s, None),
-        ("a forward to a wrong number", lambda s: s.replace('"MFC42CD.#350"', '"MFC42CD.#354"'), "#350 is MFC42CD.#354"),
-        ("a forward to another DLL", lambda s: s.replace('"MFC42CD.#350"', '"MFC42.#350"'), "#350 is MFC42.#350"),
+        ("a forward to a wrong number", lambda s: s.replace('"MFC42CD.#354"', '"MFC42CD.#350"'), "#354 is MFC42CD.#350"),
+        ("a forward to another DLL", lambda s: s.replace('"MFC42CD.#354"', '"MFC42.#354"'), "#354 is MFC42.#354"),
         ("a missing row", lambda s: s.replace(row, ""), "239 exports"),
-        ("a doubled row, second number", lambda s: s + row.replace("fwd350", "again").replace("@350", "@539"), "241 exports"),
-        ("a named export", lambda s: s.replace(row, row.replace(" NONAME", "")), "#350 has a name"),
+        ("a doubled row, second number", lambda s: s + row.replace("fwd354", "again").replace("@354", "@539"), "241 exports"),
+        ("a named export", lambda s: s.replace(row, row.replace(" NONAME", "")), "#354 has a name"),
         ("a finished ordinal left forwarding", lambda s: s.replace(ours, '    fwd540 = "MFC42CD.#540" @540 NONAME\n'), "#540 is of a finished slice"),
-        ("an unfinished ordinal of ours", lambda s: s.replace(row, '    other = fs98mfc_export_540 @350 NONAME\n'), "#350 is no forward"),
+        ("an unfinished ordinal of ours", lambda s: s.replace(row, '    other = fs98mfc_export_540 @354 NONAME\n'), "#354 is no forward"),
         ("another base", lambda s: s, "base 5f200000", "-Wl,--image-base=0x5f200000"),
         ("dynamic base", lambda s: s, "dynamic base is on", "-Wl,--dynamicbase")]
     for what, change, want, *flags in cases:
@@ -347,8 +348,8 @@ def self_test():
             assert any(want in x for x in errs), (what, errs)
             print("%s: %s" % (what, errs[0][:100]))
     with tempfile.TemporaryDirectory() as d:     # the same number twice: the linker is the check, no DLL comes out
-        dll, err = build(d, lambda s: s + row.replace("fwd350", "again"))
-        assert dll is None and "ordinal used twice: 350" in err, err
+        dll, err = build(d, lambda s: s + row.replace("fwd354", "again"))
+        assert dll is None and "ordinal used twice: 354" in err, err
         print("a doubled row, same number: the linker refuses it")
     with tempfile.TemporaryDirectory() as d:     # a tree without orig/ and cd/, and one with a doubled row in the document
         dll, _ = build(d, lambda s: s)

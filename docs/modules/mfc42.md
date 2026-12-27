@@ -5,6 +5,7 @@ base `5f400000`) is Microsoft's class library. FS98 imports 240 of its ordinals.
 (2026-12-22)** put a DLL of ours in its place that forwards every one of the 240 to the CD's copy. **Story 2.3a (2026-12-26)**
 made 28 of them ours: CString, `new` and `delete`, and `CRect::NormalizeRect()`.
 **Story 2.3b (2026-12-26)** added 12: `CObject`'s class test, `CObArray`, `CUIntArray` and `CException`.
+**Story 2.4a (2026-12-26)** added #1168 and the internal functions behind it: thread-local storage, the locks and MFC's three states.
 
 ## The DLL
 
@@ -37,7 +38,7 @@ comparison its MFC42 and reads from wine's loader log which one ran: [tools.md](
 **2.3a.** One body for each ordinal, `fs98mfc_<ordinal>_<name>` (`mfc_cstring.c`, `mfc_memory.c`), with an export adapter in
 `mfc_exports.c` under `FS98_RETAIL_ABI`. A string made by the CD's copy is ours to change and destroy, and the reverse, so five things
 are the CD's: MSVCRT's `malloc` and `free`; the empty string, by its address; the CD's locks and module state; no exception of ours
-(#823 asks the thread state for the new handler and calls it); and no storage of ours. The calls to MSVCRT and KERNEL32 are made
+(#823 asks the module-thread state for the new handler and calls it); and no storage of ours. The calls to MSVCRT and KERNEL32 are made
 through imports, in the CD's order.
 
 - **The private table** (`mfc_private.h`): the addresses in `MFC42CD.DLL` that our bodies use, each with the slice that replaces it. It
@@ -50,7 +51,7 @@ through imports, in the CD's order.
   and set the path for each of our runs. Without the variable the calls are only counted in memory.
 
 **Ordinals the game drivers never ran:** 2.3a's #924, #940, #2614, #2764, #2817 and #2818, and 2.3b's #350, #3663 and
-#5651 (main-dialogs and flights-play with the count build, 2026-12-26). `mfcdiff` alone covers them; the other 31 ran in the game.
+#5651 (main-dialogs and flights-play with the count build, 2026-12-26). `mfcdiff` alone covers them; the other 32, 2.4a's #1168 among them, ran in the game.
 
 **2.3b.** `mfc_object.c`, `mfc_array.c` and `mfc_exception.c`: the 12 ordinals and the 20 internal functions of
 [inventory-2-3.md](../implementation/inventory-2-3.md), which the CD's vtables and class records reach (the other 8 rows there are
@@ -66,6 +67,22 @@ The vtables and class records that the code writes and returns are the CD's, as 
 - **Cleanup:** #1199's, for the loaded text across the message box (`world_unwind.h`). The destructors' cover a `free` alone and
   #2225's a constructor that cannot throw; the code says so.
 
+**2.4a.** `mfc_tls.c` (thread-local storage, the 17 locks, #3030 and #3028) and `mfc_state.c` (the module, thread and module-thread
+states, their constructors, factories and destructors, and the collections they hold): #1168 and the 87 internal functions of
+[inventory-2-4.md](../implementation/inventory-2-4.md), of which 54 are callable alone.
+
+- **One state, the CD copy's.** Every cell is read and written at its place in `MFC42CD.DLL`, the CD's critical sections are taken in
+  the CD's order, and every vtable, class record and code address stored is the CD copy's. Only the factories given to #3030 and #3028
+  are ours. `#823`, `#1194` and `#1199` now call our #1169, #1196, #1569 and #1168, and those three private rows are gone.
+- **The CD's code still reaches that state by address,** so our destructors run only in the difftest until 2.8a.
+- **#1265** throws the CD copy's memory exception object with its own ThrowInfo.
+- **#3028's catch** is our own MSVC frame in asm, with `__CxxFrameHandler` and a `.PAVCException@@` handler: a `CException` releases
+  lock 0x10 and is thrown on; any other exception leaves the lock held, as retail. The runtime gives a handler outside the catch block
+  the caught record again, not the bare `{magic, 0, 0}` that the catch block raises.
+- **Cleanup:** the destructors of the handle map, of the thread state and of the two other states keep theirs (`world_unwind.h`); the
+  factories' would free the block when a constructor throws, which none can.
+- **Kept retail bug:** MFC-3 in [retail-bugs.md](../retail-bugs.md).
+
 ## The layouts
 
 `src/platform/mfc/fs98mfc_layout.h` defines the sizes, fields, vtable slots and records of MFC that FS98's code relies on, each with a
@@ -76,7 +93,7 @@ sizes of the throw record and of a catchable type have no row, so they are not a
 
 ## The difftest
 
-`tools/difftest/mfcdiff.c`, `mfcdiff_23a.inc` and `mfcdiff_23b.inc` (`tools/ofs mfcdiff-run`) call one ordinal in the CD's DLL and in ours with the same input and compare everything.
+`tools/difftest/mfcdiff.c`, `mfcdiff_23a.inc`, `mfcdiff_23b.inc` and `mfcdiff_24a.inc` (`tools/ofs mfcdiff-run`) call one ordinal in the CD's DLL and in ours with the same input and compare everything.
 Story 2.3a added an operation for every ordinal of ours and for every internal function (retail's at its image offset, ours through
 export 7003 of the count build), strings made by one DLL and changed by the other, both ways, and allocations forced to fail: the
 harness's `malloc` returns 0 for the chosen request and the thread's handler calls the CD's, which throws its static memory exception.
@@ -85,6 +102,10 @@ Story 2.3b added the same for its ordinals and internals: arrays made by one DLL
 allocation failing on an empty array and on a grown one; and objects, class records and an application object of the harness's, whose
 slots log each call and whose message box can throw (the CD copy's `AfxThrowMemoryException`). Every other slot of those vtables logs
 a wrong call. The `#1199` temporary must be freed exactly once after such a throw.
+
+Story 2.4a added #1168 and one operation at least for each callable internal, from the starting state that makes retail take the path:
+cleared slot cells, a second thread, failing `LocalAlloc`, `LocalReAlloc`, `GlobalAlloc` and `TlsAlloc`, Windows NT and Win32s as
+`GetVersion` answers, fixtures whose virtual calls log and can throw, and objects made by one DLL and destroyed by the other.
 
 - **What Format's vectors leave out.** Retail writes into a block it sizes by its own estimate (MFC-2), so a vector whose whole output
   is longer than that block is refused before either DLL is called, and the run prints how many were. The generator also never makes:
@@ -109,7 +130,7 @@ a wrong call. The `#1199` temporary must be freed exactly once after such a thro
 - **Reach:** the count build of ours (`-DFS98MFC_COUNT`, `src/platform/mfc/fs98mfc_count.h`) lists the ordinals it replaces and counts their
   calls. The run fails if one is not in our DLL, was never called, or did not count a call the harness made. The number of
   comparisons for a seed and order is written down in `s_expected`, apart from the table that drives the loop.
-- **To add an operation:** a row in `s_ops` (or `ROWS_23A`, `ROWS_23B`), its count in `s_expected` and, for a new import, a stub that logs every argument (`place()` for
+- **To add an operation:** a row in `s_ops` (or `ROWS_23A`, `ROWS_23B`, `ROWS_24A`), its count in `s_expected` and, for a new import, a stub that logs every argument (`place()` for
   an address that may be on the stack).
 
 ### Mode `real`
@@ -161,17 +182,17 @@ Every number is a static reading of the binaries (2026-12-22); no Microsoft sour
 - **Own:** instructions in the body. **Direct:** functions/instructions reached by direct calls and jumps. **All:** the same with vtables, message maps, callbacks, unwind code and class records. These overlap, so do not add them.
 - **Sure:** P, the binary or the trial gives the class and the role. S, the body or slot matches one well-known member and the callers agree. R, the name is recalled MFC knowledge; the slot and body fit but do not prove it. No Microsoft source or symbol file was used. These are **working names**: P and S vouch for the class and what the body does, not for the exact C++ overload. #2362 is a numeric DDX; `int` or `UINT` is not settled.
 - **Check on the arguments:** the bytes of the declared arguments equal Pops for every function with a fixed list, except the eight with a hidden result, which pop 4 more.
-- **Story:** the slice that writes the ordinal, one for each. 231 are functions, in 2.3a to 2.7b. The nine data exports are 2.8a's: they stay forwards until then, whatever class they belong to. Owners of the internal functions are in Story 2.1's trace.
+- **Story:** the slice that writes the ordinal, one for each. 231 are functions, in 2.3a to 2.7b. The nine data exports are 2.8a's: they stay forwards until then, whatever class they belong to. Owners of the internal functions are in Story 2.1's trace, `inventory-2-3.md` and [inventory-2-4.md](../implementation/inventory-2-4.md).
 - **Scope:** the callers are the static imports of the ten retail binaries.
 
 | Ordinal | Address | Name | Sure | Evidence | Call | Pops | Used by | Own | Direct | All | Story |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 266 | `5f40ab6f` | `AFX_CLASSINIT::AFX_CLASSINIT(CRuntimeClass *)` | S | links a CRuntimeClass into the module state's class list under lock 0; SIMSUI's static initialiser 0x20476ac0 | this | 4 | S1 | 16 | 16/404 | 449/8474 | 2.4a |
+| 266 | `5f40ab6f` | `AFX_CLASSINIT::AFX_CLASSINIT(CRuntimeClass *)` | S | links a CRuntimeClass into the module state's class list under lock 0; SIMSUI's static initialiser 0x20476ac0 | this | 4 | S1 | 16 | 16/404 | 449/8474 | 2.4b |
 | 283 | `5f4630ed` | `CBrush::CBrush(COLORREF)` | P | CBrush vtable, CreateSolidBrush | this | 4 | S3 | 23 | 30/701 | 459/8563 | 2.7a |
 | 289 | `5f40d765` | `CClientDC::CClientDC(CWnd *)` | P | CClientDC vtable, GetDC | this | 4 | S3 W1 A1 | 30 | 31/719 | 459/8566 | 2.7a |
 | 323 | `5f409b1e` | `CDC::CDC()` | P | CDC vtable | this | 0 | S30 W1 | 7 | 1/7 | 448/8458 | 2.7a |
 | 324 | `5f405f32` | `CDialog::CDialog(UINT, CWnd *)` | P | CDialog vtable | this | 8 | S2 | 21 | 18/451 | 521/10321 | 2.6a |
-| 342 | `5f40b6f6` | `CDynLinkLibrary::CDynLinkLibrary(AFX_EXTENSION_MODULE &, BOOL)` | P | CDynLinkLibrary vtable | this | 8 | S1 W1 O1 F1 V1 M1 P1 A1 H1 | 43 | 17/458 | 458/8584 | 2.4a |
+| 342 | `5f40b6f6` | `CDynLinkLibrary::CDynLinkLibrary(AFX_EXTENSION_MODULE &, BOOL)` | P | CDynLinkLibrary vtable | this | 8 | S1 W1 O1 F1 V1 M1 P1 A1 H1 | 43 | 17/458 | 458/8584 | 2.4b |
 | 350 | `5f4154f0` | `CException::CException()` | P | CException vtable, +4 = 1 | this | 0 | S1 | 4 | 1/4 | 455/8519 | 2.3b |
 | 354 | `5f40bde7` | `CFile::CFile()` | P | CFile vtable | this | 0 | S1 | 19 | 4/30 | 530/10094 | 2.7b |
 | 414 | `5f45c959` | `CObArray::CObArray()` | P | CObArray vtable | this | 0 | S1 | 8 | 1/8 | 521/10317 | 2.3b |
@@ -181,7 +202,7 @@ Every number is a static reading of the binaries (2026-12-22); no Microsoft sour
 | 537 | `5f40bac1` | `CString::CString(LPCSTR)` | S | loads a string when the high word is 0 | this | 4 | S4 M4 | 41 | 32/852 | 449/8499 | 2.3a |
 | 540 | `5f40140d` | `CString::CString()` | P | trial: gives the shared empty string | this | 0 | S53 W18 O23 F7 V7 P1 A4 H1 | 8 | 2/10 | 2/10 | 2.3a |
 | 559 | `5f4159fb` | `CUIntArray::CUIntArray()` | P | CUIntArray vtable | this | 0 | S2 | 8 | 1/8 | 27/195 | 2.3b |
-| 561 | `5f40b308` | `CWinApp::CWinApp(LPCSTR)` | P | CWinApp vtable | this | 4 | E1 | 57 | 19/511 | 544/10529 | 2.4b |
+| 561 | `5f40b308` | `CWinApp::CWinApp(LPCSTR)` | P | CWinApp vtable | this | 4 | E1 | 57 | 19/511 | 544/10529 | 2.4c |
 | 567 | `5f40148b` | `CWnd::CWnd()` | P | CWnd vtable | this | 0 | S20 W7 O4 F1 V1 M16 P4 A1 H1 E1 | 15 | 17/430 | 448/8458 | 2.5a |
 | 609 | `5f418434` | `CButton::~CButton()` | P | CButton vtable, DestroyWindow | this | 0 | S14 | 17 | 33/778 | 456/8525 | 2.6b |
 | 613 | `5f40d7bc` | `CClientDC::~CClientDC()` | P | CClientDC vtable, ReleaseDC | this | 0 | S6 W3 A2 | 20 | 30/681 | 454/8497 | 2.7a |
@@ -199,7 +220,7 @@ Every number is a static reading of the binaries (2026-12-22); no Microsoft sour
 | 795 | `5f415565` | `CStatic::~CStatic()` | P | vtable | this | 0 | S14 W4 F2 M47 A4 | 17 | 33/778 | 454/8507 | 2.6b |
 | 800 | `5f401a9d` | `CString::~CString()` | S | InterlockedDecrement, then #825 | this | 0 | S156 W46 O55 F14 V24 P2 A11 H2 | 17 | 2/21 | 2/21 | 2.3a |
 | 812 | `5f416e64` | `CUIntArray::~CUIntArray()` | P | vtable | this | 0 | S4 | 17 | 3/22 | 26/187 | 2.3b |
-| 815 | `5f413cb4` | `CWinApp::~CWinApp()` | P | vtable | this | 0 | E1 | 110 | 20/573 | 537/10425 | 2.4b |
+| 815 | `5f413cb4` | `CWinApp::~CWinApp()` | P | vtable | this | 0 | E1 | 110 | 20/573 | 537/10425 | 2.4c |
 | 818 | `5f401351` | `CWnd::~CWnd()` | P | vtable | this | 0 | S6 E1 | 43 | 32/761 | 448/8458 | 2.5a |
 | 823 | `5f401303` | `operator new(UINT)` | S | malloc, then the thread's new handler (cdecl) | cdecl | c | S20 W2 O1 F1 V1 M1 P1 A1 H1 | 33 | 17/427 | 448/8458 | 2.3a |
 | 825 | `5f40132c` | `operator delete(void *)` | P | free (cdecl) | cdecl | c | S64 W6 O3 F2 V2 M2 P2 A2 H2 | 4 | 1/4 | 1/4 | 2.3a |
@@ -210,13 +231,13 @@ Every number is a static reading of the binaries (2026-12-22); no Microsoft sour
 | 939 | `5f40f319` | `CString::operator+=(const CString &)` | S | appends by the source's length | this | 4 | S5 W28 O2 V4 | 10 | 25/545 | 451/8533 | 2.3a |
 | 940 | `5f4601d9` | `CString::operator+=(char)` | S | appends one byte | this | 4 | W13 O1 P2 | 9 | 25/544 | 451/8532 | 2.3a |
 | 941 | `5f40e82b` | `CString::operator+=(LPCSTR)` | S | lstrlenA, append | this | 4 | S4 W82 O21 V3 P6 | 18 | 25/553 | 451/8541 | 2.3a |
-| 1089 | `5f40d08b` | `CWinApp::AddToRecentFileList(LPCSTR)` | R | CWinApp vtable +0x88; full path, then the list object at +0xac | this | 4 | E1 | 19 | 31/773 | 453/8649 | 2.4b |
+| 1089 | `5f40d08b` | `CWinApp::AddToRecentFileList(LPCSTR)` | R | CWinApp vtable +0x88; full path, then the list object at +0xac | this | 4 | E1 | 19 | 31/773 | 453/8649 | 2.4c |
 | 1168 | `5f401083` | `AfxGetModuleState()` | S | thread state's current module state, else the process's | no arguments | 0 | S14 W1 O1 F1 V1 P1 A1 H2 E2 | 11 | 15/388 | 448/8458 | 2.4a |
-| 1182 | `5f40b462` | `AfxInitExtensionModule(AFX_EXTENSION_MODULE &, HMODULE)` | S | fills the module block, takes the class list from +0x1c/+0x20 | std | 8 | S1 W1 O1 F1 V1 M1 P1 A1 H1 | 24 | 18/444 | 451/8514 | 2.4a |
+| 1182 | `5f40b462` | `AfxInitExtensionModule(AFX_EXTENSION_MODULE &, HMODULE)` | S | fills the module block, takes the class list from +0x1c/+0x20 | std | 8 | S1 W1 O1 F1 V1 M1 P1 A1 H1 | 24 | 18/444 | 451/8514 | 2.4b |
 | 1187 | `5f45a571` | `AfxIsValidAddress(const void *, UINT, BOOL)` | S | IsBadReadPtr, IsBadWritePtr | std | 12 | S3 | 22 | 1/22 | 1/22 | 2.3a |
-| 1200 | `5f416cdf` | `AfxMessageBox(LPCTSTR, UINT, UINT)` | S | passes its text to `CWinApp` slot +0x94 | std | 12 | S1 W15 O7 F1 M1 H3 | 9 | 16/397 | 448/8458 | 2.4a |
-| 1253 | `5f413ed5` | `AfxTermExtensionModule(AFX_EXTENSION_MODULE &, BOOL)` | S | deletes the module's CDynLinkLibrary objects | std | 8 | S1 W1 O1 F1 V1 M1 P1 A1 H1 | 36 | 21/566 | 454/8636 | 2.4a |
-| 1576 | `5f40b84a` | `AfxWinMain(HINSTANCE, HINSTANCE, LPSTR, int)` | S | the EXE's WinMain tail | std | 16 | E1 | 40 | 24/861 | 461/8854 | 2.4b |
+| 1200 | `5f416cdf` | `AfxMessageBox(LPCTSTR, UINT, UINT)` | S | passes its text to `CWinApp` slot +0x94 | std | 12 | S1 W15 O7 F1 M1 H3 | 9 | 16/397 | 448/8458 | 2.4b |
+| 1253 | `5f413ed5` | `AfxTermExtensionModule(AFX_EXTENSION_MODULE &, BOOL)` | S | deletes the module's CDynLinkLibrary objects | std | 8 | S1 W1 O1 F1 V1 M1 P1 A1 H1 | 36 | 21/566 | 454/8636 | 2.4b |
+| 1576 | `5f40b84a` | `AfxWinMain(HINSTANCE, HINSTANCE, LPSTR, int)` | S | the EXE's WinMain tail | std | 16 | E1 | 40 | 24/861 | 461/8854 | 2.4c |
 | 1640 | `5f403025` | `CDC::Attach(HDC)` | S | sets +4 and +8 | this | 4 | S30 W1 | 25 | 28/672 | 449/8483 | 2.7a |
 | 1641 | `5f40ecf8` | `CGdiObject::Attach(HGDIOBJ)` | S | sets +4, handle map | this | 4 | S5 | 21 | 28/668 | 449/8479 | 2.7a |
 | 1651 | `5f405ec4` | `CWnd::Attach(HWND)` | S | sets +0x20, handle map | this | 4 | E1 | 27 | 31/744 | 448/8458 | 2.5a |
@@ -240,7 +261,7 @@ Every number is a static reading of the binaries (2026-12-22); no Microsoft sour
 | 2370 | `5f415149` | `DDX_Text(CDataExchange *, int, CString &)` | S | GetWindowTextA into a CString | std | 12 | O7 F1 | 33 | 33/689 | 454/8556 | 2.6a |
 | 2379 | `5f4014b5` | `CWnd::Default()` | S | message of the thread state to vtable +0xa8 | this | 0 | S36 W3 F1 P2 | 13 | 10/290 | 26/424 | 2.5b |
 | 2385 | `5f4027d8` | `CWnd::DefWindowProcA(UINT, WPARAM, LPARAM)` | S | vtable +0xa8 | this | 12 | S30 W29 O32 F17 V2 M10 P8 A4 H6 | 27 | 1/27 | 1/27 | 2.5b |
-| 2396 | `5f4184dc` | `CWinThread::Delete()` | R | vtable +0x80, deletes itself when +0x28 is set | this | 0 | E1 | 8 | 1/8 | 1/8 | 2.4b |
+| 2396 | `5f4184dc` | `CWinThread::Delete()` | R | vtable +0x80, deletes itself when +0x28 is set | this | 0 | E1 | 8 | 1/8 | 1/8 | 2.4c |
 | 2411 | `5f4188ee` | `CComboBox::DeleteItem(LPDELETEITEMSTRUCT)` | R | vtable +0xcc, empty | this (slot) | 4 | S1 | 1 | 1/1 | 1/1 | 2.6b |
 | 2413 | `5f46dbda` | `CListBox::DeleteItem(LPDELETEITEMSTRUCT)` | R | vtable +0xcc, empty | this (slot) | 4 | S2 O1 | 1 | 1/1 | 1/1 | 2.6b |
 | 2414 | `5f409b52` | `CGdiObject::DeleteObject()` | S | Detach, DeleteObject | this | 0 | S31 | 8 | 29/646 | 448/8458 | 2.7a |
@@ -248,16 +269,16 @@ Every number is a static reading of the binaries (2026-12-22); no Microsoft sour
 | 2450 | `5f4052ab` | `CDC::Detach()` | S | clears +4 and +8 | this | 0 | S5 | 22 | 28/641 | 448/8458 | 2.7a |
 | 2452 | `5f40c287` | `CGdiObject::Detach()` | S | clears +4 | this | 0 | S2 | 19 | 28/638 | 448/8458 | 2.7a |
 | 2463 | `5f410b9a` | `CWnd::Detach()` | S | clears +0x20 | this | 0 | E3 | 20 | 28/639 | 448/8458 | 2.5a |
-| 2512 | `5f416d00` | `CWinApp::DoMessageBox(LPCSTR, UINT, UINT)` | S | CWinApp vtable +0x94, MessageBoxA | this | 12 | E1 | 71 | 43/1073 | 451/8618 | 2.4b |
+| 2512 | `5f416d00` | `CWinApp::DoMessageBox(LPCSTR, UINT, UINT)` | S | CWinApp vtable +0x94, MessageBoxA | this | 12 | E1 | 71 | 43/1073 | 451/8618 | 2.4d |
 | 2514 | `5f401bbe` | `CDialog::DoModal()` | S | CDialog vtable +0xc0 | this | 0 | S4 W24 O28 F16 V1 M8 P7 A3 H5 | 124 | 77/2433 | 479/9519 | 2.6a |
-| 2554 | `5f40611d` | `CWinApp::DoWaitCursor(int)` | S | vtable +0x98, SetCursor | this | 4 | E1 | 26 | 4/93 | 4/93 | 2.4b |
+| 2554 | `5f40611d` | `CWinApp::DoWaitCursor(int)` | S | vtable +0x98, SetCursor | this | 4 | E1 | 26 | 4/93 | 4/93 | 2.4c |
 | 2575 | `5f46dbab` | `CButton::DrawItem(LPDRAWITEMSTRUCT)` | S | vtable +0xc0, empty | this (slot) | 4 | S1 | 1 | 1/1 | 1/1 | 2.6b |
 | 2614 | `5f4036ff` | `CString::Empty()` | S | releases or assigns "" | this | 0 | P1 | 10 | 26/540 | 449/8468 | 2.3a |
 | 2615 | `5f46df59` | `CCheckListBox::Enable(int, BOOL)` | R | LB_GETITEMDATA, sets the item's +4 | this | 8 | O6 | 36 | 19/482 | 450/8513 | 2.6b |
 | 2642 | `5f419dc8` | `CWnd::EnableWindow(BOOL)` | S | EnableWindow | this | 4 | W330 O155 F335 V117 M59 P66 H1 | 12 | 1/12 | 1/12 | 2.5a |
 | 2645 | `5f40d186` | `CDialog::EndDialog(int)` | S | EndDialog | this | 4 | S1 | 12 | 1/12 | 1/12 | 2.6a |
 | 2648 | `5f40d1a9` | `CWnd::EndModalLoop(int)` | R | vtable +0x7c, posts a null message | this | 4 | S30 W29 O32 F17 V2 M10 P8 A4 H6 | 14 | 1/14 | 1/14 | 2.5b |
-| 2725 | `5f413bd0` | `CWinApp::ExitInstance()` | S | vtable +0x70, returns the message's wParam | this | 0 | E1 | 21 | 20/566 | 455/8679 | 2.4b |
+| 2725 | `5f413bd0` | `CWinApp::ExitInstance()` | S | vtable +0x70, returns the message's wParam | this | 0 | E1 | 21 | 20/566 | 455/8679 | 2.4c |
 | 2763 | `5f4086b8` | `CString::Find(char) const` | S | _mbschr | this | 4 | S21 V3 | 15 | 1/15 | 1/15 | 2.3a |
 | 2764 | `5f45a7f1` | `CString::Find(LPCSTR) const` | S | _mbsstr | this | 4 | V2 | 14 | 1/14 | 1/14 | 2.3a |
 | 2784 | `5f460247` | `CString::FindOneOf(LPCSTR) const` | S | _mbspbrk | this | 4 | S4 | 14 | 1/14 | 1/14 | 2.3a |
@@ -268,20 +289,20 @@ Every number is a static reading of the binaries (2026-12-22); no Microsoft sour
 | 2864 | `5f40206b` | `CWnd::FromHandle(HWND)` | P | trial | std | 4 | S34 W5 O2 F10 M1 | 17 | 33/826 | 448/8458 | 2.5a |
 | 2915 | `5f402845` | `CString::GetBuffer(int)` | S | own copy at least that long | this | 4 | S28 W2 O5 V6 | 35 | 23/505 | 448/8458 | 2.3a |
 | 2937 | `5f46df34` | `CCheckListBox::GetCheck(int)` | R | LB_GETITEMDATA, reads the item's +0 | this | 4 | O1 | 13 | 1/13 | 1/13 | 2.6b |
-| 2976 | `5f4618d2` | `CCmdTarget::GetConnectionMap()` | R | vtable +0x34, returns a static map | this (slot) | 0 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 2/4 | 2.4a |
-| 2982 | `5f4618c5` | `CCmdTarget::GetConnectionHook(const IID &)` | R | vtable +0x54, returns 0 | this (slot) | 4 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 1/2 | 2.4a |
-| 2985 | `5f4618bf` | `CCmdTarget::GetCommandMap()` | R | vtable +0x3c, returns a static map | this (slot) | 0 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 2/4 | 2.4a |
-| 3079 | `5f461850` | `CCmdTarget::GetDispatchIID(IID *)` | R | vtable +0x20, returns 0 | this (slot) | 4 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 1/2 | 2.4a |
-| 3081 | `5f46187b` | `CCmdTarget::GetDispatchMap()` | R | vtable +0x38, returns a static map | this (slot) | 0 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 2/4 | 2.4a |
+| 2976 | `5f4618d2` | `CCmdTarget::GetConnectionMap()` | R | vtable +0x34, returns a static map | this (slot) | 0 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 2/4 | 2.4b |
+| 2982 | `5f4618c5` | `CCmdTarget::GetConnectionHook(const IID &)` | R | vtable +0x54, returns 0 | this (slot) | 4 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 1/2 | 2.4b |
+| 2985 | `5f4618bf` | `CCmdTarget::GetCommandMap()` | R | vtable +0x3c, returns a static map | this (slot) | 0 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 2/4 | 2.4b |
+| 3079 | `5f461850` | `CCmdTarget::GetDispatchIID(IID *)` | R | vtable +0x20, returns 0 | this (slot) | 4 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 1/2 | 2.4b |
+| 3081 | `5f46187b` | `CCmdTarget::GetDispatchMap()` | R | vtable +0x38, returns a static map | this (slot) | 0 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 2/4 | 2.4b |
 | 3089 | `5f404f93` | `CWnd::GetDlgCtrlID() const` | S | GetDlgCtrlID | this | 0 | S14 W3 M1 | 9 | 1/9 | 1/9 | 2.5a |
 | 3092 | `5f40454b` | `CWnd::GetDlgItem(int) const` | S | GetDlgItem, FromHandle | this | 4 | S4 W1 O3 F2 V8 M2 H1 | 14 | 34/840 | 449/8472 | 2.5a |
 | 3127 | `5f45fa25` | `CFileException::GetErrorMessage(LPSTR, UINT, UINT *)` | S | CFileException vtable +0x14 | this | 12 | S1 | 52 | 38/1051 | 456/8679 | 2.7b |
-| 3136 | `5f461884` | `CCmdTarget::GetEventSinkMap()` | R | vtable +0x44, returns a static map | this (slot) | 0 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 2/4 | 2.4a |
-| 3147 | `5f4618ca` | `CCmdTarget::GetExtraConnectionPoints(CPtrArray *)` | R | vtable +0x50, returns 0 | this (slot) | 4 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 1/2 | 2.4a |
-| 3259 | `5f4019ef` | `CCmdTarget::GetInterfaceHook(const void *)` | R | vtable +0x4c, returns 0 | this (slot) | 4 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 1/2 | 2.4a |
-| 3262 | `5f40d11f` | `CCmdTarget::GetInterfaceMap()` | R | vtable +0x40, returns a static map | this (slot) | 0 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 2/4 | 2.4a |
+| 3136 | `5f461884` | `CCmdTarget::GetEventSinkMap()` | R | vtable +0x44, returns a static map | this (slot) | 0 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 2/4 | 2.4b |
+| 3147 | `5f4618ca` | `CCmdTarget::GetExtraConnectionPoints(CPtrArray *)` | R | vtable +0x50, returns 0 | this (slot) | 4 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 1/2 | 2.4b |
+| 3259 | `5f4019ef` | `CCmdTarget::GetInterfaceHook(const void *)` | R | vtable +0x4c, returns 0 | this (slot) | 4 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 1/2 | 2.4b |
+| 3262 | `5f40d11f` | `CCmdTarget::GetInterfaceMap()` | R | vtable +0x40, returns a static map | this (slot) | 0 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 2/4 | 2.4b |
 | 3317 | `5f41a1e7` | `CComboBox::GetLBText(int, CString &) const` | S | CB_GETLBTEXT | this | 8 | S3 | 23 | 28/598 | 450/8495 | 2.6b |
-| 3346 | `5f402a15` | `CWinThread::GetMainWnd()` | S | vtable +0x7c, reads +0x24 and +0x20 | this | 0 | E1 | 11 | 34/837 | 449/8469 | 2.4b |
+| 3346 | `5f402a15` | `CWinThread::GetMainWnd()` | S | vtable +0x7c, reads +0x24 and +0x20 | this | 0 | E1 | 11 | 34/837 | 449/8469 | 2.4c |
 | 3402 | `5f414a78` | `CWnd::GetMessageMap()` | P | returns #4275's map | this (slot) | 0 | S3 W5 O3 F1 V1 M2 P1 A1 H1 | 2 | 1/2 | 448/8458 | 2.5b |
 | 3571 | `5f4753d2` | `CBitmap::GetRuntimeClass()` | P | class name | this (slot) | 0 | S1 | 2 | 1/2 | 450/8462 | 2.7a |
 | 3573 | `5f4753ba` | `CBrush::GetRuntimeClass()` | P | class name | this (slot) | 0 | S1 | 2 | 1/2 | 450/8462 | 2.7a |
@@ -300,22 +321,22 @@ Every number is a static reading of the binaries (2026-12-22); no Microsoft sour
 | 3711 | `5f474604` | `CScrollBar::GetRuntimeClass()` | P | class name | this (slot) | 0 | S1 O1 | 2 | 1/2 | 450/8462 | 2.6b |
 | 3719 | `5f47461c` | `CSpinButtonCtrl::GetRuntimeClass()` | P | class name | this (slot) | 0 | S1 W1 O1 V1 P1 | 2 | 1/2 | 450/8462 | 2.6b |
 | 3721 | `5f4745c8` | `CStatic::GetRuntimeClass()` | P | class name | this (slot) | 0 | S6 W1 F1 M1 A1 | 2 | 1/2 | 450/8462 | 2.6b |
-| 3738 | `5f475803` | `CWinApp::GetRuntimeClass()` | P | class name | this (slot) | 0 | E1 | 2 | 1/2 | 8/26 | 2.4b |
+| 3738 | `5f475803` | `CWinApp::GetRuntimeClass()` | P | class name | this (slot) | 0 | E1 | 2 | 1/2 | 8/26 | 2.4c |
 | 3742 | `5f47425d` | `CWnd::GetRuntimeClass()` | P | class name | this (slot) | 0 | S4 W1 O1 M1 | 2 | 1/2 | 448/8458 | 2.5a |
 | 3749 | `5f4607d9` | `CWnd::GetScrollBarCtrl(int) const` | R | vtable +0x70, returns 0 | this (slot) | 4 | S30 W29 O32 F17 V2 M10 P8 A4 H6 | 2 | 1/2 | 1/2 | 2.5a |
 | 3797 | `5f402c2f` | `CWnd::GetStyle() const` | S | GetWindowLongA(-16), or the control site | this | 0 | S5 | 10 | 1/10 | 1/10 | 2.5a |
 | 3798 | `5f401693` | `CWnd::GetSuperWndProcAddr()` | S | vtable +0x88, returns this+0x2c | this | 0 | S30 W29 O32 F17 V2 M10 P8 A4 H6 | 2 | 1/2 | 1/2 | 2.5b |
 | 3803 | `5f46dc8a` | `CListBox::GetText(int, CString &) const` | S | LB_GETTEXT | this | 8 | S6 O2 F2 | 23 | 28/598 | 450/8495 | 2.6b |
-| 3825 | `5f461855` | `CCmdTarget::GetTypeInfoCount()` | R | vtable +0x24, returns 0 | this (slot) | 0 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 1/2 | 2.4a |
-| 3830 | `5f46185b` | `CCmdTarget::GetTypeLib(LCID, ITypeLib **)` | R | vtable +0x2c, returns TYPE_E_CANTLOADLIBRARY | this (slot) | 8 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 1/2 | 2.4a |
-| 3831 | `5f461858` | `CCmdTarget::GetTypeLibCache()` | R | vtable +0x28, returns 0 | this (slot) | 0 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 1/2 | 2.4a |
+| 3825 | `5f461855` | `CCmdTarget::GetTypeInfoCount()` | R | vtable +0x24, returns 0 | this (slot) | 0 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 1/2 | 2.4b |
+| 3830 | `5f46185b` | `CCmdTarget::GetTypeLib(LCID, ITypeLib **)` | R | vtable +0x2c, returns TYPE_E_CANTLOADLIBRARY | this (slot) | 8 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 1/2 | 2.4b |
+| 3831 | `5f461858` | `CCmdTarget::GetTypeLibCache()` | R | vtable +0x28, returns 0 | this (slot) | 0 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 2 | 1/2 | 1/2 | 2.4b |
 | 3873 | `5f407f8c` | `CWnd::GetWindowText(LPSTR, int) const` | S | GetWindowTextA | this | 8 | S1 W61 O15 F20 V7 M5 P6 | 14 | 1/14 | 1/14 | 2.5a |
 | 3874 | `5f41559d` | `CWnd::GetWindowText(CString &) const` | P | trial | this | 4 | S15 W2 O4 V2 | 24 | 28/599 | 450/8496 | 2.5a |
-| 3922 | `5f40b932` | `CWinApp::InitApplication()` | R | vtable +0x8c, document manager | this | 0 | E1 | 19 | 1/19 | 1/19 | 2.4b |
+| 3922 | `5f40b932` | `CWinApp::InitApplication()` | R | vtable +0x8c, document manager | this | 0 | E1 | 19 | 1/19 | 1/19 | 2.4c |
 | 4047 | `5f414a25` | `CWnd::IsDialogMessage(LPMSG)` | S | IsDialogMessageA | this | 4 | S1 | 17 | 16/405 | 449/8475 | 2.5b |
 | 4078 | `5f402c7a` | `CWnd::IsFrameWnd() const` | R | vtable +0xb8, returns 0 | this (slot) | 0 | S30 W29 O32 F17 V2 M10 P8 A4 H6 | 2 | 1/2 | 1/2 | 2.5a |
-| 4079 | `5f4011dd` | `CWinThread::IsIdleMessage(MSG *)` | S | vtable +0x6c, filters mouse moves and WM_PAINT | this | 4 | E1 | 44 | 2/50 | 2/50 | 2.4b |
-| 4080 | `5f411bcf` | `CCmdTarget::IsInvokeAllowed(DISPID)` | R | vtable +0x1c, returns 1 | this (slot) | 4 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 3 | 1/3 | 1/3 | 2.4a |
+| 4079 | `5f4011dd` | `CWinThread::IsIdleMessage(MSG *)` | S | vtable +0x6c, filters mouse moves and WM_PAINT | this | 4 | E1 | 44 | 2/50 | 2/50 | 2.4d |
+| 4080 | `5f411bcf` | `CCmdTarget::IsInvokeAllowed(DISPID)` | R | vtable +0x1c, returns 1 | this (slot) | 4 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 3 | 1/3 | 1/3 | 2.4b |
 | 4083 | `5f402968` | `CObject::IsKindOf(const CRuntimeClass *) const` | S | walks base classes by address | this | 4 | S7 W2 F2 M3 | 6 | 2/18 | 2/18 | 2.3b |
 | 4123 | `5f404738` | `CWnd::IsWindowEnabled() const` | S | IsWindowEnabled | this | 0 | S5 W7 O2 F2 M1 | 9 | 1/9 | 1/9 | 2.5a |
 | 4129 | `5f40f83e` | `CString::Left(int) const` | S | SIMSUI's caption split | this + CString | 8 | S1 | 47 | 30/656 | 454/8570 | 2.3a |
@@ -341,15 +362,15 @@ Every number is a static reading of the binaries (2026-12-22); no Microsoft sour
 | 4398 | `5f417241` | `CComboBox::OnChildNotify(...)` | S | vtable +0xb0 | this | 16 | S1 | 38 | 66/2186 | 449/8496 | 2.6b |
 | 4401 | `5f46dbed` | `CListBox::OnChildNotify(...)` | S | vtable +0xb0 | this | 16 | S1 O1 | 58 | 66/2206 | 449/8516 | 2.6b |
 | 4407 | `5f403283` | `CWnd::OnChildNotify(...)` | S | vtable +0xb0 | this | 16 | S16 W29 O31 F17 V2 M10 P8 A4 H6 | 34 | 65/2148 | 448/8458 | 2.5b |
-| 4424 | `5f40376f` | `CCmdTarget::OnCmdMsg(UINT, int, void *, AFX_CMDHANDLERINFO *)` | S | vtable +0x14, walks the message maps | this | 16 | S27 W5 O4 F1 V1 M2 P1 A1 H1 E1 | 112 | 19/624 | 448/8458 | 2.4a |
+| 4424 | `5f40376f` | `CCmdTarget::OnCmdMsg(UINT, int, void *, AFX_CMDHANDLERINFO *)` | S | vtable +0x14, walks the message maps | this | 16 | S27 W5 O4 F1 V1 M2 P1 A1 H1 E1 | 112 | 19/624 | 448/8458 | 2.4b |
 | 4425 | `5f414d32` | `CDialog::OnCmdMsg(...)` | S | vtable +0x14 | this | 16 | S3 W24 O28 F16 V1 M8 P7 A3 H5 | 61 | 39/1131 | 449/8519 | 2.6a |
 | 4441 | `5f4110c0` | `CWnd::OnCommand(WPARAM, LPARAM)` | S | vtable +0x80 | this | 8 | S35 W5 O4 F1 V1 M2 P1 A1 H1 | 61 | 39/962 | 448/8458 | 2.5b |
-| 4465 | `5f408c02` | `CCmdTarget::OnCreateAggregates()` | R | vtable +0x48, returns 1 | this (slot) | 0 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 3 | 1/3 | 1/3 | 2.4a |
-| 4486 | `5f46ab4d` | `CWinApp::OnDDECommand(LPSTR)` | R | vtable +0x9c, document manager | this | 4 | E1 | 9 | 1/9 | 1/9 | 2.4b |
-| 4622 | `5f46188a` | `CCmdTarget::OnFinalRelease()` | S | vtable +0x18, deletes itself | this | 0 | E1 | 22 | 5/112 | 5/112 | 2.4a |
+| 4465 | `5f408c02` | `CCmdTarget::OnCreateAggregates()` | R | vtable +0x48, returns 1 | this (slot) | 0 | S30 W29 O32 F17 V2 M10 P8 A4 H6 E1 | 3 | 1/3 | 1/3 | 2.4b |
+| 4486 | `5f46ab4d` | `CWinApp::OnDDECommand(LPSTR)` | R | vtable +0x9c, document manager | this | 4 | E1 | 9 | 1/9 | 1/9 | 2.4c |
+| 4622 | `5f46188a` | `CCmdTarget::OnFinalRelease()` | S | vtable +0x18, deletes itself | this | 0 | E1 | 22 | 5/112 | 5/112 | 2.4b |
 | 4627 | `5f415501` | `CWnd::OnFinalRelease()` | S | vtable +0x18, DestroyWindow or PostNcDestroy | this | tail jump | S30 W29 O32 F17 V2 M10 P8 A4 H6 | 5 | 1/5 | 1/5 | 2.5b |
 | 4644 | `5f46dfe5` | `CCheckListBox::OnGetCheckPosition(CRect, CRect)` | R | vtable +0xd8, returns the second rectangle | this (slot) + CRect | 36 | S1 | 12 | 1/12 | 1/12 | 2.6b |
-| 4698 | `5f4034cb` | `CWinApp::OnIdle(LONG)` | S | vtable +0x68 | this | 4 | E1 | 41 | 61/1803 | 474/8900 | 2.4b |
+| 4698 | `5f4034cb` | `CWinApp::OnIdle(LONG)` | S | vtable +0x68 | this | 4 | E1 | 41 | 61/1803 | 474/8900 | 2.4d |
 | 4710 | `5f405fd0` | `CDialog::OnInitDialog()` | S | vtable +0xc4 | this | 0 | S2 H1 | 42 | 55/1611 | 461/8740 | 2.6a |
 | 4774 | `5f412bbc` | `CWnd::OnMeasureItem(int, LPMEASUREITEMSTRUCT)` | P | CWnd map, WM_MEASUREITEM (0x2c) | this | 8 | S1 | 47 | 42/1057 | 448/8458 | 2.5b |
 | 4837 | `5f40e0a2` | `CWnd::OnNotify(WPARAM, LPARAM, LRESULT *)` | S | vtable +0x84 | this | 12 | S30 W29 O32 F17 V2 M10 P8 A4 H6 | 47 | 37/927 | 448/8458 | 2.5b |
@@ -359,22 +380,22 @@ Every number is a static reading of the binaries (2026-12-22); no Microsoft sour
 | 5065 | `5f46040f` | `CWnd::OnToolHitTest(CPoint, TOOLINFO *) const` | R | vtable +0x6c | this | 12 | S30 W29 O32 F17 V2 M10 P8 A4 H6 | 43 | 2/89 | 2/89 | 2.5b |
 | 5163 | `5f40235d` | `CWnd::OnWndMsg(UINT, WPARAM, LPARAM, LRESULT *)` | S | vtable +0xa4, message-map search | this | 16 | S30 W29 O32 F17 V2 M10 P8 A4 H6 | 427 | 60/1816 | 448/8458 | 2.5b |
 | 5186 | `5f40c657` | `CFile::Open(LPCTSTR, UINT, CFileException *)` | S | CFile vtable +0x28, CreateFileA | this | 12 | S1 | 109 | 36/1062 | 455/8885 | 2.7b |
-| 5199 | `5f40c9cf` | `CWinApp::OpenDocumentFile(LPCTSTR)` | R | vtable +0x84, document manager | this | 4 | E1 | 5 | 1/5 | 1/5 | 2.4b |
+| 5199 | `5f40c9cf` | `CWinApp::OpenDocumentFile(LPCTSTR)` | R | vtable +0x84, document manager | this | 4 | E1 | 5 | 1/5 | 1/5 | 2.4c |
 | 5241 | `5f415500` | `CWnd::PostNcDestroy()` | R | vtable +0xac, empty | this (slot) | 0 | S29 W6 O4 F1 V1 M2 P1 A1 H1 | 1 | 1/1 | 1/1 | 2.5b |
 | 5261 | `5f40d3d9` | `CWnd::PreCreateWindow(CREATESTRUCT &)` | S | vtable +0x64, AfxWnd42 | this (slot) | 4 | S30 W29 O32 F17 V2 M10 P8 A4 H6 | 19 | 20/678 | 448/8458 | 2.5b |
 | 5265 | `5f405fcf` | `CDialog::PreInitDialog()` | R | vtable +0xd4, empty | this (slot) | 0 | S3 W24 O28 F16 V1 M8 P7 A3 H5 | 1 | 1/1 | 1/1 | 2.6a |
 | 5277 | `5f405efd` | `CWnd::PreSubclassWindow()` | R | vtable +0x58, empty | this (slot) | 0 | S30 W29 O32 F17 V2 M10 P8 A4 H6 | 1 | 1/1 | 1/1 | 2.5b |
 | 5280 | `5f4149d4` | `CDialog::PreTranslateMessage(MSG *)` | S | vtable +0x98, Edit and Escape | this | 4 | S3 W17 O15 F13 V1 M2 P7 A3 H5 | 57 | 40/1004 | 454/8627 | 2.6a |
-| 5289 | `5f402a56` | `CWinThread::PreTranslateMessage(MSG *)` | S | vtable +0x60 | this | 4 | E1 | 82 | 45/1142 | 451/8627 | 2.4b |
+| 5289 | `5f402a56` | `CWinThread::PreTranslateMessage(MSG *)` | S | vtable +0x60 | this | 4 | E1 | 82 | 45/1142 | 451/8627 | 2.4d |
 | 5290 | `5f402c16` | `CWnd::PreTranslateMessage(MSG *)` | S | vtable +0x98 | this | 4 | S27 W5 O4 F1 V1 M2 P1 A1 H1 | 9 | 1/9 | 1/9 | 2.5b |
-| 5300 | `5f402eeb` | `CWinThread::ProcessMessageFilter(int, LPMSG)` | S | vtable +0x78 | this | 8 | E1 | 112 | 41/1068 | 453/8673 | 2.4b |
-| 5302 | `5f461ad1` | `CWinApp::ProcessWndProcException(CException *, const MSG *)` | S | vtable +0x74, CMemoryException and CUserException | this (slot) | 8 | E1 | 48 | 4/79 | 11/103 | 2.4b |
-| 5307 | `5f40119d` | `CWinThread::PumpMessage()` | S | vtable +0x64, GetMessageA | this | 0 | E1 | 29 | 1/29 | 1/29 | 2.4b |
+| 5300 | `5f402eeb` | `CWinThread::ProcessMessageFilter(int, LPMSG)` | S | vtable +0x78 | this | 8 | E1 | 112 | 41/1068 | 453/8673 | 2.4d |
+| 5302 | `5f461ad1` | `CWinApp::ProcessWndProcException(CException *, const MSG *)` | S | vtable +0x74, CMemoryException and CUserException | this (slot) | 8 | E1 | 48 | 4/79 | 11/103 | 2.4d |
+| 5307 | `5f40119d` | `CWinThread::PumpMessage()` | S | vtable +0x64, GetMessageA | this | 0 | E1 | 29 | 1/29 | 1/29 | 2.4d |
 | 5572 | `5f4028bb` | `CString::ReleaseBuffer(int)` | S | sets the length | this | 4 | S9 W2 O2 V6 | 14 | 24/512 | 448/8458 | 2.3a |
 | 5651 | `5f45ef85` | `CException::ReportError(UINT, UINT)` | S | CException vtable +0x18 | this | 8 | S1 | 27 | 36/904 | 449/8485 | 2.3b |
 | 5678 | `5f41308a` | `CDC::RestoreDC(int)` | S | CDC vtable +0x28 | this | 4 | S11 | 30 | 1/30 | 1/30 | 2.7a |
 | 5710 | `5f45a6fc` | `CString::Right(int) const` | S | SIMSUI's caption split | this + CString | 8 | S1 | 49 | 30/658 | 454/8572 | 2.3a |
-| 5731 | `5f4134f0` | `CWinApp::SaveAllModified()` | R | vtable +0x90, document manager | this | 0 | E1 | 8 | 1/8 | 1/8 | 2.4b |
+| 5731 | `5f4134f0` | `CWinApp::SaveAllModified()` | R | vtable +0x90, document manager | this | 0 | E1 | 8 | 1/8 | 1/8 | 2.4c |
 | 5736 | `5f41305b` | `CDC::SaveDC()` | S | CDC vtable +0x24 | this | 0 | S9 | 29 | 1/29 | 1/29 | 2.7a |
 | 5785 | `5f4176b8` | `CDC::SelectObject(HDC, HGDIOBJ) (static)` | S | SelectObject, FromHandle | std | 8 | S44 W1 | 6 | 32/775 | 449/8464 | 2.7a |
 | 5787 | `5f462585` | `CDC::SelectObject(CBrush *)` | R | SIMSUI passes brushes | this | 4 | S5 | 39 | 32/808 | 449/8497 | 2.7a |
@@ -402,7 +423,7 @@ Every number is a static reading of the binaries (2026-12-22); no Microsoft sour
 | 6215 | `5f4036b3` | `CWnd::ShowWindow(int)` | S | ShowWindow | this | 4 | S8 W87 O27 F19 V104 M5 P28 A5 H5 | 12 | 1/12 | 1/12 | 2.5a |
 | 6366 | `5f46dbdd` | `CListBox::CharToItem(UINT, UINT)` | R | CListBox vtable +0xd0, returns Default() | this | 8 | S2 O1 | 2 | 11/292 | 27/426 | 2.6b |
 | 6374 | `5f40231b` | `CWnd::WindowProc(UINT, WPARAM, LPARAM)` | S | vtable +0xa0 | this | 12 | S30 W29 O32 F17 V2 M10 P8 A4 H6 | 27 | 1/27 | 1/27 | 2.5b |
-| 6375 | `5f461a9a` | `CWinApp::WinHelp(DWORD, UINT)` | S | CWinApp vtable +0xa0 | this | 8 | E1 | 20 | 19/432 | 449/8478 | 2.4b |
+| 6375 | `5f461a9a` | `CWinApp::WinHelp(DWORD, UINT)` | S | CWinApp vtable +0xa0 | this | 8 | E1 | 20 | 19/432 | 449/8478 | 2.4c |
 | 6376 | `5f46063c` | `CWnd::WinHelp(DWORD, UINT)` | S | CWnd vtable +0x74, WinHelpA | this | 8 | S30 W29 O32 F17 V2 M10 P8 A4 H6 | 81 | 64/1815 | 448/8458 | 2.5a |
 | 6379 | `5f4cd6e8` | `CWnd::wndTop (data)` | R | a CWnd in .data | data | | S2 | | | 0/0 | 2.8a |
 | 6453 | `5f411152` | `CWnd::OnDestroy()` | P | CWnd map, WM_DESTROY (0x2); deletes +0x38 | this | 0 | W1 | 14 | 11/304 | 27/438 | 2.5b |

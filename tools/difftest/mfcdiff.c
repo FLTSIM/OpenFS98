@@ -54,7 +54,7 @@ struct call_entry { const char *name; char kinds[8]; uint32_t values[7]; };    /
 
 /* what the stubs keep for one side, and what a scenario puts back */
 struct state {
-    uint32_t used, block_count, handle_count, tls_count, last_error, error_mode, atom_count, adjust_fdiv, tls[64];
+    uint32_t used, block_count, handle_count, tls_count, last_error, error_mode, atom_count, adjust_fdiv, thread, tls[2][64];    /* tls: of each thread */
     uint32_t handles[MAX_HANDLES];
     struct block blocks[MAX_BLOCKS];
     /* real windows: the HWND behind a handle, MFC's one hook and its window procedure, the parent and the CWnd of the scenario */
@@ -86,6 +86,10 @@ struct call {       /* offsets used by mfc_call below */
     /* a C++ throw: its magic, the address it threw, its ThrowInfo, and what World's record check makes of it */
     uint32_t magic, thrown, info, accepted, world_object;
     uint32_t fail_at;                   /* which malloc of the call returns 0; none */
+    uint32_t raw_object;                /* the record's second parameter as raised */
+    uint32_t bare;                      /* rethrows without object and ThrowInfo raised during the call */
+    uint32_t rethrown[4];               /* the last one as raised: its parameter count, then the three parameters */
+    uint32_t fail_import;               /* enum failing: the import whose next call fails */
 };
 
 static struct side s_sides[2];
@@ -333,6 +337,15 @@ static void note_message(const char *name, const char *kinds, ...)
 
 /* the C runtime */
 static uint32_t s_mallocs[2], s_failed[2], s_handler_ran[2], s_fail_at;
+enum failing { FAIL_NONE, FAIL_LOCAL_ALLOC, FAIL_LOCAL_REALLOC, FAIL_GLOBAL_ALLOC, FAIL_TLS_ALLOC };
+static uint32_t s_fail_import, s_version[2] = {0x05650004, 0x05650004};      /* Windows NT 4 */
+static int failing(enum failing which)
+{
+    if (s_fail_import != which)
+        return 0;
+    s_fail_import = FAIL_NONE;
+    return 1;
+}
 static uint32_t __cdecl stub_malloc(uint32_t n)
 {
     if (++s_mallocs[s_active] == s_fail_at) {
@@ -389,7 +402,11 @@ void stub_memmove(void);
 /* KERNEL32 */
 static uint32_t WINAPI stub_local_alloc(uint32_t flags, uint32_t n)
 {
-    uint32_t p = allocate(s_active, n, HEAP);
+    uint32_t p;
+
+    if (failing(FAIL_LOCAL_ALLOC))
+        return note("nnp", flags, n, 0);
+    p = allocate(s_active, n, HEAP);
 
     CHECK(!(flags & LMEM_MOVEABLE));    /* start-up asks for fixed memory only */
     if (flags & LMEM_ZEROINIT)
@@ -398,10 +415,13 @@ static uint32_t WINAPI stub_local_alloc(uint32_t flags, uint32_t n)
 }
 static uint32_t WINAPI stub_local_realloc(uint32_t p, uint32_t n, uint32_t flags)
 {
-    uint32_t q = allocate(s_active, n, HEAP);
+    uint32_t q;
     struct block *block = find_block(s_active, p);
 
     CHECK(block && block->live && flags == LMEM_MOVEABLE);
+    if (failing(FAIL_LOCAL_REALLOC))
+        return note("pnnp", p, n, flags, 0);
+    q = allocate(s_active, n, HEAP);
     memcpy((void *)q, (void *)p, block->size < n ? block->size : n);
     release(s_active, p);
     return note("pnnp", p, n, flags, q);
@@ -413,17 +433,48 @@ static uint32_t WINAPI stub_global_alloc(uint32_t flags, uint32_t n)
     uint32_t p, h;
 
     CHECK(flags & GMEM_MOVEABLE);
+    if (failing(FAIL_GLOBAL_ALLOC))
+        return note("nnp", flags, n, 0);
     h = allocate(s_active, 4, HEAP);
     p = *(uint32_t *)h = allocate(s_active, n, HEAP);
     if (flags & GMEM_ZEROINIT)
         memset((void *)p, 0, n);
     return note("nnp", flags, n, h);
 }
-static uint32_t WINAPI stub_global_lock(uint32_t h) { return note("pp", h, *(uint32_t *)h); }
+static uint32_t WINAPI stub_global_lock(uint32_t h) { return note("pp", h, h ? *(uint32_t *)h : 0); }
+static uint32_t WINAPI stub_global_handle(uint32_t p)     /* the live 4-byte block that holds the address */
+{
+    const struct state *state = &s_sides[s_active].state;
+    uint32_t i, h = 0;
+
+    for (i = 0; p && !h && i < state->block_count; i++)
+        if (state->blocks[i].live && state->blocks[i].size == 4 && *(uint32_t *)(s_sides[s_active].arena + state->blocks[i].offset) == p)
+            h = (uint32_t)s_sides[s_active].arena + state->blocks[i].offset;
+    return note("pp", p, h);
+}
+static uint32_t WINAPI stub_global_realloc(uint32_t h, uint32_t n, uint32_t flags)
+{
+    struct block *block = find_block(s_active, h), *data;
+    uint32_t q;
+
+    CHECK(block && block->live && flags & GMEM_MOVEABLE);
+    data = find_block(s_active, *(uint32_t *)h);
+    CHECK(data && data->live);
+    q = allocate(s_active, n, HEAP);
+    memcpy((void *)q, (void *)*(uint32_t *)h, data->size < n ? data->size : n);
+    release(s_active, *(uint32_t *)h);
+    *(uint32_t *)h = q;
+    return note("pnnp", h, n, flags, h);
+}
 static uint32_t WINAPI stub_global_unlock(uint32_t h) { return note("pn", h, 0); }
-static uint32_t WINAPI stub_tls_alloc(void) { CHECK(s_sides[s_active].state.tls_count < 64); return note("n", s_sides[s_active].state.tls_count++); }
-static uint32_t WINAPI stub_tls_get(uint32_t i) { CHECK(i < 64); s_sides[s_active].state.last_error = 0; return note("np", i, s_sides[s_active].state.tls[i]); }
-static uint32_t WINAPI stub_tls_set(uint32_t i, uint32_t v) { CHECK(i < 64); s_sides[s_active].state.tls[i] = v; return note("npn", i, v, 1); }
+static uint32_t WINAPI stub_tls_alloc(void)
+{
+    CHECK(s_sides[s_active].state.tls_count < 64);
+    return note("n", failing(FAIL_TLS_ALLOC) ? TLS_OUT_OF_INDEXES : s_sides[s_active].state.tls_count++);
+}
+static uint32_t *tls_slot(uint32_t i) { CHECK(i < 64); return &s_sides[s_active].state.tls[s_sides[s_active].state.thread][i]; }
+static uint32_t WINAPI stub_tls_get(uint32_t i) { s_sides[s_active].state.last_error = 0; return note("np", i, *tls_slot(i)); }
+static uint32_t WINAPI stub_tls_set(uint32_t i, uint32_t v) { *tls_slot(i) = v; return note("npn", i, v, 1); }
 /* a section is six dwords in the module's own data: only the count of entries is used */
 static void WINAPI stub_section_init(uint32_t *section) { memset(section, 0, 24); note("pv", U(section)); }
 static void WINAPI stub_section_enter(uint32_t *section) { section[2]++; note("pv", U(section)); }
@@ -471,7 +522,8 @@ static uint32_t WINAPI stub_error_mode(uint32_t mode)
     s_sides[s_active].state.error_mode = mode;
     return note("nn", mode, old);
 }
-static uint32_t WINAPI stub_version(void) { return note("n", 0x05650004); }                     /* Windows NT 4 */
+static uint32_t WINAPI stub_version(void) { return note("n", s_version[s_active]); }
+static uint32_t WINAPI stub_unhook_unreal(uint32_t hook) { return note("nn", hook, 1); }
 static uint32_t WINAPI stub_process_version(uint32_t process) { return note("nn", process, 0x00040000); }
 static uint32_t WINAPI stub_thread(void) { return note("n", 0xfffffffe); }
 static uint32_t WINAPI stub_thread_id(void) { return note("n", 0x44); }
@@ -758,7 +810,8 @@ static const struct stub s_stubs[] = {
     {"_mbclen", stub_mbclen}, {"_ismbcdigit", stub_ismbcdigit}, {"atoi", stub_atoi}, {"wcslen", stub_wcslen}, {"vsprintf", stub_vsprintf},
     {"IsBadReadPtr", stub_bad_read}, {"IsBadWritePtr", stub_bad_write},
     {"LocalAlloc", stub_local_alloc}, {"LocalFree", stub_local_free}, {"LocalReAlloc", stub_local_realloc}, {"GlobalAlloc", stub_global_alloc}, {"GlobalLock", stub_global_lock},
-    {"GlobalUnlock", stub_global_unlock}, {"TlsAlloc", stub_tls_alloc}, {"TlsGetValue", stub_tls_get}, {"TlsSetValue", stub_tls_set},
+    {"GlobalUnlock", stub_global_unlock}, {"GlobalHandle", stub_global_handle}, {"GlobalReAlloc", stub_global_realloc},
+    {"UnhookWindowsHookEx", stub_unhook_unreal}, {"TlsAlloc", stub_tls_alloc}, {"TlsGetValue", stub_tls_get}, {"TlsSetValue", stub_tls_set},
     {"InitializeCriticalSection", stub_section_init}, {"EnterCriticalSection", stub_section_enter}, {"LeaveCriticalSection", stub_section_leave},
     {"InterlockedIncrement", stub_increment}, {"InterlockedDecrement", stub_decrement}, {"lstrlenA", stub_lstrlen},
     {"lstrcatA", stub_lstrcat}, {"lstrcpyA", stub_lstrcpy}, {"lstrcpynA", stub_lstrcpyn}, {"FindResourceA", stub_find_resource}, {"LoadStringA", stub_load_string}, {"_strdup", stub_strdup}, {"GetSystemDirectoryA", stub_system_directory}, {"GetModuleFileNameA", stub_module_name}, {"LoadLibraryA", stub_load_library}, {"SetErrorMode", stub_error_mode},
@@ -816,7 +869,8 @@ static void replace_imports(HMODULE module, int k, int our_dll)
             }
             for (i = 0; i < sizeof s_pure / sizeof *s_pure && strcmp(name, s_pure[i]); i++)
                 ;
-            if (i < sizeof s_pure / sizeof *s_pure || !strcmp(name, "_CxxThrowException"))
+            if (i < sizeof s_pure / sizeof *s_pure || !strcmp(name, "_CxxThrowException")
+                || !strcmp(name, "RaiseException"))      /* imported by a break alone, to raise a record of its own */
                 continue;
             for (i = 0; our_dll && i < sizeof s_ours_own / sizeof *s_ours_own && strcmp(name, s_ours_own[i]); i++)
                 ;
@@ -890,6 +944,8 @@ static void CALLBACK loaded(ULONG reason, const struct load_note *what, void *co
         replace_imports(what->module, OURS, 1);
 }
 
+static LONG CALLBACK count_rethrows(EXCEPTION_POINTERS *what);
+
 static void load(void)
 {
     typedef LONG (WINAPI *register_function)(ULONG, void *, void *, void **);
@@ -898,7 +954,7 @@ static void load(void)
     DWORD old;
     int k;
 
-    CHECK(register_note && !register_note(0, (void *)loaded, NULL, &cookie));
+    CHECK(register_note && !register_note(0, (void *)loaded, NULL, &cookie) && AddVectoredExceptionHandler(1, count_rethrows));
     for (k = 0; k < 2; k++) {           /* addresses whose bytes are not text */
         s_sides[k].arena = VirtualAlloc((void *)(k == RETAIL ? 0x0a000000 : 0x0b000000), ARENA_SIZE + PAGE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         CHECK(s_sides[k].arena && VirtualProtect(s_sides[k].arena + ARENA_SIZE, PAGE, PAGE_NOACCESS, &old));
@@ -1106,9 +1162,10 @@ static void compare_state(void)
     if (s_real && (!same_value(r->hook, o->hook, AS_HANDLE) || !same_value(r->hook_procedure, o->hook_procedure, BY_MEANING)
                    || !same_value(r->procedure, o->procedure, BY_MEANING)))
         differ(STATE, "the hook or the window procedure");
-    for (i = 0; i < 64; i++)
-        if (!same_value(r->tls[i], o->tls[i], BY_MEANING))
-            differ(STATE, "thread slot %lu: %s != %s", (unsigned long)i, text_of(RETAIL, r->tls[i], BY_MEANING), text_of(OURS, o->tls[i], BY_MEANING));
+    for (i = 0; i < 128; i++)
+        if (!same_value((&r->tls[0][0])[i], (&o->tls[0][0])[i], BY_MEANING))
+            differ(STATE, "thread %lu slot %lu: %s != %s", (unsigned long)i / 64, (unsigned long)i % 64, text_of(RETAIL, (&r->tls[0][0])[i], BY_MEANING),
+                   text_of(OURS, (&o->tls[0][0])[i], BY_MEANING));
 }
 
 /* --- one call, its registers and its faults --- */
@@ -1119,6 +1176,20 @@ static void compare_state(void)
 void mfc_call(struct call *call) __asm__("_mfc_call");
 struct call *s_call __asm__("_s_call");
 struct call *s_call;
+
+/* A runtime puts the caught record back before a handler outside its catch block sees a bare rethrow, so it is seen as raised here */
+static LONG CALLBACK count_rethrows(EXCEPTION_POINTERS *what)
+{
+    const EXCEPTION_RECORD *record = what->ExceptionRecord;
+
+    if (s_call && record->ExceptionCode == CPP_THROW && record->NumberParameters >= 3 && !record->ExceptionInformation[1]
+        && !record->ExceptionInformation[2]) {
+        s_call->bare++;
+        s_call->rethrown[0] = record->NumberParameters;
+        memcpy(s_call->rethrown + 1, record->ExceptionInformation, 3 * sizeof *s_call->rethrown);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
 
 /* the frame that catches is at saved_esp; an address no handler below it took is an outcome */
 static EXCEPTION_DISPOSITION __cdecl __attribute__((used)) call_fault(EXCEPTION_RECORD *record, void *frame, CONTEXT *context, void *dispatcher) __asm__("_call_fault");
@@ -1136,11 +1207,15 @@ static EXCEPTION_DISPOSITION __cdecl call_fault(EXCEPTION_RECORD *record, void *
     if (record->ExceptionCode == CPP_THROW && record->NumberParameters >= 3) {
         void *object = NULL;
 
+        /* the three raw parameters first: a bare rethrow has neither object nor ThrowInfo to read */
         s_call->magic = *record->ExceptionInformation;
-        s_call->thrown = *(uint32_t *)record->ExceptionInformation[1];
+        s_call->raw_object = record->ExceptionInformation[1];
         s_call->info = record->ExceptionInformation[2];
-        s_call->accepted = world_exception_pointer(record, &object);
-        s_call->world_object = U(object);
+        if (s_call->info) {
+            s_call->thrown = *(uint32_t *)s_call->raw_object;
+            s_call->accepted = world_exception_pointer(record, &object);
+            s_call->world_object = U(object);
+        }
     }
     RtlUnwind(frame, NULL, record, NULL);
     __asm__ volatile("jmp _mfc_call_return");
@@ -1177,6 +1252,7 @@ struct op {
     uint32_t internal;                  /* or an internal function, by its ordinal or, without one, its offset */
     void (*seen)(const struct call *call);      /* what retail must have done; such a row's blocks stay, live or not */
     uint8_t pointers;                   /* the blocks the call makes hold addresses */
+    uint8_t raw_throw;                  /* a throw is compared as raised: it need not pass World's check */
 };
 
 static uint32_t s_held[2][2], s_held_count[2];          /* the string data the fixture made */
@@ -1334,8 +1410,10 @@ static void window(int k, struct call *call)            /* one, the same again, 
     call->arguments[0] = s_step == 3 ? 0 : window_handle(k, s_step == 2 ? second : first);
 }
 
+static uint32_t internal_function(uint32_t ordinal, int k);
 #include "mfcdiff_23a.inc"
 #include "mfcdiff_23b.inc"
+#include "mfcdiff_24a.inc"
 
 static const struct op s_ops[] = {
     {"#540 CString()", 540, 0, 'p', 0, SELF, string_new, 1, {0}, NULL, NULL},
@@ -1351,7 +1429,8 @@ static const struct op s_ops[] = {
     {"#4083 IsKindOf", 4083, 4, 'n', 0, 0, object_and_class, 1, {0}, NULL, NULL},
     {"#2864 CWnd::FromHandle", 2864, 4, 'p', 0, 0, window, 4, {5, 5, 6, 6}, NULL, NULL},
     ROWS_23A,
-    ROWS_23B
+    ROWS_23B,
+    ROWS_24A
 };
 #define BASE_OPS 12u
 #define OPS (sizeof s_ops / sizeof *s_ops)
@@ -1474,7 +1553,7 @@ static const uint8_t s_real_expected[] = {6, 1};
 _Static_assert(sizeof s_real_ops / sizeof *s_real_ops == sizeof s_real_expected, "an operation without its expected count");
 
 /* comparisons for each seed and order, written down apart from the rows above, whose `steps` drives the loop */
-static const uint8_t s_expected[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 4, EXPECTED_23A, EXPECTED_23B};
+static const uint8_t s_expected[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 4, EXPECTED_23A, EXPECTED_23B, EXPECTED_24A};
 _Static_assert(OPS == sizeof s_expected, "an operation without its expected count");
 
 /* handles that a call puts into its own allocations: the step that makes the allocation, its number since start-up, the offset */
@@ -1609,6 +1688,10 @@ static void compare_throw(const struct call *r, const struct call *o)
     digest(r->magic);
     if (r->magic != o->magic)
         differ(THROW, "magic %#lx != %#lx", (unsigned long)r->magic, (unsigned long)o->magic);
+    if (!r->info || !o->info) {
+        differ(THROW, "ThrowInfo %#lx != %#lx", (unsigned long)r->info, (unsigned long)o->info);
+        return;
+    }
     if (!same_value(r->thrown, o->thrown, BY_MEANING))
         differ(THROW, "thrown %s != %s", text_of(RETAIL, r->thrown, BY_MEANING), text_of(OURS, o->thrown, BY_MEANING));
     CHECK(r->accepted && r->world_object == r->thrown);        /* retail's passes World's record check */
@@ -1641,6 +1724,17 @@ static void compare_throw(const struct call *r, const struct call *o)
         if (!same_value(((const uint32_t *)r->thrown)[i / 4], ((const uint32_t *)o->thrown)[i / 4], BY_MEANING))
             differ(THROW, "thrown object +%#lx: %s != %s", (unsigned long)i, text_of(RETAIL, ((const uint32_t *)r->thrown)[i / 4], BY_MEANING),
                    text_of(OURS, ((const uint32_t *)o->thrown)[i / 4], BY_MEANING));
+}
+
+/* the record's three parameters and what the object pointer leads to */
+static void compare_raw_throw(const struct call *r, const struct call *o)
+{
+    digest(r->magic);
+    if (r->magic != o->magic || !same_value(r->raw_object, o->raw_object, BY_MEANING) || !same_value(r->info, o->info, BY_MEANING)
+        || r->accepted != o->accepted || !same_value(r->thrown, o->thrown, BY_MEANING))
+        differ(THROW, "record {%#lx, %#lx, %#lx} payload %#lx != {%#lx, %#lx, %#lx} payload %#lx", (unsigned long)r->magic,
+               (unsigned long)r->raw_object, (unsigned long)r->info, (unsigned long)r->thrown, (unsigned long)o->magic, (unsigned long)o->raw_object,
+               (unsigned long)o->info, (unsigned long)o->thrown);
 }
 
 /* an internal of retail's is at its place in the image; ours is in the count build's table */
@@ -1683,8 +1777,11 @@ static void run_side(const struct op *op, int k, struct call *call)
     block_count = s_sides[k].state.block_count;
     s_mallocs[k] = s_failed[k] = s_handler_ran[k] = 0;
     s_fail_at = call->fail_at;
+    s_fail_import = call->fail_import;
     mfc_call(call);
     s_fail_at = 0;
+    CHECK(!call->fail_import || !s_fail_import);      /* the failing import was called */
+    s_fail_import = FAIL_NONE;
     for (i = 0; k == OURS && i < sizeof s_internal_ran; i++)      /* reached: ours was called */
         s_internal_ran[i] |= op->internal == s_internal_offsets[i].ordinal;
     if (s_real)
@@ -1826,9 +1923,19 @@ static uint32_t compare_step(const struct op *op, int first, uint32_t random)
         differ(ABI, "registers %#lx (1 esp, 2 ebx, 4 esi, 8 edi, 0x10 ebp, 0x20 direction flag)", (unsigned long)wrong_registers(op, o));
     digest(r->fault);
     digest(r->access);
+    digest(r->bare);
+    if (r->bare != o->bare)
+        differ(THROW, "%lu bare rethrows != %lu", (unsigned long)r->bare, (unsigned long)o->bare);
+    for (k = 0; k < 4; k++) {
+        digest(r->rethrown[k]);
+        if (r->rethrown[k] != o->rethrown[k])
+            differ(THROW, "bare rethrow word %d: %#lx != %#lx", k, (unsigned long)r->rethrown[k], (unsigned long)o->rethrown[k]);
+    }
     if (r->fault == CPP_THROW || o->fault == CPP_THROW) {
         if (r->fault != o->fault)
             differ(THROW, "%lx != %lx", (unsigned long)r->fault, (unsigned long)o->fault);
+        else if (op->raw_throw)
+            compare_raw_throw(r, o);
         else
             compare_throw(r, o);
     } else if (r->fault != o->fault || r->access != o->access || !same_value(r->address, o->address, BY_MEANING))
@@ -1909,7 +2016,7 @@ static void controls(void)
     CHECK(!same_value(r->state.handles[1], r->state.handles[1], AS_HANDLE) && !same_value(r->state.handles[1], o->state.handles[1], BY_MEANING));
     /* a write into the side that does not run: its .data, an allocation, its thread slots */
     for (i = 0; i < 3; i++) {
-        uint8_t *place = i == 0 ? (uint8_t *)r->data + 0x40 : i == 1 ? (uint8_t *)block_r : (uint8_t *)&r->state.tls[1];
+        uint8_t *place = i == 0 ? (uint8_t *)r->data + 0x40 : i == 1 ? (uint8_t *)block_r : (uint8_t *)&r->state.tls[0][1];
         take(&shot, RETAIL);
         CHECK(unchanged(&shot, RETAIL));
         *place ^= 1;
@@ -1925,7 +2032,8 @@ static void controls(void)
 /* the finished slices' ordinals, as the specs name them: not the DLL's own list, which could lose one with its export */
 static const uint16_t s_must_be_ours[] = {535, 537, 540, 800, 823, 825, 858, 860, 924, 925, 939, 940, 941, 1187, 2614, 2763, 2764, 2784,
                                           2817, 2818, 2915, 4129, 4160, 4277, 4278, 4317, 5572, 5710,
-                                          350, 414, 559, 713, 812, 3663, 4083, 5651, 5859, 5862, 6141, 6144};
+                                          350, 414, 559, 713, 812, 3663, 4083, 5651, 5859, 5862, 6141, 6144,
+                                          1168};
 
 static int in_our_code(uint32_t address)
 {

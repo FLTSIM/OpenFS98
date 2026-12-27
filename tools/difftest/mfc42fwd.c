@@ -8,7 +8,7 @@
 
 #define THISCALL __attribute__((thiscall))
 #define ORDINALS 240
-#define OURS 40                 /* the ordinals of the finished slices, 2.3a's and 2.3b's */
+#define OURS 41                 /* the ordinals of the finished slices: 2.3a, 2.3b and 2.4a */
 #define THROW_MSVC 0xe06d7363u
 
 static HMODULE s_ours, s_cd;
@@ -49,7 +49,7 @@ static void check_addresses(void)
         }
     printf("      %lu ordinals: %lu the CD copy's, %lu ours, %lu neither\n", (unsigned long)count, (unsigned long)(count - ours - wrong),
            (unsigned long)ours, (unsigned long)wrong);
-    check(count == ORDINALS && ours == OURS && !wrong, "200 addresses, data included, are the CD copy's and 40 are ours");
+    check(count == ORDINALS && ours == OURS && !wrong, "199 addresses, data included, are the CD copy's and 41 are ours");
     check(!ordinal(s_ours, 257) && ordinal(s_cd, 257), "an ordinal FS98 does not import is absent");
 }
 

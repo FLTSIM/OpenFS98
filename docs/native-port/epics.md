@@ -331,21 +331,25 @@ So that every later slice has ground truth.
 **And** MFC throws produce MSVC C++ exceptions (code `0xe06d7363`, ThrowInfo and CatchableType records naming `.PAVCException@@`), since World catches `CException*` by walking them
 **And** `fs98mfc` objects use arena addresses, an explicit `this` and handle vtables (AD-25)
 
-**Slices (2026-12-22):** Stories 2.3 to 2.8 are done in two slices each. One slice owns each function ordinal and each internal function (`mfc42-map.md` and `inventory-2-8.md` of Story 2.1's trace; Story 2.3's 111 by `docs/implementation/inventory-2-3.md`, 2026-12-26). Estimates:
+**Slices (2026-12-22; Story 2.4 in four since 2026-12-26):** Stories 2.3 and 2.5 to 2.8 are done in two slices each, Story 2.4 in four. One slice owns each function ordinal and each internal function (`mfc42-map.md` and `inventory-2-8.md` of Story 2.1's trace; Story 2.3's 111 by `docs/implementation/inventory-2-3.md`, and Story 2.4's by `inventory-2-4.md`, both 2026-12-26). Estimates:
 
 | Slice | Content | Ordinals | Internal functions | Instructions |
 |---|---|---|---|---|
 | 2.3a | CString, new and delete, CRect | 28 | 29 | 1,343 |
 | 2.3b | CObject, collections, CException | 12 | 28 | 543 |
-| 2.4a | state accessors, extension-DLL init, AfxMessageBox, CCmdTarget | 22 | 137 | 2,022 |
-| 2.4b | CWinApp, CWinThread, the message pump | 21 | 156 | 3,727 |
-| 2.5a | CWnd: handle maps, attach and detach, plain wrappers | 26 | 31 | 903 |
-| 2.5b | CWnd: creation, window procedure, message search, notifications | 24 | 87 | 3,228 |
+| 2.4a | thread-local storage, locks, module, thread and module-thread state | 1 | 87 | 1,288 |
+| 2.4b | extension-DLL init, CCmdTarget, class list, AfxMessageBox | 21 | 41 | 792 |
+| 2.4c | CWinApp and CWinThread objects, AfxWinInit and AfxWinTerm, the message-filter hook | 14 | 42 | 1,241 |
+| 2.4d | the message pump | 7 | 26 | 1,186 |
+| 2.5a | CWnd: handle maps, attach and detach, plain wrappers, temporary objects | 26 | 103 | 1,660 |
+| 2.5b | CWnd: creation, window procedure, message search, notifications | 24 | 108 | 3,769 |
 | 2.6a | CDialog, DDX and DDV | 20 | 72 | 2,340 |
 | 2.6b | controls | 39 | 91 | 1,585 |
 | 2.7a | CDC and GDI objects | 34 | 54 | 1,196 |
 | 2.7b | CFile, CFileException | 5 | 59 | 1,147 |
-| 2.8a | the nine data exports; what only they or `Serialize` reach; start-up and tables are extra | 9 data | 77 | 2,232 |
+| 2.8a | the nine data exports; what only they or `Serialize` reach; start-up and tables are extra | 9 data | 81 | 2,236 |
+
+2.5b will need a split before it is implemented.
 
 **All ordinals:** where Stories 2.3 to 2.7 say "each ordinal in the slice", it means function ordinals. The nine data exports (#1795, #1816, #1829, #1871, #4225, #4234, #4274, #4275, #6379) stay forwards until 2.8.
 

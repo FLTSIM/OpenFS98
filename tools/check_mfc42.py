@@ -21,15 +21,18 @@ RETAIL = ["orig/FLTSIM98.EXE", "orig/SIMSUI.DLL"] + ["orig/English/%s" % n for n
 CD, DOC, DEF = "cd/mfc42.dll", "docs/modules/mfc42.md", "src/platform/mfc/mfc42.def"
 PRIVATE = "src/platform/mfc/mfc_private.h"
 SOURCES = ["src/platform/mfc/%s.c" % n for n in ("mfc42", "mfc_private", "mfc_memory", "mfc_cstring",
-                                               "mfc_object", "mfc_array", "mfc_exception", "mfc_exports", "mfc_reach")]
-DONE = ["2.3a", "2.3b"]                 # the slices whose ordinals are ours
+                                               "mfc_object", "mfc_array", "mfc_exception", "mfc_tls", "mfc_state", "mfc_exports", "mfc_reach")]
+DONE = ["2.3a", "2.3b", "2.4a"]                 # the slices whose ordinals are ours
 ALLOWED = {
     "MFC42CD.DLL": {1168, 1200},
     "msvcrt.dll": {"malloc", "free", "memcpy", "memset", "vsprintf", "atoi", "_ismbcdigit", "_mbclen", "_mbsinc", "_mbschr", "_mbsstr",
-                   "_mbspbrk", "wcslen"},
+                   "_mbspbrk", "wcslen", "_CxxThrowException", "__CxxFrameHandler"},
     "KERNEL32.dll": {"InterlockedIncrement", "InterlockedDecrement", "lstrlenA", "FindResourceA", "IsBadReadPtr", "IsBadWritePtr",
-                     "GetModuleHandleA", "GetModuleFileNameA", "CreateFileA", "ReadFile", "CloseHandle"},   # the last five: the load check
-    "USER32.dll": {"LoadStringA"}}
+                     "GetModuleHandleA", "GetModuleFileNameA", "CreateFileA", "ReadFile", "CloseHandle",   # the last five: the load check
+                     "LocalAlloc", "LocalFree", "LocalReAlloc", "GlobalAlloc", "GlobalReAlloc", "GlobalHandle", "GlobalLock", "GlobalUnlock",
+                     "TlsAlloc", "TlsGetValue", "TlsSetValue", "InitializeCriticalSection", "EnterCriticalSection", "LeaveCriticalSection",
+                     "GetVersion"},
+    "USER32.dll": {"LoadStringA", "UnhookWindowsHookEx"}}
 COUNT, BASE = 240, 0x5f300000
 
 
@@ -284,7 +287,7 @@ def self_test():
     with tempfile.TemporaryDirectory() as d:     # the private table's owner rule
         dll, _ = build(d, lambda s: s)
         table = open(os.path.join(ROOT, PRIVATE)).read()
-        errs = check(dll, private=table.replace('X(FUNCTION, lock, 0x1271, "2.4a")', 'X(FUNCTION, lock, 0x1271, "2.3a")'))
+        errs = check(dll, private=table.replace('    X(STORAGE, empty_data', '    X(FUNCTION, lock, 0x1271, "2.3a") X(STORAGE, empty_data'))
         assert errs == ["private function lock: its owner 2.3a is done"], errs
         print("a private row whose owner is done:", errs[0])
     with tempfile.TemporaryDirectory() as d:     # images no loader would run

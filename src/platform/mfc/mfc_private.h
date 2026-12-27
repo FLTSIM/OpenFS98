@@ -9,9 +9,6 @@
 #include "fs98mfc_layout.h"
 
 #define FS98MFC_PRIVATE_TABLE(X) \
-    X(FUNCTION, thread_state, 0x10fd, "2.4a")   /* #1169, cdecl; the state exists from start-up on */ \
-    X(FUNCTION, lock, 0x1271, "2.4a")           /* #1196, stdcall, the lock's number */ \
-    X(FUNCTION, unlock, 0x12e2, "2.4a")         /* #1569, stdcall, the lock's number */ \
     X(STORAGE, empty_data, 0xc86c0, "2.8b")     /* holds the address of the empty string's header */ \
     X(STORAGE, empty_string, 0xc86c4, "2.8b")   /* the empty CString */ \
     X(STORAGE, empty_text, 0xcbe90, "2.8b")     /* the empty C text */ \
@@ -22,18 +19,40 @@
     X(STORAGE, obarray_vtable, 0x985f4, "2.8a") \
     X(STORAGE, obarray_class, 0xc8440, "2.8a") \
     X(STORAGE, uintarray_vtable, 0x9865c, "2.8a") \
-    X(STORAGE, uintarray_class, 0x98630, "2.8a")
+    X(STORAGE, uintarray_class, 0x98630, "2.8a") \
+    X(STORAGE, memory_object, 0xcbd38, "2.8b")   /* the memory exception #1265 throws */ \
+    X(STORAGE, thread_state_slot, 0xcbe98, "2.8b")   /* the slot numbers of the two states (Story 2.4a) */ \
+    X(STORAGE, module_state_slot, 0xcbe9c, "2.8b") \
+    X(STORAGE, slot_data_pointer, 0xcbea0, "2.8b")   /* the slot data, once constructed at slot_data */ \
+    X(STORAGE, slot_data, 0xcbea8, "2.8b") \
+    X(STORAGE, locks_started, 0xcda40, "2.8b") \
+    X(STORAGE, lock_sections, 0xcda48, "2.8b")   /* 17 critical sections */ \
+    X(STORAGE, no_locks, 0xcdbe0, "2.8b")   /* set on Win32s alone */ \
+    X(STORAGE, lock_guard, 0xcdbe8, "2.8b") \
+    X(STORAGE, lock_ready, 0xcdc00, "2.8b") \
+    X(STORAGE, ptrlist_class, 0x986b8, "2.8a")   /* the vtables, class records and code the states of 2.4a store */ \
+    X(STORAGE, ptrlist_vtable, 0x986e4, "2.8a") \
+    X(STORAGE, map_class, 0x98720, "2.8a") \
+    X(STORAGE, map_vtable, 0x9874c, "2.8a") \
+    X(STORAGE, thread_state_vtable, 0x988ac, "2.8a") \
+    X(STORAGE, notrack_vtable, 0x988b4, "2.8a") \
+    X(STORAGE, base_module_state_vtable, 0x988bc, "2.8a") \
+    X(STORAGE, module_thread_state_vtable, 0x988c4, "2.8a") \
+    X(STORAGE, module_state_vtable, 0x988cc, "2.8a") \
+    X(STORAGE, thread_data_vtable, 0x988d4, "2.8a") \
+    X(STORAGE, memory_throw_info, 0xafcf0, "2.8a") \
+    X(STORAGE, new_handler, 0x5efea, "2.8a")   /* #1201 */ \
+    X(STORAGE, window_procedure, 0x21cf, "2.8a")   /* #1579 */
 
 #define FS98MFC_PRIVATE_ENUM(kind, name, offset, owner) FS98MFC_PRIVATE_##name = offset,
 enum { FS98MFC_PRIVATE_TABLE(FS98MFC_PRIVATE_ENUM) };
 _Static_assert((int)FS98MFC_PRIVATE_empty_data == FS98MFC_CD_EMPTY_DATA && (int)FS98MFC_PRIVATE_empty_string == FS98MFC_CD_EMPTY_STRING
                && (int)FS98MFC_PRIVATE_empty_text == FS98MFC_CD_EMPTY_TEXT, "the table and the layouts name the same places");
 
-typedef fs98_addr mfc_thread_state_fn(void);
-typedef void __stdcall mfc_lock_fn(uint32_t number);
-
 extern fs98_addr fs98mfc_cd;    /* the CD copy's base, set once at load */
 
 int fs98mfc_private_load(void); /* 0: MFC42CD.DLL is not the file the table was read from */
+
+#define FS98MFC_CD(name) (fs98mfc_cd + FS98MFC_PRIVATE_##name)
 
 #endif

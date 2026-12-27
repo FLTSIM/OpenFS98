@@ -599,6 +599,7 @@ All in `src/multip/`; the offsets are `.text` offsets ([multip.md](modules/multi
 | --- | --- | --- | --- | --- |
 | MFC-1 | #535 `CString(const CString &)`, `0x5f41b73f`; `src/platform/mfc/mfc_cstring.c` | A locked source is copied up to its first NUL, not by its length (#858 copies the length). | A locked string with a NUL inside. | Copy by length. |
 | MFC-2 | #2827, FormatV's length estimate, `0x5f401dfe`; `src/platform/mfc/mfc_cstring.c` | `%e` `%f` `%g` `%G` count 128 bytes, so a large one overruns the block. `%E` is not counted and its argument is not stepped over, so a later `%s` takes the double's words as a pointer. A precision limits the count of a character or string even below its width. A lone `%` at the end walks past the terminator. | A large number, `%E`, a precision smaller than the width, or a trailing `%`. | Measure with `_vsnprintf`. |
+| MFC-3 | #6184, a thread's slot value, `0x5f4095d9`; `src/platform/mfc/mfc_tls.c` | With a record already there, a null value for a slot at or past the record's count is stored without growing the array: it is written past it. | A thread that sets a null value for a slot newer than its record. | Grow first, or store nothing. |
 
 ## Modules with nothing to list
 

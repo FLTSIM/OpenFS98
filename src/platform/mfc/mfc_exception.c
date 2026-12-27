@@ -8,6 +8,7 @@
 #include "mfc_memory.h"
 #include "mfc_object.h"
 #include "mfc_private.h"
+#include "mfc_state.h"
 #ifdef FS98_RETAIL_ABI
 #include "../../world/world_unwind.h"
 #endif
@@ -17,7 +18,6 @@
 typedef int __attribute__((thiscall)) error_message_fn(fs98_addr self, fs98_addr text, uint32_t room, fs98_addr help);
 typedef int __attribute__((thiscall)) message_box_fn(fs98_addr self, fs98_addr text, uint32_t type, uint32_t help);
 
-extern __declspec(dllimport) fs98_addr __stdcall fs98_mfc42cd_anchor(void);   /* #1168, AfxGetModuleState */
 extern __declspec(dllimport) int __stdcall fs98_mfc42cd_1200(fs98_addr text, uint32_t type, uint32_t help);   /* AfxMessageBox */
 
 fs98_addr fs98mfc_350_exception(fs98_addr self)    /* 5f4154f0: the dword at +4 is MFC's m_bAutoDelete */
@@ -87,7 +87,7 @@ __attribute__((noinline)) int fs98mfc_1199_message_box(uint32_t id, uint32_t typ
     fs98mfc_4160_load_string(t, id);
     if (help == 0xffffffffu)
         help = id;
-    app = M32(fs98_mfc42cd_anchor() + offsetof(struct fs98mfc_module_state, app));
+    app = M32(fs98mfc_1168_module_state() + offsetof(struct fs98mfc_module_state, app));
     result = fs98_call(M32(M32(app) + FS98MFC_WIN_APP_DO_MESSAGE_BOX), message_box_fn)(app, frame.temp, type, help);
 #ifdef FS98_RETAIL_ABI
     world_unwind_leave(&frame.unwind);

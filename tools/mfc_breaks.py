@@ -152,7 +152,7 @@ SOURCE_BREAKS = [
     ('4317-no-swap', 'mfc_memory.c', ('fs98mfc_4317_normalize_rect', 'M32(self) = high;', ''), ('#4317 NormalizeRect', 'object')),
     ('5572-no-terminator', 'mfc_cstring.c', ('fs98mfc_5572_release_buffer', 'M8(M32(self) + length) = 0;', ''), ('#5572 ReleaseBuffer', 'heap')),
     ('5710-wrong-start', 'mfc_cstring.c', ('fs98mfc_5710_right', 'count, LENGTH(M32(self)) - count', 'count, LENGTH(M32(self)) - count - (count < (int32_t)LENGTH(M32(self)))'), ('#5710 Right', 'heap')),
-    ('missing-lock', 'mfc_cstring.c', ('fs98mfc_1194_load_string', 'fs98_call(fs98mfc_cd + FS98MFC_PRIVATE_lock, mfc_lock_fn)(0);\n    for (library = MODULE_STATE(libraries); library; library = LIBRARY(next))\n        if (!LIBRARY', 'for (library = MODULE_STATE(libraries); library; library = LIBRARY(next))\n        if (!LIBRARY'), ('#4160 LoadString', 'calls')),
+    ('missing-lock', 'mfc_cstring.c', ('fs98mfc_1194_load_string', 'fs98mfc_1196_lock(0);\n    for (library = MODULE_STATE(libraries); library; library = LIBRARY(next))\n        if (!LIBRARY', 'for (library = MODULE_STATE(libraries); library; library = LIBRARY(next))\n        if (!LIBRARY'), ('#4160 LoadString', 'calls')),
     ('format-estimate', 'mfc_cstring.c', ('fs98mfc_2827_format_v', 'item = 2;', 'item = 3;'), ('internal #2827', 'heap')),
     # Story 2.3b
     ('350-field', 'mfc_exception.c', ('fs98mfc_350_exception', 'M32(self + 4) = 1;', 'M32(self + 4) = 0;'), ('#350 CException()', 'object')),
@@ -179,6 +179,29 @@ SOURCE_BREAKS = [
     ('size-missing-free', 'mfc_array.c', ('set_size', 'fs98mfc_825_delete(ARRAY(self, data));\n        ARRAY(self, data) = data;', 'ARRAY(self, data) = data;'), ('#6141 past room, default', 'heap')),
     ('size-grow-by-late', 'mfc_array.c', ('set_size', 'max = size;\n        data = fs98mfc_823_new((uint32_t)max << 2);', 'max = size;\n        step = ARRAY(self, grow); ARRAY(self, grow) = 0; data = fs98mfc_823_new((uint32_t)max << 2); ARRAY(self, grow) = step;'), ('#6141 no memory, grow, given', 'object')),
     ('vector-destroy-order', 'mfc_array.c', ('delete_arrays', 'for (n = M32(self - 4); --n >= 0;)\n            one(self + (uint32_t)n * sizeof(struct fs98mfc_array));', 'for (n = 0; n < (int32_t)M32(self - 4); n++)\n            one(self + (uint32_t)n * sizeof(struct fs98mfc_array));'), ('internal 48e0e7 array', 'calls')),
+    # Story 2.4a
+    ('271-handler-offset', 'mfc_state.c', ('fs98mfc_271_module_thread_state', 'FIELD(self, module_thread_state, new_handler) =', 'M32(self + 0x2c) ='), ('internal #271', 'heap')),
+    ('1243-wrong-offset', 'mfc_state.c', ('fs98mfc_1243_set_module_state', 'FIELD(thread, thread_state, module_state) = state;', 'M32(thread + 8) = state;'), ('internal #1243', 'state')),
+    ('1176-own-slot', 'mfc_state.c', ('fs98mfc_1176_thread_state', 'return ', 'static uint32_t own; return fs98mfc_3030_thread_local(fs98_handle(&own), fs98mfc_2202_create_thread_state); return '), ('internal #1176 takes its slot', 'state')),
+    ('1196-other-lock', 'mfc_tls.c', ('fs98mfc_1196_lock', 'EnterCriticalSection(section(FS98MFC_CD(lock_sections) + number * LOCK_COUNT_BYTES));\n}', 'EnterCriticalSection(section(FS98MFC_CD(lock_sections) + (number ^ 1) * LOCK_COUNT_BYTES));\n}'), ('internal #1196 again', 'calls')),
+    ('2854-no-lock', 'mfc_tls.c', ('fs98mfc_2854_free_slot_values', 'EnterCriticalSection(lock);', ''), ('internal #2854', 'calls')),
+    ('1599-no-release', 'mfc_tls.c', ('fs98mfc_1599_alloc_slot', 'slot_rover) = slot + 1;\n    LeaveCriticalSection(lock);', 'slot_rover) = slot + 1;'), ('internal #1599 next slot', 'calls')),
+    ('1599-grow-step', 'mfc_tls.c', ('fs98mfc_1599_alloc_slot', 'allocated += 0x20;', 'allocated += 0x21;'), ('internal #1599 grows', 'calls')),
+    ('1599-flag', 'mfc_tls.c', ('fs98mfc_1599_alloc_slot', 'GlobalAlloc(GMEM_MOVEABLE | GMEM_SHARE', 'GlobalAlloc(GMEM_MOVEABLE'), ('internal #1599 first block', 'calls')),
+    ('824-flag', 'mfc_tls.c', ('fs98mfc_824_alloc_zeroed', 'LPTR', 'LMEM_FIXED'), ('internal #824', 'calls')),
+    ('2202-size', 'mfc_state.c', ('fs98mfc_2202_create_thread_state', 'sizeof(struct fs98mfc_thread_state)', 'sizeof(struct fs98mfc_thread_state) + 4'), ('internal #2202', 'calls')),
+    ('2188-own-procedure', 'mfc_state.c', ('fs98mfc_2188_create_module_state', 'FS98MFC_CD(window_procedure)', 'fs98_handle((void *)fs98mfc_2188_create_module_state)'), ('internal #2188', 'heap')),
+    ('271-own-handler', 'mfc_state.c', ('fs98mfc_271_module_thread_state', 'FS98MFC_CD(new_handler)', 'fs98_handle((void *)fs98mfc_1201_new_handler)'), ('internal #2204', 'heap')),
+    ('3028-lost-unlock', 'mfc_tls.c', (None, '"5:  pushl $0x10\\n    call _fs98mfc_1569_unlock@4\\n', '"5:  '), ('internal #3028 CException', 'calls')),
+    ('3030-zero-not-stored', 'mfc_tls.c', ('fs98mfc_3030_thread_local', 'fs98mfc_6184_set_value(SLOT_DATA, M32(holder), value);', 'if (value) fs98mfc_6184_set_value(SLOT_DATA, M32(holder), value);'), ('internal #3030 zero past the count', 'heap')),
+    ('6184-mfc3-fixed', 'mfc_tls.c', ('fs98mfc_6184_set_value', 'M32(FIELD(data, thread_data, values) + slot * 4) = value;', 'if (slot < (int32_t)FIELD(data, thread_data, count)) M32(FIELD(data, thread_data, values) + slot * 4) = value;'), ('internal #6184 null past the count (MFC-3)', 'heap')),
+    ('1118-win32s-bound', 'mfc_tls.c', ('fs98mfc_1118_init_locks', '< 4', '< 3'), ('internal #1118 Win32s', 'state')),
+    ('595-no-cleanup', 'mfc_state.c', ('clean_thread_state', 'M32(((struct cleanups *)frame)->self) = FS98MFC_CD(notrack_vtable);', '(void)frame;'), ('internal #595 throwing tooltip', 'heap')),
+    ('600-no-cleanup', 'mfc_state.c', ('clean_module_state', 'fs98mfc_805_holder_destroy(cleanups->self + OFFSET(module_state, thread_state_slot));', ';'), ('internal #600 throwing delete', 'calls')),
+    ('601-no-cleanup', 'mfc_state.c', ('clean_module_thread_state', 'fs98mfc_773_list_destroy(self + OFFSET(module_thread_state, tooltip_list));', ';'), ('internal #601 throwing delete', 'calls')),
+    ('13ae3-no-cleanup', 'mfc_state.c', ('clean_handle_map', 'fs98mfc_696_map_destroy(cleanups->self + MAP_SIZE);', ';'), ('internal 413ae3 throwing delete', 'calls')),
+    ('3028-rethrow-magic', 'mfc_tls.c', (None, '"5:  pushl $0x10\\n    call _fs98mfc_1569_unlock@4\\n    pushl $0\\n    pushl $0\\n    call __CxxThrowException@8\\n"', '"5:  pushl $0x10\\n    call _fs98mfc_1569_unlock@4\\n    pushl $7f\\n    pushl $3\\n    pushl $1\\n    pushl $0xe06d7363\\n    call _RaiseException@16\\n"\n    ".section .rdata,\\"dr\\"\\n7:  .long 0x19930521, 0, 0\\n    .text\\n"'), ('internal #3028 CException', 'throw')),
+    ('1244-not-stored', 'mfc_state.c', ('fs98mfc_1244_set_new_handler', 'FIELD(state, module_thread_state, new_handler) = handler;', '(void)handler;'), ('internal #1244', 'heap')),
 ]
 
 
@@ -262,7 +285,8 @@ def run(name, text, ordinals, n, harness=None, real=False):
     if harness:
         (tree / 'mfcdiff.c').write_text(harness.replace('"../../src/', '"%s/src/' % ROOT)
                                         .replace('"mfcdiff_23a.inc"', '"%s/tools/difftest/mfcdiff_23a.inc"' % ROOT)
-                                        .replace('"mfcdiff_23b.inc"', '"%s/tools/difftest/mfcdiff_23b.inc"' % ROOT))
+                                        .replace('"mfcdiff_23b.inc"', '"%s/tools/difftest/mfcdiff_23b.inc"' % ROOT)
+                                        .replace('"mfcdiff_24a.inc"', '"%s/tools/difftest/mfcdiff_24a.inc"' % ROOT))
         subprocess.run(['i686-w64-mingw32-gcc', *module_flags.FLAGS, '-std=c99', '-O2', '-o', 'mfcdiff.exe', 'mfcdiff.c'], cwd=tree, check=True)
     else:
         shutil.copyfile(OUTPUT / 'mfcdiff.exe', tree / 'mfcdiff.exe')
@@ -302,10 +326,10 @@ def main():
 
     def unbroken_source():
         done = source_run('unbroken-source', [], n)
-        if (not lane.clean(done.returncode, done.stdout, done.stderr) or 'reach: 40 replaced ordinals, 0 bad\n' not in done.stdout
+        if (not lane.clean(done.returncode, done.stdout, done.stderr) or 'reach: 41 replaced ordinals, 0 bad\n' not in done.stdout
                 or ', 0 differ\n' not in done.stdout.split('mfcdiff: ')[-1]):
             raise SystemExit('unbroken source: exit %d\n%s%s' % (done.returncode, done.stdout, done.stderr))
-        print('unbroken source: 0 differ, 40 ordinals ours and called')
+        print('unbroken source: 0 differ, 41 ordinals ours and called')
 
     def unbroken_real():
         done = run('unbroken-real', text, real_ordinals, n, real=True)

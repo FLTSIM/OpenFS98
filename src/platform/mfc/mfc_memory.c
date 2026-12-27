@@ -6,7 +6,9 @@
 #include "fs98/arena.h"
 #include "mfc_crt.h"
 #include "mfc_memory.h"
-#include "mfc_private.h"
+#include <stddef.h>
+#include "fs98mfc_layout.h"
+#include "mfc_state.h"
 
 typedef int new_handler_fn(uint32_t size);   /* cdecl */
 #define NEW_HANDLER_UNREAD 0xffffffffu          /* the constant at 5f498204 */
@@ -22,8 +24,8 @@ fs98_addr fs98mfc_823_new(uint32_t size)
         if (block)
             return block;
         if (handler == NEW_HANDLER_UNREAD) {
-            fs98_addr state = fs98_call(fs98mfc_cd + FS98MFC_PRIVATE_thread_state, mfc_thread_state_fn)();
-            handler = M32(state + offsetof(struct fs98mfc_thread_state, new_handler));
+            fs98_addr state = fs98mfc_1169_module_thread_state();
+            handler = M32(state + offsetof(struct fs98mfc_module_thread_state, new_handler));
         }
         if (!handler || !fs98_call(handler, new_handler_fn)(size))
             return 0;

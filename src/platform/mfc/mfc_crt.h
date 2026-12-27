@@ -20,6 +20,7 @@ CRT uint8_t *_mbsstr(const uint8_t *text, const uint8_t *found);
 CRT uint8_t *_mbspbrk(const uint8_t *text, const uint8_t *set);
 CRT uint32_t wcslen(const uint16_t *text);
 #undef CRT
+__declspec(dllimport) void __stdcall _CxxThrowException(void *object, const void *info) __attribute__((noreturn));
 
 /* windows.h would make these two instructions in line; the CD's code calls KERNEL32 */
 __declspec(dllimport) int32_t __stdcall kernel_increment(volatile int32_t *value) __asm__("InterlockedIncrement@4");

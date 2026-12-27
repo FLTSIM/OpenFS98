@@ -8,6 +8,8 @@
 #include "mfc_cstring.h"
 #include "mfc_memory.h"
 #include "mfc_object.h"
+#include "mfc_state.h"
+#include "mfc_tls.h"
 
 #ifdef FS98_RETAIL_ABI
 #include <stdarg.h>
@@ -19,7 +21,7 @@
 uint32_t fs98mfc_calls[FS98MFC_ORDINALS];
 const uint16_t fs98mfc_replaced[] = {535, 537, 540, 800, 823, 825, 858, 860, 924, 925, 939, 940, 941, 1187, 2614, 2763, 2764, 2784,
                                      2817, 2818, 2915, 4129, 4160, 4277, 4278, 4317, 5572, 5710,
-                                     350, 414, 559, 713, 812, 3663, 4083, 5651, 5859, 5862, 6141, 6144, 0};
+                                     350, 414, 559, 713, 812, 3663, 4083, 5651, 5859, 5862, 6141, 6144, 1168, 0};
 /* one atomic count, so that two threads neither lose a call nor both write the first one */
 #define ENTER(ordinal) do { if (__atomic_add_fetch(&fs98mfc_calls[ordinal], 1, __ATOMIC_SEQ_CST) == 1) fs98mfc_reach_line(ordinal); } while (0)
 #else
@@ -88,6 +90,9 @@ void THISCALL fs98mfc_export_5862(fs98_addr self, int32_t index, uint32_t elemen
 void THISCALL fs98mfc_export_6141(fs98_addr self, int32_t size, int32_t grow) { ENTER(6141); fs98mfc_6141_obarray_set_size(self, size, grow); }
 void THISCALL fs98mfc_export_6144(fs98_addr self, int32_t size, int32_t grow) { ENTER(6144); fs98mfc_6144_uintarray_set_size(self, size, grow); }
 
+/* Story 2.4a */
+fs98_addr __stdcall fs98mfc_export_1168(void) { ENTER(1168); return fs98mfc_1168_module_state(); }
+
 #ifdef FS98MFC_COUNT
 /* The internals as the CD's are called, for the harness alone: they are no exports, and the reach check does not scan them. */
 static fs98_addr internal_1158(void) { return fs98mfc_1158_empty_string(); }
@@ -125,11 +130,68 @@ static void THISCALL internal_664(fs98_addr self) { fs98mfc_664_exception_destro
 static void THISCALL internal_714(fs98_addr self) { fs98mfc_714_object_destroy(self); }
 static int __stdcall internal_1199(uint32_t id, uint32_t type, uint32_t help) { return fs98mfc_1199_message_box(id, type, help); }
 
+/* 2.4a's */
+static void internal_1265(void) { fs98mfc_1265_throw_memory(); }
+static int internal_1201(uint32_t size) { return fs98mfc_1201_new_handler(size); }
+static void __stdcall internal_826(fs98_addr block) { fs98mfc_826_local_delete(block); }
+static fs98_addr __stdcall internal_824(uint32_t size) { return fs98mfc_824_alloc_zeroed(size); }
+static fs98_addr __stdcall internal_1243(fs98_addr state) { return fs98mfc_1243_set_module_state(state); }
+static fs98_addr __stdcall internal_1244(fs98_addr handler) { return fs98mfc_1244_set_new_handler(handler); }
+static void __stdcall internal_1196(uint32_t number) { fs98mfc_1196_lock(number); }
+static void __stdcall internal_1569(uint32_t number) { fs98mfc_1569_unlock(number); }
+static void THISCALL internal_599(fs98_addr self) { fs98mfc_599_restore_module_state(self); }
+static fs98_addr THISCALL internal_3030(fs98_addr self, mfc_factory_fn *factory) { return fs98mfc_3030_thread_local(self, factory); }
+static void THISCALL internal_6184(fs98_addr self, int32_t slot, fs98_addr value) { fs98mfc_6184_set_value(self, slot, value); }
+static void THISCALL internal_1000(fs98_addr self, fs98_addr item) { fs98mfc_1000_add_head(self, item); }
+static fs98_addr THISCALL internal_546(fs98_addr self) { return fs98mfc_546_slot_data(self); }
+static uint32_t THISCALL internal_1599(fs98_addr self) { return fs98mfc_1599_alloc_slot(self); }
+static void THISCALL internal_2854(fs98_addr self, int32_t slot) { fs98mfc_2854_free_slot_values(self, slot); }
+static void THISCALL internal_805(fs98_addr self) { fs98mfc_805_holder_destroy(self); }
+static void THISCALL internal_2841(fs98_addr self) { fs98mfc_2841_free_chain(self); }
+static fs98_addr THISCALL internal_394(fs98_addr self, uint32_t block) { return fs98mfc_394_map(self, block); }
+static fs98_addr THISCALL internal_501(fs98_addr self, uint32_t block) { return fs98mfc_501_list(self, block); }
+static void THISCALL internal_5590(fs98_addr self) { fs98mfc_5590_map_remove_all(self); }
+static void THISCALL internal_3435(fs98_addr self, fs98_addr position, fs98_addr key, fs98_addr value) { fs98mfc_3435_map_next(self, position, key, value); }
+static void THISCALL internal_2420(fs98_addr self) { fs98mfc_2420_delete_temporaries(self); }
+static void THISCALL internal_13ae3(fs98_addr self) { fs98mfc_413ae3_handle_map_destroy(self); }
+static void THISCALL internal_696(fs98_addr self) { fs98mfc_696_map_destroy(self); }
+static void THISCALL internal_773(fs98_addr self) { fs98mfc_773_list_destroy(self); }
+static void THISCALL internal_5600(fs98_addr self) { fs98mfc_5600_list_remove_all(self); }
+static void THISCALL internal_2851(fs98_addr self, fs98_addr node) { fs98mfc_2851_list_free_node(self, node); }
+static fs98_addr THISCALL internal_5621(fs98_addr self) { return fs98mfc_5621_list_remove_head(self); }
+static fs98_addr THISCALL internal_262(fs98_addr self) { return fs98mfc_262_thread_state(self); }
+static fs98_addr THISCALL internal_271(fs98_addr self) { return fs98mfc_271_module_thread_state(self); }
+static fs98_addr THISCALL internal_270(fs98_addr self, uint32_t is_dll, fs98_addr procedure, uint32_t version, uint32_t late) { return fs98mfc_270_base_module_state(self, is_dll, procedure, version, late); }
+static fs98_addr THISCALL internal_269(fs98_addr self, uint32_t is_dll, fs98_addr procedure, uint32_t version) { return fs98mfc_269_module_state(self, is_dll, procedure, version); }
+static void THISCALL internal_595(fs98_addr self) { fs98mfc_595_thread_state_destroy(self); }
+static void THISCALL internal_600(fs98_addr self) { fs98mfc_600_module_state_destroy(self); }
+static void THISCALL internal_601(fs98_addr self) { fs98mfc_601_module_thread_state_destroy(self); }
+static void THISCALL internal_13b9c(fs98_addr self) { fs98mfc_413b9c_no_track_destroy(self); }
+static void THISCALL internal_712(fs98_addr self) { fs98mfc_413b9c_no_track_destroy(self); }
+#define DELETING_ROW(name, body) static fs98_addr THISCALL name(fs98_addr self, uint32_t flags) { return body(self, flags); }
+DELETING_ROW(internal_13b81, fs98mfc_delete_thread_data)
+DELETING_ROW(internal_21cce, fs98mfc_delete_no_track)
+DELETING_ROW(internal_13924, fs98mfc_delete_thread_state)
+DELETING_ROW(internal_139c3, fs98mfc_delete_module_thread_state)
+DELETING_ROW(internal_143c1, fs98mfc_delete_module_state)
+DELETING_ROW(internal_74165, fs98mfc_delete_base_module_state)
+DELETING_ROW(internal_17349, fs98mfc_delete_list)
+DELETING_ROW(internal_8decb, fs98mfc_delete_map)
+
 const struct fs98mfc_internal fs98mfc_internals[] = {
 #define ROW(ordinal) {ordinal, (void *)internal_##ordinal}
     ROW(1158), ROW(1194), ROW(1584), ROW(1585), ROW(1589), ROW(1636), ROW(2027), ROW(2028), ROW(2068), ROW(2827), ROW(5513), ROW(5514),
 #define AT(offset) {0x##offset, (void *)internal_##offset}          /* no ordinal: its offset in the CD's DLL */
     ROW(4045), AT(bde4), AT(219d7), ROW(1635), ROW(2596), AT(219fd), ROW(827), ROW(3126), AT(73d21), ROW(3613), ROW(2225),
-    AT(73e7d), ROW(3662), AT(73efd), ROW(3735), AT(8e0e7), AT(8e4b0), ROW(664), ROW(714), ROW(1199), {0, 0}};
+    AT(73e7d), ROW(3662), AT(73efd), ROW(3735), AT(8e0e7), AT(8e4b0), ROW(664), ROW(714), ROW(1199),
+    {3028, (void *)fs98mfc_3028_process_local},
+    ROW(3030), ROW(1243), ROW(1196), ROW(1569), ROW(599), ROW(2841), ROW(1244), ROW(394), ROW(501), ROW(2420), ROW(5590), ROW(3435), ROW(824),
+    ROW(262), ROW(6184), ROW(1000), ROW(271), ROW(546), ROW(1599), ROW(270), ROW(269), ROW(5600), ROW(773), ROW(2851), AT(13924), ROW(595),
+    ROW(826), AT(139c3), ROW(601), ROW(696), AT(13ae3), AT(13b81), AT(13b9c), ROW(805), ROW(600), ROW(2854), AT(143c1), ROW(5621),
+    AT(17349), AT(21cce), ROW(1265), ROW(1201), AT(74165), AT(8decb), ROW(712),
+    {1118, (void *)fs98mfc_1118_init_locks}, {1169, (void *)fs98mfc_1169_module_thread_state}, {1176, (void *)fs98mfc_1176_thread_state},
+    {2202, (void *)fs98mfc_2202_create_thread_state}, {2204, (void *)fs98mfc_2204_create_module_thread_state},
+    {2188, (void *)fs98mfc_2188_create_module_state}, {3643, (void *)fs98mfc_3643_map_class}, {3702, (void *)fs98mfc_3702_list_class},
+    {0, 0}};
 #endif
 #endif

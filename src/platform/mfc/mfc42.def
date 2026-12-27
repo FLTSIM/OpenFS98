@@ -121,7 +121,11 @@ EXPORTS
     fwd941 = "MFC42CD.#941" @941 NONAME
 #endif
     fwd1089 = "MFC42CD.#1089" @1089 NONAME
+#ifdef FS98_RETAIL_ABI
+    fs98mfc_export_1168@0 @1168 NONAME
+#else
     fwd1168 = "MFC42CD.#1168" @1168 NONAME
+#endif
     fwd1182 = "MFC42CD.#1182" @1182 NONAME
 #ifdef FS98_RETAIL_ABI
     fs98mfc_export_1187@12 @1187 NONAME

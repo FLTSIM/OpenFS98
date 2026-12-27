@@ -509,7 +509,7 @@
 ## Deferred from: Story 2.3a (2026-12-26)
 
 - source_spec: `docs/implementation/spec-2-3a-cstring-new-and-delete.md`
-  summary: Story 2.4a takes #1169, #1196 and #1569 out of the private table (`src/platform/mfc/mfc_private.h`), and 2.8b the empty string's three places; `tools/check_mfc42.py` fails a function row once its owner slice is in `DONE`.
+  summary: Story 2.4a took #1169, #1196 and #1569 out of the private table (`src/platform/mfc/mfc_private.h`); 2.8b takes the empty string's three places and the state's storage rows; `tools/check_mfc42.py` fails a function row once its owner slice is in `DONE`.
   evidence: `mfc_private.h`, `docs/implementation/inventory-2-3.md`.
 - source_spec: `docs/implementation/spec-2-3a-cstring-new-and-delete.md`
   summary: `tools/ofs mfc42fwd-run` creates real windows and has no X server of its own, so it fails on a machine or shell without a display; run it under `xvfb-run`.
@@ -520,3 +520,9 @@
 - source_spec: `docs/implementation/spec-2-3b-cobject-arrays-and-cexception.md`
   summary: Story 2.8a takes the eight vtable and class-record rows out of the private table and points the tables at the 2.3b functions; until then only the ordinals FS98 imports and SIMSUI's import thunks reach ours.
   evidence: `src/platform/mfc/mfc_private.h`, `docs/implementation/inventory-2-3.md`.
+
+## Deferred from: Story 2.4a (2026-12-26)
+
+- source_spec: `docs/implementation/spec-2-4a-thread-local-storage-and-mfc-state.md`
+  summary: The state stays the CD copy's and the CD's code reaches it by address, so our destructors and #2188, #2202 and #2204 run only where our code is the first to need a state, or in the difftest, until 2.8a points the vtables at them.
+  evidence: `src/platform/mfc/mfc_private.h` (STORAGE rows, owners 2.8a and 2.8b).

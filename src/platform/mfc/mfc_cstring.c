@@ -11,6 +11,8 @@
 #include "mfc_cstring.h"
 #include "mfc_memory.h"
 #include "mfc_private.h"
+#include "mfc_state.h"
+#include "mfc_tls.h"
 #ifdef FS98_RETAIL_ABI
 #include "../../world/world_unwind.h"
 #endif
@@ -56,44 +58,43 @@ static int find_and_load(fs98_addr module, uint32_t block, uint32_t id, fs98_add
     return LoadStringA(fs98_ptr(module), id, fs98_ptr(buffer), room);
 }
 
-extern __declspec(dllimport) fs98_addr __stdcall fs98_mfc42cd_anchor(void);   /* #1168, AfxGetModuleState */
 #define MODULE_STATE(field) M32(state + offsetof(struct fs98mfc_module_state, field))
 #define LIBRARY(field) M32(library + offsetof(struct fs98mfc_dyn_link_library, field))
 
 int fs98mfc_1194_load_string(uint32_t id, fs98_addr buffer, int32_t room)
 {
     uint32_t block = (uint16_t)((id >> 4) + 1);
-    fs98_addr state = fs98_mfc42cd_anchor(), library, module;
+    fs98_addr state = fs98mfc_1168_module_state(), library, module;
     int late = M8(state + offsetof(struct fs98mfc_module_state, resources_late));
     int got;
 
     if (!late) {
-        module = M32(fs98_mfc42cd_anchor() + offsetof(struct fs98mfc_module_state, resources));
+        module = M32(fs98mfc_1168_module_state() + offsetof(struct fs98mfc_module_state, resources));
         if ((got = find_and_load(module, block, id, buffer, room)) != 0)
             return got;
     }
-    fs98_call(fs98mfc_cd + FS98MFC_PRIVATE_lock, mfc_lock_fn)(0);
+    fs98mfc_1196_lock(0);
     for (library = MODULE_STATE(libraries); library; library = LIBRARY(next))
         if (!LIBRARY(is_system) && (module = LIBRARY(resources)) != 0 && (got = find_and_load(module, block, id, buffer, room)) != 0) {
-            fs98_call(fs98mfc_cd + FS98MFC_PRIVATE_unlock, mfc_lock_fn)(0);
+            fs98mfc_1569_unlock(0);
             return got;
         }
-    fs98_call(fs98mfc_cd + FS98MFC_PRIVATE_unlock, mfc_lock_fn)(0);
+    fs98mfc_1569_unlock(0);
     module = MODULE_STATE(localised);
     if (module && (got = find_and_load(module, block, id, buffer, room)) != 0)
         return got;
     if (M8(state + offsetof(struct fs98mfc_module_state, resources_late))) {
-        module = M32(fs98_mfc42cd_anchor() + offsetof(struct fs98mfc_module_state, resources));
+        module = M32(fs98mfc_1168_module_state() + offsetof(struct fs98mfc_module_state, resources));
         if ((got = find_and_load(module, block, id, buffer, room)) != 0)
             return got;
     }
-    fs98_call(fs98mfc_cd + FS98MFC_PRIVATE_lock, mfc_lock_fn)(0);
+    fs98mfc_1196_lock(0);
     for (library = MODULE_STATE(libraries); library; library = LIBRARY(next))
         if (LIBRARY(is_system) && (module = LIBRARY(resources)) != 0 && (got = find_and_load(module, block, id, buffer, room)) != 0) {
-            fs98_call(fs98mfc_cd + FS98MFC_PRIVATE_unlock, mfc_lock_fn)(0);
+            fs98mfc_1569_unlock(0);
             return got;
         }
-    fs98_call(fs98mfc_cd + FS98MFC_PRIVATE_unlock, mfc_lock_fn)(0);
+    fs98mfc_1569_unlock(0);
     M8(buffer) = 0;
     return 0;
 }

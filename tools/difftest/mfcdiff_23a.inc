@@ -33,7 +33,7 @@ static void set_handler(int k, uint32_t handler)
     uint32_t *place;
 
     s_active = k;
-    place = (uint32_t *)(((uint32_t (*)(void))(s_sides[k].base + 0x10fd))() + offsetof(struct fs98mfc_thread_state, new_handler));
+    place = (uint32_t *)(((uint32_t (*)(void))(s_sides[k].base + 0x10fd))() + offsetof(struct fs98mfc_module_thread_state, new_handler));
     CHECK(*place);              /* the CD's own, which throws */
     s_saved_handler[k] = *place;
     *place = handler;
@@ -1166,4 +1166,11 @@ static const struct { uint32_t ordinal, offset; } s_internal_offsets[] = {
     {4045, 0x297a}, {0xbde4, 0xbde4}, {0x219d7, 0x219d7}, {1635, 0x219f9}, {2596, 0x219fa}, {0x219fd, 0x219fd}, {827, 0x21a51},
     {3126, 0x5ef64}, {0x73d21, 0x73d21}, {3613, 0x73d27}, {2225, 0x73e4b}, {0x73e7d, 0x73e7d}, {3662, 0x73e83}, {0x73efd, 0x73efd},
     {3735, 0x73f03}, {0x8e0e7, 0x8e0e7}, {0x8e4b0, 0x8e4b0}, {664, 0x8f186}, {714, 0x8f1d2}, {1199, 0x6aaae},
+    {3028, 0x10ab},
+    {1169, 0x10fd}, {1243, 0x1253}, {1196, 0x1271}, {1569, 0x12e2}, {599, 0x1338}, {2841, 0x1429}, {1176, 0x14dc}, {1244, 0x15fd}, {394, 0x170a}, {501,
+    0x1731}, {2420, 0x92e2}, {5590, 0x9347}, {3435, 0x9374}, {2202, 0x9571}, {824, 0x95a5}, {262, 0x95c2}, {6184, 0x95d9}, {1000, 0x96a2}, {2204, 0x978b},
+    {271, 0x97bf}, {1118, 0xa6c7}, {546, 0xa70a}, {1599, 0xa74b}, {270, 0xaa0f}, {2188, 0xb780}, {269, 0xb7cc}, {5600, 0x10c0f}, {773, 0x10c2f}, {2851,
+    0x10d92}, {3030, 0x1000}, {0x13924, 0x13924}, {595, 0x1393f}, {826, 0x139af}, {0x139c3, 0x139c3}, {601, 0x139de}, {696, 0x13ab0}, {0x13ae3, 0x13ae3},
+    {0x13b81, 0x13b81}, {0x13b9c, 0x13b9c}, {805, 0x13faf}, {600, 0x14100}, {2854, 0x14160}, {0x143c1, 0x143c1}, {5621, 0x16204}, {0x17349, 0x17349},
+    {0x21cce, 0x21cce}, {1265, 0x5a505}, {1201, 0x5efea}, {3702, 0x73fc3}, {3643, 0x7402a}, {0x74165, 0x74165}, {0x8decb, 0x8decb}, {712, 0x8f82f},
 };

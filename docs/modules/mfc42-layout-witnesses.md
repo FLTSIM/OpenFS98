@@ -1,6 +1,6 @@
 # Layout witnesses
 
-Where each number of `src/platform/mfc/fs98mfc_layout.h` stands in a retail file: 182 rows, read from the CD's files for Stories 2.2 and 2.3a.
+Where each number of `src/platform/mfc/fs98mfc_layout.h` stands in a retail file: 217 rows, read from the CD's files for Stories 2.2 to 2.4a.
 `tools/check_mfc_layout.py` reads every address again, works the number out of what it finds there, and compares it with the row and with
 the header. [mfc42.md](mfc42.md) explains them. "Proves" names the size, member or
 constant the number belongs to, as the header calls it, so that two of them cannot change places. A size is proven by the class record;
@@ -51,6 +51,10 @@ rows from FS98 show where its code relies on it. A vtable ends where the next dw
 | CDialog 0x60 | SIMSUI.DLL | `20474eba` | 89 7e 60 | `mov DWORD PTR [esi+0x60],edi` | `sizeof dialog` | CSimsDialog's first own field |
 | CDynLinkLibrary 0x40 | Sim.DLL | `223c102b` | 6a 40 | `push 0x40` | `sizeof dyn_link_library` | allocation for #342 |
 | CDynLinkLibrary 0x40 | Alerts.DLL | `2230105b` | 6a 40 | `push 0x40` | `sizeof dyn_link_library` | the same |
+| Thread state 0x118 | mfc42.dll | `5f40957c` | 68 18 01 00 00 | `push 0x118` | `sizeof thread_state` | #2202, `LocalAlloc` |
+| Module state 0x1090 | mfc42.dll | `5f40b78c` | 68 90 10 00 00 | `push 0x1090` | `sizeof module_state` | #2188, `LocalAlloc` |
+| Module-thread state 0x84 | mfc42.dll | `5f409796` | 68 84 00 00 00 | `push 0x84` | `sizeof module_thread_state` | #2204, `LocalAlloc` |
+| Thread data 0x10 | mfc42.dll | `5f409605` | 6a 10 | `push 0x10` | `sizeof thread_data` | #6184, `LocalAlloc` |
 
 ## Fields
 
@@ -100,7 +104,31 @@ rows from FS98 show where its code relies on it. A vtable ends where the next dw
 | CDynLinkLibrary +0x24 | mfc42.dll | `5f40184d` | 8b 5f 24 | `mov ebx,DWORD PTR [edi+0x24]` | `dyn_link_library.resources` | #1194 |
 | CDynLinkLibrary +0x38 | mfc42.dll | `5f401834` | 83 7f 38 00 | `cmp DWORD PTR [edi+0x38],0x0` | `dyn_link_library.is_system` | #1194 |
 | CDynLinkLibrary +0x3c | mfc42.dll | `5f40183e` | 8b 7f 3c | `mov edi,DWORD PTR [edi+0x3c]` | `dyn_link_library.next` | #1194 |
-| Thread state +0x28 | mfc42.dll | `5f41a495` | 8b 70 28 | `mov esi,DWORD PTR [eax+0x28]` | `thread_state.new_handler` | #823 |
+| Module-thread state +0x28 | mfc42.dll | `5f41a495` | 8b 70 28 | `mov esi,DWORD PTR [eax+0x28]` | `module_thread_state.new_handler` | #823 |
+| Thread state +0x4 | mfc42.dll | `5f401092` | 8b 40 04 | `mov eax,DWORD PTR [eax+0x4]` | `thread_state.module_state` | #1168 |
+| Thread state +0xc | mfc42.dll | `5f413987` | 8b 46 0c | `mov eax,DWORD PTR [esi+0xc]` | `thread_state.help_path` | #595 |
+| Thread state +0x30 | mfc42.dll | `5f41396f` | 8b 46 30 | `mov eax,DWORD PTR [esi+0x30]` | `thread_state.message_hook` | #595 |
+| Thread state +0x2c | mfc42.dll | `5f41397c` | 8b 46 2c | `mov eax,DWORD PTR [esi+0x2c]` | `thread_state.cbt_hook` | #595 |
+| Thread state +0xcc | mfc42.dll | `5f413957` | 8b 8e cc 00 00 00 | `mov ecx,DWORD PTR [esi+0xcc]` | `thread_state.tooltip` | #595 |
+| Module-thread state +0x14 | mfc42.dll | `5f4139f6` | 8b 7e 14 | `mov edi,DWORD PTR [esi+0x14]` | `module_thread_state.handle_maps` | #601 |
+| Module-thread state +0x30 | mfc42.dll | `5f4097da` | 8d 4e 30 | `lea ecx,[esi+0x30]` | `module_thread_state.window_map` | #271 |
+| Module-thread state +0x4c | mfc42.dll | `5f4097ed` | 8d 4e 4c | `lea ecx,[esi+0x4c]` | `module_thread_state.menu_map` | #271 |
+| Module-thread state +0x68 | mfc42.dll | `5f4097fb` | 8d 4e 68 | `lea ecx,[esi+0x68]` | `module_thread_state.tooltip_list` | #271 |
+| Thread data +0x4 | mfc42.dll | `5f41419c` | 8b 76 04 | `mov esi,DWORD PTR [esi+0x4]` | `thread_data.next` | #2854 |
+| Thread data +0x8 | mfc42.dll | `5f414180` | 3b 5e 08 | `cmp ebx,DWORD PTR [esi+0x8]` | `thread_data.count` | #2854 |
+| Thread data +0xc | mfc42.dll | `5f414185` | 8b 46 0c | `mov eax,DWORD PTR [esi+0xc]` | `thread_data.values` | #2854 |
+| Slot data +0x0 | mfc42.dll | `5f40a735` | 89 06 | `mov DWORD PTR [esi],eax` | `slot_data.tls_index` | #546 |
+| Slot data +0x4 | mfc42.dll | `5f40a71c` | 89 46 04 | `mov DWORD PTR [esi+0x4],eax` | `slot_data.slots_allocated` | #546 |
+| Slot data +0x8 | mfc42.dll | `5f40a71f` | c7 46 08 01 00 00 00 | `mov DWORD PTR [esi+0x8],0x1` | `slot_data.slot_rover` | #546 |
+| Slot data +0xc | mfc42.dll | `5f40a726` | 89 46 0c | `mov DWORD PTR [esi+0xc],eax` | `slot_data.slot_count` | #546 |
+| Slot data +0x10 | mfc42.dll | `5f40a729` | 89 46 10 | `mov DWORD PTR [esi+0x10],eax` | `slot_data.slots` | #546 |
+| Slot data +0x14 | mfc42.dll | `5f40a70f` | 89 46 14 | `mov DWORD PTR [esi+0x14],eax` | `slot_data.threads` | #546 |
+| Slot data +0x18 | mfc42.dll | `5f40a712` | 89 46 18 | `mov DWORD PTR [esi+0x18],eax` | `slot_data.next_offset` | #546 |
+| Slot data +0x1c | mfc42.dll | `5f40a73d` | 8d 46 1c | `lea eax,[esi+0x1c]` | `slot_data.section` | #546 |
+| Module state +0x103c | mfc42.dll | `5f40aa6e` | 89 88 3c 10 00 00 | `mov DWORD PTR [eax+0x103c],ecx` | `module_state.window_procedure` | #270 |
+| Module state +0x1060 | mfc42.dll | `5f41411a` | 8b 8e 60 10 00 00 | `mov ecx,DWORD PTR [esi+0x1060]` | `module_state.occupancy` | #600 |
+| Module state +0x1088 | mfc42.dll | `5f41412f` | 8b 86 88 10 00 00 | `mov eax,DWORD PTR [esi+0x1088]` | `module_state.thread_values` | #600 |
+| Module state +0x108c | mfc42.dll | `5f401102` | 05 8c 10 00 00 | `add eax,0x108c` | `module_state.thread_state_slot` | #1169 |
 | Module state +0x20 | Alerts.DLL | `2230100c` | 8b 48 20 | `mov ecx,DWORD PTR [eax+0x20]` | `module_state.classes` | raw DllMain |
 | Module state +0x20 | mfc42.dll | `5f40b485` | 8b 48 20 | `mov ecx,DWORD PTR [eax+0x20]` | `module_state.classes` | #1182 |
 | Module state +0x2c | Alerts.DLL | `2230100f` | 8b 50 2c | `mov edx,DWORD PTR [eax+0x2c]` | `module_state.factories` |  |

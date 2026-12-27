@@ -167,7 +167,7 @@ _Static_assert(sizeof(struct fs98mfc_win_app) == 0xc4, "size CWinApp");
 _Static_assert(offsetof(struct fs98mfc_win_app, show_command) == 0x78, "field CWinApp");
 _Static_assert(sizeof(struct fs98mfc_dyn_link_library) == 0x40, "size CDynLinkLibrary");
 
-/* --- the module state: only the fields FS98 touches; its size is not known here --- */
+/* --- the module state: only the fields FS98 touches; of 0x1090 bytes --- */
 struct fs98mfc_module_state {
     uint32_t unknown_00;
     uint32_t app;               /* the current CWinApp */
@@ -182,12 +182,18 @@ struct fs98mfc_module_state {
     uint32_t unknown_24;
     uint32_t saved_factories;   /* the same for `factories` */
     uint32_t factories;
-    uint32_t unknown_30[0x404];
+    uint32_t unknown_30[0x403];
+    uint32_t window_procedure;
     uint32_t version;
     uint32_t unknown_1044;
     uint32_t libraries;         /* the first fs98mfc_dyn_link_library */
     uint32_t unknown_104c;
     uint32_t localised;         /* one more resource module */
+    uint32_t unknown_1054[3];
+    uint32_t occupancy;         /* a CObject, deleted with the state */
+    uint32_t unknown_1064[9];
+    uint32_t thread_values;     /* a CMapPtrToPtr of what #805 does not free */
+    uint32_t thread_state_slot;
 };
 _Static_assert(offsetof(struct fs98mfc_module_state, app) == 4, "field Module state");
 _Static_assert(offsetof(struct fs98mfc_module_state, instance) == 8, "field Module state");
@@ -198,13 +204,80 @@ _Static_assert(offsetof(struct fs98mfc_module_state, classes) == 0x20, "field Mo
 _Static_assert(offsetof(struct fs98mfc_module_state, saved_factories) == 0x28, "field Module state");
 _Static_assert(offsetof(struct fs98mfc_module_state, factories) == 0x2c, "field Module state");
 _Static_assert(offsetof(struct fs98mfc_module_state, version) == 0x1040, "field Module state");
+_Static_assert(offsetof(struct fs98mfc_module_state, window_procedure) == 0x103c, "field Module state");
+_Static_assert(offsetof(struct fs98mfc_module_state, occupancy) == 0x1060, "field Module state");
+_Static_assert(offsetof(struct fs98mfc_module_state, thread_values) == 0x1088, "field Module state");
+_Static_assert(offsetof(struct fs98mfc_module_state, thread_state_slot) == 0x108c, "field Module state");
+_Static_assert(sizeof(struct fs98mfc_module_state) == 0x1090, "size Module state");
 
-/* --- the thread state: only the field FS98 touches --- */
-struct fs98mfc_thread_state {
-    uint32_t unknown_00[10];
+/* --- the module-thread state (#1169): +4, +0x14 are CObjects and the lists from +0x30 are CMapPtrToPtr, CMapPtrToPtr, CPtrList --- */
+struct fs98mfc_module_thread_state {
+    uint32_t unknown_00[5];
+    uint32_t handle_maps[5];    /* CHandleMap *, made on first use */
     uint32_t new_handler;       /* what #823 calls when malloc fails; the CD's throws */
+    uint32_t unknown_2c;
+    uint32_t window_map[7];
+    uint32_t menu_map[7];
+    uint32_t tooltip_list[7];
 };
-_Static_assert(offsetof(struct fs98mfc_thread_state, new_handler) == 0x28, "field Thread state");
+_Static_assert(sizeof(struct fs98mfc_module_thread_state) == 0x84, "size Module-thread state");
+_Static_assert(offsetof(struct fs98mfc_module_thread_state, handle_maps) == 0x14, "field Module-thread state");
+_Static_assert(offsetof(struct fs98mfc_module_thread_state, new_handler) == 0x28, "field Module-thread state");
+_Static_assert(offsetof(struct fs98mfc_module_thread_state, window_map) == 0x30, "field Module-thread state");
+_Static_assert(offsetof(struct fs98mfc_module_thread_state, menu_map) == 0x4c, "field Module-thread state");
+_Static_assert(offsetof(struct fs98mfc_module_thread_state, tooltip_list) == 0x68, "field Module-thread state");
+
+/* --- the thread state (#1176) --- */
+struct fs98mfc_thread_state {
+    uint32_t unknown_00;
+    uint32_t module_state;      /* the current one, or 0 */
+    uint32_t unknown_08;
+    uint32_t help_path;         /* freed with the state */
+    uint32_t unknown_10[7];
+    uint32_t cbt_hook;
+    uint32_t message_hook;
+    uint32_t unknown_34[38];
+    uint32_t tooltip;           /* a CWnd, destroyed with the state */
+    uint32_t unknown_d0[18];
+};
+_Static_assert(sizeof(struct fs98mfc_thread_state) == 0x118, "size Thread state");
+_Static_assert(offsetof(struct fs98mfc_thread_state, module_state) == 4, "field Thread state");
+_Static_assert(offsetof(struct fs98mfc_thread_state, help_path) == 0xc, "field Thread state");
+_Static_assert(offsetof(struct fs98mfc_thread_state, cbt_hook) == 0x2c, "field Thread state");
+_Static_assert(offsetof(struct fs98mfc_thread_state, message_hook) == 0x30, "field Thread state");
+_Static_assert(offsetof(struct fs98mfc_thread_state, tooltip) == 0xcc, "field Thread state");
+
+/* --- thread-local storage: one record per thread and slot table, and the table (CThreadSlotData) --- */
+struct fs98mfc_thread_data {
+    struct fs98mfc_object object;
+    uint32_t next;
+    int32_t count;              /* of values */
+    uint32_t values;
+};
+_Static_assert(sizeof(struct fs98mfc_thread_data) == 0x10, "size Thread data");
+_Static_assert(offsetof(struct fs98mfc_thread_data, next) == 4, "field Thread data");
+_Static_assert(offsetof(struct fs98mfc_thread_data, count) == 8, "field Thread data");
+_Static_assert(offsetof(struct fs98mfc_thread_data, values) == 0xc, "field Thread data");
+
+struct fs98mfc_slot_data {      /* its size has no witness: the CD copy's static one */
+    uint32_t tls_index;
+    int32_t slots_allocated;
+    int32_t slot_rover;
+    int32_t slot_count;         /* one past the highest slot ever given out */
+    uint32_t slots;             /* 8 bytes each: flags, the owning module */
+    uint32_t threads;           /* a CSimpleList of thread records: the head */
+    uint32_t next_offset;       /* and where a record keeps the next one */
+    uint32_t section[6];        /* a CRITICAL_SECTION */
+};
+_Static_assert(offsetof(struct fs98mfc_slot_data, tls_index) == 0, "field Slot data");
+_Static_assert(offsetof(struct fs98mfc_slot_data, slots_allocated) == 4, "field Slot data");
+_Static_assert(offsetof(struct fs98mfc_slot_data, slot_rover) == 8, "field Slot data");
+_Static_assert(offsetof(struct fs98mfc_slot_data, slot_count) == 0xc, "field Slot data");
+_Static_assert(offsetof(struct fs98mfc_slot_data, slots) == 0x10, "field Slot data");
+_Static_assert(offsetof(struct fs98mfc_slot_data, threads) == 0x14, "field Slot data");
+_Static_assert(offsetof(struct fs98mfc_slot_data, next_offset) == 0x18, "field Slot data");
+_Static_assert(offsetof(struct fs98mfc_slot_data, section) == 0x1c, "field Slot data");
+
 _Static_assert(offsetof(struct fs98mfc_module_state, resources_late) == 0x15, "field Module state");
 _Static_assert(offsetof(struct fs98mfc_module_state, libraries) == 0x1048, "field Module state");
 _Static_assert(offsetof(struct fs98mfc_module_state, localised) == 0x1050, "field Module state");

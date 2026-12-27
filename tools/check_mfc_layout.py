@@ -270,8 +270,8 @@ def main():
         sys.exit(__doc__)
     header, rows, cache = HEADER.read_text(), parse_rows(ROWS.read_text()), {}
     bad = check(header, rows, cache)
-    if len(rows) != 189:
-        bad.append('%d rows, not 189' % len(rows))
+    if len(rows) != 217:
+        bad.append('%d rows, not 217' % len(rows))
     for b in bad:
         print('FAIL', b)
     if bad:

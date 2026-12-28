@@ -15,6 +15,7 @@
 #include "fs98/image_end.h"
 #include <stdint.h>
 
+#include "fs98/arena.h"
 #include "fs98/linkage.h"
 #include "fs98/host.h"
 
@@ -1753,9 +1754,39 @@ static uint32_t FS98_STDCALL facil_rebuild(void)
 /* .text+0x5540 -- copy one serialized cache record for a caller that already
  * selected its file offset.  The search/list services own the mapping's
  * lifetime; this slot deliberately does not open INDEX_FILE itself. */
-static uint32_t FS98_STDCALL facil_copy_record(uint32_t offset,
-                                               uint8_t **record,
-                                               uint32_t *size)
+#if defined(FS98_RETAIL_ABI)
+#define FACIL_LEFT      , uint32_t *left
+#define FACIL_PASS      , left
+
+/* A stdcall import of n dwords, keeping the ecx and edx it returns with. */
+static int32_t facil_import(const void *fn, const uint32_t *args, uint32_t n FACIL_LEFT)
+{
+    uint32_t r, c, d;
+
+    __asm__ volatile("1:\n\tpushl -4(%%esi,%%ebx,4)\n\tdecl %%ebx\n\tjnz 1b\n\tcall *%%edi"
+                     : "=a"(r), "=c"(c), "=d"(d), "+b"(n) : "S"(args), "D"(fn) : "cc", "memory");
+    left[0] = c;
+    left[1] = d;
+    return (int32_t)r;
+}
+#define FACIL_IMPORT(fn, ...) facil_import((const void *)(fn), (const uint32_t[]){ __VA_ARGS__ }, \
+                                           sizeof((const uint32_t[]){ __VA_ARGS__ }) / 4 FACIL_PASS)
+#define FACIL_ALLOC(flags, size, pp, tag) \
+    FACIL_IMPORT(FS98_HOST_ALLOC(HOST), flags, size, fs98_handle(pp), tag)
+#define FACIL_MEMMOVE(dst, src, n) \
+    FACIL_IMPORT(FS98_HOST_MEMMOVE(HOST), fs98_handle(dst), fs98_handle(src), n)
+#else
+#define FACIL_LEFT
+#define FACIL_PASS
+#define FACIL_ALLOC(flags, size, pp, tag) FS98_HOST_ALLOC(HOST)(flags, size, pp, tag)
+#define FACIL_MEMMOVE(dst, src, n)        FS98_HOST_MEMMOVE(HOST)(dst, src, n)
+#endif
+
+/* ecx and edx: as the caller's at offset 0, else as the last import left them
+ * (left[0] and left[1], on the adapter's stack). */
+static uint32_t __attribute__((used)) FS98_STDCALL facil_copy_record_left(uint32_t offset,
+                                                    uint8_t **record,
+                                                    uint32_t *size FACIL_LEFT)
 {
     uint8_t *source = (uint8_t *)(uintptr_t)D32(0x2b58) + offset;
     uint32_t record_size = *(facil_u32 *)(source + 0x10) + 0x14;
@@ -1763,14 +1794,31 @@ static uint32_t FS98_STDCALL facil_copy_record(uint32_t offset,
     *record = NULL;
     *size = 0;
     if (offset != 0) {
-        if (FS98_HOST_ALLOC(HOST)(1, record_size, (void **)record, 0) != 0)
+        if (FACIL_ALLOC(1, record_size, (void **)record, 0) != 0)
             return 0xffffffffu;
-        if (FS98_HOST_MEMMOVE(HOST)(*record, source, record_size) != 0)
+        if (FACIL_MEMMOVE(*record, source, record_size) != 0)
             return 0xffffffffu;
         *size = record_size;
     }
     return 0;
 }
+
+/* The module's own calls: no caller's registers come from these. */
+static uint32_t FS98_STDCALL facil_copy_record(uint32_t offset, uint8_t **record, uint32_t *size)
+{
+#if defined(FS98_RETAIL_ABI)
+    uint32_t left[2] = { 0, 0 };
+#endif
+
+    return facil_copy_record_left(offset, record, size FACIL_PASS);
+}
+
+#if defined(FS98_RETAIL_ABI)
+__asm__(".text\n_facil_copy_record_entry:\n\tpushl %edx\n\tpushl %ecx\n\tpushl %esp\n\t"
+        "pushl 24(%esp)\n\tpushl 24(%esp)\n\tpushl 24(%esp)\n\tcall _facil_copy_record_left@16\n\t"
+        "popl %ecx\n\tpopl %edx\n\tret $12\n");
+void facil_copy_record_entry(void) __asm__("_facil_copy_record_entry");
+#endif
 
 static uint32_t FS98_STDCALL facil_init(void)
 {
@@ -3407,7 +3455,11 @@ static void facil_install_pointers(void)
     facil_image.linkage.deinit = facil_deinit;
     facil_image.linkage.slots[0] = (facil_fn)facil_search;
     facil_image.linkage.slots[1] = (facil_fn)facil_describe;
+#if defined(FS98_RETAIL_ABI)
+    facil_image.linkage.slots[2] = (facil_fn)facil_copy_record_entry;
+#else
     facil_image.linkage.slots[2] = (facil_fn)facil_copy_record;
+#endif
     facil_image.linkage.slots[3] = (facil_fn)facil_airport_dialog;
     facil_image.linkage.slots[4] = (facil_fn)facil_position_dialog;
     facil_image.linkage.slots[5] = (facil_fn)facil_rebuild;

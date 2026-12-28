@@ -1367,10 +1367,38 @@ static uint32_t *multip_get_players(void)
     return (uint32_t *)(uintptr_t)(D + M_PLAYERS_RESULT);
 }
 
-/* +0x28, .text+0x8680. */
-static uint8_t *FS98_STDCALL multip_get_player(uint32_t player_id)
+/* What +0x28, +0x30, +0x34 and +0x38 leave in ecx and edx: left[0] and
+ * left[1], on their adapter's stack (MULTIP has a second thread). */
+#if defined(FS98_RETAIL_ABI)
+#define MP_LEFT             , uint32_t *left
+#define MP_LEFT_ONLY        uint32_t *left
+#define MP_PASS             , left
+#define MP_PASS_ONLY        left
+#define MP_LEAVE(i, value)  (left[i] = (uint32_t)(value))
+#else
+#define MP_LEFT
+#define MP_LEFT_ONLY        void
+#define MP_PASS
+#define MP_PASS_ONLY
+#define MP_LEAVE(i, value)  ((void)0)
+#endif
+
+/* The lookup, with what the CD's leaves: the id in edx; ecx past the record
+ * found, or the list's base, or as it was (local player, empty list). */
+static uint8_t *multip_find_left(uint32_t player_id MP_LEFT)
 {
-    return multip_find_player(player_id);
+    uint8_t *const player = multip_find_player(player_id);
+
+    MP_LEAVE(1, player_id);
+    if ((player == NULL || ADDR(player) != M32(M_LOCAL_PLAYER)) && M32(M_PLAYER_COUNT) != 0)
+        MP_LEAVE(0, player != NULL ? ADDR(player) + 0x100 : M32(M_PLAYERS));
+    return player;
+}
+
+/* +0x28, .text+0x8680. */
+static uint8_t *__attribute__((used)) FS98_STDCALL multip_get_player(uint32_t player_id MP_LEFT)
+{
+    return multip_find_left(player_id MP_PASS);
 }
 
 /* +0x2c, .text+0x8690. */
@@ -1380,7 +1408,7 @@ static uint8_t *multip_get_local_player(void)
 }
 
 /* .text+0xa850 -- true when a connected type-1 player has its +0x0c clear. */
-static uint32_t multip_has_unready_player(void)
+static uint32_t multip_has_unready_player(MP_LEFT_ONLY)
 {
     uint8_t *players;
     uint8_t *player;
@@ -1391,8 +1419,11 @@ static uint32_t multip_has_unready_player(void)
 
     count = M32(M_PLAYER_COUNT);
     players = (uint8_t *)(uintptr_t)M32(M_PLAYERS);
+    MP_LEAVE(1, count);
     while (count != 0) {
         player = players + (--count * MULTIP_PLAYER_SIZE);
+        MP_LEAVE(0, ADDR(player) + 0x0c);
+        MP_LEAVE(1, count);
         if (*(uint32_t *)(void *)(player + 0x08) == 1 &&
             *(uint32_t *)(void *)(player + 0x0c) == 0)
             return 1;
@@ -1401,7 +1432,7 @@ static uint32_t multip_has_unready_player(void)
 }
 
 /* +0x30, .text+0xa560 -- DirectPlay present, connected, unready player. */
-static uint32_t multip_get_status(void)
+static uint32_t __attribute__((used)) FS98_STDCALL multip_get_status(MP_LEFT_ONLY)
 {
     uint32_t status = 0;
 
@@ -1409,22 +1440,24 @@ static uint32_t multip_get_status(void)
         status |= 1;
     if (M32(M_CONNECTED) != 0)
         status |= 2;
-    if (multip_has_unready_player() != 0)
+    if (multip_has_unready_player(MP_PASS_ONLY) != 0)
         status |= 4;
     return status;
 }
 
 /* +0x34, .text+0xa5b0 -- MAIN's collision result override. */
-static uint32_t FS98_STDCALL multip_override_collision(int32_t *result)
+static uint32_t __attribute__((used)) FS98_STDCALL multip_override_collision(int32_t *result MP_LEFT)
 {
     uint8_t *player;
 
     if (M32(M_CONNECTED) != 0 && M32(M_AIRCRAFT_ACTIVE) != 0 &&
         M32(M_PLAYER_MODE) == 1) {
-        player = multip_find_player(M32(M_ACTIVE_PLAYER_ID));
-        if (player != NULL &&
-            *(uint32_t *)(void *)(player + 0x28) != 0)
-            *result = -1;
+        player = multip_find_left(M32(M_ACTIVE_PLAYER_ID) MP_PASS);
+        if (player != NULL) {
+            MP_LEAVE(0, *(uint32_t *)(void *)(player + 0x28));
+            if (*(uint32_t *)(void *)(player + 0x28) != 0)
+                *result = -1;
+        }
     }
     return 0;
 }
@@ -1459,7 +1492,7 @@ static int32_t multip_distance_to_tenths(uint32_t distance)
 }
 
 /* +0x38, .text+0xa5f0 -- range to the active remote aircraft. */
-static uint32_t FS98_STDCALL multip_get_active_range(int32_t *result)
+static uint32_t __attribute__((used)) FS98_STDCALL multip_get_active_range(int32_t *result MP_LEFT)
 {
     uint8_t *player;
     uint8_t *aircraft;
@@ -1472,7 +1505,7 @@ static uint32_t FS98_STDCALL multip_get_active_range(int32_t *result)
         M32(M_PLAYER_MODE) == 0)
         return 0;
 
-    player = multip_find_player(M32(M_ACTIVE_PLAYER_ID));
+    player = multip_find_left(M32(M_ACTIVE_PLAYER_ID) MP_PASS);
     if (player == NULL)
         return 0;
     aircraft = (uint8_t *)(uintptr_t)*(uint32_t *)(void *)(player + 0x28);
@@ -1483,9 +1516,26 @@ static uint32_t FS98_STDCALL multip_get_active_range(int32_t *result)
         (M32(IMPORT_UTIL) + 0x64);
     range48((const void *)(uintptr_t)(M32(IMPORT_GLOBAL) + 0x560),
             aircraft + 0x04, 3, &distance, &bearing, &scale);
+    MP_LEAVE(0, distance);
+    MP_LEAVE(1, ADDR(result));
     *result = multip_distance_to_tenths((uint32_t)distance);
     return 0;
 }
+
+#if defined(FS98_RETAIL_ABI)
+/* ecx and edx go to the array the routine leaves its values in, and back. */
+#define MP_ENTRY(entry, function, n, bytes, push)                                       \
+    __asm__(".text\n_" #entry ":\n\tpushl %edx\n\tpushl %ecx\n\tpushl %esp\n\t" push   \
+            "call _" #function "@" #bytes "\n\tpopl %ecx\n\tpopl %edx\n\tret $4*" #n "\n"); \
+    void entry(void) __asm__("_" #entry)
+MP_ENTRY(multip_get_player_entry, multip_get_player, 1, 8, "pushl 16(%esp)\n\t");
+MP_ENTRY(multip_get_status_entry, multip_get_status, 0, 4, "");
+MP_ENTRY(multip_override_collision_entry, multip_override_collision, 1, 8, "pushl 16(%esp)\n\t");
+MP_ENTRY(multip_get_active_range_entry, multip_get_active_range, 1, 8, "pushl 16(%esp)\n\t");
+#define MP_SLOT(function) function##_entry
+#else
+#define MP_SLOT(function) function
+#endif
 
 static void multip_install(void)
 {
@@ -1532,11 +1582,11 @@ static void multip_install(void)
     M32(MULTIP_LINKAGE + 0x1c) = ADDR(multip_options_dialog);
     M32(MULTIP_LINKAGE + 0x20) = ADDR(multip_send);
     M32(MULTIP_LINKAGE + 0x24) = ADDR(multip_get_players);
-    M32(MULTIP_LINKAGE + 0x28) = ADDR(multip_get_player);
+    M32(MULTIP_LINKAGE + 0x28) = ADDR(MP_SLOT(multip_get_player));
     M32(MULTIP_LINKAGE + 0x2c) = ADDR(multip_get_local_player);
-    M32(MULTIP_LINKAGE + 0x30) = ADDR(multip_get_status);
-    M32(MULTIP_LINKAGE + 0x34) = ADDR(multip_override_collision);
-    M32(MULTIP_LINKAGE + 0x38) = ADDR(multip_get_active_range);
+    M32(MULTIP_LINKAGE + 0x30) = ADDR(MP_SLOT(multip_get_status));
+    M32(MULTIP_LINKAGE + 0x34) = ADDR(MP_SLOT(multip_override_collision));
+    M32(MULTIP_LINKAGE + 0x38) = ADDR(MP_SLOT(multip_get_active_range));
 }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)

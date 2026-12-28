@@ -324,7 +324,7 @@ static void dialog_patch(const struct multip_module *module, const char *name, v
             if (strcmp((char *)import->Name, name) == 0) {
                 DWORD protection;
                 if (!VirtualProtect(&slots->u1.Function, 4, PAGE_READWRITE, &protection)) exit(2);
-                slots->u1.Function = (DWORD)(uintptr_t)replacement;
+                slots->u1.Function = (DWORD)(uintptr_t)(module->wrapped ? multip_entry(replacement) : replacement);
                 VirtualProtect(&slots->u1.Function, 4, protection, &protection); return;
             }
         }

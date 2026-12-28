@@ -1525,3 +1525,9 @@ against ours (Story 3.1b). Functions not listed have the same instructions. The 
 
 Only in `tools/delta_446.tsv`: 2 rows of the export and import tables, 11 artefacts of the matching tools.
 <!-- delta-446 end -->
+
+## Registers
+
+Since Story 1.9j5a2 `+0x28`, `+0x30`, `+0x34` and `+0x38` leave the CD's ecx and edx: the record lookup's, the unready-player
+walk's and, after a range, the distance and the argument (`MP_ENTRY`, values on the adapter's stack: MULTIP has a second
+thread). `+0x04`, `+0x18`, `+0x1c`, `+0x20` and `+0x24` leave other definite values than retail (Story 1.9j5c).

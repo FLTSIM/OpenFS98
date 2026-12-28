@@ -213,4 +213,8 @@ catches them. The other 5 cannot change any output:
 
 ## Registers
 
-Retail's `+0x24` leaves edx alone, and so does ours, through `include/fs98/keep.h`. See [open-differences.md](../open-differences.md#our-modules-alone-in-a-retail-game).
+Since Story 1.9j5a2 every slot whose CD registers are definite goes through an adapter (`WX_ENTRY` in `weatherm.c`) that
+carries ecx, edx and eax in a per-call array: `+0x18` and `+0x20` as UTIL `+0x2c` left them, `+0x24` as the last of its three
+UTIL `+0x6c` calls left them (the caller's if none ran), `+0x34` to `+0x5c` as the list walks and HOST calls leave them.
+The CD's values for the values it computes on active paths that ours does not (`+0x04`, `+0x28`) are Story 1.9j5c's.
+See [open-differences.md](../open-differences.md) for the three paths without a definite value.

@@ -18,6 +18,7 @@
 #ifndef ARENA_SIZE
 #define ARENA_SIZE (256u << 20)
 #endif
+#define REGS_STUBS 512          /* two FEs' tables beside the host's and UTIL's */
 #define main fediff_reference_main
 #include "fediff.c"
 #undef main
@@ -51,6 +52,7 @@ struct facil_side {
     uint8_t *module_hi;
     uint8_t pristine[FACIL_IMAGE_SIZE];
     struct fe_side *fe;
+    uint8_t fe_copy[0x8c];      /* FE's Linkage behind stubs: what FACIL imports */
 };
 
 static struct facil_side facil_retail;
@@ -448,6 +450,70 @@ static void STDCALL facil_host_qsort(void *base, uint32_t count,
     }
 }
 
+/* Every import of FACIL is a regs_stub, so both sides get the same leftovers (Story 1.9j5); HOST +0x218 leaves ecx 0 and +0x21c
+ * what the CD's memmove leaves (regslots.h).  FE is one of them: FACIL gets a copy of each side's FE Linkage behind stubs. */
+REGS_HOST_STUB(facil_memset);
+static __attribute__((used)) uint32_t STDCALL facil_memset_ecx(void *d, int32_t byte, uint32_t n) { memset(d, byte, n); return 0; }
+REGS_HOST_STUB(facil_memmove);
+static __attribute__((used)) uint32_t STDCALL facil_memmove_ecx(void *d, const void *src, uint32_t n)
+{
+    const uint32_t ecx = regs_memmove_ecx(d, src, n);
+    memmove(d, src, n);
+    return ecx;
+}
+static void *facil_entry(void *function)
+{
+    static void *from[REGS_STUBS], *to[REGS_STUBS];
+    static uint32_t n;
+    MEMORY_BASIC_INFORMATION info;
+    uint32_t i;
+
+    for (i = 0; i < n; i++)
+        if (from[i] == function || to[i] == function)
+            return to[i];
+    if (function == NULL || !VirtualQuery(function, &info, sizeof info) || !(info.Protect & 0xf0))
+        return function;
+    from[n] = function;
+    to[n] = function == (void *)host_memset ? regs_stub((const void *)facil_memset, REGS_ECX)
+          : function == (void *)host_memmove ? regs_stub((const void *)facil_memmove, REGS_ECX) : regs_stub(function, 0);
+    return to[n++];
+}
+static void facil_stub_table(void *table, uint32_t size)
+{
+    uint32_t i;
+
+    for (i = 4; i < size; i += 4) {
+        void **cell = (void **)((uint8_t *)table + i);
+        *cell = facil_entry(*cell);
+    }
+}
+static uint8_t sim_stub[0x40];
+static void facil_stub_fe(struct facil_side *side)
+{
+    memcpy(side->fe_copy, side->fe->link, sizeof side->fe_copy);
+    facil_stub_table(side->fe_copy, sizeof side->fe_copy);
+}
+static void facil_stub_all(void *util)
+{
+    facil_stub_table(host, sizeof host);
+    facil_stub_table(chain, sizeof chain);
+    facil_stub_table(numeric, sizeof numeric);
+    facil_stub_table(main_stub, sizeof main_stub);
+    facil_stub_table(sim_stub, sizeof sim_stub);
+    if (util != NULL)
+        facil_stub_table(util, 0xbc);
+}
+
+static __attribute__((used)) int32_t STDCALL facil_alloc_fails(int32_t flags, uint32_t size, void **out, int32_t zero)
+{
+    (void)out;
+    fe_put(" alloc(%d,%#x,%d)=fails", flags, size, zero);
+    return -1;
+}
+
+/* Every path of these entries has a definite value in ecx and edx. */
+static uint32_t facil_scrap(const struct regs_call *r, uint32_t offset) { (void)r; (void)offset; return 0; }
+
 static void facil_build_stubs(void)
 {
     fe_build_stubs();
@@ -488,7 +554,7 @@ static void facil_bind_imports(struct facil_side *side, uint8_t *util)
         case 3:  import->link = main_stub; break;
         case 4:  import->link = chain; break;
         case 17: import->link = numeric; break;
-        case 18: import->link = side->fe->link; break;
+        case 18: import->link = side->fe_copy; break;
         case 20: import->link = util; break;
         default:
             printf("FACIL: unexpected import %u\n", import->id);
@@ -702,6 +768,8 @@ static void facil_run_side(struct facil_side *side, uint8_t *facil_image,
 
     facil_reset_fe_binding(side->fe);
     fe_put("FACIL index");
+    facil_stub_all(NULL);
+    facil_stub_fe(side);
     side->link->init();
     side->fe->link->init();
     /* FE loads world.vis lazily.  Start one caller-shaped listing while its
@@ -734,6 +802,20 @@ static void facil_run_side(struct facil_side *side, uint8_t *facil_image,
         fe_put(" RECORD=%#x,size=%#x,data=", record_result, record_size);
         fe_put_blob(record, record_size);
         host_free((void **)&record);
+        /* Story 1.9j5a2: offset 0 copies nothing, after reading the header. */
+        record_result = side->link->record(0, fe_ptr(&record), fe_ptr(&record_size));
+        fe_put(" RECORD0=%#x,size=%#x,%p", record_result, record_size, record);
+        {   /* and HOST's allocation failing */
+            static void *fails;
+            void **const cell = (void **)(host + 0x20c), *const saved = *cell;
+
+            if (fails == NULL)
+                fails = regs_stub((const void *)facil_alloc_fails, 0);
+            *cell = fails;
+            record_result = side->link->record(0x11e, fe_ptr(&record), fe_ptr(&record_size));
+            *cell = saved;
+            fe_put(" RECORDFAIL=%#x,size=%#x,%p", record_result, record_size, record);
+        }
         *(uint32_t *)(side->image + 0x2b58) = 0;
     }
     side->fe->link->deinit();
@@ -1299,6 +1381,8 @@ static void query_run_side(struct facil_side *side, uint32_t scenario,
     }
     facil_index_active = 1;
     fe_put("QUERY %u", scenario);
+    facil_stub_all(NULL);
+    facil_stub_fe(side);
     side->link->init();
     query_logging = 1;
     for (index = 0; index < query_op_count; index++) {
@@ -1430,6 +1514,7 @@ static int query_run(uint32_t scenarios, uint8_t *retail_arena,
             query_count_text(retail_transcript, " realloc(1,0xc00,");
         query_run_side(&facil_ours, scenario, present, ours_image,
                        ours_arena, &ours_arena_size, NULL);
+        regs_compare();
 
         if (strcmp(retail_transcript, transcript) != 0) {
             printf("scenario %u: transcript differs\n", scenario);
@@ -1605,6 +1690,8 @@ static void dialog_reset_side(struct facil_side *side)
     fe_put_position(position, &scenario);
     fe_make_global(&scenario, position);
     facil_reset_fe_binding(side->fe);
+    facil_stub_all(NULL);
+    facil_stub_fe(side);
     side->link->init();
     side->fe->link->init();
     ((fe_fn0)fe_slot(side->fe, 0x4c))();
@@ -1770,6 +1857,7 @@ static int dialog_build_index(uint8_t *retail_arena, uint8_t *ours_arena)
     dialog_finish_side(&facil_ours, ours_state.facil, ours_state.fe,
                        ours_state.global, ours_arena, &ours_state.arena_size);
 
+    regs_compare();
     bad = dialog_compare("real index", 0, retail_transcript, &retail_state,
                          retail_arena, &ours_state, ours_arena);
     if (retail_result != ours_result) {
@@ -2465,6 +2553,8 @@ static void dialog_run_side(struct facil_side *side, uint32_t scenario,
         *(uint32_t *)(side->image + 0x4ec) = 0x1000 + fe_rnd() % 3;
     }
     memset(dialog_out, 0x5a, sizeof(dialog_out));
+    facil_stub_all(NULL);
+    facil_stub_fe(side);
     facil_index_active = 1;
     entry = fe_rnd() % 20;
     fe_put(" ENTRY ");
@@ -2559,6 +2649,7 @@ static int dialog_run(uint32_t scenarios, uint8_t *retail_arena,
         memcpy(retail_transcript, transcript, transcript_len + 1);
         counting = 0;
         dialog_run_side(&facil_ours, scenario, &ours_state, ours_arena, NULL);
+        regs_compare();
         bad += dialog_compare("dialog", scenario, retail_transcript,
                               &retail_state, retail_arena, &ours_state,
                               ours_arena);
@@ -2667,6 +2758,11 @@ int FACILDIFF_MAIN(int argc, char **argv)
         !facil_load_side(&facil_ours, argv[2], "comparison FACIL", &ours,
                          util))
         return 2;
+    facil_stub_all(util);
+    regs_images(facil_retail.image, facil_ours.image, FACIL_IMAGE_SIZE);
+    regs_scrap = facil_scrap;
+    facil_retail.link = (struct facil_linkage *)regs_wrap("FACIL", facil_retail.link, 0x34, 0);
+    facil_ours.link = (struct facil_linkage *)regs_wrap("FACIL", facil_ours.link, 0x34, 1);
     if (!SetCurrentDirectoryA(fixture)) {
         printf("cannot enter fixture root\n");
         return 2;
@@ -2682,6 +2778,7 @@ int FACILDIFF_MAIN(int argc, char **argv)
     facil_run_side(&facil_ours, ours_facil, ours_fe, ours_global, ours_arena,
                    &ours_arena_size, ours_cache, &ours_cache_size,
                    &ours_first, &ours_second);
+    regs_compare();
 
     if (retail_first != ours_first || retail_second != ours_second) {
         printf("results differ: retail %#x,%#x comparison %#x,%#x\n",
@@ -2738,6 +2835,7 @@ int FACILDIFF_MAIN(int argc, char **argv)
     bad += dialog_build_index(retail_arena, ours_arena);
     bad += dialog_run(argc > 5 ? (uint32_t)strtoul(argv[5], NULL, 0) : 10000,
                       retail_arena, ours_arena, util);
+    bad += regs_report();
     if (bad == 0)
         printf("IDENTICAL\n");
     SetCurrentDirectoryA(original_dir);

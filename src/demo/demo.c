@@ -298,6 +298,7 @@ static void parse_frame(void);
 static void parse_records(void);
 static void replay_tick(void);
 static void sound_cue(uint32_t name);
+static void parse_alert(uint32_t id);
 static void dialog_finished(void);
 static void dialog_ask(void);
 static void dialog_stopped(void);
@@ -482,6 +483,7 @@ __asm__(".text\n\t.p2align 4\n"
         "pushl 36(%esp)\n\t"
         "call *36(%esp)\n\t"
         "movl %edx, _demo_callee_edx\n\t"
+        "movl %ecx, _demo_callee_ecx\n\t"
         "ret $36\n");
 
 static void alert(uint32_t tag, uint32_t id)
@@ -601,6 +603,8 @@ static void patch_field(void)
     eax = keep_eax;
     off = eax;
     record_flush();
+    /* RETAIL BUG (kept): DEMO-12 -- with no file open the host writes no position, and the seek back below takes
+     * a stale stack word (the host ignores a seek on no file). */
     H_TELL(M32(S_REC_FILE), fs98_handle(&pos));
     H_SEEK(M32(S_REC_FILE), off, 0);
     put_bytes();
@@ -1625,6 +1629,7 @@ static uint32_t FS98_STDCALL interpolate(uint32_t out)
     ecx = eax;
 #define LERP32(key, old, dst) \
     p = (int64_t)(int32_t)(M32(key) - M32(old)) * (int32_t)ecx; \
+    edx = (uint32_t)((uint64_t)p >> 32); \
     eax = (uint32_t)((uint64_t)p >> 15) + M32(old); \
     M32(dst) = eax
 #define LERP16(key, old, dst) \
@@ -1778,7 +1783,7 @@ static void parse_frame(void)
          * that recurses (see stop_playing). */
         M32(S_DIALOG) = 0;
         stop_playing();
-        alert(1, 0xf416);
+        parse_alert(0xf416);
         cf = 1;
         goto end;
     }
@@ -1796,6 +1801,7 @@ step:
          * key moves by 0xffffffff times the interval. */
         eax = fs98_div32(0, 0x640000u, M32(edi + 0x634), NULL);
         m = (uint64_t)eax * ecx;
+        edx = (uint32_t)(m >> 32);
         eax = (uint32_t)(m >> 16);
         M32(S_KEY) += eax;
     }
@@ -1885,7 +1891,7 @@ static void parse_records(void)
                 cf = 0;
                 return;
             }
-            alert(1, 0xf417);
+            parse_alert(0xf417);
             cf = 1;
             return;
         }
@@ -2225,6 +2231,7 @@ void derive_speeds(void)
     dz = eax;
     ebx = (int32_t)eax < 0 ? -eax : eax;
     eax = M32(D + 0x55c) - M32(D + 0x574);
+    edx = 0u - (eax >> 31);
     eax = (int32_t)eax < 0 ? -eax : eax;
     if (M32(S_SPEED_SET) == 0) {
         uint32_t t;
@@ -2247,7 +2254,7 @@ void derive_speeds(void)
             for (i = 0; i < 3; i++) {
                 uint64_t a;
 
-                eax = fs98_div32(sum_hi, sum_lo, ebx, NULL);
+                eax = fs98_div32(sum_hi, sum_lo, ebx, &edx);
                 a = (uint64_t)ebx + eax;
                 ebx = (uint32_t)(a >> 1);
             }
@@ -2255,7 +2262,7 @@ void derive_speeds(void)
         eax = ebx;
         /* RETAIL BUG (kept): DEMO-10 -- a zero frame interval is not tested: the quotient saturates, and the
          * limit below then leaves the average alone. */
-        eax = fs98_div32(eax >> 17, eax << 15, dt, NULL);
+        eax = fs98_div32(eax >> 17, eax << 15, dt, &edx);
         edi = G;
         if (eax <= 0x5dc00) {
             uint32_t old;
@@ -2271,6 +2278,8 @@ void derive_speeds(void)
             ecx -= eax;
             M32(D + 0x5f4) = ecx;
             eax = ecx / 5;
+            edx = ecx % 5;
+            ecx = 5;
             M32(edi + 0x2b8) = eax;
             M32(edi + 0x2bc) = eax;
         }
@@ -2279,11 +2288,11 @@ void derive_speeds(void)
         /* RETAIL BUG (kept): DEMO-10 -- a zero interval, or a vertical speed that overflows, stores the
          * saturated quotient. */
         /* RETAIL BUG (fixed, not kept): DEMO-DIVIDE-DISP8 -- both saturate by dt's own sign. */
-        eax = fs98_idiv32((0u - (dz >> 31)) << 16 | dz >> 16, dz << 16, dt, NULL);
+        eax = fs98_idiv32((0u - (dz >> 31)) << 16 | dz >> 16, dz << 16, dt, &edx);
         M32(edi + 0x2c8) = eax;
         SET_AX(M16(D + 0x564) - M16(D + 0x57c));
         eax <<= 16;
-        eax = fs98_idiv32(0u - (eax >> 31), eax, dt, NULL);
+        eax = fs98_idiv32(0u - (eax >> 31), eax, dt, &edx);
         M16(edi + 0x37c) = AX;
     }
 }
@@ -2303,12 +2312,22 @@ __asm__(".text\n\t.p2align 4\n"
         "pushl 8(%esp)\n\t"
         "call *20(%esp)\n\t"
         "movl %ecx, _demo_callee_ecx\n\t"
+        "movl %edx, _demo_callee_edx\n\t"
         "ret $12\n");
 
 static void controls(void)
 {
     eax = demo_call2(eax, ecx, M32(CONTROLS + 0x44));
     ecx = demo_callee_ecx;
+    edx = demo_callee_edx;
+}
+
+/* .text+0x2724 -- SOUND +0x24 (8, value): ecx and edx are as it leaves them. */
+static void sound_flaps(void)
+{
+    demo_call2(8, ebx, M32(SOUND + 0x24));
+    ecx = demo_callee_ecx;
+    edx = demo_callee_edx;
 }
 #else
 /* Init runs after the loader has filled ImportTable. Match the exported
@@ -2333,6 +2352,11 @@ static void controls(void)
 {
     eax = fs98_call(M32(CONTROLS + 0x44), controls_dispatch_scalar)(eax, ecx);
 }
+
+static void sound_flaps(void)
+{
+    SOUND_SET(8, ebx);
+}
 #endif
 
 #define TABLE_CMD(name, table) \
@@ -2340,11 +2364,21 @@ static void controls(void)
 #define FIXED_CMD(name, command) \
     static void name(void) { eax = (command); controls(); }
 
+/* An alert that ends a frame: ecx and edx are as UTIL +0xa4 leaves them. */
+static void parse_alert(uint32_t id)
+{
+    alert(1, id);
+#if defined(FS98_RETAIL_ABI)
+    ecx = demo_callee_ecx;
+    edx = demo_callee_edx;
+#endif
+}
+
 static void h_unknown(void)
 {
     M32(S_DIALOG) = 0;
     stop_playing();
-    alert(1, 0xf418);
+    parse_alert(0xf418);
 }
 TABLE_CMD(h_768, 0x768)
 TABLE_CMD(h_770, 0x770)
@@ -2394,7 +2428,7 @@ static void h_36c(void)
     eax = M32(eax * 4 + D + 0x760);
     M8(edi + 0x36c) = AL;
     ebx = AL;
-    SOUND_SET(8, ebx);
+    sound_flaps();
 }
 FIXED_CMD(h_10034, 0x10034)
 static void h_smoke(void)
@@ -2578,20 +2612,28 @@ void FS98_STDCALL demo_event(uint32_t which, uint32_t value)
 }
 
 /* The entry: retail's +0x24 reads +0x11a0 of whatever edi its caller left,
- * so the caller's edi is taken in here. */
+ * so the caller's edi is taken in here, and its ecx, which only events 10,
+ * 12 and 17 change.  eax is the event number as the handler left it. */
 uint32_t demo_caller_edi;
-void FS98_STDCALL demo_event_body(uint32_t which, uint32_t value);
-void FS98_STDCALL demo_event_body(uint32_t which, uint32_t value)
+void FS98_STDCALL demo_event_body(uint32_t which, uint32_t value, uint32_t *left);
+void FS98_STDCALL demo_event_body(uint32_t which, uint32_t value, uint32_t *left)
 {
     /* RETAIL BUG (kept): DEMO-4 -- edi is the caller's (CONTROLS' pilot_event),
      * which events 10, 12 and 17 read +0x11a0 of; retail's +0x24 never sets it. */
     edi = demo_caller_edi;
+    ecx = left[0];
     demo_event(which, value);
+    left[0] = ecx;
+    left[2] = eax;
 }
 __asm__(".text\n\t.p2align 4\n"
         "_demo_event_entry:\n\t"
         "movl %edi, _demo_caller_edi\n\t"
-        "jmp _demo_event_body@8\n");
+        "pushl %eax\n\tpushl %edx\n\tpushl %ecx\n\tpushl %esp\n\t"
+        "pushl 24(%esp)\n\tpushl 24(%esp)\n\t"
+        "call _demo_event_body@12\n\t"
+        "popl %ecx\n\tpopl %edx\n\tpopl %eax\n\t"
+        "ret $8\n");
 extern void demo_event_entry(void);
 
 #else
@@ -2940,6 +2982,7 @@ static uint32_t FS98_STDCALL replay_position(int32_t index, uint32_t out)
     if ((uint32_t)-index >= M32(S_REPLAY_N))
         goto out;
     p = (uint32_t)(index * 0x20) + M32(edi + 0x624);
+    edx = (uint32_t)((uint64_t)((int64_t)index * 0x20) >> 32);
     if ((int32_t)p < (int32_t)S_REPLAY) {
         p += 0x660;
         if ((int32_t)p < (int32_t)S_REPLAY)
@@ -2962,11 +3005,57 @@ static uint32_t FS98_STDCALL replay_position(int32_t index, uint32_t out)
     }
     M32(esi + 0x14) = edx;
     M16(esi + 0x12) = lo;
+    ecx = ground_hi;
     eax = 0;
 out:
     RESTORE_REGS;
     return eax;
 }
+
+#if defined(FS98_RETAIL_ABI)
+/* +0x1c, +0x20 and +0x3c as the CD enters them: the caller's ecx and edx go
+ * into the registers above, and come back as the frame left them. */
+static void __attribute__((used)) FS98_STDCALL interpolate_slot(uint32_t out, uint32_t *left)
+{
+    ecx = left[0];
+    edx = left[1];
+    left[2] = interpolate(out);
+    left[0] = ecx;
+    left[1] = edx;
+}
+
+static void __attribute__((used)) FS98_STDCALL parse_memory_slot(uint32_t cursor, uint32_t end, uint32_t resync,
+                                                                 uint32_t done, uint32_t *left)
+{
+    ecx = left[0];
+    edx = left[1];
+    parse_memory(cursor, end, resync, done);
+    left[0] = ecx;
+    left[1] = edx;
+    left[2] = done;                             /* eax: the argument */
+}
+
+static void __attribute__((used)) FS98_STDCALL replay_position_slot(int32_t index, uint32_t out, uint32_t *left)
+{
+    ecx = left[0];
+    edx = left[1];
+    left[2] = replay_position(index, out);
+    left[0] = ecx;
+    left[1] = edx;
+}
+
+#define DEMO_ENTRY(name, n, bytes, pushes)                                                  \
+    __asm__(".text\n_" #name "_entry:\n\tpushl %eax\n\tpushl %edx\n\tpushl %ecx\n\t"           \
+            "pushl %esp\n\t" pushes "call _" #name "_slot@" #bytes "\n\t"                        \
+            "popl %ecx\n\tpopl %edx\n\tpopl %eax\n\tret $4*" #n "\n");                          \
+    void name##_entry(void) __asm__("_" #name "_entry")
+DEMO_ENTRY(interpolate, 1, 8, "pushl 20(%esp)\n\t");
+DEMO_ENTRY(parse_memory, 4, 20, "pushl 32(%esp)\n\tpushl 32(%esp)\n\tpushl 32(%esp)\n\tpushl 32(%esp)\n\t");
+DEMO_ENTRY(replay_position, 2, 12, "pushl 24(%esp)\n\tpushl 24(%esp)\n\t");
+#define DEMO_SLOT(name) name##_entry
+#else
+#define DEMO_SLOT(name) name
+#endif
 
 /* ---- the dialogs' C half: .text+0x35e0.. ------------------------------------------ */
 
@@ -3519,8 +3608,8 @@ static void demo_install(void)
     M32(D + DEMO_LINKAGE + 0x04) = fs98_handle(demo_init);
     M32(D + DEMO_LINKAGE + 0x08) = fs98_handle(demo_deinit);
     M32(D + DEMO_LINKAGE + 0x18) = fs98_handle(demo_play_frame);
-    M32(D + DEMO_LINKAGE + 0x1c) = fs98_handle(interpolate);
-    M32(D + DEMO_LINKAGE + 0x20) = fs98_handle(parse_memory);
+    M32(D + DEMO_LINKAGE + 0x1c) = fs98_handle(DEMO_SLOT(interpolate));
+    M32(D + DEMO_LINKAGE + 0x20) = fs98_handle(DEMO_SLOT(parse_memory));
 #if defined(FS98_RETAIL_ABI)
     M32(D + DEMO_LINKAGE + 0x24) = fs98_handle(demo_event_entry);
 #else
@@ -3531,7 +3620,7 @@ static void demo_install(void)
     M32(D + DEMO_LINKAGE + 0x30) = fs98_handle(replay_dialog);
     M32(D + DEMO_LINKAGE + 0x34) = fs98_handle(demo_stop);
     M32(D + DEMO_LINKAGE + 0x38) = fs98_handle(catalogue);
-    M32(D + DEMO_LINKAGE + 0x3c) = fs98_handle(replay_position);
+    M32(D + DEMO_LINKAGE + 0x3c) = fs98_handle(DEMO_SLOT(replay_position));
 }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)

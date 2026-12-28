@@ -285,3 +285,9 @@ Win32 throughout: the thread, its message queue, the mutex and event,
 message loop with any queue and condition variable. It would also have to
 honour the order the harness relies on: one 0x401, one drain, one event. The
 `%\` in the source path format must become an explicit backslash.
+
+## Registers
+
+`boosterdiff` checks BOOSTER's registers since Story 1.9j5a2. It needed no repair; `+0x04` ecx, `+0x08` eax and `+0x1c`
+ecx are values the CD computes and ours does not (Story 1.9j5c, `tools/regs_values.txt`). The harness's nine buffers sit at
+fixed addresses, because the directed vectors' pins contain them.

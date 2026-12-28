@@ -59,7 +59,7 @@ modules' findings of 2026-12-18 are fixed since Story 1.9j2 (below). The check n
 | --- | --- | --- | --- | --- |
 | NUMERIC | `+0x18`, `+0x1c`, `+0x20` | ecx | c | retail ATC printed the ATIS ceiling as `Scattered -` |
 | ATC | `+0x20`, `+0x24` | eax, ecx, edx | c | |
-| WEATHERM | `+0x24` | edx | c | |
+| WEATHERM | `+0x24` | edx | an adapter since 1.9j5a2 (ecx and edx as the last UTIL call left them) | |
 | DYNAMIC | `+0x18` | edx | c | |
 | MAIN | `+0x94`; guarded `+0xc0` | edx; ecx, edx | c | WEATHERM forwards edx from `+0x94` |
 | HG2D | `+0x70`, `+0xac`, `+0xb4` | edx | c | |
@@ -160,6 +160,21 @@ of the 900-pass check (ACONTAIN `+0x3c` edx, DYNAMIC `+0x18` ecx, REALITY `+0x1c
 | repaired (compared with retail) | without a definite value on the CD |
 | --- | --- |
 | ACONTAIN `+0x18 20 3c`; ANALYSIS `+0x1c 20 24 28 30`; ATC `+0x18 1c 28`; DYNAMIC `+0x08 18`; LANDME `+0x18`; REALITY `+0x18 1c`; SLEW `+0x18`; WINMSG `+0x24`; CHAIN `+0x18` | DYNAMIC `+0x18` eax and edx on a frame that steps at least one live object; ATC `+0x04` edx once it has loaded the translation tables, its table counter (`dynamicdiff.c` and `atcdiff.c`, `reg_scrap`) |
+
+**The rest of the simulation modules (Story 1.9j5a2).** Every Linkage entry of BOOSTER, DEMO, FACIL, MULTIP, SOUND and
+WEATHERM is compared call by call, by `boosterdiff`, `demodiff`, `facildiff`, `multipdiff`, `sounddiff` and `weathermdiff`
+(`tools/difftest/regs_entries.inc`). The register contracts and flights have not been rerun on the result.
+
+| repaired (compared with retail) | without a definite value on the CD |
+| --- | --- |
+| DEMO `+0x1c 20 24 3c`; MULTIP `+0x28 30 34 38`; SOUND `+0x24 2c 30`; FACIL `+0x20`; WEATHERM `+0x18 20 24 34 38 3c 40 44 48 4c 50 54 58 5c` | SOUND `+0x24` eax when a crash event neither plays nor is refused: the address of the dispatcher's stack copy of the event (`208d31f0`); WEATHERM `+0x18` eax with no wind, its high half a stack address (`208f1c33`; the low half is compared); WEATHERM `+0x54` ecx when the two records do not lie in one block (the distance between them) |
+
+BOOSTER's registers that differ are all values (rows owned by 1.9j5c); it needed no repair.
+
+Every repaired path ran on retail in its harness (a breakpoint on each basic block), but these, which either leave the
+registers of a path that did run or cannot happen: FACIL `+0x20` with a failing memmove (`206b55aa`: the host's `+0x21c`
+always returns 0); WEATHERM's copy of a type 6 record (`208f30ed`, a size in the same copy loop) and the blend helper's
+zero-takes-the-other cases (`208f1373-13da`: no caller passes those flags).
 
 Every other difference in a value left in eax, ecx or edx is a row of `tools/regs_values.txt` owned by 1.9j5c. The
 harnesses fail on a difference with no row and on a row with no difference.

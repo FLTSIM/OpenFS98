@@ -37,6 +37,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include "regslots.h"
 
 #define STDCALL __attribute__((stdcall))
 
@@ -199,10 +200,12 @@ static void STDCALL u_mul48(const void *src, int16_t m, void *dst)
                                      *(uint32_t *)dst);
 }
 
-static void STDCALL u_sincos(int16_t a, int16_t *s, int16_t *c)
+/* The answer is nothing to WEATHERM, but +0x20 leaves the high half of eax as the call left it: not the zero put() happens to leave. */
+static uint32_t STDCALL u_sincos(int16_t a, int16_t *s, int16_t *c)
 {
     UTIL(0x2c, sincos_fn)(a, s, c);
     put(" sincos(%04x)", (uint16_t)a);
+    return ((uint32_t)(uint16_t)a + 0x5a3c0001u) * 0x9e3779b1u;
 }
 
 static void STDCALL u_rotate(int32_t x, int32_t y, int16_t s, int16_t c, int32_t *ox, int32_t *oy)
@@ -825,6 +828,37 @@ static void run(struct side *sd, const struct scenario *s, int count)
     put("\nEND");
 }
 
+/* ---- the registers (regslots.h, Story 1.9j5) ------------------------------------- */
+
+/* +0x54 with a record copies it (208f30c0), which leaves ecx the difference of the two records' addresses: no definite value. */
+static void reg_entry(struct regs_call *call, uint32_t offset)
+{
+    const uint32_t *arg = (const uint32_t *)(uintptr_t)call->args;
+
+    /* +0x54 with a record given: the new record is allocated (the arena has room) and the given one has a body, so
+     * 208f30c0 leaves in ecx the two records' distance, where the harness's two arenas differ. */
+    if (offset == 0x54)
+        call->saved[0] = arg[2] != 0 && arg[3] - 1 < 6 && *(const uint32_t *)(uintptr_t)(arg[2] + 4) - 1 < 6
+                         && arena_used + 0x20 <= sizeof arena;
+}
+
+static int reg_return(const struct regs_call *call, uint32_t offset)
+{
+    (void)call;
+    /* +0x18 with no wind: the high half of eax is that of 208f1c33's `lea`, an address on the stack; reg_rule
+     * compares the low half.  GLOBAL +0xec2 is the blend's result, read by +0x20 on the way out and not written after it. */
+    return offset == 0x18 && *(const uint16_t *)(global_blob + 0xec2) == 0 ? REGS_EAX : 0;
+}
+/* +0x18's ax is the temperature either way (208f1c41). */
+static int reg_rule(const struct regs_call *retail, const struct regs_call *ours, uint32_t offset)
+{
+    return offset == 0x18 && (uint16_t)retail->out[0] != (uint16_t)ours->out[0];
+}
+static uint32_t reg_scrap(const struct regs_call *r, uint32_t offset)
+{
+    return offset == 0x54 && r->saved[0] ? REGS_ECX : 0;
+}
+
 /* ---- loading ---------------------------------------------------------------------- */
 
 static unsigned fault_scenario;
@@ -908,12 +942,12 @@ int main(int argc, char **argv)
     SetUnhandledExceptionFilter(on_fault);
 
     *(uint32_t *)host_blob = 1;
-    *(void **)(host_blob + 0x20c) = (void *)h_alloc;
-    *(void **)(host_blob + 0x214) = (void *)h_free;
+    *(void **)(host_blob + 0x20c) = regs_stub((const void *)h_alloc, 0);
+    *(void **)(host_blob + 0x214) = regs_stub((const void *)h_free, 0);
     *(uint32_t *)g3d_blob = 14;
-    *(void **)(g3d_blob + 0x20) = (void *)g3d_release;
+    *(void **)(g3d_blob + 0x20) = regs_stub((const void *)g3d_release, 0);
     *(uint32_t *)main_blob = 3;
-    *(void **)(main_blob + 0x94) = (void *)main_weather;
+    *(void **)(main_blob + 0x94) = regs_stub((const void *)main_weather, 0);
 
     chain = (struct chain_linkage *)load_support("CHAIN_retail.dll", 4);
     util_link = (uint8_t *)load_support("UTIL_retail.dll", 20);
@@ -924,16 +958,16 @@ int main(int argc, char **argv)
     for (; im->id; im++)
         im->link = im->id == 1 ? (void *)host_blob : im->id == 2 ? (void *)global_blob : (void *)main_blob;
     *(uint32_t *)chain_blob = 4;
-    *(void **)(chain_blob + 0x18) = (void *)c_add;
-    *(void **)(chain_blob + 0x1c) = (void *)c_remove;
+    *(void **)(chain_blob + 0x18) = regs_stub((const void *)c_add, 0);
+    *(void **)(chain_blob + 0x1c) = regs_stub((const void *)c_remove, 0);
     *(uint32_t *)util_fwd = 20;
-    *(void **)(util_fwd + 0x24) = (void *)u_mul48;
-    *(void **)(util_fwd + 0x2c) = (void *)u_sincos;
-    *(void **)(util_fwd + 0x34) = (void *)u_rotate;
-    *(void **)(util_fwd + 0x3c) = (void *)u_atan2;
-    *(void **)(util_fwd + 0x44) = (void *)u_to_lon;
-    *(void **)(util_fwd + 0x48) = (void *)u_to_m;
-    *(void **)(util_fwd + 0x6c) = (void *)u_rand;
+    *(void **)(util_fwd + 0x24) = regs_stub((const void *)u_mul48, 0);
+    *(void **)(util_fwd + 0x2c) = regs_stub((const void *)u_sincos, 0);
+    *(void **)(util_fwd + 0x34) = regs_stub((const void *)u_rotate, 0);
+    *(void **)(util_fwd + 0x3c) = regs_stub((const void *)u_atan2, 0);
+    *(void **)(util_fwd + 0x44) = regs_stub((const void *)u_to_lon, 0);
+    *(void **)(util_fwd + 0x48) = regs_stub((const void *)u_to_m, 0);
+    *(void **)(util_fwd + 0x6c) = regs_stub((const void *)u_rand, 0);
 
     if (!load_side(&retail, "WEATHERM_retail.dll", "retail")) return 2;
     if (!load_side(&ours, "WEATHERM_ours.dll", "openfs98")) return 2;
@@ -942,6 +976,14 @@ int main(int argc, char **argv)
         dump_diff("img", retail.pristine, ours.pristine, IMAGE_LO, IMAGE_HI);
         bad++;
     }
+
+    regs_images(retail.image, ours.image, IMAGE_HI);
+    regs_on_entry = reg_entry;
+    regs_scrap = reg_scrap;
+    regs_rule = reg_rule;
+    regs_on_return = reg_return;
+    retail.link = regs_wrap("WEATHERM", retail.link, sizeof *retail.link, 0);
+    ours.link = regs_wrap("WEATHERM", ours.link, sizeof *ours.link, 1);
 
     for (v = 0; v < n; v++) {
         make_scenario(&s, v);
@@ -953,6 +995,7 @@ int main(int argc, char **argv)
         rused = arena_used;
         memcpy(rarena, arena, rused);
         run(&ours, &s, 0);
+        regs_compare();
         if (strcmp(rlog, tlog) || memcmp(rimage + IMAGE_LO, ours.image + IMAGE_LO, IMAGE_HI - IMAGE_LO)
             || memcmp(rglobal, global_blob, GLOBAL_SIZE) || rused != arena_used
             || memcmp(rarena, arena, rused)) {
@@ -979,6 +1022,7 @@ int main(int argc, char **argv)
     printf("effects 1-4: %lu/%lu/%lu/%lu\nlist ops:", cover_effect[1], cover_effect[2],
            cover_effect[3], cover_effect[4]);
     for (k = 0; k < L_COUNT; k++) printf(" %lu", cover_list[k]);
+    bad += regs_report();
     printf("\n%u scenarios, %u differ\n", n, bad);
     if (!bad) printf("IDENTICAL\n");
     (void)cover_wind;

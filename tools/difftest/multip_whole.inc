@@ -100,6 +100,7 @@ static void whole_queries(void)
         s_whole.public_mask |= 1u << (slot / 4);
     }
 }
+static void multip_stub_all(void);
 static void run_whole(const struct multip_module *module, uint32_t number, struct whole_results *results)
 {
     uint32_t index, offset, hosting;
@@ -109,11 +110,14 @@ static void run_whole(const struct multip_module *module, uint32_t number, struc
     put_u32(s_lobby_chain, 0x18, (uint32_t)(uintptr_t)whole_add);
     put_u32(s_dialog_util, 0x64, (uint32_t)(uintptr_t)whole_range);
     s_dialog_vtable[0x64 / 4] = whole_receive; s_dialog_vtable[0x68 / 4] = whole_send;
+    if (module->wrapped) multip_stub_all();
     put_u32(module->data, 0xa48, 0); put_u32(module->data, 0xa40, 0);
     put_u32(module->data, 0xdf8, 0); put_u32(module->data, 0xe60, 0); put_u32(module->data, 0xe64, 0);
     put_u32(module->data, 0x988, 0);
     hosting = s_lobby_connection[1] & 2;
+    regs_mark(s_dialog_jump);
     if (__builtin_setjmp(s_dialog_jump) != 0) {
+        regs_recover(s_dialog_jump);
         s_dialogs.returns[63] = s_dialog_outcome; dialog_snapshot(-1); goto finish;
     }
     s_dialog_active = 1;
@@ -182,6 +186,7 @@ static uint32_t test_whole(const struct multip_module *retail, const struct mult
         uint32_t index;
         multip_test_context("whole", "retail", number); run_whole(retail, number, &s_retail);
         multip_test_context("whole", "ours", number); run_whole(ours, number, &s_ours);
+        if (retail->wrapped) regs_compare();
         mask |= s_retail.public_mask; actions += s_retail.actions; sent += s_retail.sent_count;
         states |= s_retail.states;
         if (s_retail.max_players > max_players) max_players = s_retail.max_players;

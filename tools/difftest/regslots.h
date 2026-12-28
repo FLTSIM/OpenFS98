@@ -32,7 +32,9 @@
 #define REGS_MARKS 32
 #define REGS_BELOW 2048                 /* less than a page, so the stack's guard page is still met */
 #define REGS_GAP 24                     /* the most bytes a wrong ret may pop too many */
+#ifndef REGS_STUBS
 #define REGS_STUBS 256
+#endif
 #ifndef REGS_CALLS
 #define REGS_CALLS 65536                /* the calls of one side between two comparisons */
 #endif
@@ -204,7 +206,8 @@ static uint32_t regs_seed(uint32_t what, uint32_t thread, uint32_t n, uint32_t r
     uint32_t v = ((what * 31 + regs_epoch) * 0x9e3779b1u + (thread << 24) + n) * 0x9e3779b1u + (reg + 1) * 0x85ebca6bu;
     v ^= v >> 15;
     v = v * 0xc2b2ae35u ^ regs_salt;
-    return regs_retails(v) ? v ^ 0x80000000u : v;
+    /* nor, its low half replaced by a callee's own word (dx, cx), does it become one */
+    return regs_retails(v) || regs_retails(v & 0xffff0000u) ? v ^ 0x80000000u : v;
 }
 /* The next entry this thread calls gets `value` in `reg`: test input, so the repeat does not complement it. */
 static __attribute__((unused)) void regs_give(uint32_t reg, uint32_t value)

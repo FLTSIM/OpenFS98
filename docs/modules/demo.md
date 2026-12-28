@@ -272,3 +272,10 @@ Pure logic over host files and GLOBAL, apart from the x87 multiply in the
 48-bit interpolation (`.text+0x2fc2`). That one needs the same treatment as
 UTIL's, and the precision control matters: the products reach 2^47, so under
 24-bit precision they round.
+
+## Registers
+
+Since Story 1.9j5a2 `+0x1c`, `+0x20` and `+0x3c` load the caller's ecx and edx into the module's register variables and
+give them back as the frame left them (`DEMO_ENTRY`); `+0x24` does the same for ecx and returns the event number in eax.
+CONTROLS, SOUND and UTIL's alert are called through thunks that take their ecx and edx back. `+0x04`, `+0x18`, `+0x28` and
+`+0x30` leave other definite values than retail (Story 1.9j5c, `tools/regs_values.txt`).

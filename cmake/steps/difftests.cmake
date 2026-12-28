@@ -56,7 +56,7 @@ ofs_step(difftests
   OUTPUTS bin/difftest/boosterdiff.exe
   COMMANDS
     [==[mkdir -p bin/difftest]==]
-    [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O1 -Wall -Wextra -Iinclude -Isrc/host/runtime -o bin/difftest/boosterdiff.exe tools/difftest/boosterdiff.c src/host/runtime/host_rt_divide.c]==]
+    [==[i686-w64-mingw32-gcc @MODULE_FLAGS@ -std=c99 -O1 -Wall -Wextra -Iinclude -Isrc/host/runtime -Wl,--image-base=0x200000 -Wl,--section-start=.fix=0x750000 -o bin/difftest/boosterdiff.exe tools/difftest/boosterdiff.c src/host/runtime/host_rt_divide.c]==]
   )
 
 ofs_step(difftests

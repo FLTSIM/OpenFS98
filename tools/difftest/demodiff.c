@@ -87,6 +87,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include "divrepair.h"
+#include "regslots.h"
 
 #define STDCALL __attribute__((stdcall))
 
@@ -833,7 +834,9 @@ static int32_t STDCALL h_seek(struct file *f, uint32_t off, int32_t whence)
 
 static int32_t STDCALL h_tell(struct file *f, uint32_t *pos)
 {
-    if (f == NULL || f < files || f >= files + 12 || !f->open) return -1;
+    /* The host (+0x190) writes nothing on a null file, and DEMO seeks back to the word all the same (after an
+     * open that failed): a stale stack word, which the register stubs make differ between the sides.  0 here. */
+    if (f == NULL || f < files || f >= files + 12 || !f->open) { *pos = 0; return -1; }
     *pos = SetFilePointer(f->h, 0, NULL, FILE_CURRENT);
     put(" tell=%#x", *pos);
     return 0;
@@ -1261,7 +1264,36 @@ uint32_t STDCALL u_alert_body(uint32_t flags, uint32_t tag, uint32_t p1, uint32_
     return a;
 }
 
-#define SET_SLOT(table, offset, fn) (*(void **)((table) + (offset)) = (void *)(fn))
+/* Story 1.9j5: in the random run every import is a regs_stub, so both sides get the same leftovers.  A stub that answers in ecx or edx
+ * of its own keeps that answer; HOST +0x21c leaves the CD's memmove ecx (regslots.h).  The directed fixtures trace registers
+ * themselves and are not wrapped. */
+REGS_HOST_STUB(h_memmove_regs);
+static __attribute__((used)) uint32_t STDCALL h_memmove_regs_ecx(void *d, const void *s, uint32_t n)
+{
+    const uint32_t ecx = regs_memmove_ecx(d, s, n);
+    h_memmove(d, s, n);
+    return ecx;
+}
+static void *demo_stub(const void *function)
+{
+    static const void *from[REGS_STUBS];
+    static void *to[REGS_STUBS];
+    static uint32_t count;
+    uint32_t i;
+
+    if (getenv("DEMO_DV") != NULL || function == NULL)
+        return (void *)function;
+    for (i = 0; i < count; i++)
+        if (from[i] == function)
+            return to[i];
+    from[count] = function;
+    to[count] = function == (const void *)h_memmove ? regs_stub(h_memmove_regs, REGS_ECX) :
+        regs_stub(function, function == (const void *)h_read ? REGS_ECX | REGS_EDX :
+                            function == (const void *)h_write || function == (const void *)u_alert ? REGS_EDX :
+                            function == (const void *)controls_do ? REGS_ECX : 0);
+    return to[count++];
+}
+#define SET_SLOT(table, offset, fn) (*(void **)((table) + (offset)) = demo_stub((const void *)(fn)))
 
 static void build_stubs(void)
 {
@@ -1343,6 +1375,15 @@ static void load_util(const char *path)
     }
     memcpy(util_proxy, util_link, sizeof util_proxy);
     SET_SLOT(util_proxy, 0xa4, u_alert);
+    {
+        MEMORY_BASIC_INFORMATION info;
+        uint32_t i;
+        for (i = 0x18; i < sizeof util_proxy; i += 4) {     /* the rest of UTIL's: retail's own, one module for both sides */
+            void **cell = (void **)(util_proxy + i);
+            if (i != 0xa4 && *cell && VirtualQuery(*cell, &info, sizeof info) && info.Protect & 0xf0)
+                *cell = demo_stub(*cell);
+        }
+    }
 }
 
 static void load_side(struct side *s, const char *path, const char *name)
@@ -1938,6 +1979,9 @@ static void steer_global(void)
 
 static FILE *scenario_log;              /* DIVREPAIR_SCENLOG */
 
+/* Every path of these entries has a definite value in ecx and edx. */
+static uint32_t demo_scrap(const struct regs_call *r, uint32_t offset) { (void)r; (void)offset; return 0; }
+
 static void run_side(struct side *s)
 {
     uint32_t i, nops;
@@ -1986,7 +2030,9 @@ static void run_side(struct side *s)
         in_demo = 0;
         op_reads = op_alerts = 0;
         op_started = GetTickCount();
+        regs_mark(fault_jb);
         if (__builtin_setjmp(fault_jb)) {
+            regs_recover(fault_jb);
             in_demo = 0;
             set_precision(sc.precision);
             put_state();
@@ -2117,6 +2163,14 @@ static void run_side(struct side *s)
             put("\nop %u: position(%d)=%d %08x%08x %08x%08x %08x%08x", op_number, index, (int32_t)r,
                 *(uint32_t *)(out + 0), *(uint32_t *)(out + 4), *(uint32_t *)(out + 8),
                 *(uint32_t *)(out + 12), *(uint32_t *)(out + 16), *(uint32_t *)(out + 20));
+            {   /* Story 1.9j5a2: past the ring, which needs more records than the ring holds */
+                uint32_t *const n = (uint32_t *)(void *)(s->image + 0xe6c), keep = *n;
+
+                *n = 0x200;
+                r = s->link->position(-0x100, (uint32_t)(uintptr_t)out);
+                *n = keep;
+                put(" past-ring=%d", (int32_t)r);
+            }
             if (counting) cover_ops[10]++;
         } else if (k < 93 && *(uint32_t *)(global + 0x758) == 0 &&
                    *(uint32_t *)(global + 0x628) == 0) {
@@ -2164,11 +2218,25 @@ static void run_side(struct side *s)
     }
     in_demo = 0;
     op_number++;
+    /* +0x38, which no op calls by itself (Story 1.9j5a2). */
+    op_reads = op_alerts = 0;
+    op_started = GetTickCount();
+    regs_mark(fault_jb);
+    if (!__builtin_setjmp(fault_jb)) {
+        uint32_t found[2] = { 0, 0 }, r;
+        in_demo = 1;
+        r = s->link->catalogue((uint32_t)(uintptr_t)&found[0], (uint32_t)(uintptr_t)&found[1]);
+        put("\ncatalogue =%#x count=%u", r, found[0]);
+    } else
+        regs_recover(fault_jb);
+    in_demo = 0;
     put("\ndeinit:");
+    regs_mark(fault_jb);
     if (!__builtin_setjmp(fault_jb)) {
         in_demo = 1;
         s->link->deinit();
-    }
+    } else
+        regs_recover(fault_jb);
     in_demo = 0;
     put_state();
     put("\nopen:");
@@ -2340,6 +2408,10 @@ int main(int argc, char **argv)
         printf("cannot write %s\n", getenv("DIVREPAIR_SCENLOG"));
         return 2;
     }
+    regs_images(retail.image, ours.image, IMAGE_SIZE);
+    regs_scrap = demo_scrap;
+    retail.link = (struct linkage *)regs_wrap("DEMO", retail.link, 0x40, 0);
+    ours.link = (struct linkage *)regs_wrap("DEMO", ours.link, 0x40, 1);
     for (i = first; i < first + n; i++) {
         unsigned long div = cover_div, faults = cover_faults, hangs = cover_hangs;
 
@@ -2359,6 +2431,7 @@ int main(int argc, char **argv)
                     (unsigned)divrepair_crc(retail.transcript, retail.length));
         }
         run_side(&ours);
+        regs_compare();
         if (getenv("DEMO_DUMP") != NULL) {
             FILE *f = fopen("demo_retail.txt", "wb");
             fwrite(retail.transcript, 1, retail.length, f);
@@ -2377,6 +2450,7 @@ int main(int argc, char **argv)
             fflush(stdout);
         }
     }
+    differ += regs_report();
     printf("demodiff: %u scenarios, %u differ\n", n, differ);
     printf("  ops: play %lu, frames %lu, command %lu, videos %lu, record %lu, sample %lu, "
            "stop %lu, pause %lu, replay frames %lu, replay dialog %lu, position %lu, "

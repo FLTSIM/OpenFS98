@@ -58,6 +58,7 @@
  */
 #include "argcount.h"
 #include "divrepair.h"
+#include "regslots.h"
 #include <windows.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -155,18 +156,21 @@ static const char *const real_names[] = { "Antarcti", "samerica", "oceania", "ca
 
 static struct side retail, ours;
 static struct side *cur;
-static uint8_t host[0x320];
-static uint8_t global[GLOBAL_SIZE] __attribute__((aligned(16)));
-static uint8_t chain[0x24];
-static uint8_t numeric[0x20];
-static uint8_t util_proxy[0xb0];
-static uint8_t fe[0x80];
+/* The transcript's digests cover memory holding pointers to these nine, so their addresses are part of the pins: one array at a
+ * fixed section (--section-start=.fix=0x750000, --image-base=0x200000), where an ordinary build had put them. fixed_check() proves it. */
+static uint8_t fixed_at[0x820000] __attribute__((section(".fix")));
+#define recs      (*(uint8_t (*)[MAX_BOOSTERS][REC_SIZE])(fixed_at + 0xe4a0))
+#define new_arena (*(uint8_t (*)[NEW_SIZE])(fixed_at + 0xeb10))
+#define arena     (*(uint8_t (*)[ARENA_SIZE])(fixed_at + 0x40eb20))
+#define fe        (*(uint8_t (*)[0x80])(fixed_at + 0x80eb40))
+#define util_proxy (*(uint8_t (*)[0xb0])(fixed_at + 0x80ebc0))
+#define numeric   (*(uint8_t (*)[0x20])(fixed_at + 0x80ec80))
+#define chain     (*(uint8_t (*)[0x24])(fixed_at + 0x80eca0))
+#define global    (*(uint8_t (*)[GLOBAL_SIZE])(fixed_at + 0x80ecd0))
+#define host      (*(uint8_t (*)[0x320])(fixed_at + 0x80ffe0))
 static uint8_t *util_link;
-static uint8_t arena[ARENA_SIZE] __attribute__((aligned(16)));
 static uint32_t arena_used;
-static uint8_t new_arena[NEW_SIZE] __attribute__((aligned(16)));
 static uint32_t new_used;
-static uint8_t recs[MAX_BOOSTERS][REC_SIZE];
 static struct scenario sc;
 static struct scenario sc_start;    /* what each side starts from */
 static char cd_root[MAX_PATH];
@@ -191,6 +195,31 @@ static unsigned long cover_ops[12], cover_copy, cover_copy_fail, cover_register,
     cover_types[6], cover_free_fail;
 
 /* ---- utilities ------------------------------------------------------------- */
+
+static void fixed_check(void)
+{
+    const struct { const char *name; void *at; uint32_t address, size, align; } f[] = {
+        { "recs", recs, 0x75e4a0, sizeof recs, 1 }, { "new_arena", new_arena, 0x75eb10, sizeof new_arena, 16 },
+        { "arena", arena, 0xb5eb20, sizeof arena, 16 }, { "fe", fe, 0xf5eb40, sizeof fe, 1 },
+        { "util_proxy", util_proxy, 0xf5ebc0, sizeof util_proxy, 1 }, { "numeric", numeric, 0xf5ec80, sizeof numeric, 1 },
+        { "chain", chain, 0xf5eca0, sizeof chain, 1 }, { "global", global, 0xf5ecd0, sizeof global, 16 },
+        { "host", host, 0xf5ffe0, sizeof host, 1 },
+    };
+    uint32_t i, j;
+
+    for (i = 0; i < sizeof f / sizeof f[0]; i++) {
+        uint32_t a = (uint32_t)(uintptr_t)f[i].at;
+        int bad = a != f[i].address || a % f[i].align != 0 ||
+            a < (uint32_t)(uintptr_t)fixed_at || a + f[i].size > (uint32_t)(uintptr_t)fixed_at + sizeof fixed_at;
+
+        for (j = 0; j < i; j++)
+            bad |= a < (uint32_t)(uintptr_t)f[j].at + f[j].size && (uint32_t)(uintptr_t)f[j].at < a + f[i].size;
+        if (bad) {
+            printf("boosterdiff: buffer %s at %#x, size %#x, is not where the pins need it\n", f[i].name, a, f[i].size);
+            exit(2);
+        }
+    }
+}
 
 static uint32_t rnd(void)
 {
@@ -983,7 +1012,22 @@ static void must_patch(struct side *s, const char *dll, const char *fn, void *re
     }
 }
 
-#define SET_SLOT(table, offset, fn) (*(void **)((table) + (offset)) = (void *)(fn))
+/* Story 1.9j5: every import is a regs_stub, so both sides get the same leftovers. */
+static void *booster_stub(const void *function)
+{
+    static const void *from[REGS_STUBS];
+    static void *to[REGS_STUBS];
+    static uint32_t count;
+    uint32_t i;
+
+    for (i = 0; i < count; i++)
+        if (from[i] == function)
+            return to[i];
+    from[count] = function;
+    to[count] = regs_stub(function, 0);
+    return to[count++];
+}
+#define SET_SLOT(table, offset, fn) (*(void **)((table) + (offset)) = booster_stub((const void *)(fn)))
 
 static void build_stubs(void)
 {
@@ -1039,6 +1083,15 @@ static void load_util(const char *path)
     SET_SLOT(util_proxy, 0xa4, u_alert);
     SET_SLOT(util_proxy, 0xa8, u_alert_open);
     SET_SLOT(util_proxy, 0xac, u_alert_close);
+    {
+        MEMORY_BASIC_INFORMATION info;
+        uint32_t i;
+        for (i = 0x18; i < sizeof util_proxy; i += 4) {     /* the rest of UTIL's: retail's own, one module for both sides */
+            void **cell = (void **)(util_proxy + i);
+            if (i != 0xa4 && i != 0xa8 && i != 0xac && *cell && VirtualQuery(*cell, &info, sizeof info) && info.Protect & 0xf0)
+                *cell = booster_stub(*cell);
+        }
+    }
 }
 
 static void load_side(struct side *s, const char *path, const char *name, int is_retail)
@@ -2137,6 +2190,7 @@ static uint32_t bst_directed(void)
         reps = divrepair_since(&mark, hits, sizeof hits);
         crc = divrepair_crc(retail.transcript, retail.length);
         run_side(&ours);
+        regs_compare();
         same = retail.length == ours.length && memcmp(retail.transcript, ours.transcript, retail.length) == 0;
         /* the intended divide ran: only the row divide (retail 0x20652549) for rows 0, only the column divide (0x2065258d)
          * for columns 0, none for the in-range vectors; ours repairs only in the repaired-old control */
@@ -2166,6 +2220,8 @@ static uint32_t bst_directed(void)
     return differ;
 }
 
+static uint32_t booster_scrap(const struct regs_call *r, uint32_t offset) { (void)r; (void)offset; return 0; }
+
 int main(int argc, char **argv)
 {
     uint32_t n = argc > 1 ? (uint32_t)arg_count(argv[1]) : 20000;
@@ -2178,6 +2234,7 @@ int main(int argc, char **argv)
         return 2;
     }
     snprintf(cd_root, sizeof cd_root, "%s", argv[2]);
+    fixed_check();
     for (i = 0; i < sizeof cd_root && cd_root[i]; i++)
         if (cd_root[i] == '/') cd_root[i] = '\\';
     SetUnhandledExceptionFilter(on_fault);
@@ -2197,6 +2254,10 @@ int main(int argc, char **argv)
     divrepair_add("BOOSTER", 0, (uint8_t *)retail.module);
     divrepair_add("BOOSTER", 1, (uint8_t *)ours.module);
 
+    regs_images(retail.image, ours.image, IMAGE_SIZE);
+    regs_scrap = booster_scrap;
+    retail.link = (struct linkage *)regs_wrap("BOOSTER", retail.link, 0x20, 0);
+    ours.link = (struct linkage *)regs_wrap("BOOSTER", ours.link, 0x20, 1);
     for (i = first; i < first + n; i++) {
         uint32_t j;
 
@@ -2221,6 +2282,7 @@ int main(int argc, char **argv)
         run_side(&retail);
         counting = 0;
         run_side(&ours);
+        regs_compare();
         if (getenv("BOOSTER_DUMP") != NULL) {
             FILE *f = fopen("booster_retail.txt", "wb");
             fwrite(retail.transcript, 1, retail.length, f);
@@ -2261,6 +2323,7 @@ int main(int argc, char **argv)
     (void)cover_flush;
     if (getenv("BOOSTER_NO_DIRECTED") == NULL)
         differ += bst_directed();
+    differ += regs_report();
     if (divrepair_report())
         return DIVREPAIR_EXIT;
     return differ ? 1 : 0;

@@ -68,6 +68,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include "regslots.h"
 
 #define STDCALL __attribute__((stdcall))
 
@@ -262,7 +263,9 @@ static int32_t STDCALL h_free(void **pp)
     return 0;
 }
 
-static int32_t STDCALL h_memset(void *d, int32_t c, uint32_t n)
+/* HOST +0x218 leaves ecx 0, +0x21c what the CD's memmove leaves (regslots.h). */
+REGS_HOST_STUB(h_memset);
+static __attribute__((used)) uint32_t STDCALL h_memset_ecx(void *d, int32_t c, uint32_t n)
 {
     put(" memset(");
     put_ptr(d);
@@ -271,15 +274,19 @@ static int32_t STDCALL h_memset(void *d, int32_t c, uint32_t n)
     return 0;
 }
 
-static int32_t STDCALL h_memmove(void *d, const void *s, uint32_t n)
+REGS_HOST_STUB(h_memmove);
+
+static __attribute__((used)) uint32_t STDCALL h_memmove_ecx(void *d, const void *s, uint32_t n)
 {
+    const uint32_t ecx = regs_memmove_ecx(d, s, n);
+
     put(" memmove(");
     put_ptr(d);
     put(",");
     put_ptr(s);
     put(",%#x)", n);
     memmove(d, s, n);
-    return 0;
+    return ecx;
 }
 
 /* ---- the stub host: strings ---------------------------------------------------- */
@@ -1601,7 +1608,9 @@ static void run(struct side *sd, const struct scenario *s, int count)
         fault_op = o->kind;
         if (count) cover_ops[o->kind]++;
         in_module = 1;
+        regs_mark(fault_jb);
         if (__builtin_setjmp(fault_jb)) {
+            regs_recover(fault_jb);
             in_module = 1;
             if (count) cover_fault++;
             set_precision(s->precision);
@@ -1844,6 +1853,20 @@ static void dump_words(const char *what, const uint8_t *r, const uint8_t *o, uns
         }
 }
 
+/* Every path of these entries has a definite value in ecx and edx.  eax has none where the crash event (+0x24 0xe) is handled
+ * without the crash: 208d31f0 leaves the address of the dispatcher's own copy of the event. */
+static uint8_t *reg_retail;                 /* retail's data image */
+static void reg_entry(struct regs_call *call, uint32_t offset)
+{
+    const uint32_t *arg = (const uint32_t *)(uintptr_t)call->args;
+
+    if (offset == 0x24 && arg[0] == 14 && *(const uint32_t *)(reg_retail + 0x1278) == 0) {   /* 208d7278: the voice engine said no */
+        const uint32_t flags = *(const uint32_t *)(uintptr_t)arg[1];
+        call->saved[0] = !(flags & 0x80000000u) && !(*(const uint32_t *)(global_blob + 0xb24) == 1 && (flags & 0x11) == 0x11);
+    }
+}
+static uint32_t reg_scrap(const struct regs_call *r, uint32_t offset) { return offset == 0x24 && r->saved[0] ? REGS_EAX : 0; }
+
 /* ---- loading ---------------------------------------------------------------------- */
 
 static uint8_t host_blob[0x320], global_dummy[4], acontain_blob[0x40];
@@ -1892,7 +1915,9 @@ static void *load_support(const char *path, uint32_t id)
     return l;
 }
 
-#define SET(blob, off, fn) (*(void **)((blob) + (off)) = (void *)(fn))
+/* Every import is a regs_stub, so both sides get the same leftovers (Story 1.9j5). */
+#define SET(blob, off, fn) (*(void **)((blob) + (off)) = regs_stub((const void *)(fn), 0))
+#define SET_KEEP(blob, off, fn, keep) (*(void **)((blob) + (off)) = regs_stub((const void *)(fn), keep))
 
 int main(int argc, char **argv)
 {
@@ -1925,8 +1950,8 @@ int main(int argc, char **argv)
     SET(host_blob, 0x188, h_split);
     SET(host_blob, 0x20c, h_alloc);
     SET(host_blob, 0x214, h_free);
-    SET(host_blob, 0x218, h_memset);
-    SET(host_blob, 0x21c, h_memmove);
+    SET_KEEP(host_blob, 0x218, h_memset, REGS_ECX);
+    SET_KEEP(host_blob, 0x21c, h_memmove, REGS_ECX);
     SET(host_blob, 0x2a0, h_loadstring);
     SET(host_blob, 0x2a8, h_strcpy);
     SET(host_blob, 0x2b4, h_strdup);
@@ -1989,6 +2014,13 @@ int main(int argc, char **argv)
     for (k = 0; k < NWAVS; k++)
         if (k % 4) touch(sounddir, wavs[k]);
 
+    regs_images(retail.image, ours.image, IMAGE_HI);
+    regs_scrap = reg_scrap;
+    regs_on_entry = reg_entry;
+    reg_retail = retail.image;
+    retail.link = regs_wrap("SOUND", retail.link, 0x48, 0);
+    ours.link = regs_wrap("SOUND", ours.link, 0x48, 1);
+
     for (v = 0; v < n; v++) {
         make_scenario(&s);
         if (s.tree >= 7)
@@ -2001,6 +2033,7 @@ int main(int argc, char **argv)
         rused = arena_used;
         memcpy(rarena, arena, rused);
         run(&ours, &s, 0);
+        regs_compare();
         if (strcmp(rlog, tlog)
             || compare(rimage, ours.image, IMAGE_LO, IMAGE_HI, retail.image, ours.image) >= 0
             || memcmp(rglobal, global_blob, GLOBAL_SIZE)
@@ -2043,6 +2076,7 @@ int main(int argc, char **argv)
     printf("freq %lu, volume %lu, pan %lu, stop %lu\n", cover_freq, cover_vol, cover_pan, cover_stop);
     printf("cfg hits %lu, profile hits %lu, exists no/yes %lu/%lu, faults %lu\n", cover_cfg_hit,
            cover_prof_hit, cover_exists[0], cover_exists[1], cover_fault);
+    bad += regs_report();
     printf("%u scenarios, %u differ\n", n, bad);
     if (!bad) printf("IDENTICAL\n");
     return bad != 0;

@@ -2,7 +2,7 @@
 title: 'Story 1.9j5a: registers of fourteen simulation modules, and the default register check passes'
 type: 'refactor'
 created: '2026-12-23'
-status: 'in-progress'
+status: 'done'
 baseline_commit: 'main after 1.9j2 and 1.9j4 land (traced at 88c8b5e; main is 6a1351b, same sources for these modules)'
 route: 'dispatch'
 review_loop_iteration: 0
@@ -83,14 +83,14 @@ Trace: `/media/steve/Data/openfs98/p19j5/trace-j5.md` and `inventory-j5c.md`. 38
 | slot | CD | lost | retail leaves | change |
 | --- | --- | --- | --- | --- |
 | DEMO `1c` | `20692b78` | ecx 246 | past the newer key: both kept. Else ecx = the fraction; edx from the last product, which the C's `edx` holds | L, `demo.c:1598` |
-| DEMO `20` | `20692da8` | ecx 102, edx 192 | kept until the first record is read; then by the record handler | L, `:1688` |
-| DEMO `24` | `20693927` | ecx 337, edx 453 | edx kept. ecx and eax only as the event's handler changes them; eax = the event number if it is 20 or more | L, `:2565`, bridge `:2592` |
+| DEMO `20` | `20692da8` | ecx 102, edx 192 | eax = the `done` argument. ecx, edx kept until the first peek finds a byte (`20692df0`); then ecx 0 from the key's `rep movs`, and each step's own: the table below | L, `:1688` |
+| DEMO `24` | `20693927` | ecx 337, edx 453 | edx kept (`push`/`pop`). ecx kept but for events 10, 12 and 17, which load `[caller's edi + 0x11a0]` (`206939ff`, `20693a15`, `20693a67`). eax = the event number zero-extended (20 or more: that alone), its low word as the handler writes it (tag, value, the byte swaps of `20692136`); a buffer flush keeps eax and ecx (`20692184-85`) | L, `:2565`, bridge `:2592` |
 | DEMO `3c` | `2069453f` | ecx 94, edx 99 | positive, or before the first record: both kept. Past the ring: ecx kept, edx = high half of the product. Found: ecx = GLOBAL `+0x20` >> 8, edx = the last dword stored | L, `:2930` |
 | MULTIP `28` | `20859680` | ecx 417 | edx = argument. Local player or empty list: ecx kept. Found: ecx = record + 0x100. Not found: ecx = the list | L, `multip.c:1371` |
 | MULTIP `30` | `2085b560` | edx 987 | not connected: both kept. No players: edx 0, ecx kept. Else edx = the index left, ecx = record + 0xc | L, `:1404` |
 | MULTIP `34` | `2085b5b0` | ecx 4 | no lookup: both kept. Else as `28` for the active id; player found: ecx = its `+0x28` | L, `:1418` |
 | MULTIP `38` | `2085b5f0` | ecx 152 | the same lookup; after a range: ecx = the distance, edx = argument | L, `:1462` |
-| SOUND `24` | `208d3810` | edx 107 | busy: ecx = the flag, edx kept. Unknown code: ecx = the marker word, edx = GLOBAL. Others by case, table `208d3afc` | L, `sound.c:2066` |
+| SOUND `24` | `208d3810` | edx 107 | busy: ecx = the flag, edx kept. Else edx = GLOBAL and ecx = the marker word until the case's routine calls an import or writes them: the table below | L, `sound.c:2066` |
 | SOUND `2c` | `208d1400` | eax 57 | group outside 1 to 5: all kept. Else as host `+0x308` left them | L, `:783` |
 | SOUND `30` | `208d1450` | ecx, edx 58 | both kept | K ECX_EDX, `:795` |
 | FACIL `20` | `206b5540` | ecx, edx: reading | offset 0 (`206b5569`): both kept, eax 0. The CD reads `[base + offset + 0x10]` before that test (`206b5555`), so the case needs a readable cache header. Else as host `+0x20c` or `+0x21c` left them | L, `facil.c:1756` |
@@ -98,16 +98,60 @@ Trace: `/media/steve/Data/openfs98/p19j5/trace-j5.md` and `inventory-j5c.md`. 38
 | WEATHERM `20` | `208f1d70` | eax, ecx 48 | no wind: eax, ecx kept; edx: high half kept, dx = the **second** stored word, base + swing (`208f1e08`). Wind: ecx and the high halves of eax and edx as UTIL `+0x2c` left them, ax = twice the product's low word, dx = the second stored word | L, `weatherm.c:402` |
 | WEATHERM `24` | `208f1fb3` | ecx 22 | three calls of UTIL `+0x6c` are possible: `208f1ffc` if GLOBAL `+0xf12` is set, `208f2190` if `+0xfc0`, `208f22a8` if `+0x10a8`. ecx, edx as the last one left them; kept **only if none ran**. eax: the table below | L in place of `FS98_KEEP_EDX`, `:1086`, `:1080` |
 | WEATHERM `34` | `208f2aba` to `208f2aee` | - | ecx = the new cell, 0 if none; edx as `44` and `4c` leave it | L, `:1508` |
-| WEATHERM `3c` | `208f2bd0` | - | edx by the last step of `50` and `58`: the area, a type constant or host `+0x214`'s | L, `:1569` |
+| WEATHERM `3c` | `208f2bd0` | - | both as the last step of its own `50` (free every type) and `54` (copy, keeping): the `50 54 58` table below. The byte loop's `dl` never survives (`54` always asks type 2 of the source, which sets edx) | L, `:1569` |
 | WEATHERM `40`, `48` | `208f2c30` `208f2c80` | edx 71, 26 | ecx = the cell argument; edx kept | E, `:1242`, `:1273` |
 | WEATHERM `44` | `208f2c50` | ecx 59 | null cell: ecx, edx kept, eax 0. Null area: ecx kept, edx 0 (`208f2c58`), eax = the cell. Empty list: ecx 0, edx = the area, eax = the cell (`208f2c79`). Else ecx = the last node, edx = the area, eax 0 | L, `:1253` |
-| WEATHERM `4c` | `208f2cb0` | - | ecx = its stack slot; edx = the area, or host `+0x20c`'s on failure | L, `:1339` |
+| WEATHERM `4c` | `208f2cb0` | - | ecx = its stack slot: the new record, 0 if there is none. edx: null area or unknown type, kept; else host `+0x20c`'s, **but the area for type 2** (`208f31ee`, reached through the append). Read to the exits: the spec's earlier "the area" holds for type 2 only | L, `:1339` |
 | WEATHERM `50` | `208f2e60` | ecx 15, edx 31 | by type and list; after a free, what host `+0x214` left | L, `:1414` |
-| WEATHERM `54` | `208f2fc0` | edx 11 | as `50` and `58`, by the last step taken | L, `:1470` |
+| WEATHERM `54` | `208f2fc0` | edx 11 | by the last step taken, table below. After a record copy (`208f30c0`) edx = the last byte copied, and ecx is the difference of the two records' addresses (not definite) | L, `:1470` |
 | WEATHERM `58` | `208f3130` | edx 50 | null: ecx = the area argument (null), edx kept. By type, table `208f321c`: 1, 4, 5, 6: ecx = the area. 2: edx = the area. 3: neither. With a next record: ecx = the type | L, `:1287` |
 | WEATHERM `5c` | `208f3190` | edx 18 | null: both kept. Types as `58`; an unknown one leaves ecx = the type. After the walk ecx = the last node, 0 if the list was empty | L, `:1314` |
 
-Read down to every exit: all but DEMO `20` and `24`, SOUND `24` and WEATHERM `3c`, `4c` and `54`, whose inner routines must still be read, case by case.
+Read down to every exit (2026-12-27, DEMO `20` `24`, SOUND `24` and WEATHERM `3c 4c 54` included).
+
+**DEMO `+0x20`, ecx and edx by the step of the frame that wrote them last** (memory readers touch esi and eax only):
+
+| step | ecx | edx |
+| --- | --- | --- |
+| the key moves older (`20692df7`), `0x8b`, `0x8d`, `0x8e`, a key in full or long with the keep flag | 0 (`rep movs`) | - |
+| a command record to CONTROLS `+0x44` (`20693902`) | as CONTROLS left it | as CONTROLS left it |
+| command `0x1009b`, `0x100a6`, `0x1009c`, `0x100a2` | first the value from the record or a table | - |
+| record `36c` to SOUND `+0x24` (`20693724`) | SOUND's | SOUND's |
+| an unknown command, an unknown frame tag or record tag: an alert (`20693ac5`) | UTIL `+0xa4`'s | UTIL `+0xa4`'s |
+| delta key `0x83`, `0x94` (`206933d7`) | the delta table's word, high half kept | dx = the sign of a large delta |
+| message `0x84`, situation `0x6001` | kept (saved) | kept |
+| the frame tag's interval (`20692f23`) | the interval | high dword of speed times interval |
+| `206934fe` with GLOBAL `+0x74c` set | 5 after the airspeed average, else its own sorted component | the last divide's remainder; with both speeds given, the sign of the Z difference |
+
+**SOUND `+0x24`, by case** (table `208d3afc`). "Import" = ecx and edx as the last import left them; the routines end in `208d1040` (find: `+0x310`, `+0x218`), `208d1090` (`+0x2f4`), `208d10c0` (`+0x2e0`) or `208d1110` (`+0x2ec`):
+
+| code | left without an import after the dispatcher | after the routine's imports |
+| --- | --- | --- |
+| 1; 2, 4, 6, 10 to 13; 22, 28; above 29; a case its GLOBAL `+0xb24` or kind test leaves | ecx = marker word, edx = GLOBAL | - |
+| 3 overspeed `208d34c0` | - | import |
+| 5, 8 stall and gear warning `208d3560 3590 35a0 35e0` | - | import; `35a0` with GLOBAL `+0xb6a` set: cl = that byte |
+| 7 glideslope `208d3530` | - | ecx = the record's `+0x34` if 0; else ecx = GLOBAL, dl = `+0xb6a` |
+| 9, 20, 21 `208d3510 3470 3490` | - | ecx = the record's `+0x34` (9, 20), then import |
+| 14 crash `208d31f0` | ecx = event flags or GLOBAL; edx = the callback or GLOBAL | a crash: `208d30b0`'s imports, ending in `208d1040`/`1090` |
+| 15, 16, 17 markers `208d3260` | - | no fader: import; GLOBAL `+0xb6a`: cl = that byte; else ecx = the marker bits, edx = the last `+0x2f4`'s |
+| 18 markers off `208d3320` | - | ecx = 7, edx = the last `+0x2f4`'s |
+| 19 touchdown `208d3360` | - | import |
+| 23 ident `208d3680` | refused: dispatcher's. word 0, no voice: ecx = slot times 7, edx = GLOBAL. no text, no voice: cx = the word, edx = the text argument | import (`+0x2f4`, `+0x2dc`, `+0x214`, `+0x2bc`, `+0x2b4`, or the Morse build's) |
+| 24, 25, 26 tones | - | import |
+| 27 horn `208d3420` | on = 1 with `+0xb24` 0: ecx = 0, edx = the voice | import; off: edx = the voice |
+| 29 range `208d33e0` | ecx = the range, or range >> 15 | import |
+
+**WEATHERM `50`, `54`, `58` (and `3c`):**
+
+| step | ecx | edx |
+| --- | --- | --- |
+| list of a type (`208f31d0`): 1, 4, 5, 6 | the area | - |
+| the same: 2 | - | the area |
+| the same: 3, unknown | - | - |
+| next record (`208f3130`), with a record | the area; the type if that record has a next one | - |
+| free (`+0x214`) | the host's | the host's |
+| new record (`4c`) | the slot | host `+0x20c`'s, or the area for type 2 |
+| copy (`208f30c0`) | difference of two addresses, or type - 1 | the last byte copied, 0 for no size |
 
 **WEATHERM `+0x24`, eax,** which the function does not return:
 
@@ -179,11 +223,11 @@ Read down to every exit: all but DEMO `20` and `24`, SOUND `24` and WEATHERM `3c
 | `lerp-ecx`, `lerp-late-ecx`, `parse-edx`, `parse-early-ecx`, `event-edx`, `event-eax`, `position-ring-edx`, `position-ecx` | `demodiff` |
 | `player-ecx`, `player-edx`, `status-edx`, `status-empty-edx`, `collision-ecx`, `range-ecx`, `range-edx` | `multipdiff` |
 | `event-busy-edx`, `event-unknown-ecx`, `fader-eax`, `fader-get-ecx` | `sounddiff` |
-| `wind-ecx`, `wind-dx`, `reset-ecx`, `next-edx`, `append-ecx`, `append-last`, `count-edx`, `free-edx`, `copy-edx`, `record-edx`, `record-type2`, `recappend-edx`, `wind-high`, `reset-edx`, `reset-eax-first`, `reset-eax-swap`, `append-null-area`, `append-empty-eax`, `convert-ax`, `cell-ecx`, `areacopy-edx`, `recnew-ecx` | `weathermdiff` |
+| `wind-ecx`, `wind-dx`, `reset-ecx`, `next-edx`, `append-ecx`, `append-last`, `count-edx`, `free-edx`, `copy-edx`, `record-edx`, `record-type2`, `recappend-edx`, `wind-high`, `reset-edx`, `reset-eax-first`, `reset-eax-swap`, `append-null-area`, `append-empty-eax`, `convert-ax`, `convert-ax-no-wind`, `cell-ecx`, `areacopy-edx`, `recnew-ecx` | `weathermdiff` |
 | `fixture-moved`: one of the nine buffers 16 bytes on | `boosterdiff`, by its pins |
 | `fixture-content`: one byte in one buffer changed on our side only | `boosterdiff`, by its transcript |
 
-80 rows, 74 without DYN-5's six. MAIN's existing `season-call` is retargeted to `nav_season` and is not counted: it is the sketch's `season-args`. Each alters the one register or value it names. A row that must lose a register does it in a small asm shim, since the compiler might restore it.
+81 rows, 75 without DYN-5's six (`convert-ax-no-wind` added after the review). MAIN's existing `season-call` is retargeted to `nav_season` and is not counted: it is the sketch's `season-args`. Each alters the one register or value it names. A row that must lose a register does it in a small asm shim, since the compiler might restore it.
 
 ## Tasks & Acceptance
 
@@ -199,15 +243,15 @@ Read down to every exit: all but DEMO `20` and `24`, SOUND `24` and WEATHERM `3c
 - [x] DYN-5 and CHAIN `+0x18`, if approved.
 
 **Checkpoint 2 (1.9j5a2):**
-- [ ] **First, before code: read to every exit** DEMO `+0x20`'s record handlers and `+0x24`'s event handlers (table `20697710`), SOUND `+0x24`'s cases (`208d3afc`), WEATHERM `3c 4c 54`. Their rows go into the tables above.
-- [ ] Its own part of the two lists: ANALYSIS, BOOSTER, DEMO, FACIL, MULTIP, SOUND, WEATHERM and what checkpoint 1 did not wrap.
-- [ ] **Verify the two slots that depend on the stubs,** DEMO `2c` and FACIL `28` (`inventory-j5c.md`). One that still differs gets a value row for 1.9j5c.
-- [ ] The 25 repairs: 21 losses and WEATHERM `18 34 3c 4c`. BOOSTER and FACIL wrapped.
-- [ ] BOOSTER's nine buffers fixed in place first. The harness checks at start each one's real address, size and alignment, and that none overlap. The nine pins hold before the wrapper goes in, and after. Its transcript and memory comparisons stay as they are.
-- [ ] Directed calls for ANALYSIS `18`, SLEW `08`, DEMO `38`, and for each path of the tables that random scenarios miss.
+- [x] **First, before code: read to every exit** DEMO `+0x20`'s record handlers and `+0x24`'s event handlers (table `20697710`), SOUND `+0x24`'s cases (`208d3afc`), WEATHERM `3c 4c 54`. Their rows go into the tables above.
+- [x] Its own part of the two lists: ANALYSIS, BOOSTER, DEMO, FACIL, MULTIP, SOUND, WEATHERM and what checkpoint 1 did not wrap.
+- [x] **Verify the two slots that depend on the stubs,** DEMO `2c` and FACIL `28` (`inventory-j5c.md`). One that still differs gets a value row for 1.9j5c.
+- [x] The 25 repairs: 21 losses and WEATHERM `18 34 3c 4c`. BOOSTER and FACIL wrapped.
+- [x] BOOSTER's nine buffers fixed in place first. The harness checks at start each one's real address, size and alignment, and that none overlap. The nine pins hold before the wrapper goes in, and after. Its transcript and memory comparisons stay as they are.
+- [x] Directed calls for ANALYSIS `18`, SLEW `08`, DEMO `38`, and for each path of the tables that random scenarios miss.
 
 **Both:**
-- [ ] Docs: `open-differences.md` (every entry of the fourteen modules: called by the flights or compared by which harness; each path without a definite value), `modules/*.md`, `modules/main.md:290` on the seam, `retail-bugs.md` DYN-5, `tools.md`, `epics.md`.
+- [x] Docs: `open-differences.md` (every entry of the fourteen modules: called by the flights or compared by which harness; each path without a definite value), `modules/*.md`, `modules/main.md:290` on the seam, `retail-bugs.md` DYN-5, `tools.md`, `epics.md`.
 
 **1.9j5c's slots in these modules, with their rows in `regs_values.txt`:** ACONTAIN `04 1c 30`; ANALYSIS `08 34 38 3c`; ATC `04 08`; BOOSTER `04 08 1c`; DEMO `04 18 28 30`; FACIL `08 24`; MULTIP `18 1c 20 24`; SOUND `18 20 28 38`; WEATHERM `04 28`; WINMSG `08 18 1c 20`. 32 slots.
 
@@ -232,6 +276,16 @@ Read down to every exit: all but DEMO `20` and `24`, SOUND `24` and WEATHERM `3c
 - **Identity:** ten DLLs differ from main, all of them this checkpoint's, and they equal the tested ones. Lints pass.
 - **Codex reviews:** three; no finding in the modules, all in the harnesses, break runners and docs, and fixed.
 
+## Results of checkpoint 2, 1.9j5a2 (2026-12-27)
+
+- **Repairs:** 25 done. Checkpoint 2 owns no row in either list; 35 value rows for 1.9j5c are added to `regs_values.txt`, one of them not in the inventory: MULTIP `+0x04` edx (retail leaves what CHAIN's add left, `20851050`; ours 0).
+- **Difftests:** `demodiff`, `multipdiff`, `sounddiff`, `weathermdiff`, `boosterdiff` at 20000, `facildiff` and with OpenFS98 FE at their counts, and the nine harnesses of checkpoint 1 at theirs: 0 differ, registers included. `maindiff` was not rerun: MAIN.DLL and its harness are as checkpoint 1 committed them. `regslotstest` 26 of 26, `multip-breaks` 535 of 535.
+- **Coverage:** every table path ran on retail but those `docs/open-differences.md` names. DEMO `+0x3c` past the ring and FACIL `+0x20` with a failing allocation needed directed calls, added after the pinning run.
+- **Breaks:** `module_regs_breaks` 78 of 78 (see the review below). `areacopy-edx` alters the edx `+0x3c` leaves at its end: the byte loop's `dl` never survives, so the line that wrote it is gone.
+- **Identity:** of 37 DLLs only DEMO, FACIL, MULTIP, SOUND and WEATHERM differ. ABI off, `-Werror`: DEMO, MULTIP, WEATHERM and BOOSTER build; SOUND and FACIL give the same `FS98_RETAIL_PTR` errors as before.
+- **In the game:** the register check, `main-dialogs` and `flights-play` pass; 73 of 74 flights match. `KENNEDY` differs in its known red pixel, which depends on the test directory (`docs/open-differences.md`).
+- **Codex review:** one finding, in a test: with no wind `weathermdiff` skipped WEATHERM `+0x18`'s whole eax, though its low half is the temperature (`208f1c41`). It is compared now, 0 differ at 20000, with the new row `convert-ax-no-wind`. All 77 earlier rows were then caught in one run on the final sources, and the new one beside them: 78 of 78.
+
 ## Closing Story 1.9
 
 This slice does not close it. **The final gate belongs to the last slice, 1.9j3, on the final tree:** all difftests, all 74 flights, the register check at 900 passes, and all lints, after the last change of Story 1.9 has landed, with no row left in the two register lists. 1.9j5c lands before that. The runs here do not replace it.
@@ -248,7 +302,7 @@ Wine runs with a private `WINEPREFIX`; flights and the register check under the 
 | `tools/ofs acontaindiff-run`, and the same for `analysisdiff atcdiff dynamicdiff landmediff realitydiff winmsgdiff demodiff multipdiff sounddiff weathermdiff facildiff-fe chaindiff`; `tools/ofs difftest-run` for SLEW | the counts of `docs/tools.md`, 0 differ |
 | `tools/ofs boosterdiff-run` | 20000 scenarios, 0 differ; `directed: 9 vectors run of 9, 0 differ`; 37 repairs |
 | `tools/ofs maindiff-run SUITE=situations` (then `quicksave`, `flights`, `start`) | 20000 scenarios, 0 differ. A lone hang on one side only: run that scenario again by itself, unloaded, and report it |
-| `python3 -B tools/module_regs_breaks.py`; `tools/ofs main-breaks SUITE=situations` | 77 caught of 77; situations 72 rows, 66 caught and the 6 known equivalents (today 69, 63 and 6) |
+| `python3 -B tools/module_regs_breaks.py`; `tools/ofs main-breaks SUITE=situations` | 78 caught of 78; situations 72 rows, 66 caught and the 6 known equivalents (today 69, 63 and 6) |
 | `tools/reg_contracts.sh` | exit 0 |
 | the 74 flights (`tools/frames_many.sh`) | 74 match |
 

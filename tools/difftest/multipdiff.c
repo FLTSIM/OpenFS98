@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "regslots.h"
 
 static const char *s_fault_suite = "load";
 static const char *s_fault_side = "unknown";
@@ -71,9 +72,11 @@ typedef uint32_t (STDCALL *multip_output_fn)(int32_t *result);
 struct multip_module {
     HMODULE module_handle;
     uint8_t *data;
-    uint8_t *linkage;
+    uint8_t *linkage, *wrapped;     /* wrapped: the Linkage behind regslots.h, while its suite runs */
     uint8_t initial_data[0x1000];
 };
+/* An import of the two wrapped suites, behind regs_stub (Story 1.9j5). */
+static void *multip_entry(const void *function);
 
 struct multip_scenario {
     uint32_t count;
@@ -140,14 +143,15 @@ static uint32_t random_u32(uint32_t *state)
     value ^= value >> 17;
     value ^= value << 5;
     *state = value;
-    return value;
+    /* as for a seed: a test input is no address in retail's DLL, which the value check refuses on our side */
+    return regs_retails(value) ? value ^ 0x80000000u : value;
 }
 
 static void *get_slot(const struct multip_module *module, uint32_t offset)
 {
     void *function;
 
-    memcpy(&function, module->linkage + offset, sizeof(function));
+    memcpy(&function, (module->wrapped ? module->wrapped : module->linkage) + offset, sizeof(function));
     return function;
 }
 
@@ -323,6 +327,7 @@ static int load_module(struct multip_module *module, const char *path)
         printf("%s: invalid MULTIP image layout\n", path);
         return 0;
     }
+    module->wrapped = NULL;
     memcpy(module->initial_data, module->data, sizeof(module->initial_data));
     return 1;
 }
@@ -407,8 +412,14 @@ static void run_module(const struct multip_module *module,
         get_u32(active_player, 0x28) != 0 ?
         (uint8_t *)(uintptr_t)get_u32(active_player, 0x28) + 4 : NULL;
     s_util_trace.distance = scenario->util_distance;
-    results->range_result = scenario->range_initial;
-    results->range_return = get_active_range(&results->range_result);
+    /* +0x38 leaves its argument in edx: one address for both sides. */
+    {
+        static int32_t range_result;
+
+        range_result = scenario->range_initial;
+        results->range_return = get_active_range(&range_result);
+        results->range_result = range_result;
+    }
     results->range_calls = s_util_trace.calls;
     results->range_args_ok = s_util_trace.args_ok;
 
@@ -418,6 +429,9 @@ static void run_module(const struct multip_module *module,
             (uint32_t)(uintptr_t)player_records)
         results->returned_block = 0;
 }
+
+/* Every path of these entries has a definite value in ecx and edx. */
+static uint32_t multip_scrap(const struct regs_call *r, uint32_t offset) { (void)r; (void)offset; return 0; }
 
 static void print_difference(uint32_t scenario_number,
                              const struct multip_results *retail,
@@ -474,6 +488,65 @@ static void print_difference(uint32_t scenario_number,
 #include "multip_bounds.inc"
 #include "multip_whole.inc"
 
+/* HOST +0x218 leaves ecx 0, +0x21c what the CD's memmove leaves (regslots.h); eax stays the stub's answer. */
+#define MULTIP_HOST3(name, call, left) \
+    static __attribute__((used)) uint64_t STDCALL name##_c(void *a, uint32_t b, uint32_t c) \
+    { uint32_t eax = (uint32_t)call; return (uint64_t)(left) << 32 | eax; } \
+    void name(void); __asm__(".text\n_" #name ":\n\tpushl 12(%esp)\n\tpushl 12(%esp)\n\tpushl 12(%esp)\n\t" \
+        "call _" #name "_c@12\n\tmovl %edx, %ecx\n\tret $12\n")
+MULTIP_HOST3(multip_memset, dialog_memset(a, (int32_t)b, c), 0);
+MULTIP_HOST3(multip_copy, dialog_copy(a, (const void *)(uintptr_t)b, c), regs_memmove_ecx(a, (const void *)(uintptr_t)b, c));
+MULTIP_HOST3(multip_init_copy, init_copy(a, (const void *)(uintptr_t)b, c), regs_memmove_ecx(a, (const void *)(uintptr_t)b, c));
+
+static void *multip_entry(const void *function)
+{
+    static const void *from[REGS_STUBS];
+    static void *to[REGS_STUBS];
+    static uint32_t n;
+    uint32_t i;
+
+    for (i = 0; i < n; i++)
+        if (from[i] == function || to[i] == function)
+            return to[i];
+    from[n] = function;
+    to[n] = function == (const void *)dialog_memset ? regs_stub(multip_memset, REGS_ECX)
+          : function == (const void *)dialog_copy ? regs_stub(multip_copy, REGS_ECX)
+          : function == (const void *)init_copy ? regs_stub(multip_init_copy, REGS_ECX) : regs_stub(function, 0);
+    return to[n++];
+}
+/* Every import a suite has set up; dialog_patch's own go through multip_entry there. */
+static void multip_stub_all(void)
+{
+    const struct { void *table; uint32_t size; } t[] = {
+        { s_dialog_host, sizeof s_dialog_host }, { s_dialog_util, sizeof s_dialog_util }, { s_dialog_numeric, sizeof s_dialog_numeric },
+        { s_lobby_chain, sizeof s_lobby_chain }, { s_lobby_aircraft, sizeof s_lobby_aircraft },
+        { s_dialog_vtable, sizeof s_dialog_vtable }, { s_lobby_vtable, sizeof s_lobby_vtable },
+    };
+    uint32_t i, k;
+
+    for (i = 0; i < sizeof t / sizeof t[0]; i++)
+        for (k = 0; k < t[i].size / 4; k++) {
+            uint32_t *word = (uint32_t *)t[i].table + k;
+            MEMORY_BASIC_INFORMATION info;
+            if (*word && VirtualQuery((const void *)(uintptr_t)*word, &info, sizeof info) && info.Protect & 0xf0)
+                *word = (uint32_t)(uintptr_t)multip_entry((const void *)(uintptr_t)*word);
+        }
+}
+/* The wrapped suites: queries and whole, which between them call every entry of the Linkage. */
+static void multip_wrap(struct multip_module *retail, struct multip_module *ours, int on)
+{
+    static uint8_t *copy[2];
+
+    if (copy[0] == NULL) {
+        regs_images(retail->data, ours->data, 0x1000);
+        regs_scrap = multip_scrap;
+        copy[0] = (uint8_t *)regs_wrap("MULTIP", retail->linkage, 0x3c, 0);
+        copy[1] = (uint8_t *)regs_wrap("MULTIP", ours->linkage, 0x3c, 1);
+    }
+    retail->wrapped = on ? copy[0] : NULL;
+    ours->wrapped = on ? copy[1] : NULL;
+}
+
 int main(int argc, char **argv)
 {
     struct multip_module retail;
@@ -497,6 +570,7 @@ int main(int argc, char **argv)
     if (scenarios == 0)
         scenarios = 1;
     memset(s_util_linkage, 0, sizeof(s_util_linkage));
+    range_function = multip_entry(range_function);
     memcpy(s_util_linkage + 0x64, &range_function, sizeof(range_function));
 
     if (!load_module(&retail, "MULTIP_retail.dll") ||
@@ -504,7 +578,7 @@ int main(int argc, char **argv)
         return 2;
 
     /* Local creation owns its fixture setup, so mutations can run it alone. */
-    if (argc > 2) {
+    if (argc > 2 && strcmp(argv[2], "wrapped")) {
         if (strcmp(argv[2], "whole") == 0)
             return test_whole(&retail, &ours, scenarios) != 0;
         if (strcmp(argv[2], "bounds") == 0)
@@ -591,12 +665,14 @@ int main(int argc, char **argv)
         return 2;
     }
 
+    multip_wrap(&retail, &ours, 1);
     for (number = 0; number < scenarios; number++) {
         make_scenario(&scenario, number);
         multip_test_context("queries", "retail", number);
         run_module(&retail, &scenario, &retail_results);
         multip_test_context("queries", "ours", number);
         run_module(&ours, &scenario, &our_results);
+        regs_compare();
         if (memcmp(&retail_results, &our_results, sizeof(retail_results)) != 0) {
             if (bad < 8)
                 print_difference(number, &retail_results, &our_results);
@@ -617,6 +693,14 @@ int main(int argc, char **argv)
            (unsigned long)collision_overrides, (unsigned long)range_calls);
     printf("MULTIP +0x24..+0x38: %lu scenarios, %lu differ\n",
            (unsigned long)scenarios, (unsigned long)bad);
+    multip_wrap(&retail, &ours, 0);
+    if (argc > 2) {                     /* "wrapped": these two suites alone, as the register mutations run them */
+        multip_wrap(&retail, &ours, 1);
+        bad += test_whole(&retail, &ours, scenarios);
+        bad += regs_report();
+        printf("MULTIP wrapped: %lu differences\n", (unsigned long)bad);
+        return bad != 0;
+    }
     multip_test_context("send", "unknown", 0);
     bad += test_send(&retail, &ours, scenarios, 0);
     multip_test_context("send", "unknown", 0);
@@ -672,9 +756,12 @@ int main(int argc, char **argv)
     bad += test_lobby(&retail, &ours, scenarios);
     bad += test_init(&retail, &ours, scenarios);
     bad += test_bounds(&retail, &ours, scenarios);
+    multip_wrap(&retail, &ours, 1);
     bad += test_whole(&retail, &ours, scenarios);
+    multip_wrap(&retail, &ours, 0);
     multip_test_context("workers", "unknown", 0);
     bad += test_workers(&retail, &ours, scenarios);
+    bad += regs_report();
     printf("MULTIP whole module: %lu scenarios per suite, %lu differences\n",
         (unsigned long)scenarios, (unsigned long)bad);
     return bad != 0;

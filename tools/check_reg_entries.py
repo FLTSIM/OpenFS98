@@ -21,10 +21,13 @@ FILES = {"ADVDRV": "Modules/ADVDRV.DLL", "MPCHAT": "Modules/mpchat.DLL", "FE": "
          "MP_DIALOG": "English/mpdialog.dll", "OPTIONS": "English/Options.DLL",
          "ACONTAIN": "Modules/ACONTAIN.DLL", "ANALYSIS": "Modules/ANALYSIS.DLL", "ATC": "Modules/ATC.DLL",
          "DYNAMIC": "Modules/DYNAMIC.DLL", "LANDME": "Modules/LANDME.DLL", "REALITY": "Modules/REALITY.DLL",
-         "SLEW": "Modules/SLEW.DLL", "WINMSG": "Modules/WINMSG.DLL"}
+         "SLEW": "Modules/SLEW.DLL", "WINMSG": "Modules/WINMSG.DLL",
+         "BOOSTER": "Modules/BOOSTER.DLL", "DEMO": "Modules/DEMO.DLL", "FACIL": "Modules/facil.dll", "MULTIP": "Modules/multip.dll",
+         "SOUND": "Modules/SOUND.DLL", "WEATHERM": "Modules/WEATHERM.DLL"}
 SERVICES = {"ADVDRV": 0x34, "FE": 0x8c, "CHAIN": 0x24, "WINDOW": 0x90,      # the Linkage's size; the others end at +0x18
             "ACONTAIN": 0x40, "ANALYSIS": 0x40, "ATC": 0x2c, "DYNAMIC": 0x1c, "LANDME": 0x1c, "REALITY": 0x20, "SLEW": 0x1c,
-            "WINMSG": 0x28}                                                        # DYNAMIC's +0x20 on is its dispatch table
+            "WINMSG": 0x28,
+            "BOOSTER": 0x20, "DEMO": 0x40, "FACIL": 0x34, "MULTIP": 0x3c, "SOUND": 0x48, "WEATHERM": 0x60}                                                        # DYNAMIC's +0x20 on is its dispatch table
 ROW = re.compile(r'\{ "(\w+)", "(\w+)", (\w+), (\w+), (\d+), (\w+), "([\w,]+)", ([^"]*?), (NULL|"\w+"), (\w+), (\w+), (\w+), (\w+), (\w+) \},$')
 
 
@@ -37,10 +40,16 @@ class Image:
         self.sections = [struct.unpack_from("<4I", b, first + 40 * i + 8) + struct.unpack_from("<I", b, first + 40 * i + 36)
                          for i in range(struct.unpack_from("<H", b, pe + 6)[0])]
         self.exports = struct.unpack_from("<I", b, pe + 24 + 96)[0]
-        text = subprocess.run(["i686-w64-mingw32-objdump", "-d", "--no-show-raw-insn", path], capture_output=True, text=True, check=True).stdout
-        self.code = {int(m[1], 16): m[2] for m in re.finditer(r"^\s*([0-9a-f]+):\t(.*?)\s*$", text, re.M)}
-        order = sorted(self.code)
-        self.next = dict(zip(order, order[1:]))
+        self.path, self.code, self.next = path, {}, {}
+        self.read()
+
+    def read(self, *start):
+        text = subprocess.run(["i686-w64-mingw32-objdump", "-d", "--no-show-raw-insn", *start, self.path], capture_output=True, text=True,
+                              check=True).stdout
+        got = {int(m[1], 16): m[2] for m in re.finditer(r"^\s*([0-9a-f]+):\t(.*?)\s*$", text, re.M)}
+        order = sorted(got)
+        self.code.update(got)
+        self.next.update(zip(order, order[1:]))
 
     def at(self, rva):
         for size, start, raw, where, _ in self.sections:
@@ -67,6 +76,8 @@ class Image:
         todo, seen, found = [rva + self.base], set(), set()
         while todo:
             pc = todo.pop()
+            if pc not in self.code:         # a jump table before it: the linear disassembly ran over its start
+                self.read("--start-address=%#x" % pc, "--stop-address=%#x" % (pc + 0x400))
             while pc in self.code and pc not in seen:
                 seen.add(pc)
                 text = self.code[pc]

@@ -401,3 +401,8 @@ because mingw's import library lacks the mangled names, should go behind the
 eventual platform layer. The exported module shell, 32-bit pointers and
 stdcall Linkage are compatibility-layer concerns, not requirements of the
 facility algorithm.
+
+## Registers
+
+Since Story 1.9j5a2 `+0x20` leaves ecx and edx as the caller's at offset 0, else as HOST's alloc or memmove returned with
+them. `+0x08` and `+0x24` are Story 1.9j5c's where they differ.

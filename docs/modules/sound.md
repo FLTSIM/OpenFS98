@@ -329,3 +329,11 @@ The readme's flaps and gear volume is not here; the likely place is the host's +
 
 Only in `tools/delta_446.tsv`: 1 rows of the export and import tables, 2 artefacts of the matching tools.
 <!-- delta-446 end -->
+
+## Registers
+
+Since Story 1.9j5a2 `+0x24` and `+0x2c` go through adapters (`SND_ENTRY`): the imports on their paths are called through
+`snd_import`, which keeps the ecx and edx each returns with, and the routines write the few values the CD computes itself.
+The captured values are held in a module array that the adapter loads and stores (not a pointer to its stack, which would
+dangle after a fault unwound the call; SOUND runs on one thread). `+0x30` keeps ecx and edx (`keep.h`). `+0x18`, `+0x20`,
+`+0x28` and `+0x38` leave other definite values than retail (Story 1.9j5c, `tools/regs_values.txt`).

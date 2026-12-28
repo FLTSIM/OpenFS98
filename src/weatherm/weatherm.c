@@ -194,6 +194,68 @@ static void wx_fault(DWORD code)
     RaiseException(code, EXCEPTION_NONCONTINUABLE, 0, NULL);
 }
 
+/* ---- registers --------------------------------------------------------------- */
+
+#define WX_AT(p) ((uint32_t)(uintptr_t)(p))
+
+/* Story 1.9j5: what retail leaves in ecx (left[0]), edx (left[1]) and, for +0x18, +0x20 and +0x24, eax (left[2]).
+ * The values come from the calls made and from the C's own; an adapter holds them, one set a call. */
+#if defined(FS98_RETAIL_ABI)
+#define LEFT , uint32_t *left
+#define PASS , left
+#define LEFT_ONLY uint32_t *left
+#define PASS_ONLY left
+#define NOT_LEFT , (uint32_t[3]){ 0 }   /* a routine no slot's registers come from */
+#define LEAVE(which, value) (left[which] = (uint32_t)(value))
+
+/* The imports whose leftovers reach a slot's caller, called by stdcall. */
+static uint32_t wx_call0(const void *fn, uint32_t *left)
+{
+    uint32_t r = WX_AT(fn);
+
+    __asm__ volatile("call *%0" : "+a"(r), "=c"(left[0]), "=d"(left[1]) : : "cc", "memory");
+    return r;
+}
+
+static uint32_t wx_call1(const void *fn, uint32_t a, uint32_t *left)
+{
+    uint32_t r = WX_AT(fn);
+
+    __asm__ volatile("pushl %3\n\tcall *%0" : "+a"(r), "=c"(left[0]), "=d"(left[1]) : "r"(a) : "cc", "memory");
+    return r;
+}
+
+static uint32_t wx_call3(const void *fn, uint32_t a, uint32_t b, uint32_t c, uint32_t *left)
+{
+    uint32_t r = WX_AT(fn);
+
+    __asm__ volatile("pushl %5\n\tpushl %4\n\tpushl %3\n\tcall *%0" : "+a"(r), "=c"(left[0]), "=d"(left[1])
+                     : "r"(a), "r"(b), "r"(c) : "cc", "memory");
+    return r;
+}
+#else
+#define LEFT
+#define PASS
+#define LEFT_ONLY void
+#define PASS_ONLY
+#define NOT_LEFT
+#define LEAVE(which, value) ((void)0)
+#endif
+
+#if defined(FS98_RETAIL_ABI)
+#define WX_RAND          wx_rand(left)
+/* +0x24's eax keeps the high half UTIL left in it. */
+static uint32_t wx_rand(uint32_t *left)
+{
+    const uint32_t r = wx_call0((const void *)UTIL_RAND, left);
+
+    left[2] = (left[2] & 0xffffu) | (r & 0xffff0000u);
+    return r;
+}
+#else
+#define WX_RAND          UTIL_RAND()
+#endif
+
 /* ---- the long division (.text+0x2803) ------------------------------------------- */
 
 /* .text+0x2845 -- 32 steps of restoring division: edx:eax shifts left through
@@ -351,7 +413,7 @@ static uint16_t wx_interpolate(uint16_t ax, uint16_t bx, uint16_t cx, uint16_t d
  * base (WX_PRESSURE), its base temperature (WX_TEMP), and either the lapse
  * across it (WX_SLOPE, WX_BAND, and bx the temperature at the top) or, with
  * no lapse, the isothermal form (dx the altitude at the top). */
-static uint32_t wx_pressure(uint16_t bx, uint16_t dx)
+static uint32_t wx_pressure(uint16_t bx, uint16_t dx LEFT)
 {
     uint8_t in[8] = { 0 }, out[8];
     uint32_t eax, ebx, ecx = 0, edx, r;
@@ -392,14 +454,19 @@ static uint32_t wx_pressure(uint16_t bx, uint16_t dx)
     }
     P16(in, 2) = 0;
     P32(in, 4) = r;
+#if defined(FS98_RETAIL_ABI)
+    wx_call3((const void *)UTIL_MUL48, WX_AT(in), (uint32_t)(int16_t)WX_PRESSURE,
+             WX_AT(out), left);
+#else
     UTIL_MUL48(in, (int16_t)WX_PRESSURE, out);
+#endif
     return (uint32_t)((int32_t)P32(out, 4) >> 1);
 }
 
 /* .text+0x1d70 -- Linkage +0x20: the day's temperature swing.  `base` plus the
  * swing, by the time of day (GLOBAL+0x238 hours, +0x239 minutes), when
  * +0xec2 asks for it. */
-static void FS98_STDCALL wx_temperature_now(uint32_t base, uint16_t *temp, uint16_t *swing)
+static __attribute__((used)) void FS98_STDCALL wx_temperature_now(uint32_t base, uint16_t *temp, uint16_t *swing LEFT)
 {
     int16_t s, c;
     uint16_t bx, ax, dx = 0;
@@ -408,18 +475,29 @@ static void FS98_STDCALL wx_temperature_now(uint32_t base, uint16_t *temp, uint1
         bx = (uint16_t)(G8(0x238) * D16(0xf4));
         ax = (uint16_t)(G8(0x239) * D8(0xf3));
         bx = (uint16_t)(bx + ax - 0x5550);
+#if defined(FS98_RETAIL_ABI)
+        const uint32_t sin_eax = wx_call3((const void *)UTIL_SINCOS, (uint32_t)(int16_t)bx,
+                                          WX_AT(&s), WX_AT(&c), left);
+#else
         UTIL_SINCOS((int16_t)bx, &s, &c);
+#endif
         ax = (uint16_t)((uint16_t)(s >> 1) - 0x3fff);
-        dx = (uint16_t)(((uint32_t)((int32_t)(int16_t)ax * (int16_t)G16(0xec4)) << 1) >> 16);
+        {
+            const uint32_t twice = (uint32_t)((int32_t)(int16_t)ax * (int16_t)G16(0xec4)) << 1;
+
+            dx = (uint16_t)(twice >> 16);
+            LEAVE(2, (sin_eax & 0xffff0000u) | (uint16_t)twice);
+        }
     }
     *swing = dx;
     *temp = (uint16_t)(dx + (uint16_t)base);
+    LEAVE(1, (left[1] & 0xffff0000u) | *temp);
 }
 
 /* .text+0x188e -- the temperature and pressure at the position's altitude.
  * GLOBAL+0xeb2..+0xec0 holds four layers, (altitude, temperature) from the
  * top down; the surface pressure is +0xec6. */
-static void wx_temperature(void)
+static void wx_temperature(LEFT_ONLY)
 {
     static const uint16_t layer[4][2] = {   /* altitude, temperature */
         { 0xebe, 0xec0 }, { 0xeba, 0xebc }, { 0xeb6, 0xeb8 }, { 0xeb2, 0xeb4 }
@@ -440,7 +518,7 @@ static void wx_temperature(void)
     WX_ALT = G16(0xebe);
     WX_BAND = G16(0xebe);
     WX_PRESSURE = G16(0xec6);
-    cx = (uint16_t)wx_pressure(bx, 0);
+    cx = (uint16_t)wx_pressure(bx, 0 PASS);
     WX_PRESSURE = cx;
     bx = G16(0xec0);
     WX_TEMP = bx;
@@ -453,7 +531,7 @@ static void wx_temperature(void)
         WX_SLOPE = (uint32_t)(int32_t)(int16_t)ax;
         bx = (uint16_t)(ax + G16(0xec0));
         WX_BAND = (uint16_t)(WX_ALT - G16(0xebe));
-        cx = (uint16_t)wx_pressure(bx, G16(0xebe));
+        cx = (uint16_t)wx_pressure(bx, G16(0xebe) PASS);
         goto done;
     }
 
@@ -468,13 +546,13 @@ static void wx_temperature(void)
             goto above;
         if (!((int16_t)ax > (int16_t)top)) {
             bx = wx_interpolate(G16(layer[k][1]), bx, cx, dx);
-            cx = (uint16_t)wx_pressure(bx, below);
+            cx = (uint16_t)wx_pressure(bx, below PASS);
             goto done;
         }
         WX_ALT = cx;
         wx_interpolate(G16(layer[k][1]), bx, cx, dx);  /* for the band's slope */
         bx = G16(layer[k][1]);
-        cx = (uint16_t)wx_pressure(bx, below);
+        cx = (uint16_t)wx_pressure(bx, below PASS);
         WX_PRESSURE = cx;
         WX_TEMP = bx;
         ax = alt;
@@ -496,7 +574,7 @@ above:
         ax = wx_mul_mid(ax, 0xfe56, &dx);
         WX_SLOPE = (uint32_t)(int32_t)(int16_t)ax;
         bx = (uint16_t)(ax + WX_TEMP);
-        cx = (uint16_t)wx_pressure(bx, dx);
+        cx = (uint16_t)wx_pressure(bx, dx PASS);
         WX_PRESSURE = cx;
         WX_TEMP = bx;
         if ((int16_t)WX_ALT < 0x2af8)
@@ -506,13 +584,15 @@ above:
         dx = 0x2af8;
     }
     WX_SLOPE = 0;
-    cx = (uint16_t)wx_pressure(bx, dx);
+    cx = (uint16_t)wx_pressure(bx, dx PASS);
     bx = WX_TEMP;
 
 done:
     G16(0xe8e) = cx;
-    wx_temperature_now(bx, &temp, &swing);
+    LEAVE(0, (left[0] & 0xffff0000u) | cx);
+    wx_temperature_now(bx, &temp, &swing PASS);
     G16(0xe8c) = temp;
+    LEAVE(2, (left[2] & 0xffff0000u) | temp);
 }
 
 /* ---- blending the global weather with an area's ---------------------------------- */
@@ -907,7 +987,7 @@ static void wx_wind(void)
 }
 
 /* .text+0x1128 -- the update, at WX_POSITION. */
-static void wx_update(void)
+static void wx_update(LEFT_ONLY)
 {
     uint8_t *area;
     uint16_t w;
@@ -936,7 +1016,7 @@ static void wx_update(void)
     }
     wx_wind();
     wx_clouds();
-    wx_temperature();
+    wx_temperature(PASS_ONLY);
 }
 
 /* ---- the frame callback ------------------------------------------------------------ */
@@ -1060,10 +1140,10 @@ static void wx_deinit(void)
 
 /* .text+0x10b9 -- +0x18: the weather at another position, then back to the
  * aircraft. */
-static void FS98_STDCALL wx_weather_at(void *position)
+static __attribute__((used)) void FS98_STDCALL wx_weather_at(void *position LEFT)
 {
     WX_POSITION = position;
-    wx_update();
+    wx_update(PASS_ONLY);
     WX_POSITION = G + 0x560;
 }
 
@@ -1071,19 +1151,26 @@ static void FS98_STDCALL wx_weather_at(void *position)
 static void wx_weather_here(void)
 {
     WX_POSITION = G + 0x560;
+#if defined(FS98_RETAIL_ABI)
+    {
+        uint32_t left[3] = { 0 };       /* +0x1c's caller gets MAIN's */
+
+        wx_update(left);
+    }
+#else
     wx_update();
+#endif
     MAIN_WEATHER();
 }
-
-/* Retail's +0x24 leaves edx alone: see include/fs98/keep.h. */
-#include "fs98/keep.h"
-FS98_KEEP_EDX(wx_reset_entry, "_wx_reset", 0)
-void wx_reset_entry(void);
 
 /* .text+0x1fb3 -- +0x24: reset the global weather's blocks that ask for it --
  * +0xf12 the clouds, +0xf13 the winds, either the temperatures -- and each
  * area's when its +0x30/+0x32 flags are set. */
-static __attribute__((used)) void wx_reset(void)
+#if defined(FS98_RETAIL_ABI)
+static __attribute__((used)) void FS98_STDCALL wx_reset(uint32_t *left)
+#else
+static void wx_reset(void)
+#endif
 {
     static const uint16_t winds[] = {
         0x2710, 0x7d0, 0xa, 0x4000, 0, 0, 0x7d0, 0x3e8, 0xf, 0x4000, 0, 0,
@@ -1104,15 +1191,17 @@ static __attribute__((used)) void wx_reset(void)
         G16(0xf20) = 0;
         G16(0xf24) = 0x7d0;
         G16(0xf26) = 0x5dc;
-        ax = (uint16_t)UTIL_RAND();
+        ax = (uint16_t)WX_RAND;
         if (ax >= 0xd000)
             ax = 0xd000;
         G16(0xf28) = ax;
+        LEAVE(2, (left[2] & 0xffff0000u) | ax);
         G16(0xf30) = 0;
     }
     if (G8(0xf13)) {
         WX_WINDS(0xf4c)
     }
+    LEAVE(2, (left[2] & ~0xffu) | G8(0xf12) | G8(0xf13));
     if (G8(0xf12) | G8(0xf13))
         for (i = 0; i < sizeof temps / sizeof *temps; i++)
             G16(0xf34 + 2 * i) = temps[i];
@@ -1120,7 +1209,9 @@ static __attribute__((used)) void wx_reset(void)
         G16(0x1008) = 0;
         G16(0x100c) = 0x7d0;
         G16(0x100e) = 0x5dc;
-        G16(0x1010) = (uint16_t)((UTIL_RAND() & 0xff) << 8);
+        ax = (uint16_t)((WX_RAND & 0xff) << 8);
+        G16(0x1010) = ax;
+        LEAVE(2, (left[2] & 0xffff0000u) | ax);
         G16(0x1018) = 0;
     }
     if (G16(0xfc2)) {
@@ -1130,7 +1221,9 @@ static __attribute__((used)) void wx_reset(void)
         G16(0x10f0) = 0;
         G16(0x10f4) = 0x7d0;
         G16(0x10f6) = 0x5dc;
-        G16(0x10f8) = (uint16_t)((UTIL_RAND() & 0xff) << 8);
+        ax = (uint16_t)((WX_RAND & 0xff) << 8);
+        G16(0x10f8) = ax;
+        LEAVE(2, (left[2] & 0xffff0000u) | ax);
         G16(0x1100) = 0;
     }
     if (G16(0x10aa)) {
@@ -1214,33 +1307,46 @@ static void FS98_STDCALL wx_effect(const uint8_t *record)
  * 6 are created with a non-zero word at +6 -- so the type-filtered walks never
  * find them, and nothing that frees or copies by type touches them. */
 
-static int32_t wx_alloc(uint32_t size, void **out)
+static int32_t wx_alloc(uint32_t size, void **out LEFT)
 {
     /* RETAIL BUG (kept, suspected): WXM-8 -- allocates with the zero-fill flag 0 (suspected, not used). */
+#if defined(FS98_RETAIL_ABI)
+    uint32_t r = WX_AT(FS98_HOST_ALLOC(HOST));
+
+    __asm__ volatile("pushl $0\n\tpushl %3\n\tpushl %4\n\tpushl $1\n\tcall *%0" : "+a"(r), "=c"(left[0]), "=d"(left[1])
+                     : "r"(out), "r"(size) : "cc", "memory");
+    return (int32_t)r;
+#else
     return FS98_HOST_ALLOC(HOST)(1, size, out, 0);
+#endif
 }
 
-static int32_t wx_free(void **pp)
+static int32_t wx_free(void **pp LEFT)
 {
+#if defined(FS98_RETAIL_ABI)
+    return (int32_t)wx_call1((const void *)FS98_HOST_FREE(HOST), WX_AT(pp), left);
+#else
     return FS98_HOST_FREE(HOST)(pp);
+#endif
 }
 
 /* .text+0x31d0 -- the list a record type lives in. */
-static void **wx_records(void *area, uint32_t type)
+static void **wx_records(void *area, uint32_t type LEFT)
 {
     /* (WXM-8: only the head's address is computed here; the readers are marked.) */
     switch (type) {
-    case 1: return (void **)((uint8_t *)area + 0xb0);
-    case 2: return (void **)((uint8_t *)area + 0xb4);
+    case 1: LEAVE(0, WX_AT(area)); return (void **)((uint8_t *)area + 0xb0);
+    case 2: LEAVE(1, WX_AT(area)); return (void **)((uint8_t *)area + 0xb4);
     case 3: return (void **)((uint8_t *)area + 0xb8);
-    case 4: case 5: case 6: return (void **)((uint8_t *)area + 0xbc);
+    case 4: case 5: case 6: LEAVE(0, WX_AT(area)); return (void **)((uint8_t *)area + 0xbc);
     default: return NULL;
     }
 }
 
 /* .text+0x2c30 -- +0x40: the first area, or the one after `area`. */
-static void *FS98_STDCALL wx_area_next(void *cell, void *area)
+static __attribute__((used)) void *FS98_STDCALL wx_area_next(void *cell, void *area LEFT)
 {
+    LEAVE(0, WX_AT(cell));
     if (cell == NULL)
         return NULL;
     if (area != NULL)
@@ -1250,56 +1356,62 @@ static void *FS98_STDCALL wx_area_next(void *cell, void *area)
 
 /* .text+0x2c50 -- +0x44: append an area.  Returns `cell` when the list was
  * empty or `area` null, else 0. */
-static uint32_t FS98_STDCALL wx_area_append(void *cell, void *area)
+static __attribute__((used)) uint32_t FS98_STDCALL wx_area_append(void *cell, void *area LEFT)
 {
     void *last;
 
     if (cell == NULL)
         return 0;
+    LEAVE(1, WX_AT(area));
     if (area == NULL)
-        return (uint32_t)(uintptr_t)cell;
+        return WX_AT(cell);
     last = PPTR(cell, 0);
     if (last == NULL) {
+        LEAVE(0, 0);
         PPTR(cell, 0) = area;
-        return (uint32_t)(uintptr_t)cell;
+        return WX_AT(cell);
     }
     while (PPTR(last, 0) != NULL)
         last = PPTR(last, 0);
+    LEAVE(0, WX_AT(last));
     PPTR(last, 0) = area;
     return 0;
 }
 
 /* .text+0x2c80 -- +0x48: how many areas, as a word. */
-static uint32_t FS98_STDCALL wx_area_count(void *cell)
+static __attribute__((used)) uint32_t FS98_STDCALL wx_area_count(void *cell LEFT)
 {
     uint16_t n = 0;
-    void *a = wx_area_next(cell, NULL);
+    void *a = wx_area_next(cell, NULL PASS);
 
     while (a != NULL) {
         n++;
-        a = wx_area_next(cell, a);
+        a = wx_area_next(cell, a PASS);
     }
     return n;
 }
 
 /* .text+0x3130 -- +0x58: the first record of `type`, or the next after
  * `record` of `type` (type 0: any). */
-static void *FS98_STDCALL wx_record_next(void *area, void *record, uint32_t type)
+static __attribute__((used)) void *FS98_STDCALL wx_record_next(void *area, void *record, uint32_t type LEFT)
 {
     void **head, *e;
 
     /* RETAIL BUG (kept, suspected): WXM-8 -- walks `next` links nothing has set, from heads that a fresh
      * (unzeroed) area never set (suspected, not used). */
+    LEAVE(0, WX_AT(area));
     if (area == NULL)
         return NULL;
     if (record != NULL) {
+        if (PPTR(record, 0) != NULL)
+            LEAVE(0, type);
         for (e = PPTR(record, 0); e != NULL; e = PPTR(e, 0))
             /* RETAIL BUG (kept, suspected): WXM-9 -- the word type at +4 is compared as a dword. */
             if (type == 0 || type == P32(e, 4))
                 return e;
         return NULL;
     }
-    head = wx_records(area, type);
+    head = wx_records(area, type PASS);
     if (head == NULL)
         return NULL;
     for (e = *head; e != NULL; e = PPTR(e, 0))
@@ -1311,87 +1423,94 @@ static void *FS98_STDCALL wx_record_next(void *area, void *record, uint32_t type
 
 /* .text+0x3190 -- +0x5c: append a record to its type's list.  Returns the
  * list head's address when it was empty, `area` when `record` is null, else 0. */
-static uint32_t FS98_STDCALL wx_record_append(void *area, void *record, uint32_t type)
+static __attribute__((used)) uint32_t FS98_STDCALL wx_record_append(void *area, void *record, uint32_t type LEFT)
 {
     void **head, *last;
 
     if (area == NULL)
         return 0;
     if (record == NULL)
-        return (uint32_t)(uintptr_t)area;
-    head = wx_records(area, type);
+        return WX_AT(area);
+    LEAVE(0, type);
+    head = wx_records(area, type PASS);
     if (head == NULL)
         return 0;
     /* RETAIL BUG (kept, suspected): WXM-8 -- dereferences the head and walks the links, reached from
      * wx_area_new on a fresh area whose heads were never set (wx_area_copy clears them; suspected, not used). */
     last = *head;
+    LEAVE(0, WX_AT(last));
     if (last == NULL) {
         *head = record;
-        return (uint32_t)(uintptr_t)head;
+        return WX_AT(head);
     }
     while (PPTR(last, 0) != NULL)
         last = PPTR(last, 0);
+    LEAVE(0, WX_AT(last));
     PPTR(last, 0) = record;
     return 0;
 }
 
 /* .text+0x2cb0 -- +0x4c: a new record of `type` with its defaults, appended. */
-static void *FS98_STDCALL wx_record_new(void *area, uint32_t type)
+static __attribute__((used)) void *FS98_STDCALL wx_record_new(void *area, uint32_t type LEFT)
 {
     void *r = NULL;
 
-    if (area == NULL)
+    if (area == NULL) {
+        LEAVE(0, 0);
         return NULL;
+    }
     switch (type) {
     case 1:
-        wx_alloc(0x14, &r);
+        wx_alloc(0x14, &r PASS);
         if (r == NULL)
             break;
         P16(r, 0x4) = 1; P16(r, 0x6) = 0; P16(r, 0x8) = 0xbea;
         P16(r, 0xa) = 0xd1b; P16(r, 0xc) = 3; P16(r, 0xe) = 0;
         break;
     case 2:
-        wx_alloc(0x14, &r);
+        wx_alloc(0x14, &r PASS);
         if (r == NULL)
             break;
         P16(r, 0x4) = 2; P16(r, 0x6) = 0; P16(r, 0x8) = 0x1c9;
         P16(r, 0xa) = 0x2fa; P16(r, 0x10) = 0;
         break;
     case 3:
-        wx_alloc(0xc, &r);
+        wx_alloc(0xc, &r PASS);
         if (r == NULL)
             break;
         P16(r, 0x4) = 3; P16(r, 0x6) = 0; P16(r, 0x8) = 0x2dc; P16(r, 0xa) = 0xfc1d;
         break;
     case 4:
-        wx_alloc(0xc, &r);
+        wx_alloc(0xc, &r PASS);
         if (r == NULL)
             break;
         P16(r, 0x4) = 4; P16(r, 0x6) = 0x3f53; P16(r, 0x8) = 0;
         break;
     case 5:
-        wx_alloc(0xc, &r);
+        wx_alloc(0xc, &r PASS);
         if (r == NULL)
             break;
         P16(r, 0x4) = 5; P16(r, 0x6) = 1; P16(r, 0x8) = 0xf3c7;
         break;
     case 6:
-        wx_alloc(8, &r);
+        wx_alloc(8, &r PASS);
         if (r == NULL)
             break;
         P16(r, 0x4) = 6; P16(r, 0x6) = 0x7d00;
         break;
     }
-    wx_record_append(area, r, type);
+    wx_record_append(area, r, type PASS);
+    LEAVE(0, WX_AT(r));                /* retail's own slot for the record */
     return r;
 }
 
 /* .text+0x30c0 -- copy a record's body over another's, by the source's type,
  * keeping the destination's `next`. */
-static void wx_record_copy(const void *src, void *dst)
+static void wx_record_copy(const void *src, void *dst LEFT)
 {
     uint32_t size, i;
     void *next = PPTR(dst, 0);
+    uint8_t last = 0;
 
     /* RETAIL BUG (kept, suspected): WXM-9 -- the word type at +4 is dispatched as a dword. */
     switch (P32(src, 4)) {
@@ -1400,8 +1519,14 @@ static void wx_record_copy(const void *src, void *dst)
     case 6: size = 8; break;
     default: size = 0; break;
     }
-    for (i = 0; i < size; i++)
-        P8(dst, i) = P8(src, i);
+    /* ecx: retail counts through the two records' distance, or with no size leaves the type less one; edx: the
+     * last byte copied. */
+    LEAVE(0, size ? WX_AT(dst) - WX_AT(src) : P32(src, 4) - 1);
+    for (i = 0; i < size; i++) {
+        last = P8(src, i);
+        P8(dst, i) = last;
+    }
+    LEAVE(1, last);
     PPTR(dst, 0) = next;
 }
 
@@ -1411,38 +1536,39 @@ static void wx_record_copy(const void *src, void *dst)
  * the previous pointer is lost after a free that is not at the head; if the very next node also
  * matches and is not the head, that free writes through null (WXM-11; a non-matching node between
  * them restores it). */
-static uint32_t FS98_STDCALL wx_record_free(void *area, void *record, uint32_t type)
+static __attribute__((used)) uint32_t FS98_STDCALL wx_record_free(void *area, void *record, uint32_t type LEFT)
 {
     void **head, *first, *cur, *prev, *next;
 
     if (record != NULL) {
-        head = wx_records(area, type);
+        head = wx_records(area, type PASS);
         first = *head;
         if (record == first) {
-            *wx_records(area, type) = wx_record_next(area, first, 0);
+            next = wx_record_next(area, first, 0 PASS);
+            *wx_records(area, type PASS) = next;
         } else if (first != NULL) {
             prev = cur = first;
             for (;;) {
-                cur = wx_record_next(area, cur, 0);
+                cur = wx_record_next(area, cur, 0 PASS);
                 if (cur == record || cur == NULL)
                     break;
                 prev = cur;
             }
             if (cur != NULL)
-                PPTR(prev, 0) = wx_record_next(area, cur, 0);
+                PPTR(prev, 0) = wx_record_next(area, cur, 0 PASS);
         }
         /* RETAIL BUG (kept, suspected): WXM-10 -- frees `record` even when it was not in the list. */
-        wx_free(&record);
+        wx_free(&record PASS);
         return 0;
     }
     if (type != 0) {
-        head = wx_records(area, type);
+        head = wx_records(area, type PASS);
         if (head == NULL)
             return 0;
         cur = *head;
         prev = cur;
         while (cur != NULL) {
-            next = wx_record_next(area, cur, 0);
+            next = wx_record_next(area, cur, 0 PASS);
             /* RETAIL BUG (kept, suspected): WXM-9 -- the word type at +4 is compared as a dword. */
             if (P32(cur, 4) == type) {
                 if (cur == *head)
@@ -1451,7 +1577,7 @@ static uint32_t FS98_STDCALL wx_record_free(void *area, void *record, uint32_t t
                     PPTR(prev, 0) = next;
                 /* RETAIL BUG (kept, suspected): WXM-11 -- wx_free nulls cur, so prev becomes null; the
                  * immediately following matching non-head node then writes through null. */
-                wx_free(&cur);
+                wx_free(&cur PASS);
             }
             prev = cur;
             cur = next;
@@ -1459,7 +1585,7 @@ static uint32_t FS98_STDCALL wx_record_free(void *area, void *record, uint32_t t
         return 0;
     }
     for (type = 1; type <= 6; type++)
-        wx_record_free(area, NULL, type);
+        wx_record_free(area, NULL, type PASS);
     return 0;
 }
 
@@ -1467,90 +1593,95 @@ static uint32_t FS98_STDCALL wx_record_free(void *area, void *record, uint32_t t
  * or every type, into `dst`, first emptying the type in `dst` unless `keep`.
  * Returns 1 when the last allocation failed (or, copying by type, when there
  * was nothing to copy and `src` is null). */
-static uint32_t FS98_STDCALL wx_records_copy(void *src, void *dst, void *record,
-                                             uint32_t type, uint32_t keep)
+static __attribute__((used)) uint32_t FS98_STDCALL wx_records_copy(void *src, void *dst, void *record,
+                                             uint32_t type, uint32_t keep LEFT)
 {
     void *r = NULL, *cur;
 
     if (keep == 0)
-        wx_record_free(dst, NULL, type);
+        wx_record_free(dst, NULL, type PASS);
     if (record != NULL) {
-        r = wx_record_new(dst, type);
+        r = wx_record_new(dst, type PASS);
         if (r != NULL)
-            wx_record_copy(record, r);
+            wx_record_copy(record, r PASS);
         return r == NULL;
     }
     if (type != 0) {
-        cur = wx_record_next(src, NULL, type);
+        cur = wx_record_next(src, NULL, type PASS);
         if (cur == NULL)
             return src == NULL;
         do {
-            r = wx_record_new(dst, type);
+            r = wx_record_new(dst, type PASS);
             if (r != NULL)
-                wx_record_copy(cur, r);
-            cur = wx_record_next(src, cur, type);
+                wx_record_copy(cur, r PASS);
+            cur = wx_record_next(src, cur, type PASS);
         } while (cur != NULL);
         return r == NULL;
     }
     for (type = 1; type <= 6; type++)
-        wx_records_copy(src, dst, NULL, type, keep);
+        wx_records_copy(src, dst, NULL, type, keep PASS);
     return src == NULL;
 }
 
 /* .text+0x2a40 -- +0x2c: a new, empty list -- a four-byte head, unzeroed. */
 static int32_t FS98_STDCALL wx_list_create(void **cell)
 {
-    return wx_alloc(4, cell);
+    return wx_alloc(4, cell NOT_LEFT);
 }
 
 /* .text+0x2a80 -- +0x34: a new area with its three default type 4-6 records,
  * appended. */
-static void *FS98_STDCALL wx_area_new(void *cell)
+static __attribute__((used)) void *FS98_STDCALL wx_area_new(void *cell LEFT)
 {
     void *area = NULL;
 
-    if (cell == NULL)
+    if (cell == NULL) {
+        LEAVE(0, 0);
         return NULL;
-    wx_alloc(0xc0, &area);
+    }
+    wx_alloc(0xc0, &area PASS);
     if (area != NULL) {
         P16(area, 4) = 1;
-        wx_record_new(area, 4);
-        wx_record_new(area, 5);
-        wx_record_new(area, 6);
+        wx_record_new(area, 4 PASS);
+        wx_record_new(area, 5 PASS);
+        wx_record_new(area, 6 PASS);
     }
-    wx_area_append(cell, area);
+    wx_area_append(cell, area PASS);
+    LEAVE(0, WX_AT(area));             /* retail's own slot for it */
     return area;
 }
 
 /* .text+0x2b00 -- +0x38: unlink and free `area` (freed even when it is not in
  * the list), or with none, every area. */
-static int32_t FS98_STDCALL wx_area_remove(void *cell, void *area)
+static __attribute__((used)) int32_t FS98_STDCALL wx_area_remove(void *cell, void *area LEFT)
 {
-    void *first = wx_area_next(cell, NULL), *cur, *prev;
+    void *first = wx_area_next(cell, NULL PASS), *cur, *prev;
+
+    LEAVE(0, WX_AT(area));      /* 208f2b0e */
 
     if (area != NULL) {
         if (area == first) {
-            PPTR(cell, 0) = wx_area_next(cell, first);
+            PPTR(cell, 0) = wx_area_next(cell, first PASS);
         } else if (first != NULL) {
             prev = cur = first;
             for (;;) {
-                cur = wx_area_next(cell, cur);
+                cur = wx_area_next(cell, cur PASS);
                 if (area == cur || cur == NULL)
                     break;
                 prev = cur;
             }
             if (cur != NULL)
-                PPTR(prev, 0) = wx_area_next(cell, cur);
+                PPTR(prev, 0) = wx_area_next(cell, cur PASS);
         }
-        wx_record_free(area, NULL, 0);
+        wx_record_free(area, NULL, 0 PASS);
         /* RETAIL BUG (kept, suspected): WXM-10 -- frees `area` even when it was not in the list. */
-        return wx_free(&area);
+        return wx_free(&area PASS);
     }
     cur = first;
     while (cur != NULL) {
-        void *next = wx_area_next(cell, cur);
-        wx_record_free(cur, NULL, 0);
-        wx_free(&cur);
+        void *next = wx_area_next(cell, cur PASS);
+        wx_record_free(cur, NULL, 0 PASS);
+        wx_free(&cur PASS);
         cur = next;
     }
     PPTR(cell, 0) = NULL;
@@ -1560,27 +1691,65 @@ static int32_t FS98_STDCALL wx_area_remove(void *cell, void *area)
 /* .text+0x2a60 -- +0x30: free every area and the list head. */
 static int32_t FS98_STDCALL wx_list_destroy(void **cell)
 {
-    wx_area_remove(*cell, NULL);
-    return wx_free(cell);
+    wx_area_remove(*cell, NULL NOT_LEFT);
+    return wx_free(cell NOT_LEFT);
 }
 
 /* .text+0x2bd0 -- +0x3c: make `dst` a copy of `src`, records and all, keeping
  * its place in the list. */
-static uint32_t FS98_STDCALL wx_area_copy(void *src, void *dst)
+static __attribute__((used)) uint32_t FS98_STDCALL wx_area_copy(void *src, void *dst LEFT)
 {
     void *next = PPTR(dst, 0);
     uint32_t i;
 
-    wx_record_free(dst, NULL, 0);
-    for (i = 0; i < 0xc0; i++)
-        P8(dst, i) = P8(src, i);
+    wx_record_free(dst, NULL, 0 PASS);
+    for (i = 0; i < 0xc0; i++) {
+        const uint8_t byte = P8(src, i);
+
+        P8(dst, i) = byte;      /* retail's dl does not survive: the copy below asks type 2, which writes edx */
+    }
     PPTR(dst, 0) = next;
     P32(dst, 0xb0) = 0;
     P32(dst, 0xb4) = 0;
     P32(dst, 0xb8) = 0;
     P32(dst, 0xbc) = 0;
-    return wx_records_copy(src, dst, NULL, 0, 1);
+    return wx_records_copy(src, dst, NULL, 0, 1 PASS);
 }
+
+/* ---- the slots that leave registers -------------------------------------------------- */
+
+#if defined(FS98_RETAIL_ABI)
+/* eax, edx and ecx go in as `left` and come out of it; `_RET` keeps the function's own eax.  WX_PUSH<n> copies the
+ * n arguments under `left`. */
+#define WX_PUSH0 ""
+#define WX_PUSH1 "pushl 20(%esp)\n\t"
+#define WX_PUSH2 "pushl 24(%esp)\n\tpushl 24(%esp)\n\t"
+#define WX_PUSH3 "pushl 28(%esp)\n\tpushl 28(%esp)\n\tpushl 28(%esp)\n\t"
+#define WX_PUSH5 "pushl 36(%esp)\n\tpushl 36(%esp)\n\tpushl 36(%esp)\n\tpushl 36(%esp)\n\tpushl 36(%esp)\n\t"
+#define WX_IN "pushl %eax\n\tpushl %edx\n\tpushl %ecx\n\tpushl %esp\n\t"
+#define WX_ENTRY(entry, function, n, bytes, eax_back) \
+    __asm__(".text\n_" #entry ":\n\t" WX_IN WX_PUSH##n "call _" #function "@" #bytes "\n\tpopl %ecx\n\tpopl %edx\n\t" \
+            eax_back "ret $4*" #n "\n")
+#define WX_EAX(entry, function, n, bytes) WX_ENTRY(entry, function, n, bytes, "popl %eax\n\t"); void entry(void) __asm__("_" #entry)
+#define WX_RET(entry, function, n, bytes) WX_ENTRY(entry, function, n, bytes, "addl $4, %esp\n\t"); void entry(void) __asm__("_" #entry)
+WX_EAX(wx_weather_at_entry, wx_weather_at, 1, 8);
+WX_EAX(wx_temperature_now_entry, wx_temperature_now, 3, 16);
+WX_EAX(wx_reset_entry, wx_reset, 0, 4);
+WX_RET(wx_area_new_entry, wx_area_new, 1, 8);
+WX_RET(wx_area_remove_entry, wx_area_remove, 2, 12);
+WX_RET(wx_area_copy_entry, wx_area_copy, 2, 12);
+WX_RET(wx_area_next_entry, wx_area_next, 2, 12);
+WX_RET(wx_area_append_entry, wx_area_append, 2, 12);
+WX_RET(wx_area_count_entry, wx_area_count, 1, 8);
+WX_RET(wx_record_new_entry, wx_record_new, 2, 12);
+WX_RET(wx_record_free_entry, wx_record_free, 3, 16);
+WX_RET(wx_records_copy_entry, wx_records_copy, 5, 24);
+WX_RET(wx_record_next_entry, wx_record_next, 3, 16);
+WX_RET(wx_record_append_entry, wx_record_append, 3, 16);
+#define WX_SLOT(function) ((void *)function##_entry)
+#else
+#define WX_SLOT(function) function
+#endif
 
 /* ---- the module ------------------------------------------------------------------- */
 
@@ -1596,10 +1765,10 @@ struct wx_image wx_image = {
     },
     {
         FS98_MOD_WEATHERM, wx_init, wx_deinit, 0, 0, 0,
-        wx_weather_at, wx_weather_here, wx_temperature_now, (void (*)(void))FS98_KEPT(wx_reset_entry, wx_reset), wx_effect,
-        wx_list_create, wx_list_destroy, wx_area_new, wx_area_remove, wx_area_copy,
-        wx_area_next, wx_area_append, wx_area_count, wx_record_new, wx_record_free,
-        wx_records_copy, wx_record_next, wx_record_append
+        WX_SLOT(wx_weather_at), wx_weather_here, WX_SLOT(wx_temperature_now), WX_SLOT(wx_reset), wx_effect,
+        wx_list_create, wx_list_destroy, WX_SLOT(wx_area_new), WX_SLOT(wx_area_remove), WX_SLOT(wx_area_copy),
+        WX_SLOT(wx_area_next), WX_SLOT(wx_area_append), WX_SLOT(wx_area_count), WX_SLOT(wx_record_new),
+        WX_SLOT(wx_record_free), WX_SLOT(wx_records_copy), WX_SLOT(wx_record_next), WX_SLOT(wx_record_append)
     },
     {
         .multipliers = {0x2d, 0xaa, 0x0a},

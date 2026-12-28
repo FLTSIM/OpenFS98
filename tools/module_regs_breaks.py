@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Break the registers Story 1.9j5a1's entries leave, one value a row: the row's harness must differ on every one.
+"""Break the registers Stories 1.9j5a1's and 1.9j5a2's entries leave, one value a row: the row's harness must differ on every one.
 
 Usage: tools/module_regs_breaks.py [N] [name...]   (from the repository root, after tools/ofs difftests; N scenarios for every
 harness, default each harness's own in COUNTS)"""
@@ -48,6 +48,8 @@ def an_entry(function, spoil):
 AC, AN, ATC, CHAIN = 'src/acontain/acontain.c', 'src/analysis/analysis.c', 'src/atc/atc.c', 'src/chain/chain.c'
 DYN, LAND, REAL = 'src/dynamic/dynamic.c', 'src/landme/landme.c', 'src/reality/reality.c'
 SLEW, WM = 'src/slew/slew.c', 'src/winmsg/winmsg.c'
+DEMO, MP, SND = 'src/demo/demo.c', 'src/multip/multip.c', 'src/sound/sound.c'
+WX, FACIL, BSTH = 'src/weatherm/weatherm.c', 'src/facil/facil.c', 'tools/difftest/boosterdiff.c'
 NO_RECORD = '    LEAVE(0, fs98_handle(a));\n    if (a == NULL || a->rec == NULL)\n'
 CLOSE = ': "r"(&h), "0"((void *)FS98_HOST_FIND_CLOSE(HOST)) : "cc", "memory");'
 FOUND = '    LEAVE(0, fs98_handle(a->rec));\n'
@@ -96,37 +98,141 @@ BREAKS = [
      '        if (ADD_ALLOC(pp) != 0) {\n            left[0] = 0;\n            return -1;\n        }'),
     ('add-nogrow-edx', 'chaindiff', CHAIN, '        if (ADD_REALLOC(l->capacity * 8 + 0x60, pp) != 0)\n            return -1;',
      '        if (ADD_REALLOC(l->capacity * 8 + 0x60, pp) != 0) {\n            left[1] = 0;\n            return -1;\n        }'),
+    ('lerp-ecx', 'demodiff', DEMO, '    left[2] = interpolate(out);\n    left[0] = ecx;', '    left[2] = interpolate(out);\n    left[0] = ecx + 1;'),
+    # past the newer key, where ecx is the caller's: only the adapter's copy, or the module's own loops lose their count
+    ('lerp-late-ecx', 'demodiff', DEMO, '    left[2] = interpolate(out);\n    left[0] = ecx;', '    left[2] = interpolate(out);\n    left[0] = ecx == left[0] ? 0 : ecx;'),
+    ('parse-edx', 'demodiff', DEMO, '    parse_memory(cursor, end, resync, done);\n    left[0] = ecx;\n    left[1] = edx;',
+     '    parse_memory(cursor, end, resync, done);\n    left[0] = ecx;\n    left[1] = edx + 1;'),
+    ('parse-early-ecx', 'demodiff', DEMO, '    ecx = left[0];\n    edx = left[1];\n    parse_memory(', '    ecx = 0;\n    edx = left[1];\n    parse_memory('),
+    ('event-edx', 'demodiff', DEMO, '"popl %ecx\\n\\tpopl %edx\\n\\tpopl %eax\\n\\t"\n        "ret $8\\n");',
+     '"popl %ecx\\n\\tpopl %edx\\n\\tpopl %eax\\n\\tincl %edx\\n\\t"\n        "ret $8\\n");'),
+    ('event-eax', 'demodiff', DEMO, '    left[2] = eax;\n}', '    left[2] = eax + 1;\n}'),
+    ('position-ring-edx', 'demodiff', DEMO, 'edx = (uint32_t)((uint64_t)((int64_t)index * 0x20) >> 32);',
+     'edx = (uint32_t)((uint64_t)((int64_t)index * 0x20) >> 32) + 1;'),
+    ('position-ecx', 'demodiff', DEMO, '    ecx = ground_hi;\n', '    ecx = ground_hi + 1;\n'),
+    ('player-ecx', 'multipdiff', MP, 'ADDR(player) + 0x100 : M32(M_PLAYERS)', 'ADDR(player) + 0x104 : M32(M_PLAYERS)'),
+    ('player-edx', 'multipdiff', MP, '    MP_LEAVE(1, player_id);\n', '    MP_LEAVE(1, player_id + 1);\n'),
+    ('status-edx', 'multipdiff', MP, '        MP_LEAVE(1, count);\n        if', '        MP_LEAVE(1, count + 1);\n        if'),
+    ('status-empty-edx', 'multipdiff', MP, '    MP_LEAVE(1, count);\n    while', '    MP_LEAVE(1, count + 1);\n    while'),
+    ('collision-ecx', 'multipdiff', MP, 'MP_LEAVE(0, *(uint32_t *)(void *)(player + 0x28));', 'MP_LEAVE(0, *(uint32_t *)(void *)(player + 0x28) + 1);'),
+    ('range-ecx', 'multipdiff', MP, 'MP_LEAVE(0, distance);', 'MP_LEAVE(0, distance + 1);'),
+    ('range-edx', 'multipdiff', MP, 'MP_LEAVE(1, ADDR(result));', 'MP_LEAVE(1, ADDR(result) + 1);'),
+    ('event-busy-edx', 'sounddiff', SND, '        LEAVE(0, S_OFF);\n', '        LEAVE(0, S_OFF);\n        LEAVE(1, 0);\n'),
+    ('event-unknown-ecx', 'sounddiff', SND, '    default:\n        return 2;', '    default:\n        LEAVE(0, 0);\n        return 2;'),
+    ('fader-eax', 'sounddiff', SND, 'LEAVE(2, snd_set_faders(f));', 'LEAVE(2, snd_set_faders(f) + 1);'),
+    ('fader-get-ecx', 'sounddiff', SND, *keep_ecx_edx('snd_get_fader_entry', '_snd_get_fader@4', 4, 'incl %ecx')),
+    ('wind-ecx', 'weathermdiff', WX, '(uint16_t)twice);\n', '(uint16_t)twice);\n            LEAVE(0, left[0] + 1);\n'),
+    ('wind-dx', 'weathermdiff', WX, '| *temp);\n', '| dx);\n'),
+    ('reset-ecx', 'weathermdiff', WX, '#undef WX_WINDS\n', '#undef WX_WINDS\n    LEAVE(0, left[0] + 1);\n'),
+    ('next-edx', 'weathermdiff', WX, '    LEAVE(0, WX_AT(area));\n    if (area == NULL)\n        return NULL;\n    if (record',
+     '    LEAVE(0, WX_AT(area));\n    LEAVE(1, left[1] + 1);\n    if (area == NULL)\n        return NULL;\n    if (record'),
+    ('append-ecx', 'weathermdiff', WX, '        LEAVE(0, 0);\n        PPTR(cell, 0) = area;', '        LEAVE(0, 1);\n        PPTR(cell, 0) = area;'),
+    ('append-last', 'weathermdiff', WX, '    LEAVE(0, WX_AT(last));\n    PPTR(last, 0) = area;', '    LEAVE(0, WX_AT(last) + 1);\n    PPTR(last, 0) = area;'),
+    ('count-edx', 'weathermdiff', WX, '        a = wx_area_next(cell, a PASS);\n    }\n    return n;',
+     '        a = wx_area_next(cell, a PASS);\n    }\n    LEAVE(1, left[1] + 1);\n    return n;'),
+    ('free-edx', 'weathermdiff', WX, '        wx_free(&record PASS);\n', '        wx_free(&record PASS);\n        LEAVE(1, left[1] + 1);\n'),
+    ('copy-edx', 'weathermdiff', WX, '            wx_record_copy(record, r PASS);\n        return r == NULL;',
+     '            wx_record_copy(record, r PASS);\n        LEAVE(1, left[1] + 1);\n        return r == NULL;'),
+    ('record-edx', 'weathermdiff', WX, '    LEAVE(1, last);\n', '    LEAVE(1, last + 1);\n'),
+    ('record-type2', 'weathermdiff', WX, 'case 2: LEAVE(1, WX_AT(area));', 'case 2: LEAVE(1, WX_AT(area) + 1);'),
+    ('recappend-edx', 'weathermdiff', WX, '        *head = record;\n        return WX_AT(head);',
+     '        *head = record;\n        LEAVE(1, left[1] + 1);\n        return WX_AT(head);'),
+    ('wind-high', 'weathermdiff', WX, 'LEAVE(2, (sin_eax & 0xffff0000u) |', 'LEAVE(2, ((sin_eax ^ 0x10000u) & 0xffff0000u) |'),
+    ('reset-edx', 'weathermdiff', WX, '#undef WX_WINDS\n', '#undef WX_WINDS\n    LEAVE(1, left[1] + 1);\n'),
+    ('reset-eax-first', 'weathermdiff', WX, 'G16(0xf28) = ax;\n        LEAVE(2, (left[2] & 0xffff0000u) | ax);',
+     'G16(0xf28) = ax;\n        LEAVE(2, (left[2] & 0xffff0000u) | (uint16_t)(ax ^ 0x100u));'),
+    ('reset-eax-swap', 'weathermdiff', WX, 'G16(0x10f8) = ax;\n        LEAVE(2, (left[2] & 0xffff0000u) | ax);',
+     'G16(0x10f8) = ax;\n        LEAVE(2, (left[2] & 0xffff0000u) | (uint16_t)(ax ^ 0x100u));'),
+    ('append-null-area', 'weathermdiff', WX, '    LEAVE(1, WX_AT(area));\n    if (area == NULL)\n        return WX_AT(cell);',
+     '    LEAVE(1, area == NULL ? 1u : WX_AT(area));\n    if (area == NULL)\n        return WX_AT(cell);'),
+    ('append-empty-eax', 'weathermdiff', WX, '        PPTR(cell, 0) = area;\n        return WX_AT(cell);', '        PPTR(cell, 0) = area;\n        return WX_AT(cell) + 1;'),
+    ('convert-ax', 'weathermdiff', WX, 'LEAVE(2, (left[2] & 0xffff0000u) | temp);', 'LEAVE(2, (left[2] & 0xffff0000u) | (uint16_t)(temp + 1));'),
+    ('convert-ax-no-wind', 'weathermdiff', WX, 'LEAVE(2, (left[2] & 0xffff0000u) | temp);',
+     'LEAVE(2, (left[2] & 0xffff0000u) | (uint16_t)(temp + (G16(0xec2) == 0)));'),
+    ('cell-ecx', 'weathermdiff', WX, '    LEAVE(0, WX_AT(cell));\n', '    LEAVE(0, WX_AT(cell) + 4);\n'),
+    ('areacopy-edx', 'weathermdiff', WX, '    return wx_records_copy(src, dst, NULL, 0, 1 PASS);\n',
+     '    {\n        const uint32_t r = wx_records_copy(src, dst, NULL, 0, 1 PASS);\n        LEAVE(1, left[1] + 1);\n        return r;\n    }\n'),
+    ('recnew-ecx', 'weathermdiff', WX, 'LEAVE(0, WX_AT(r));', 'LEAVE(0, WX_AT(r) + 4);'),
+    ('offset-zero-edx', 'facildiff-fe', FACIL, '    *record = NULL;\n    *size = 0;\n    if (offset != 0) {',
+     '    *record = NULL;\n    *size = 0;\n#if defined(FS98_RETAIL_ABI)\n    if (offset == 0)\n        left[1] = 0;\n#endif\n    if (offset != 0) {'),
+    # the harness, not a module: two places for one buffer, the check told as well
+    ('fixture-moved', 'boosterdiff', BSTH, (('(fixed_at + 0x40eb20))', '(fixed_at + 0x40eb30))'),
+                                            ('{ "arena", arena, 0xb5eb20,', '{ "arena", arena, 0xb5eb30,')), None),
+    ('fixture-content', 'boosterdiff', BSTH, "    *(uint32_t *)(global + 0x2ac) = 1000;\n",
+     "    *(uint32_t *)(global + 0x2ac) = 1000;\n    if (s == &ours)\n        global[0x2b0] ^= 1;\n"),
 ]
 LANES = {'acontaindiff': bv.lane('chain'), 'analysisdiff': bv.lane('analysis'), 'atcdiff': bv.lane('chain'),
          'dynamicdiff': bv.lane('chain'), 'landmediff': bv.lane('chain'), 'realitydiff': bv.lane('reality'),
-         'slewdiff': bv.lane('slew'), 'winmsgdiff': bv.lane('winmsg'), 'chaindiff': bv.lane('chain')}
+         'slewdiff': bv.lane('slew'), 'winmsgdiff': bv.lane('winmsg'), 'chaindiff': bv.lane('chain'),
+         'demodiff': bv.lane('demo'), 'multipdiff': bv.lane('regs'), 'sounddiff': bv.lane('chain'), 'weathermdiff': bv.lane('chain'),
+         'facildiff-fe': bv.lane('regs'), 'boosterdiff': bv.lane('booster')}
 MODULES = {'acontaindiff': 'ACONTAIN', 'analysisdiff': 'ANALYSIS', 'atcdiff': 'ATC', 'dynamicdiff': 'DYNAMIC', 'landmediff': 'LANDME',
-           'realitydiff': 'REALITY', 'slewdiff': 'SLEW', 'winmsgdiff': 'WINMSG', 'chaindiff': 'CHAIN'}
+           'realitydiff': 'REALITY', 'slewdiff': 'SLEW', 'winmsgdiff': 'WINMSG', 'chaindiff': 'CHAIN', 'demodiff': 'DEMO',
+           'multipdiff': 'MULTIP', 'sounddiff': 'SOUND', 'weathermdiff': 'WEATHERM', 'facildiff-fe': 'FACIL', 'boosterdiff': 'BOOSTER'}
 COUNTS = {'acontaindiff': 200, 'analysisdiff': 200, 'atcdiff': 500, 'dynamicdiff': 200, 'landmediff': 100, 'realitydiff': 200,
-          'slewdiff': 2000, 'winmsgdiff': 200, 'chaindiff': 500}
+          'slewdiff': 2000, 'winmsgdiff': 200, 'chaindiff': 500, 'demodiff': 100, 'multipdiff': 300, 'sounddiff': 300,
+          'weathermdiff': 2000, 'facildiff-fe': 200, 'boosterdiff': 40}
 OUT = Path('bin/difftest/module-regs')
 
 
+def copies(harness, where):
+    """What `harness`'s run target copies into bin/difftest, copied into `where`."""
+    block = re.search(r'ofs_target\(%s-run\n(.*?)\n  \)\n' % {'slewdiff': 'difftest'}.get(harness, harness), Path('cmake/targets.cmake').read_text(), re.S)[1]
+    for command in re.findall(r'\[==\[((?:cp|mv|mkdir|for) .*?)\]==\]', block):
+        if 'MULTIP_test' in command or 'MULTIP_ours' in command:    # run() builds that DLL itself, as MULTIP_ours.dll
+            continue
+        command = command.replace('@SEMI@', ';').replace('bin/difftest', str(where))
+        subprocess.run(command, shell=True, check=True)
+
+
+def build(recipe_file, output, path, new_path, to):
+    """The one compile command of `recipe_file` that writes `output`, on `new_path` in `path`'s place, writing `to`."""
+    recipe = re.search(r'\[==\[(i686-w64-mingw32-gcc [^\n]* -o %s [^\n]*?)\]==\]' % re.escape(output), Path(recipe_file).read_text())[1]
+    recipe = recipe.replace('@MODULE_FLAGS@', ' '.join(module_flags.FLAGS)).replace('-o %s' % output, '-o %s' % to)
+    assert ' %s' % path in recipe, path
+    subprocess.run(recipe.replace(' %s' % path, ' -I%s %s' % (Path(path).parent, new_path)), shell=True, check=True)
+
+
 def run(name, harness, count, path, text):
-    """`text` built as `path`'s module, by cmake/steps/all.cmake's recipe, and run in a directory of its own, which holds
-    everything bin/difftest does but our module."""
+    """`text` built as `path`'s module (or harness), by the build's own recipe, and run in a directory of its own, which
+    holds everything bin/difftest does but what the row changes."""
     where, module = OUT / name, MODULES[harness]
+    exe = harness.split('-')[0]
     shutil.rmtree(where, ignore_errors=True)
     where.mkdir(parents=True)
     (where / 'mutant.c').write_text(text)
-    recipe = re.search(r'\[==\[(i686-w64-mingw32-gcc [^\n]* -o bin/%s\.DLL [^\n]*)\]==\]' % module, Path('cmake/steps/all.cmake').read_text())[1]
-    recipe = recipe.replace('@MODULE_FLAGS@', ' '.join(module_flags.FLAGS)).replace('-o bin/%s.DLL' % module, '-o %s/%s_ours.dll' % (where, module))
-    assert ' %s ' % path in recipe, path
-    subprocess.run(recipe.replace(' %s ' % path, ' -I%s %s/mutant.c ' % (Path(path).parent, where)), shell=True, check=True)
+    copies(harness, where)
+    ours = '%s/%s_ours.dll' % (where, module)
+    if path.startswith('tools/'):
+        build('cmake/steps/difftests.cmake', 'bin/difftest/%s.exe' % exe, path, where / 'mutant.c', where / (exe + '.exe'))
+    elif module == 'MULTIP':
+        build('cmake/targets.cmake', 'bin/difftest/MULTIP_test.dll', path, where / 'mutant.c', ours)
+    else:
+        build('cmake/steps/all.cmake', 'bin/%s.DLL' % module, path, where / 'mutant.c', ours)
     for target in Path('bin/difftest').iterdir():
         if target != OUT and not (where / target.name).exists():
             (where / target.name).symlink_to('../../' + target.name)
     (where / 'tools').symlink_to('../../../../tools')
-    args = [str(count)] + (['../../../../orig'] if harness == 'landmediff' else [])
-    done = subprocess.run(['wine', harness + '.exe'] + args, cwd=where, capture_output=True, text=True, errors='replace', timeout=3600,
+    args = [str(count)]
+    if harness == 'landmediff':
+        args += ['../../../../orig']
+    elif harness in ('demodiff', 'boosterdiff'):
+        args += ['../../../../cd']
+    elif harness == 'facildiff-fe':
+        args = ['FACIL_retail.dll', 'FACIL_ours.dll', '../../../../orig', str(count), str(count)]
+    done = subprocess.run(['wine', exe + '.exe'] + args, cwd=where, capture_output=True, text=True, errors='replace', timeout=3600,
                           env={**os.environ, 'WINEDEBUG': '-all'})
     (where / 'result.log').write_text(done.stdout + done.stderr)
     return done
+
+
+def mutate(text, old, new):
+    """`text` with the row's replacement, or None if a part of it does not match exactly once."""
+    for was, now in old if new is None else ((old, new),):
+        if text.count(was) != 1:
+            return None
+        text = text.replace(was, now)
+    return text
 
 
 def main():
@@ -142,10 +248,11 @@ def main():
             raise SystemExit('unbroken %s: exit %d\n%s' % (harness, done.returncode, (done.stdout + done.stderr)[-3000:]))
     caught = 0
     for name, harness, path, old, new in rows:
-        if sources[path].count(old) != 1:
-            print('%s: cannot apply, %d matches' % (name, sources[path].count(old)))
+        text = mutate(sources[path], old, new)
+        if text is None:
+            print('%s: cannot apply' % name)
             continue
-        done = run(name, harness, COUNTS[harness] if given is None else given, path, sources[path].replace(old, new))
+        done = run(name, harness, COUNTS[harness] if given is None else given, path, text)
         word = LANES[harness].word(done.returncode, done.stdout, done.stderr)
         caught += word == 'caught'
         print('%s: %s' % (name, word), flush=True)

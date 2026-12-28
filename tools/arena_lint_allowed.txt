@@ -21,4 +21,4 @@ src/sim1/sim1_small.c 5 1
 src/sound/sound.c 1 1
 src/test/ofstest.c 3 0
 src/util/util_exchange.c 1 0
-src/weatherm/weatherm.c 4 1
+src/weatherm/weatherm.c 1 1

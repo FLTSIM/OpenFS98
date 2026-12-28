@@ -35,6 +35,8 @@
 
 #include "fs98/linkage.h"
 #include "fs98/host.h"
+#include "fs98/arena.h"
+#include "fs98/keep.h"
 
 #define SND_DATA_VA    0x208d6000u  /* retail .data */
 #define SND_IMAGE_SIZE 0x177c    /* .data's virtual size */
@@ -552,6 +554,62 @@ typedef double   (*sim_value_fn)(void);                                         
 #define H_LIST_WALK      FS98_HOST_LIST_WALK(HOST)
 #define H_LIST_FIND      FS98_HOST_LIST_FIND(HOST)
 
+/* What +0x24 and +0x2c leave in ecx, edx and eax: their adapter copies the
+ * caller's in and these out.  Not a pointer to the adapter's stack, which would
+ * dangle after a fault unwound the call; SOUND runs on one thread. */
+#if defined(FS98_RETAIL_ABI)
+static uint32_t snd_left[3];
+#define LEAVE(which, value)     (snd_left[which] = (uint32_t)(value))
+#define LEAVE_LOW(which, byte)  LEAVE(which, (snd_left[which] & ~0xffu) | (uint8_t)(byte))
+#define SND_AT(p)               fs98_handle(p)
+
+/* A stdcall import of n dwords, keeping the ecx and edx it returns with. */
+static uint32_t snd_import(const void *fn, const uint32_t *args, uint32_t n)
+{
+    uint32_t r, c, d;
+
+    __asm__ volatile("1:\n\tpushl -4(%%esi,%%ebx,4)\n\tdecl %%ebx\n\tjnz 1b\n\tcall *%%edi"
+                     : "=a"(r), "=c"(c), "=d"(d), "+b"(n) : "S"(args), "D"(fn) : "cc", "memory");
+    LEAVE(0, c);
+    LEAVE(1, d);
+    return r;
+}
+#define SND_CALL(fn, ...) snd_import((const void *)(fn), (const uint32_t[]){ __VA_ARGS__ }, \
+                                     sizeof((const uint32_t[]){ __VA_ARGS__ }) / 4)
+
+#define SND_FIND(list, off, key, size, from) \
+    ((void *)(uintptr_t)SND_CALL(H_LIST_FIND, SND_AT(list), off, SND_AT(key), size, from))
+#define SND_WALK(list, ctx, cb)  ((int32_t)SND_CALL(H_LIST_WALK, SND_AT(list), SND_AT(ctx), SND_AT(cb)))
+#define SND_MEMSET(p, b, n)      SND_CALL(H_MEMSET, SND_AT(p), b, n)
+#define SND_FREE(pp)             SND_CALL(H_FREE, SND_AT(pp))
+#define SND_STRCMP(a, b)         ((int32_t)SND_CALL(H_STRCMP, SND_AT(a), SND_AT(b)))
+#define SND_STRDUP(t)            ((char *)(uintptr_t)SND_CALL(H_STRDUP, SND_AT(t)))
+#define SND_LOAD(src, type, out) ((int32_t)SND_CALL(H_VOICE_LOAD, SND_AT(src), type, SND_AT(out)))
+#define SND_APPEND(src, type, out, end) ((int32_t)SND_CALL(H_VOICE_APPEND, src, type, out, end))
+#define SND_VOICE_FREE(p)        SND_CALL(H_VOICE_FREE, SND_AT(p))
+/* the double is 0.0 at every call */
+#define SND_PLAY(h, loop, cb)    ((int32_t)SND_CALL(H_VOICE_PLAY, h, loop, 0, 0, SND_AT(cb)))
+#define SND_VOLUME(h, v)         SND_CALL(H_VOICE_VOLUME, h, v)
+#define SND_PAN(h, v)            SND_CALL(H_VOICE_PAN, h, v)
+#define SND_VSTOP(h)             SND_CALL(H_VOICE_STOP, h)
+#else
+#define LEAVE(which, value)      ((void)0)
+#define LEAVE_LOW(which, byte)   ((void)0)
+#define SND_FIND(list, off, key, size, from) H_LIST_FIND(list, off, key, size, from)
+#define SND_WALK(list, ctx, cb)  H_LIST_WALK(list, ctx, cb)
+#define SND_MEMSET(p, b, n)      H_MEMSET(p, b, n)
+#define SND_FREE(pp)             H_FREE(pp)
+#define SND_STRCMP(a, b)         H_STRCMP(a, b)
+#define SND_STRDUP(t)            H_STRDUP(t)
+#define SND_LOAD(src, type, out) H_VOICE_LOAD(src, type, out)
+#define SND_APPEND(src, type, out, end) H_VOICE_APPEND(src, type, out, end)
+#define SND_VOICE_FREE(p)        H_VOICE_FREE(p)
+#define SND_PLAY(h, loop, cb)    H_VOICE_PLAY(h, loop, 0.0, cb)
+#define SND_VOLUME(h, v)         H_VOICE_VOLUME(h, v)
+#define SND_PAN(h, v)            H_VOICE_PAN(h, v)
+#define SND_VSTOP(h)             H_VOICE_STOP(h)
+#endif
+
 /* ---- the x87 ---------------------------------------------------------------------- */
 
 /* MSVCRT's _ftol: truncation towards zero, 64 bits, the x87's indefinite
@@ -619,7 +677,7 @@ static void FS98_STDCALL snd_rec_init(struct snd_rec *rec);
 /* .text+0x40 -- the record with this id, or the shared default */
 static struct snd_rec *FS98_STDCALL snd_find(int32_t id)
 {
-    struct snd_rec *r = H_LIST_FIND(S_SOUNDS, 0, &id, 4, 0);
+    struct snd_rec *r = SND_FIND(S_SOUNDS, 0, &id, 4, 0);
     if (r == NULL) {
         r = S_DEFAULT;
         if (S_DEFAULT_NEW == 1) {
@@ -640,7 +698,7 @@ static void FS98_STDCALL snd_stop(struct snd_rec *rec)
      * this reads the handle's +0x1c; with no voice loaded that is address 0x1c, which faults. */
     uint32_t v = r->voice;
     if (v != 0) {
-        H_VOICE_STOP(v);
+        SND_VSTOP(v);
         r->playing = 0;
     }
 }
@@ -656,7 +714,7 @@ static int32_t FS98_STDCALL snd_play(struct snd_rec *rec, int32_t loop)
         return -1;
     if (rec->voice == 0)
         snd_ensure(rec);
-    r = H_VOICE_PLAY(rec->voice, loop, 0.0, NULL);
+    r = SND_PLAY(rec->voice, loop, NULL);
     if (r != -1 && loop == 1)
         rec->playing = loop;
     return r;
@@ -666,8 +724,10 @@ static int32_t FS98_STDCALL snd_play(struct snd_rec *rec, int32_t loop)
 static int32_t FS98_STDCALL snd_volume(struct snd_rec *rec, int32_t v)
 {
     int32_t x;
-    if (rec->voice == 0)
+    if (rec->voice == 0) {
+        LEAVE(1, 0);
         return v;
+    }
     if (v < rec->minvol && rec->playing != 0) {
         snd_stop(rec);
         return 0;
@@ -681,7 +741,7 @@ static int32_t FS98_STDCALL snd_volume(struct snd_rec *rec, int32_t v)
         x = 10000;
     if (x < 0)
         x = 0;
-    H_VOICE_VOLUME(rec->voice, x);
+    SND_VOLUME(rec->voice, x);
     return x;
 }
 
@@ -691,8 +751,9 @@ static void FS98_STDCALL snd_pan(struct snd_rec *rec, int32_t pan)
     if (rec->flags & 1)
         return;
     rec->pan = pan;
+    LEAVE(0, pan);
     if (rec->voice != 0)
-        H_VOICE_PAN(rec->voice, pan);
+        SND_PAN(rec->voice, pan);
 }
 
 /* .text+0x1c0 -- walked over every sound */
@@ -766,7 +827,7 @@ static int32_t FS98_STDCALL snd_set_faders(int32_t *f)
             S_FADER(k) = (int32_t)v;
         }
     }
-    return H_LIST_WALK(S_SOUNDS, f, snd_fader_cb);
+    return SND_WALK(S_SOUNDS, f, snd_fader_cb);
 }
 
 /* .text+0x3d0 -- +0x38.  Returns its cursor, f + 6, as retail's EAX is. */
@@ -785,14 +846,14 @@ static void FS98_STDCALL snd_set_fader(int32_t group, int32_t value)
     int32_t f[12];
     if (group <= 0 || group >= 6)
         return;
-    H_MEMSET(f, 0, sizeof f);
+    SND_MEMSET(f, 0, sizeof f);
     f[group] = 1;
     f[6 + group] = value;
-    snd_set_faders(f);
+    LEAVE(2, snd_set_faders(f));
 }
 
 /* .text+0x450 -- +0x30 */
-static int32_t FS98_STDCALL snd_get_fader(int32_t group)
+static int32_t __attribute__((used)) FS98_STDCALL snd_get_fader(int32_t group)
 {
     if (group > 0 && group < 6)
         return S_FADER(group);
@@ -895,7 +956,7 @@ static char *FS98_STDCALL snd_fullpath(const char *name)
 /* .text+0x6f0 */
 static void FS98_STDCALL snd_rec_init(struct snd_rec *rec)
 {
-    H_MEMSET(rec, 0, sizeof *rec);
+    SND_MEMSET(rec, 0, sizeof *rec);
     rec->id = 0;
     rec->type = 2;
     rec->volume = 10000;
@@ -906,10 +967,10 @@ static void FS98_STDCALL snd_rec_init(struct snd_rec *rec)
 /* .text+0x730 */
 static int32_t FS98_STDCALL snd_load(struct snd_rec *rec)
 {
-    int32_t r = H_VOICE_LOAD(rec->filename, rec->type, &rec->voice);
+    int32_t r = SND_LOAD(rec->filename, rec->type, &rec->voice);
     if ((r == 0 || r == 0x90003) && rec->type != 4) {
         snd_volume(rec, rec->volume);
-        H_VOICE_PAN(rec->voice, rec->pan);
+        SND_PAN(rec->voice, rec->pan);
     }
     return r == 0;
 }
@@ -968,7 +1029,7 @@ static void FS98_STDCALL snd_ensure(struct snd_rec *rec)
     if (rec->flags & 1)
         return;
     if (rec->links != NULL)
-        H_LIST_WALK(rec->links, NULL, snd_ensure_cb);
+        SND_WALK(rec->links, NULL, snd_ensure_cb);
     else
         snd_load(rec);
 }
@@ -1791,7 +1852,7 @@ static int32_t FS98_STDCALL snd_crash(int32_t splash)
             snd_load(r);
         /* RETAIL BUG (kept): SND-7 -- with no voice after the load, snd_crash_done is never called. */
         if (r->voice != 0)
-            r->playing = H_VOICE_PLAY(r->voice, 0, 0.0, snd_crash_done) == 0;
+            r->playing = SND_PLAY(r->voice, 0, snd_crash_done) == 0;
     } else {
         snd_crash_done((uint32_t)(uintptr_t)r);
     }
@@ -1802,16 +1863,21 @@ static int32_t FS98_STDCALL snd_crash(int32_t splash)
 /* .text+0x21f0 -- +0x24 code 0xe: { flags, sub, -, done callback, splash } */
 static intptr_t FS98_STDCALL snd_crash_event(uint32_t *ev)
 {
+    LEAVE(0, ev[0]);
     if (ev[0] & 0x80000000)
         return -1;
     if (ev[0] & 8)
         S_SPLASHING = (int32_t)ev[4];
-    if (ev[0] & 4)
+    if (ev[0] & 4) {
         S_CRASH_CB = (void (*)(void))(uintptr_t)ev[3];
-    else
+        LEAVE(1, ev[3]);
+    } else
         S_CRASH_CB = NULL;
-    if (G32(0xb24) == 1 && (ev[0] & 0x10) && (ev[0] & 1))
+    LEAVE(0, G32(0xb24) == 1 ? ev[0] : SND_AT(G));
+    if (G32(0xb24) == 1 && (ev[0] & 0x10) && (ev[0] & 1)) {
+        LEAVE(1, (ev[1] >> 3) & 1);
         return snd_crash((int32_t)((ev[1] >> 3) & 1));
+    }
     /* retail returns whatever EAX held: `ev` itself, the caller's copy on
      * the stack.  REALITY tests it against zero. */
     return (intptr_t)ev;
@@ -1822,6 +1888,8 @@ static intptr_t FS98_STDCALL snd_crash_event(uint32_t *ev)
 static int32_t FS98_STDCALL snd_marker(int32_t id, uint32_t bits)
 {
     struct snd_rec *r = snd_find(id);
+    if (r->fader != 0)
+        LEAVE_LOW(0, G8(0xb6a));
     if (r->fader == 0 || G8(0xb6a) != 0)
         return 0;
     if (G32(0xb24) == 1) {
@@ -1840,7 +1908,8 @@ static int32_t FS98_STDCALL snd_marker(int32_t id, uint32_t bits)
 static int32_t FS98_STDCALL snd_marker_off(int32_t id, uint32_t bits)
 {
     struct snd_rec *r = snd_find(id);
-    H_VOICE_STOP(r->voice);
+    SND_VSTOP(r->voice);
+    LEAVE(0, bits);
     if (bits & 0x8000) {
         r->wanted |= r->playing;
         r->playing = 0;
@@ -1883,6 +1952,7 @@ static int32_t FS98_STDCALL snd_range_sound(uint32_t dist)
 {
     /* RETAIL BUG (kept): SND-4 -- no template has id 0x22, so this is the shared default record (as id 0x21's). */
     struct snd_rec *r = snd_find(0x22);
+    LEAVE(0, dist > 0x13880000u ? dist : dist >> 15);
     snd_volume(r, dist > 0x13880000u ? 0 : 10000 - (int32_t)(dist >> 15));
     snd_play(r, 0);
     return 0;
@@ -1896,12 +1966,16 @@ static int32_t FS98_STDCALL snd_horn(int32_t on)
 {
     /* RETAIL BUG (kept): SND-4 -- no template has id 0x21, so this is the shared default record. */
     struct snd_rec *r = snd_find(0x21);
+    if (on == 1 && G32(0xb24) == 0)
+        LEAVE(0, 0);
     if (on == 1 && G32(0xb24) != 0) {
+        LEAVE(0, r->maxvol);
         snd_volume(r, r->maxvol);
         snd_play(r, 1);
         return 0;
     }
     /* RETAIL BUG (kept): SND-1 -- (the call) the voice handle goes to snd_stop as a record. */
+    LEAVE(1, r->voice);
     snd_stop((struct snd_rec *)(uintptr_t)r->voice);
     return 0;
 }
@@ -1910,6 +1984,7 @@ static int32_t FS98_STDCALL snd_horn(int32_t on)
 static int32_t snd_gear_up(void)
 {
     struct snd_rec *r = snd_find(5);
+    LEAVE(0, r->fader);
     if (r->fader != 0)
         snd_play(r, 0);
     return 0;
@@ -1946,6 +2021,7 @@ static int32_t FS98_STDCALL snd_overspeed(int32_t on)
 static int32_t snd_ap_disconnect(void)
 {
     struct snd_rec *r = snd_find(0x1f);
+    LEAVE(0, r->fader);
     if (r->fader != 0)
         snd_play(r, 0);
     return 0;
@@ -1955,6 +2031,11 @@ static int32_t snd_ap_disconnect(void)
 static int32_t snd_glideslope(void)
 {
     struct snd_rec *r = snd_find(0x20);
+    LEAVE(0, r->fader);
+    if (r->fader != 0) {
+        LEAVE(0, SND_AT(G));
+        LEAVE_LOW(1, G8(0xb6a));
+    }
     if (r->fader != 0 && G8(0xb6a) == 0)
         snd_play(r, 0);
     return 0;
@@ -1984,6 +2065,8 @@ static int32_t snd_gearwarn_start(void)
 {
     struct snd_rec *r = snd_find(0x1e);
     int32_t ret = 0;
+    if (r->fader != 0)
+        LEAVE_LOW(0, G8(0xb6a));
     if (r->fader != 0 && G8(0xb6a) == 0) {
         ret = snd_play(r, 1);
         r->playing = 1;
@@ -2012,13 +2095,13 @@ static int32_t FS98_STDCALL snd_set_string(char **slot, const char *s, int32_t *
     if (s == NULL)
         return -1;
     if (*slot != NULL) {
-        if (H_STRCMP(*slot, s) == 0) {
+        if (SND_STRCMP(*slot, s) == 0) {
             *same = 1;
             return 0;
         }
-        H_FREE((void **)slot);
+        SND_FREE((void **)slot);
     }
-    *slot = H_STRDUP(s);
+    *slot = SND_STRDUP(s);
     return 0;
 }
 
@@ -2036,9 +2119,10 @@ static int32_t FS98_STDCALL snd_ident(int32_t *m)
     high = idx == 2 || idx == 3;
     w = *(int16_t *)(m + 1);
     if (w == 0) {
+        LEAVE(0, idx * 7);
         if (M_VOICE(idx) != 0) {
-            H_VOICE_STOP(M_VOICE(idx));
-            H_VOICE_FREE(&M_VOICE(m[0]));
+            SND_VSTOP(M_VOICE(idx));
+            SND_VOICE_FREE(&M_VOICE(m[0]));
         }
         return 0;
     }
@@ -2048,17 +2132,19 @@ static int32_t FS98_STDCALL snd_ident(int32_t *m)
         if (same != 0)
             return 0;
         if (M_VOICE(idx) != 0) {
-            H_VOICE_STOP(M_VOICE(idx));
-            H_VOICE_FREE(&M_VOICE(m[0]));
+            SND_VSTOP(M_VOICE(idx));
+            SND_VOICE_FREE(&M_VOICE(m[0]));
         }
         return snd_morse(M_STR(idx), high, &M_VOICE(idx));
     }
+    LEAVE(0, (snd_left[0] & 0xffff0000u) | (uint16_t)w);
+    LEAVE(1, m[2]);
     if (M_VOICE(idx) == 0)
         return 0;
-    H_VOICE_STOP(M_VOICE(idx));
-    H_VOICE_FREE(&M_VOICE(m[0]));
+    SND_VSTOP(M_VOICE(idx));
+    SND_VOICE_FREE(&M_VOICE(m[0]));
     if (M_STR(idx) != NULL)
-        H_FREE((void **)&M_STR(idx));
+        SND_FREE((void **)&M_STR(idx));
     return 0;
 }
 
@@ -2068,10 +2154,14 @@ static int32_t FS98_STDCALL snd_event(int32_t code, uint32_t arg)
     int32_t kind;
     uint32_t ev[5];
 
-    if (S_OFF != 0)
+    if (S_OFF != 0) {
+        LEAVE(0, S_OFF);
         return 0;
+    }
     kind = GP(0x11a0) != NULL ? P32(GP(0x11a0), 0x14) : 0;
     S_KIND = kind;
+    LEAVE(0, kind);
+    LEAVE(1, SND_AT(G));
     switch (code) {
     case 1:
         if (G32(0xb24) == 0)
@@ -2178,13 +2268,13 @@ static int32_t FS98_STDCALL snd_morse(const char *s, int32_t high, uint32_t *out
         for (code = *(const char **)(D + A(0x208d6fec) + 8 * i); *code != 0; code++) {
             switch (*code) {
             case '.':
-                r = H_VOICE_APPEND(S_MORSE_DIT, 7, S_MORSE_OUT, 0);
+                r = SND_APPEND(S_MORSE_DIT, 7, S_MORSE_OUT, 0);
                 break;
             case '-':
-                r = H_VOICE_APPEND(S_MORSE_DAH, 7, S_MORSE_OUT, 0);
+                r = SND_APPEND(S_MORSE_DAH, 7, S_MORSE_OUT, 0);
                 break;
             case ' ':
-                r = H_VOICE_APPEND(S_MORSE_GAP, 7, S_MORSE_OUT, 0);
+                r = SND_APPEND(S_MORSE_GAP, 7, S_MORSE_OUT, 0);
                 break;
             default:
                 continue;
@@ -2192,19 +2282,19 @@ static int32_t FS98_STDCALL snd_morse(const char *s, int32_t high, uint32_t *out
             if (r != 0)
                 goto fail;
         }
-        r = H_VOICE_APPEND(S_MORSE_GAP, 7, S_MORSE_OUT, 0);
+        r = SND_APPEND(S_MORSE_GAP, 7, S_MORSE_OUT, 0);
         if (r != 0)
             goto fail;
-        r = H_VOICE_APPEND(S_MORSE_GAP, 7, S_MORSE_OUT, 0);
+        r = SND_APPEND(S_MORSE_GAP, 7, S_MORSE_OUT, 0);
         if (r != 0)
             goto fail;
     }
-    H_VOICE_APPEND(0, 0, S_MORSE_OUT, 1);
+    SND_APPEND(0, 0, S_MORSE_OUT, 1);
     *out = S_MORSE_OUT;
     snd_morse_free();
     return 0;
 fail:
-    H_VOICE_FREE(&S_MORSE_OUT);
+    SND_VOICE_FREE(&S_MORSE_OUT);
     snd_morse_free();
     return r;
 }
@@ -2213,11 +2303,12 @@ fail:
  * the quietest volume seen */
 static int32_t FS98_STDCALL snd_load_named(int32_t id, int32_t type, uint32_t *out)
 {
-    struct snd_rec *r = H_LIST_FIND(S_SOUNDS, 0, &id, 4, 0);
+    struct snd_rec *r = SND_FIND(S_SOUNDS, 0, &id, 4, 0);
     int32_t ret;
     if (r == NULL)
         return -1;
-    ret = H_VOICE_LOAD(r->filename, type, out);
+    ret = SND_LOAD(r->filename, type, out);
+    LEAVE(0, S_MORSE_VOL);
     if ((uint32_t)S_MORSE_VOL > (uint32_t)r->volume)
         S_MORSE_VOL = r->volume;
     return ret;
@@ -2234,23 +2325,23 @@ static int32_t FS98_STDCALL snd_morse_load(int32_t high)
         return r;
     r = snd_load_named(0x1c, 4, &S_MORSE_GAP);
     if (r != 0) {
-        H_VOICE_FREE(&S_MORSE_OUT);
+        SND_VOICE_FREE(&S_MORSE_OUT);
         return r;
     }
     r = snd_load_named(high == 1 ? 0x1a : 0x1b, 4, &S_MORSE_DIT);
     if (r != 0) {
-        H_VOICE_FREE(&S_MORSE_OUT);
-        H_VOICE_FREE(&S_MORSE_GAP);
+        SND_VOICE_FREE(&S_MORSE_OUT);
+        SND_VOICE_FREE(&S_MORSE_GAP);
         return r;
     }
     r = snd_load_named(high == 1 ? 0x18 : 0x19, 4, &S_MORSE_DAH);
     if (r != 0) {
-        H_VOICE_FREE(&S_MORSE_OUT);
-        H_VOICE_FREE(&S_MORSE_DIT);
-        H_VOICE_FREE(&S_MORSE_GAP);
+        SND_VOICE_FREE(&S_MORSE_OUT);
+        SND_VOICE_FREE(&S_MORSE_DIT);
+        SND_VOICE_FREE(&S_MORSE_GAP);
         return r;
     }
-    H_VOICE_VOLUME(S_MORSE_OUT, S_MORSE_VOL);
+    SND_VOLUME(S_MORSE_OUT, S_MORSE_VOL);
     return 0;
 }
 
@@ -2258,11 +2349,11 @@ static int32_t FS98_STDCALL snd_morse_load(int32_t high)
 static void snd_morse_free(void)
 {
     if (S_MORSE_DIT != 0)
-        H_VOICE_FREE(&S_MORSE_DIT);
+        SND_VOICE_FREE(&S_MORSE_DIT);
     if (S_MORSE_DAH != 0)
-        H_VOICE_FREE(&S_MORSE_DAH);
+        SND_VOICE_FREE(&S_MORSE_DAH);
     if (S_MORSE_GAP != 0)
-        H_VOICE_FREE(&S_MORSE_GAP);
+        SND_VOICE_FREE(&S_MORSE_GAP);
 }
 
 /* .text+0x2f90 -- the fastest engine's rpm, by engine count */
@@ -2631,6 +2722,38 @@ static void snd_deinit(void)
 {
 }
 
+#if defined(FS98_RETAIL_ABI)
+/* +0x24 and +0x2c as the CD enters them: ecx, edx and eax go to a per-call
+ * array the routines above leave their values in, and come back from it. */
+static void __attribute__((used)) FS98_STDCALL snd_event_left(int32_t code, uint32_t arg, uint32_t *left)
+{
+    memcpy(snd_left, left, sizeof snd_left);
+    const int32_t r = snd_event(code, arg);
+    memcpy(left, snd_left, sizeof snd_left);
+    left[2] = (uint32_t)r;
+}
+
+static void __attribute__((used)) FS98_STDCALL snd_set_fader_left(int32_t group, int32_t value, uint32_t *left)
+{
+    memcpy(snd_left, left, sizeof snd_left);
+    snd_set_fader(group, value);
+    memcpy(left, snd_left, sizeof snd_left);
+}
+
+#define SND_ENTRY(type, entry, function)                                                        \
+    __asm__(".text\n_" #entry ":\n\tpushl %eax\n\tpushl %edx\n\tpushl %ecx\n\tpushl %esp\n\t"   \
+            "pushl 24(%esp)\n\tpushl 24(%esp)\n\tcall _" #function "@12\n\t"                   \
+            "popl %ecx\n\tpopl %edx\n\tpopl %eax\n\tret $8\n");                                   \
+    type FS98_STDCALL entry(int32_t a, int32_t b) __asm__("_" #entry)
+SND_ENTRY(int32_t, snd_event_entry, snd_event_left);
+SND_ENTRY(void, snd_set_fader_entry, snd_set_fader_left);
+FS98_KEEP_ECX_EDX(snd_get_fader_entry, "_snd_get_fader@4", 4)
+int32_t FS98_STDCALL snd_get_fader_entry(int32_t group) __asm__("_snd_get_fader_entry");
+#define SND_SLOT(entry, function) entry
+#else
+#define SND_SLOT(entry, function) function
+#endif
+
 struct snd_image snd_image = {
     .import = {
         { FS98_MOD_HOST },
@@ -2642,8 +2765,9 @@ struct snd_image snd_image = {
     },
     .linkage = {
         .id = FS98_MOD_SOUND, .init = snd_init, .deinit = snd_deinit,
-        .start = snd_start, .stop = snd_stop_all, .frame = snd_frame, .event = snd_event, .wind = snd_wind,
-        .set_fader = snd_set_fader, .get_fader = snd_get_fader, .set_faders = snd_set_faders,
+        .start = snd_start, .stop = snd_stop_all, .frame = snd_frame, .event = (int32_t (FS98_STDCALL *)(int32_t, uint32_t))SND_SLOT(snd_event_entry, snd_event), .wind = snd_wind,
+        .set_fader = SND_SLOT(snd_set_fader_entry, snd_set_fader),
+        .get_fader = FS98_KEPT(snd_get_fader_entry, snd_get_fader), .set_faders = snd_set_faders,
         .get_faders = snd_get_faders, .save_faders = snd_save_faders, .load_faders = snd_load_faders,
         .markers = snd_markers,
     },

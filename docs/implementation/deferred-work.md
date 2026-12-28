@@ -408,7 +408,16 @@
 - Quick queue passed (2026-12-26). It leaves out the flights, the inherited rows and the inherited poison modes; 1.9g2r1's full queue runs them on both slices together.
 - Register mirrors to delete with the interpreter's register model (g2ab2): `ebx`, `ecx`, `edx`, `ebp` in `building_colours` and `ebx`, `ebp` in `building_run`, all seven in `op_building`'s default case, with `struct building`'s `*_high` fields.
 - Open: every slice that shrinks the plain `G3D.DLL` can move its data below RVA `0x20000`, outside the range `[0x20000,0x40000)` that `g3ddiff` keeps free of register seeds; with `G3D_LAYOUT_PINNED=1` the harness then refuses it (exit 2). This slice stays inside by 0x114 bytes of code. The answer is a lower fixed bound in the harness, for both trees. Not a gap or filler in the DLL: Windows' loader refuses a page between two sections.
+  Closed by 1.9g2r1 (2026-12-26): the range is `[0x16000,0x40000)`; a data image below `0x16000` would be refused again.
 - The `SCATTERED` stubs still read the register model through `building_registers`: the tile scatter (g2s) converts them.
+
+## Story 1.9g2r1 (2026-12-26, code only)
+
+- source_spec: `docs/implementation/spec-1-9g2r1-g3d-grid-and-tile-drawing.md`
+- Not run yet: flights and the queue.
+- Register mirrors to delete with the interpreter's register model (g2ab2) or with the scatter's conversion (g2s): BX and CX in `cell_callback`; `tile_scatter_grid` still passes its cell to the walk by address.
+- `op_tile` and its modes keep their registers (g2r2).
+- `grid_cells` reads `0x206fd91c` again at each cell of the eye's row; the CD keeps it in CX from `206e9011`. Older than this slice. No cell or callback found that leaves the word changed (nested walks restore it, `206e9097`). Read it once when the walk is next touched.
 
 ## Deferred from: FRAMELOCK +0x10 flag-word fix (2026-12-18)
 

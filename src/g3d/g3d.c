@@ -207,24 +207,6 @@ static void idiv32(uint32_t d)
     edx = 0x7fffffffu;
 }
 
-/* idiv r/m16 of dx:ax, with the host's repair: 0x7fff (0x8001 when the
- * divisor and dx differ in sign) and a remainder of 0x7fff on a fault. */
-static void idiv16(uint16_t d)
-{
-    int32_t n = (int32_t)((uint32_t)DX << 16 | AX), q;
-
-    if (d != 0) {
-        q = n / (int16_t)d;
-        if (q >= -0x8000 && q <= 0x7fff && !(n == INT32_MIN && (int16_t)d == -1)) {
-            SET_AX(q);
-            SET_DX(n % (int16_t)d);
-            return;
-        }
-    }
-    SET_AX(((int16_t)d < 0) != ((int16_t)DX < 0) ? 0x8001 : 0x7fff);
-    SET_DX(0x7fff);
-}
-
 /* div r/m16 of dx:ax, with the host's repair: all ones on a fault. */
 static void div16(uint16_t d)
 {
@@ -658,11 +640,6 @@ static flat_vertex transform_words(point_words words, uint32_t destination)
 {
     transform_to(words, destination);
     return read_vertex(destination);
-}
-
-static void point_from_words(void)
-{
-    (void)transform_words((point_words){AX, BX, DX}, edi);
 }
 
 /* ---- imports -------------------------------------------------------------------- */
@@ -1648,19 +1625,6 @@ static void op_03(void)
 #define HG2D_COLOUR(colour, out)      (eax = IMP2(HG2D, 0x88, colour, out))
 
 /* div r/m32 of edx:eax, with the host's repair: all ones on a fault. */
-static void div32(uint32_t d)
-{
-    uint64_t n = ((uint64_t)edx << 32) | eax;
-
-    if (d != 0 && n / d <= 0xffffffffu) {
-        eax = (uint32_t)(n / d);
-        edx = (uint32_t)(n % d);
-        return;
-    }
-    eax = 0xffffffffu;
-    edx = 0xffffffffu;
-}
-
 /* 0x206e1742..0x206e1773: call/ret wrappers nothing reaches, left out. */
 
 static flat_vertex load_flat(uint32_t slot)
@@ -2592,16 +2556,6 @@ static uint32_t indexed_flat_next(uint32_t index)
     flat_vertex vertex = load_indexed_flat(entry, 0);
 
     return polygon_next_vertex(vertex);
-}
-
-static void table_first(void)
-{
-    indexed_flat_first(eax);
-}
-
-static uint32_t table_next(void)
-{
-    return indexed_flat_next(eax);
 }
 
 /* 0x206e3a4c -- 0x0f, start at a table point: in a surface its first
@@ -10034,14 +9988,66 @@ static void op_building(void)
 
 static void fast_triangle(uint16_t depth, const struct fast_vertex *v);
 
+static void grid_cell(uint16_t col, uint16_t row);
+static void tile_cell(uint16_t col, uint16_t row);
+
+/* The walk's call of the routine at 0x206fd910, read again for each cell.
+ * The two cells of this file take the column and row as arguments; any
+ * other (the scatter's) is entered with them in BX and CX, restored as
+ * retail pops them. */
+static void cell_callback(uint16_t col, uint16_t row)
+{
+    uint32_t at = M32(V(0x206fd910));
+
+    if (at == 0x206e9508) {
+        grid_cell(col, row);
+    } else if (at == 0x206e9e2f) {
+        tile_cell(col, row);
+    } else {
+        SET_BX(col);
+        SET_CX(row);
+        routine(at)();
+        SET_BX(col);
+        SET_CX(row);
+    }
+}
+
+/* The eye's cell from its offset from the origin: cwd and a repaired idiv. */
+static uint16_t eye_cell(uint16_t offset, uint16_t size)
+{
+    return fs98_idiv16(offset & 0x8000 ? 0xffff : 0, offset, size, NULL);
+}
+
+/* A bound of the walk: 0 for a negative sum, at most the last cell. */
+static void walk_bound(uint32_t to, uint16_t sum, uint32_t top)
+{
+    M16(V(to)) = 0;
+    if (!(sum & 0x8000))
+        M16(V(to)) = (int16_t)sum > (int16_t)M16(V(top)) ? M16(V(top)) : sum;
+}
+
+/* The eye's own cell, held to the count (not the last cell). */
+static void walk_eye(uint32_t to, uint32_t cell, uint32_t top, uint32_t count)
+{
+    uint16_t v;
+
+    M16(V(to)) = 0;
+    v = M16(V(cell));
+    if ((int16_t)v >= 0) {
+        M16(V(to)) = M16(V(top));
+        if ((int16_t)v < (int16_t)M16(V(count)))
+            M16(V(to)) = v;
+    }
+}
+
 /* 0x206e8d73 -- every cell of the grid (0x206fd922 columns, 0x206fd924
  * rows) within 0x206fd92a/0x206fd92c cells of the eye's, the far rows first
  * and each row's far cells first, the eye's row and column last, through
- * the routine at 0x206fd910 (bx the column, cx the row).  Its variables are
- * kept round it. */
+ * the routine at 0x206fd910 (the column and row).  Its variables are kept
+ * round it. */
 static void grid_cells(uint32_t routine_at)
 {
-    uint32_t keep_cb = M32(V(0x206fd910));
+    uint32_t keep_cb = M32(V(0x206fd910)), g;
     uint16_t keep[11];
     static const uint32_t at[11] = { 0x206fd914, 0x206fd916, 0x206fd918, 0x206fd91a, 0x206fd91c,
                                      0x206fd91e, 0x206fd920, 0x206fdbfe, 0x206fdc00, 0x206fdc02,
@@ -10053,52 +10059,24 @@ static void grid_cells(uint32_t routine_at)
     M32(V(0x206fd910)) = routine_at;
     M16(V(0x206fd916)) = M16(V(0x206fd922)) - 1;
     M16(V(0x206fd918)) = M16(V(0x206fd924)) - 1;
-    edi = G;
-    SET_AX(M16(edi + 0xcde) - M16(V(0x206f91ef)));
-    SET_DX((int16_t)AX < 0 ? 0xffff : 0);
-    idiv16(M16(V(0x206fd926)));
-    M16(V(0x206fd91e)) = AX;
-    SET_AX(M16(edi + 0xce6) - M16(V(0x206f91f1)));
-    SET_DX((int16_t)AX < 0 ? 0xffff : 0);
-    idiv16(M16(V(0x206fd928)));
-    M16(V(0x206fd920)) = AX;
-#define BOUND(to, a, b, plus, top)                                            \
-    M16(V(to)) = 0;                                                           \
-    SET_AX(plus ? M16(V(a)) + M16(V(b)) : M16(V(a)) - M16(V(b)));            \
-    if (!(AX & 0x8000)) {                                                     \
-        if ((int16_t)AX > (int16_t)M16(V(top)))                               \
-            SET_AX(M16(V(top)));                                              \
-        M16(V(to)) = AX;                                                      \
-    }
-    BOUND(0x206fdc00, 0x206fd91e, 0x206fd92a, 1, 0x206fd916)
-    BOUND(0x206fdbfe, 0x206fd91e, 0x206fd92a, 0, 0x206fd916)
-    BOUND(0x206fdc04, 0x206fd920, 0x206fd92c, 1, 0x206fd918)
-    BOUND(0x206fdc02, 0x206fd920, 0x206fd92c, 0, 0x206fd918)
-#undef BOUND
-#define EYE_CELL(to, v, top, count)                                           \
-    M16(V(to)) = 0;                                                           \
-    SET_AX(M16(V(v)));                                                        \
-    if ((int16_t)AX >= 0) {                                                   \
-        M16(V(to)) = M16(V(top));                                             \
-        if ((int16_t)AX < (int16_t)M16(V(count)))                             \
-            M16(V(to)) = AX;                                                  \
-    }
-    EYE_CELL(0x206fd91a, 0x206fd91e, 0x206fd916, 0x206fd922)
-    EYE_CELL(0x206fd91c, 0x206fd920, 0x206fd918, 0x206fd924)
-#undef EYE_CELL
-#define CELL(col, row)                                                        \
-    { uint16_t b_ = (col), c_ = (row);                                        \
-      SET_BX(b_); SET_CX(c_); routine(M32(V(0x206fd910)))();                  \
-      SET_BX(b_); SET_CX(c_); }
+    g = G;
+    M16(V(0x206fd91e)) = eye_cell(M16(g + 0xcde) - M16(V(0x206f91ef)), M16(V(0x206fd926)));
+    M16(V(0x206fd920)) = eye_cell(M16(g + 0xce6) - M16(V(0x206f91f1)), M16(V(0x206fd928)));
+    walk_bound(0x206fdc00, M16(V(0x206fd91e)) + M16(V(0x206fd92a)), 0x206fd916);
+    walk_bound(0x206fdbfe, M16(V(0x206fd91e)) - M16(V(0x206fd92a)), 0x206fd916);
+    walk_bound(0x206fdc04, M16(V(0x206fd920)) + M16(V(0x206fd92c)), 0x206fd918);
+    walk_bound(0x206fdc02, M16(V(0x206fd920)) - M16(V(0x206fd92c)), 0x206fd918);
+    walk_eye(0x206fd91a, 0x206fd91e, 0x206fd916, 0x206fd922);
+    walk_eye(0x206fd91c, 0x206fd920, 0x206fd918, 0x206fd924);
 #define ROW(row)                                                              \
     {                                                                         \
         int16_t c2;                                                           \
                                                                               \
         for (c2 = (int16_t)M16(V(0x206fdbfe)); c2 < (int16_t)M16(V(0x206fd91a)); c2++) \
-            CELL((uint16_t)c2, (row))                                         \
+            cell_callback((uint16_t)c2, (row));                               \
         for (c2 = (int16_t)M16(V(0x206fdc00)); c2 > (int16_t)M16(V(0x206fd91a)); c2--) \
-            CELL((uint16_t)c2, (row))                                         \
-        CELL(M16(V(0x206fd91a)), (row))                                       \
+            cell_callback((uint16_t)c2, (row));                               \
+        cell_callback(M16(V(0x206fd91a)), (row));                             \
     }
     {
         int16_t r;
@@ -10110,45 +10088,36 @@ static void grid_cells(uint32_t routine_at)
         ROW(M16(V(0x206fd91c)))
     }
 #undef ROW
-#undef CELL
     for (i = 11; i-- > 0; )
         M16(V(at[i])) = keep[i];
     M32(V(0x206fd910)) = keep_cb;
 }
 
-/* 0x206e9706 -- which side of the triangle (corner esi, ebx, edi, heights
- * at +0xc, the cell's sizes 0x206fd926/0x206fd928 and origin
- * 0x206fd93c/0x206fd93e) the eye is on: the sign of a 64-bit sum of the
- * products of the eye's offsets with the normal's 32-bit terms. */
-static int grid_facing(void)
+/* 0x206e9706 -- which side of the triangle (corners a, o, b: retail's esi,
+ * ebx, edi; heights at +0xc, the cell's sizes 0x206fd926/0x206fd928 and
+ * origin 0x206fd93c/0x206fd93e) the eye is on: the sign of a 64-bit sum of
+ * the products of the eye's offsets with the normal's 32-bit terms. */
+static int grid_facing(uint32_t a, uint32_t o, uint32_t b)
 {
-    int64_t sum;
+    uint64_t sum;
     int32_t t;
 
-    t = (int32_t)(int16_t)(M16(esi + 0xc) - M16(ebx + 0xc)) * (int16_t)M16(V(0x206fd928));
-    edx = (uint32_t)t;
-    eax = ((uint32_t)M16(V(0x206fd93c)) << 16) - M32(G + 0xcdc);
-    sum = (int64_t)(int32_t)eax * (int32_t)edx;
+    t = (int32_t)(int16_t)(M16(a + 0xc) - M16(o + 0xc)) * (int16_t)M16(V(0x206fd928));
+    sum = (uint64_t)((int64_t)(int32_t)(((uint32_t)M16(V(0x206fd93c)) << 16) - M32(G + 0xcdc)) * t);
     t = (int32_t)(int16_t)(uint16_t)-M16(V(0x206fd926)) * (int16_t)M16(V(0x206fd928));
-    edx = (uint32_t)t;
-    eax = ((uint32_t)M16(ebx + 0xc) << 16) - M32(G + 0xce0);
-    sum += (int64_t)(int32_t)eax * (int32_t)edx;
-    t = (int32_t)(int16_t)M16(V(0x206fd926)) * (int16_t)(M16(edi + 0xc) - M16(ebx + 0xc));
-    edx = (uint32_t)t;
-    eax = ((uint32_t)M16(V(0x206fd93e)) << 16) - M32(G + 0xce4);
-    sum += (int64_t)(int32_t)eax * (int32_t)edx;
-    ebp = (uint32_t)sum;
-    ecx = (uint32_t)((uint64_t)sum >> 32);
-    return (int32_t)ecx < 0;
+    sum += (uint64_t)((int64_t)(int32_t)(((uint32_t)M16(o + 0xc) << 16) - M32(G + 0xce0)) * t);
+    t = (int32_t)(int16_t)M16(V(0x206fd926)) * (int16_t)(M16(b + 0xc) - M16(o + 0xc));
+    sum += (uint64_t)((int64_t)(int32_t)(((uint32_t)M16(V(0x206fd93e)) << 16) - M32(G + 0xce4)) * t);
+    return (int32_t)(sum >> 32) < 0;
 }
 
-/* 0x206e9796 -- the triangle esi, edi, ebx through the textured fast
- * triangle: each corner's x, y, z, and its texture word's low and high
- * bytes as u and v; 0x206fdc41 counts it. */
-static void grid_triangle(void)
+/* 0x206e9796 -- the triangle a, b, c (retail's esi, edi, ebx) through the
+ * textured fast triangle: each corner's x, y, z, and its texture word's low
+ * and high bytes as u and v; 0x206fdc41 counts it. */
+static void grid_triangle(uint32_t a, uint32_t b, uint32_t c)
 {
     struct fast_vertex v[3];
-    uint32_t corner[3] = { esi, edi, ebx }, i;
+    uint32_t corner[3] = { a, b, c }, i;
 
     for (i = 0; i < 3; i++) {
         uint32_t p = corner[i];
@@ -10160,12 +10129,7 @@ static void grid_triangle(void)
         v[2 - i].c[1] = (uint32_t)(uv & 0xff) << 16;
         v[2 - i].c[0] = (uint32_t)(uv >> 8) << 16;
     }
-    {
-        uint32_t s = esi, d = edi;
-
-        fast_triangle(0, v);
-        edi = d, esi = s;
-    }
+    fast_triangle(0, v);
     M16(V(0x206fdc41)) += 1;
 }
 
@@ -10174,82 +10138,74 @@ static void grid_triangle(void)
  * too. */
 static void grid_cell_eye(void)
 {
-    edi = G;
+    uint32_t g = G;
+
     if ((int16_t)M16(V(0x206fdc41)) < 1) {
-        SET_AX(M16(V(0x206fd93c)));
-        SET_BX(M16(V(0x206fd93e)));
-        if ((int16_t)M16(edi + 0xcde) >= (int16_t)AX && (int16_t)M16(edi + 0xce6) >= (int16_t)BX) {
-            SET_AX(AX + M16(V(0x206fd926)));
-            SET_BX(BX + M16(V(0x206fd928)));
-            if ((int16_t)M16(edi + 0xcde) <= (int16_t)AX && (int16_t)M16(edi + 0xce6) <= (int16_t)BX)
-                M16(edi + 0x832) = 2;
+        uint16_t x = M16(V(0x206fd93c)), z = M16(V(0x206fd93e));
+
+        if ((int16_t)M16(g + 0xcde) >= (int16_t)x && (int16_t)M16(g + 0xce6) >= (int16_t)z) {
+            x = (uint16_t)(x + M16(V(0x206fd926)));
+            z = (uint16_t)(z + M16(V(0x206fd928)));
+            if ((int16_t)M16(g + 0xcde) <= (int16_t)x && (int16_t)M16(g + 0xce6) <= (int16_t)z)
+                M16(g + 0x832) = 2;
         }
     }
 }
 
-/* 0x206e9508 -- a cell (bx the column, cx the row): its two triangles,
- * split along alternate diagonals, each drawn when it faces the eye; when
+/* 0x206e9508 -- a cell (the column, the row): its two triangles, split
+ * along alternate diagonals, each drawn when it faces the eye; when
  * neither is drawn and the eye is over the cell, GLOBAL +0x832 2. */
-static void grid_cell(void)
+static void grid_cell(uint16_t col, uint16_t row)
 {
-    uint16_t col = BX, row = CX, k0, k1, k2, k3;
-    uint32_t corner;
+    uint16_t k0, k1, k2, k3;
+    uint32_t corner, below;
 
     M16(V(0x206fd93a)) = (uint16_t)(row * M16(V(0x206fd92e)) + col);
     M16(V(0x206fd93c)) = (uint16_t)(col * M16(V(0x206fd926)) + M16(V(0x206f91ef)));
     M16(V(0x206fd93e)) = (uint16_t)(row * M16(V(0x206fd928)) + M16(V(0x206f91f1)));
     M16(V(0x206fdc41)) = 0;
-    SET_AX(M16(V(0x206fd93a)) << 4);
-    corner = (uint32_t)(int32_t)(int16_t)AX + M32(V(0x206f912a));
+    corner = (uint32_t)(int32_t)(int16_t)(uint16_t)(M16(V(0x206fd93a)) << 4) + M32(V(0x206f912a));
     if ((col ^ row) & 1) {
-        ebx = esi = edi = corner;
-        esi += 0x10;
-        edi += M32(V(0x206fd932));
-        if (!grid_facing())
-            grid_triangle();
+        below = corner + M32(V(0x206fd932));
+        if (!grid_facing(corner + 0x10, corner, below))
+            grid_triangle(corner + 0x10, below, corner);
         k0 = M16(V(0x206fd93c)), k1 = M16(V(0x206fd93e));
         M16(V(0x206fd93c)) += M16(V(0x206fd926));
         M16(V(0x206fd93e)) += M16(V(0x206fd928));
         k2 = M16(V(0x206fd926)), k3 = M16(V(0x206fd928));
         M16(V(0x206fd926)) = (uint16_t)-k2;
         M16(V(0x206fd928)) = (uint16_t)-k3;
-        { uint32_t t = edi; edi = esi; esi = t; }
-        ebx = esi + 0x10;
         {
-            int back = grid_facing();
+            int back = grid_facing(below, below + 0x10, corner + 0x10);
 
             M16(V(0x206fd928)) = k3, M16(V(0x206fd926)) = k2;
             M16(V(0x206fd93e)) = k1, M16(V(0x206fd93c)) = k0;
             if (!back)
-                grid_triangle();
+                grid_triangle(below, corner + 0x10, below + 0x10);
         }
     } else {
-        esi = corner;
-        ebx = corner + 0x10;
-        edi = ebx + M32(V(0x206fd932));
+        below = corner + 0x10 + M32(V(0x206fd932));
         k0 = M16(V(0x206fd93c));
         k2 = M16(V(0x206fd926));
         M16(V(0x206fd93c)) += k2;
         M16(V(0x206fd926)) = (uint16_t)-k2;
         {
-            int back = grid_facing();
+            int back = grid_facing(corner, corner + 0x10, below);
 
             M16(V(0x206fd926)) = k2, M16(V(0x206fd93c)) = k0;
             if (back)
-                grid_triangle();
+                grid_triangle(corner, below, corner + 0x10);
         }
         k1 = M16(V(0x206fd93e));
         k3 = M16(V(0x206fd928));
         M16(V(0x206fd93e)) += k3;
         M16(V(0x206fd928)) = (uint16_t)-k3;
-        { uint32_t t = edi; edi = esi; esi = t; }
-        ebx = esi - 0x10;
         {
-            int back = grid_facing();
+            int back = grid_facing(below, below - 0x10, corner);
 
             M16(V(0x206fd928)) = k3, M16(V(0x206fd93e)) = k1;
             if (back)
-                grid_triangle();
+                grid_triangle(below, corner, below - 0x10);
         }
     }
     M16(V(0x206f90f6)) = 1;
@@ -10266,114 +10222,99 @@ static void grid_cell(void)
  * in. */
 static void op_grid(void)
 {
-    uint32_t i, keep;
+    uint32_t p = esi + 2, slot, g, i;
+    uint16_t n;
 
     M16(V(0x206fd92a)) = 0x1388;
     M16(V(0x206fd92c)) = 0x1388;
-    esi += 2;
-    lods16();
-    M16(V(0x206fd922)) = AX;
-    SET_AX(AX + 1);
-    M16(V(0x206fd92e)) = AX;
-    eax = (uint32_t)(int32_t)(int16_t)AX;
-    eax <<= 4;
-    M32(V(0x206fd932)) = eax;
-    lods16();
-    M16(V(0x206fd924)) = AX;
-    SET_AX(AX + 1);
-    M16(V(0x206fd930)) = AX;
-    lods16();
-    M16(V(0x206fd926)) = AX;
-    SET_AX((uint16_t)((uint32_t)AX * M16(V(0x206fd922))));
-    M16(V(0x206fd936)) = AX;
-    lods16();
-    M16(V(0x206fd928)) = AX;
-    SET_AX((uint16_t)((uint32_t)AX * M16(V(0x206fd924))));
-    M16(V(0x206fd938)) = AX;
-    lods16();
-    M16(V(0x206f91ef)) = AX;
-    lods16();
-    M16(V(0x206f91f1)) = AX;
-    lods16();
-    M16(V(0x206fdbf8)) = AX;
-    lods16();
-    M16(V(0x206fdbfa)) = AX;
+    n = M16(p);
+    p += 2;
+    M16(V(0x206fd922)) = n;
+    n = (uint16_t)(n + 1);
+    M16(V(0x206fd92e)) = n;
+    M32(V(0x206fd932)) = (uint32_t)(int32_t)(int16_t)n << 4;
+    n = M16(p);
+    p += 2;
+    M16(V(0x206fd924)) = n;
+    M16(V(0x206fd930)) = (uint16_t)(n + 1);
+    n = M16(p);
+    p += 2;
+    M16(V(0x206fd926)) = n;
+    M16(V(0x206fd936)) = (uint16_t)((uint32_t)n * M16(V(0x206fd922)));
+    n = M16(p);
+    p += 2;
+    M16(V(0x206fd928)) = n;
+    M16(V(0x206fd938)) = (uint16_t)((uint32_t)n * M16(V(0x206fd924)));
+    M16(V(0x206f91ef)) = M16(p);
+    p += 2;
+    M16(V(0x206f91f1)) = M16(p);
+    p += 2;
+    M16(V(0x206fdbf8)) = M16(p);
+    p += 2;
+    M16(V(0x206fdbfa)) = M16(p);
+    p += 2;
     M8(V(0x206fdc0a)) = 0xff;
     M8(V(0x206fdc0c)) = 0;
     M8(V(0x206fdbfc)) = 0x7f;
-    keep = esi;
-    edi = M32(V(0x206f912a));
+    slot = M32(V(0x206f912a));
     for (i = 0; i < 8; i++) {
-        uint32_t s = esi;
+        uint16_t x = M16(V(0x206f91ef)) + ((i & 1) ^ ((i >> 1) & 1) ? M16(V(0x206fd936)) : 0);
+        uint16_t y = M16(V(i < 4 ? 0x206fdbf8 : 0x206fdbfa));
+        uint16_t z = M16(V(0x206f91f1)) + (i & 2 ? M16(V(0x206fd938)) : 0);
+        uint8_t code;
 
-        SET_AX(M16(V(0x206f91ef)) + ((i & 1) ^ ((i >> 1) & 1) ? M16(V(0x206fd936)) : 0));
-        SET_BX(M16(V(i < 4 ? 0x206fdbf8 : 0x206fdbfa)));
-        SET_DX(M16(V(0x206f91f1)) + (i & 2 ? M16(V(0x206fd938)) : 0));
-        point_from_words();
-        esi = s;
-        SET_AX(table_outcode(edi));
-        M8(V(0x206fdc0a)) &= AL;
-        M8(V(0x206fdc0c)) |= AL;
-        SET_AL(M8(V(0x206f9122)));
-        if ((int8_t)AL < (int8_t)M8(V(0x206fdbfc)))
-            M8(V(0x206fdbfc)) = AL;
-        edi += 0x10;
+        transform_to((point_words){x, y, z}, slot);
+        code = table_outcode(slot);
+        M8(V(0x206fdc0a)) &= code;
+        M8(V(0x206fdc0c)) |= code;
+        code = M8(V(0x206f9122));
+        if ((int8_t)code < (int8_t)M8(V(0x206fdbfc)))
+            M8(V(0x206fdbfc)) = code;
+        slot += 0x10;
     }
-    esi = keep;
     if (M8(V(0x206fdc0a)) != 0) {
-        SET_AX((uint16_t)((uint32_t)M16(V(0x206fd92e)) * M16(V(0x206fd930))));
-        SET_AX(AX << 2);
-        eax = (uint32_t)(int32_t)(int16_t)AX;
-        esi += eax;
-        M32(V(0x206f9126)) = esi;
+        /* RETAIL BUG (kept): G3D-25 -- the skip keeps 16 bits, sign extended: from 0x2000 vertices it is wrong. */
+        n = (uint16_t)((uint32_t)M16(V(0x206fd92e)) * M16(V(0x206fd930)) << 2);
+        M32(V(0x206f9126)) = p + (uint32_t)(int32_t)(int16_t)n;
         return;
     }
     M8(V(0x206f9122)) = M8(V(0x206fdbfc));
-    edi = G;
-    SET_AX(M16(V(0x206fdbfa)));
-    if ((int16_t)M16(edi + 0xce2) <= (int16_t)AX) {
-        SET_AX(M16(V(0x206f91ef)));
-        if ((int16_t)M16(edi + 0xcde) >= (int16_t)AX &&
-            (int16_t)M16(edi + 0xcde) <= (int16_t)(uint16_t)(AX + M16(V(0x206fd936)))) {
-            SET_AX(M16(V(0x206f91f1)));
-            if ((int16_t)M16(edi + 0xce6) >= (int16_t)AX &&
-                (int16_t)M16(edi + 0xce6) <= (int16_t)(uint16_t)(AX + M16(V(0x206fd938)))) {
-                uint32_t s = esi;
+    g = G;
+    if ((int16_t)M16(g + 0xce2) <= (int16_t)M16(V(0x206fdbfa))) {
+        uint16_t x = M16(V(0x206f91ef));
 
-                M32(edi + 0x3c0) = 0x6900;
-                M16(edi + 0xc90) = 0;
+        if ((int16_t)M16(g + 0xcde) >= (int16_t)x &&
+            (int16_t)M16(g + 0xcde) <= (int16_t)(uint16_t)(x + M16(V(0x206fd936)))) {
+            uint16_t z = M16(V(0x206f91f1));
+
+            if ((int16_t)M16(g + 0xce6) >= (int16_t)z &&
+                (int16_t)M16(g + 0xce6) <= (int16_t)(uint16_t)(z + M16(V(0x206fd938)))) {
+                M32(g + 0x3c0) = 0x6900;
+                M16(g + 0xc90) = 0;
                 polygon_count();
-                eax = 0;
-                table_first();
-                eax = 1;
-                table_next();
-                eax = 2;
-                table_next();
-                eax = 3;
-                table_next();
+                indexed_flat_first(0);
+                (void)indexed_flat_next(1);
+                (void)indexed_flat_next(2);
+                (void)indexed_flat_next(3);
                 polygon_close();
-                esi = s;
             }
         }
     }
-    edi = M32(V(0x206f912a));
+    slot = M32(V(0x206f912a));
     {
         uint16_t x = 0, z = 0;
 
+        /* RETAIL BUG (kept): G3D-26 -- a cell size of 0 never leaves this loop, and nothing holds the grid
+         * to the point table. */
         for (;;) {
-            M16(edi + 0xe) = M16(esi);
-            SET_BX(M16(esi + 2));
-            M16(edi + 0xc) = BX;
-            esi += 4;
-            {
-                uint32_t s = esi;
+            uint16_t height;
 
-                SET_AX(x + M16(V(0x206f91ef)));
-                SET_DX(z + M16(V(0x206f91f1)));
-                point_from_words();
-                esi = s;
-            }
-            edi += 0x10;
+            M16(slot + 0xe) = M16(p);
+            height = M16(p + 2);
+            M16(slot + 0xc) = height;
+            p += 4;
+            transform_to((point_words){x + M16(V(0x206f91ef)), height, z + M16(V(0x206f91f1))}, slot);
+            slot += 0x10;
             x = (uint16_t)(x + M16(V(0x206fd926)));
             if ((int16_t)x <= (int16_t)M16(V(0x206fd936)))
                 continue;
@@ -10384,11 +10325,10 @@ static void op_grid(void)
             break;
         }
     }
-    M32(V(0x206f9126)) = esi;
+    M32(V(0x206f9126)) = p;
     grid_cells(0x206e9508);
     M8(V(0x206f9125)) = 0;
-    edi = G;
-    M16(edi + 0xc90) = 0;
+    M16(G + 0xc90) = 0;
 }
 
 
@@ -12031,25 +11971,23 @@ static void frame_earth_body(const uint32_t *arg)
  * scatter buildings over it after (as 0x7f does), each at a cell picked
  * by a random generator seeded by the cell. */
 
-/* 0x206e8af7 -- the surface colour ax (GLOBAL +0x3c0), and the line
- * colour (+0x2ec) the same, or 0x6900 in the map. */
-static void surface_colour(void)
+/* 0x206e8af7 -- the surface colour (GLOBAL +0x3c0), and the line colour
+ * (+0x2ec) the same, or 0x6900 in the map. */
+static void surface_colour(uint16_t colour)
 {
-    edi = G;
-    eax = AX;
-    M32(edi + 0x3c0) = eax;
-    if (M16(edi + 0xdca) != 0)
-        eax = 0x6900;
-    M32(edi + 0x2ec) = eax;
+    uint32_t g = G;
+
+    M32(g + 0x3c0) = colour;
+    M32(g + 0x2ec) = M16(g + 0xdca) != 0 ? 0x6900 : colour;
 }
 
 /* 0x206e1a02 -- a polygon started without counting it. */
 static void polygon_restart(void)
 {
-    edi = G;
-    eax = M32(edi + 0xc10);
-    M32(edi + 0xc14) = eax;
-    M32(edi + 0x2f0) = 0xffffffffu;
+    uint32_t g = G;
+
+    M32(g + 0xc14) = M32(g + 0xc10);
+    M32(g + 0x2f0) = 0xffffffffu;
 }
 
 /* 0x206e98e7 -- the generator (0x206fdc06, a dword) seeded with ax. */
@@ -12075,47 +12013,35 @@ static void tile_random(void)
     SET_DX(d);
 }
 
-/* 0x206ea4fd -- the height at corner (ax column, dx row): 0 on an edge
- * whose flag (0x206fdc1d: bits 0..3 the left, right, near and far edges,
- * 4..7 the corners) is clear, else the word of the table at 0x206fdcf1 at
- * a byte from the corner's position at the detail's step (0x206fdc55)
- * from the texture origins. */
-static void tile_corner_height(void)
+/* 0x206ea4fd -- the height at corner (column, row): 0 on an edge whose
+ * flag (0x206fdc1d: bits 0..3 the left, right, near and far edges, 4..7 the
+ * corners) is clear, else the word of the table at 0x206fdcf1 at a byte
+ * from the corner's position at the detail's step (0x206fdc55) from the
+ * texture origins. */
+static uint16_t tile_corner_height(uint16_t col, uint16_t row)
 {
-    uint8_t bit;
+    uint8_t flags = M8(V(0x206fdc1d)), bit;
+    uint16_t x, z;
     uint32_t p;
 
-    SET_CL(M8(V(0x206fdc1d)));
-    if (AX == 0)
-        bit = DX == 0 ? 0x10 : DX == M16(V(0x206fd924)) ? 0x40 : 0x01;
-    else if (AX == M16(V(0x206fd922)))
-        bit = DX == 0 ? 0x20 : DX == M16(V(0x206fd924)) ? 0x80 : 0x02;
-    else if (DX == 0)
+    if (col == 0)
+        bit = row == 0 ? 0x10 : row == M16(V(0x206fd924)) ? 0x40 : 0x01;
+    else if (col == M16(V(0x206fd922)))
+        bit = row == 0 ? 0x20 : row == M16(V(0x206fd924)) ? 0x80 : 0x02;
+    else if (row == 0)
         bit = 0x04;
-    else if (DX == M16(V(0x206fd924)))
+    else if (row == M16(V(0x206fd924)))
         bit = 0x08;
     else
         bit = 0;
-    if (bit && !(CL & bit)) {
-        SET_AX(0);
-        return;
-    }
-    {
-        uint16_t row = DX;
-
-        p = (uint32_t)AX * M16(V(0x206fdc55));
-        SET_CX(p);
-        p = (uint32_t)row * M16(V(0x206fdc55));
-        SET_DX(p);
-        SET_AX(CX + M16(V(0x206fdc10)));
-        SET_DX(DX + M16(V(0x206fdc0e)));
-        p = (uint32_t)AX * DX;
-        SET_AX(p);
-        SET_DX(p >> 16);
-        SET_AL(AL + AH);
-        ebx = AL;
-        SET_AX(M16(V(0x206fdcf1) + ebx));
-    }
+    if (bit && !(flags & bit))
+        return 0;
+    x = (uint16_t)((uint32_t)col * M16(V(0x206fdc55)));
+    z = (uint16_t)((uint32_t)row * M16(V(0x206fdc55)));
+    x = (uint16_t)(x + M16(V(0x206fdc10)));
+    z = (uint16_t)(z + M16(V(0x206fdc0e)));
+    p = (uint32_t)x * z;
+    return M16(V(0x206fdcf1) + (uint8_t)(p + (p >> 8)));
 }
 
 /* 0x206e99e2 -- the tile's grid: with a texture (0x206fdc31) its steps
@@ -12126,114 +12052,81 @@ static void tile_corner_height(void)
  * height) and positions into the block at 0x206fdc16, then the cells. */
 static void tile_grid(void)
 {
-    uint32_t i, keep, p;
+    uint32_t i, slot, out, g, p;
+    uint16_t n, x, z;
 
     if (M16(V(0x206fdc31)) != 0) {
-        eax = 0xff0000;
-        edx = 0;
-        ecx = M16(V(0x206fd922));
-        div32(ecx);
-        M32(V(0x206fd940)) = eax;
-        eax = 0xff0000;
-        edx = 0;
-        ecx = M16(V(0x206fd924));
-        div32(ecx);
-        M32(V(0x206fd944)) = eax;
+        M32(V(0x206fd940)) = fs98_div32(0, 0xff0000, M16(V(0x206fd922)), NULL);
+        M32(V(0x206fd944)) = fs98_div32(0, 0xff0000, M16(V(0x206fd924)), NULL);
     }
     M16(V(0x206fd92a)) = 0x1388;
     M16(V(0x206fd92c)) = 0x1388;
-    SET_AX(M16(V(0x206fd922)) + 1);
-    M16(V(0x206fd92e)) = AX;
-    eax = (uint32_t)(int32_t)(int16_t)AX << 4;
-    M32(V(0x206fd932)) = eax;
-    p = (uint32_t)M16(V(0x206fd926)) * M16(V(0x206fd922));
-    SET_AX(p);
-    M16(V(0x206fd936)) = AX;
-    p = (uint32_t)M16(V(0x206fd928)) * M16(V(0x206fd924));
-    SET_AX(p);
-    SET_DX(p >> 16);
-    M16(V(0x206fd938)) = AX;
+    n = (uint16_t)(M16(V(0x206fd922)) + 1);
+    M16(V(0x206fd92e)) = n;
+    M32(V(0x206fd932)) = (uint32_t)(int32_t)(int16_t)n << 4;
+    M16(V(0x206fd936)) = (uint16_t)((uint32_t)M16(V(0x206fd926)) * M16(V(0x206fd922)));
+    M16(V(0x206fd938)) = (uint16_t)((uint32_t)M16(V(0x206fd928)) * M16(V(0x206fd924)));
     M8(V(0x206fdc0a)) = 0xff;
     M8(V(0x206fdc0c)) = 0;
     M8(V(0x206fdbfc)) = 0x7f;
-    keep = esi;
-    edi = M32(V(0x206f912a));
+    slot = M32(V(0x206f912a));
     for (i = 0; i < 8; i++) {
-        SET_AX(M16(V(0x206f91ef)) + ((i & 1) ^ ((i >> 1) & 1) ? M16(V(0x206fd936)) : 0));
-        SET_BX(M16(V(i < 4 ? 0x206fdbf8 : 0x206fdbfa)));
-        SET_DX(M16(V(0x206f91f1)) + (i & 2 ? M16(V(0x206fd938)) : 0));
-        point_from_words();
-        SET_AX(table_outcode(edi));
-        M8(V(0x206fdc0a)) &= AL;
-        M8(V(0x206fdc0c)) |= AL;
-        SET_AL(M8(V(0x206f9122)));
-        if ((int8_t)AL < (int8_t)M8(V(0x206fdbfc)))
-            M8(V(0x206fdbfc)) = AL;
-        edi += 0x10;
+        uint16_t y;
+        uint8_t code;
+
+        x = M16(V(0x206f91ef)) + ((i & 1) ^ ((i >> 1) & 1) ? M16(V(0x206fd936)) : 0);
+        y = M16(V(i < 4 ? 0x206fdbf8 : 0x206fdbfa));
+        z = M16(V(0x206f91f1)) + (i & 2 ? M16(V(0x206fd938)) : 0);
+        transform_to((point_words){x, y, z}, slot);
+        code = table_outcode(slot);
+        M8(V(0x206fdc0a)) &= code;
+        M8(V(0x206fdc0c)) |= code;
+        code = M8(V(0x206f9122));
+        if ((int8_t)code < (int8_t)M8(V(0x206fdbfc)))
+            M8(V(0x206fdbfc)) = code;
+        slot += 0x10;
     }
-    esi = keep;
     if (M8(V(0x206fdc0a)) != 0)
         return;
     M8(V(0x206f9122)) = M8(V(0x206fdbfc));
-    edi = G;
-    SET_AX(M16(V(0x206f91ef)));
-    if ((int16_t)M16(edi + 0xcde) >= (int16_t)AX &&
-        (int16_t)M16(edi + 0xcde) <= (int16_t)(uint16_t)(AX + M16(V(0x206fd936)))) {
-        SET_AX(M16(V(0x206f91f1)));
-        if ((int16_t)M16(edi + 0xce6) >= (int16_t)AX &&
-            (int16_t)M16(edi + 0xce6) <= (int16_t)(uint16_t)(AX + M16(V(0x206fd938))) &&
-            (int16_t)M16(edi + 0xce2) <= (int16_t)M16(V(0x206fdbfa))) {
-            M32(edi + 0x3c0) = 0x6900;
+    g = G;
+    x = M16(V(0x206f91ef));
+    if ((int16_t)M16(g + 0xcde) >= (int16_t)x &&
+        (int16_t)M16(g + 0xcde) <= (int16_t)(uint16_t)(x + M16(V(0x206fd936)))) {
+        z = M16(V(0x206f91f1));
+        if ((int16_t)M16(g + 0xce6) >= (int16_t)z &&
+            (int16_t)M16(g + 0xce6) <= (int16_t)(uint16_t)(z + M16(V(0x206fd938))) &&
+            (int16_t)M16(g + 0xce2) <= (int16_t)M16(V(0x206fdbfa))) {
+            M32(g + 0x3c0) = 0x6900;
             polygon_count();
-            eax = 0;
-            table_first();
-            eax = 1;
-            table_next();
-            eax = 2;
-            table_next();
-            eax = 3;
-            table_next();
+            indexed_flat_first(0);
+            (void)indexed_flat_next(1);
+            (void)indexed_flat_next(2);
+            (void)indexed_flat_next(3);
             polygon_close();
         }
     }
-    edi = M32(V(0x206fdc16));
+    out = M32(V(0x206fdc16));
     {
         uint16_t col = 0, row = 0;
 
         for (;;) {
-            SET_AX(col);
-            SET_DX(row);
-            tile_corner_height();
-            SET_BX(AX);
-            p = (uint32_t)M16(V(0x206fdc12)) * BX;
-            SET_AX(p);
-            SET_DX((p >> 16) + M16(V(0x206fdc14)));
-            M16(edi + 0xe) = DX;
-            p = (uint32_t)M16(V(0x206fdbfa)) * BX;
-            SET_AX(p);
-            SET_DX(p >> 16);
-            M16(edi + 0xc) = DX;
-            SET_BX(DX);
-            p = (uint32_t)col * M16(V(0x206fd926));
-            SET_SI(p);
-            p = (uint32_t)row * M16(V(0x206fd928));
-            SET_DX(p);
-            SET_AX(SI + M16(V(0x206f91ef)));
-            SET_DX(DX + M16(V(0x206f91f1)));
-            {
-                uint32_t d = edi;
+            uint16_t height = tile_corner_height(col, row), y;
 
-                edi = M32(V(0x206f912a));
-                point_from_words();
-                esi = edi;
-                edi = d;
-            }
+            p = (uint32_t)M16(V(0x206fdc12)) * height;
+            M16(out + 0xe) = (uint16_t)((p >> 16) + M16(V(0x206fdc14)));
+            p = (uint32_t)M16(V(0x206fdbfa)) * height;
+            y = (uint16_t)(p >> 16);
+            M16(out + 0xc) = y;
+            x = (uint16_t)((uint32_t)col * M16(V(0x206fd926)));
+            z = (uint16_t)((uint32_t)row * M16(V(0x206fd928)));
+            x = (uint16_t)(x + M16(V(0x206f91ef)));
+            z = (uint16_t)(z + M16(V(0x206f91f1)));
+            slot = M32(V(0x206f912a));
+            transform_to((point_words){x, y, z}, slot);
             for (i = 0; i < 12; i++)
-                M8(edi + i) = M8(esi + i);
-            esi += 12;
-            edi += 12;
-            ecx = 0;
-            edi += 4;
+                M8(out + i) = M8(slot + i);
+            out += 16;
             col++;
             if ((int16_t)col <= (int16_t)M16(V(0x206fd922)))
                 continue;
@@ -12249,7 +12142,7 @@ static void tile_grid(void)
 /* The facing test of a tile's triangle: the sign of a 64-bit sum of the
  * products of three height or size differences (a, b, c, each << 16) with
  * the eye's offsets from the corner (x, y, z << 16 less GLOBAL +0xcdc,
- * +0xce0, +0xce4); ebp and ecx the sum, as retail leaves it. */
+ * +0xce0, +0xce4). */
 static int tile_facing(uint16_t a, uint16_t x, uint16_t b, uint16_t y, uint16_t c, uint16_t z)
 {
     uint64_t sum;
@@ -12261,9 +12154,7 @@ static int tile_facing(uint16_t a, uint16_t x, uint16_t b, uint16_t y, uint16_t 
                       (int32_t)(((uint32_t)y << 16) - M32(g + 0xce0)));
     sum += (uint64_t)((int64_t)(int32_t)((uint32_t)c << 16) *
                       (int32_t)(((uint32_t)z << 16) - M32(g + 0xce4)));
-    ebp = (uint32_t)sum;
-    ecx = (uint32_t)(sum >> 32);
-    return (int32_t)ecx < 0;
+    return (int32_t)(sum >> 32) < 0;
 }
 
 /* A textured triangle's vertices go on the machine stack (0x206ea3aa and
@@ -12279,38 +12170,32 @@ static int tile_facing(uint16_t a, uint16_t x, uint16_t b, uint16_t y, uint16_t 
 static void tile_vertex(int first, uint16_t index, uint32_t uv, uint32_t ret,
                         struct fast_vertex *vertex)
 {
-    uint32_t g;
+    static const uint32_t to[3] = { 0x206f90c0, 0x206f90c4, 0x206f90c8 };
+    uint32_t src, g, i;
+    uint16_t word;
 
     M32(V(0x206f921f)) = M32(uv);
     M32(V(0x206f9223)) = M32(uv + 4);
-    eax = (uint32_t)(int32_t)(int16_t)index << 4;
-    eax += M32(V(0x206fdc16));
-    esi = eax;
+    src = ((uint32_t)(int32_t)(int16_t)index << 4) + M32(V(0x206fdc16));
     if (first) {
         M32(V(0x206f922f)) = M32(V(0x206f921f));
         M32(V(0x206f9233)) = M32(V(0x206f9223));
     }
-    M32(V(0x206f90c0)) = M32(esi);
-    M32(V(0x206f90c4)) = M32(esi + 4);
-    M32(V(0x206f90c8)) = M32(esi + 8);
-    if (first) {
-        M32(V(0x206f90e4)) = M32(esi);
-        M32(V(0x206f90e8)) = M32(esi + 4);
-        M32(V(0x206f90ec)) = M32(esi + 8);
+    for (i = 0; i < 3; i++) {
+        uint32_t c = M32(src + 4 * i);
+
+        M32(V(to[i])) = c;
+        if (first)
+            M32(V(to[i] + 0x24)) = c;           /* 0x206f90e4.. */
     }
-    eax = M32(esi + 8);
-    esi += 12;
-    SET_AX(M16(esi));
-    esi += 2;
-    M8(V(0x206f911c)) = AL;
+    word = M16(src + 12);
+    M8(V(0x206f911c)) = (uint8_t)word;
     if (first)
-        M8(V(0x206f9121)) = AH;
-    SET_AX(M16(esi));
-    esi += 2;
-    SET_BX(AX);
-    M16(V(0x206f90f0)) = AX;
+        M8(V(0x206f9121)) = (uint8_t)(word >> 8);
+    word = M16(src + 14);
+    M16(V(0x206f90f0)) = word;
     if (first)
-        M16(V(0x206f921b)) = AX;
+        M16(V(0x206f921b)) = word;
     if (M16(V(0x206fdc31)) == 0) {
         if (first)
             shaded_first();
@@ -12321,12 +12206,11 @@ static void tile_vertex(int first, uint16_t index, uint32_t uv, uint32_t ret,
     M32(V(0x206fd968)) = ret;
     observe_textured(TEXTURED_TILE_RETURN, 0, 0);
     g = G;
-    edi = g;
     vertex->c[4] = M32(V(0x206f90c0));
     vertex->c[3] = M32(V(0x206f90c4));
     vertex->c[2] = M32(V(0x206f90c8));
     vertex->c[1] = M32(V(0x206f921f)) + M32(g + 0xc94);
-    vertex->c[0] = eax = M32(V(0x206f9223)) + M32(g + 0xc9c);
+    vertex->c[0] = M32(V(0x206f9223)) + M32(g + 0xc9c);
 }
 
 /* 0x206ea4d3 -- close it: the fast textured triangle (depth 0), or the
@@ -12339,7 +12223,6 @@ static void tile_triangle_close(uint32_t ret, const struct fast_vertex vertices[
     }
     M32(V(0x206fd968)) = ret;
     observe_textured(TEXTURED_TILE_RETURN, 0, 0);
-    SET_AX(0);
     fast_triangle(0, vertices);
 }
 
@@ -12368,35 +12251,30 @@ static void tile_triangle(int corner0, int corner1, int corner2, const uint32_t 
     tile_triangle_close(ret[3], vertices);
 }
 
-/* 0x206e9e2f -- a tile's cell (bx the column, cx the row): its u, v with a
+/* 0x206e9e2f -- a tile's cell (the column, the row): its u, v with a
  * texture, its index and origin; split along a diagonal by the parity of
  * the cell and of the texture origins at the detail's shift (0x206fdc57);
  * each triangle drawn facing the eye, then the eye's test (0x206e960a). */
-static void tile_cell(void)
+static void tile_cell(uint16_t col, uint16_t row)
 {
-    uint16_t col = BX, row = CX;
-    uint32_t base, p;
+    uint32_t base, below, p;
+    uint16_t parity;
+    uint8_t shift;
 
     if (M16(V(0x206fdc31)) != 0) {
-        uint64_t q;
+        uint32_t t = (uint32_t)((uint64_t)M32(V(0x206fd940)) * col);
 
-        ebx = col;
-        q = (uint64_t)M32(V(0x206fd940)) * ebx;
-        eax = (uint32_t)q;
-        M32(V(0x206fd948)) = eax;
-        M32(V(0x206fd958)) = eax;
-        eax += M32(V(0x206fd940));
-        M32(V(0x206fd950)) = eax;
-        M32(V(0x206fd960)) = eax;
-        ecx = row;
-        q = (uint64_t)M32(V(0x206fd944)) * ecx;
-        eax = (uint32_t)q;
-        edx = (uint32_t)(q >> 32);
-        M32(V(0x206fd94c)) = eax;
-        M32(V(0x206fd954)) = eax;
-        eax += M32(V(0x206fd944));
-        M32(V(0x206fd95c)) = eax;
-        M32(V(0x206fd964)) = eax;
+        M32(V(0x206fd948)) = t;
+        M32(V(0x206fd958)) = t;
+        t += M32(V(0x206fd940));
+        M32(V(0x206fd950)) = t;
+        M32(V(0x206fd960)) = t;
+        t = (uint32_t)((uint64_t)M32(V(0x206fd944)) * row);
+        M32(V(0x206fd94c)) = t;
+        M32(V(0x206fd954)) = t;
+        t += M32(V(0x206fd944));
+        M32(V(0x206fd95c)) = t;
+        M32(V(0x206fd964)) = t;
     }
     p = (uint32_t)row * M16(V(0x206fd92e));
     M16(V(0x206fd93a)) = (uint16_t)(p + col);
@@ -12405,31 +12283,23 @@ static void tile_cell(void)
     p = (uint32_t)row * M16(V(0x206fd928));
     M16(V(0x206fd93e)) = (uint16_t)(p + M16(V(0x206f91f1)));
     M16(V(0x206fdc41)) = 0;
-    SET_AX(col ^ row);
-    SET_CL(M8(V(0x206fdc57)));
-    SET_SI(sar16(M16(V(0x206fdc0e)), CL));
-    SET_DI(sar16(M16(V(0x206fdc10)), CL));
-    SET_AX(AX ^ SI ^ DI);
+    shift = M8(V(0x206fdc57));
+    parity = col ^ row;
+    parity ^= sar16(M16(V(0x206fdc0e)), shift) ^ sar16(M16(V(0x206fdc10)), shift);
     base = (uint32_t)(int32_t)(int16_t)(uint16_t)(M16(V(0x206fd93a)) << 4) + M32(V(0x206fdc16));
+    below = base + M32(V(0x206fd932));
 #define H(r) M16((r) + 0xc)
-    if (AX & 1) {
+    if (parity & 1) {
         static const uint32_t ra[4] = { 0x206ea1d8, 0x206ea1fb, 0x206ea221, 0x206ea226 };
         static const uint32_t rb[4] = { 0x206ea24f, 0x206ea275, 0x206ea29f, 0x206ea2a4 };
 
-        ebx = esi = edi = base;
-        esi += 0x10;
-        edi += M32(V(0x206fd932));
-        if (!tile_facing(H(esi) - H(ebx), M16(V(0x206fd93c)), -M16(V(0x206fd926)), H(ebx),
-                         H(edi) - H(ebx), M16(V(0x206fd93e)))) {
+        if (!tile_facing(H(base + 0x10) - H(base), M16(V(0x206fd93c)), -M16(V(0x206fd926)), H(base),
+                         H(below) - H(base), M16(V(0x206fd93e)))) {
             tile_triangle(0, 1, 2, ra);
             M16(V(0x206fdc41)) += 1;
         }
-        ebx = esi = edi = base;
-        ebx += 0x10;
-        esi += M32(V(0x206fd932)) + 0x10;
-        edi += M32(V(0x206fd932));
-        if (!tile_facing(H(esi) - H(edi), M16(V(0x206fd93c)) + M16(V(0x206fd926)),
-                         -M16(V(0x206fd926)), H(esi), H(esi) - H(ebx),
+        if (!tile_facing(H(below + 0x10) - H(below), M16(V(0x206fd93c)) + M16(V(0x206fd926)),
+                         -M16(V(0x206fd926)), H(below + 0x10), H(below + 0x10) - H(base + 0x10),
                          M16(V(0x206fd93e)) + M16(V(0x206fd928)))) {
             tile_triangle(1, 2, 3, rb);
             M16(V(0x206fdc41)) += 1;
@@ -12438,19 +12308,13 @@ static void tile_cell(void)
         static const uint32_t rc[4] = { 0x206ea2c9, 0x206ea2ec, 0x206ea316, 0x206ea31b };
         static const uint32_t rd[4] = { 0x206ea340, 0x206ea366, 0x206ea390, 0x206ea395 };
 
-        ebx = esi = edi = base;
-        esi += 0x10;
-        edi += M32(V(0x206fd932)) + 0x10;
-        if (!tile_facing(H(esi) - H(ebx), M16(V(0x206fd93c)), -M16(V(0x206fd926)), H(ebx),
-                         H(edi) - H(esi), M16(V(0x206fd93e)))) {
+        if (!tile_facing(H(base + 0x10) - H(base), M16(V(0x206fd93c)), -M16(V(0x206fd926)), H(base),
+                         H(below + 0x10) - H(base + 0x10), M16(V(0x206fd93e)))) {
             tile_triangle(0, 1, 3, rc);
             M16(V(0x206fdc41)) += 1;
         }
-        ebx = esi = edi = base;
-        esi += M32(V(0x206fd932));
-        edi += M32(V(0x206fd932)) + 0x10;
-        if (!tile_facing(H(edi) - H(esi), M16(V(0x206fd93c)), -M16(V(0x206fd926)), H(esi),
-                         H(esi) - H(ebx), M16(V(0x206fd93e)) + M16(V(0x206fd928)))) {
+        if (!tile_facing(H(below + 0x10) - H(below), M16(V(0x206fd93c)), -M16(V(0x206fd926)), H(below),
+                         H(below) - H(base), M16(V(0x206fd93e)) + M16(V(0x206fd928)))) {
             tile_triangle(0, 2, 3, rd);
             M16(V(0x206fdc41)) += 1;
         }
@@ -12465,55 +12329,40 @@ static void tile_cell(void)
  * flagged (0xf0 one cell, 0xf3 one column, 0xfc one row). */
 static int tile_whole(void)
 {
-    SET_AX(M16(V(0x206fd922)) - 1);
-    SET_BX(M16(V(0x206fd924)) - 1);
-    if (AX != 0) {
-        if (BX != 0)
+    uint16_t cols = (uint16_t)(M16(V(0x206fd922)) - 1), rows = (uint16_t)(M16(V(0x206fd924)) - 1);
+    uint8_t mask;
+
+    if (cols != 0) {
+        if (rows != 0)
             return 1;
-        SET_CL(0xfc);
+        mask = 0xfc;
     } else {
-        SET_CL(BX == 0 ? 0xf0 : 0xf3);
+        mask = rows == 0 ? 0xf0 : 0xf3;
     }
-    return (M8(V(0x206fdc1d)) & CL) != 0;
+    return (M8(V(0x206fdc1d)) & mask) != 0;
 }
 
 /* 0x206ea6cb -- the tile flat: colour 0x69 with the texture word's high
  * byte, its four corners as table points 0..3, a polygon. */
 static void tile_flat(void)
 {
-    SET_AX(M16(V(0x206fdc14)));
-    SET_AL(AH);
-    SET_AH(0x69);
-    surface_colour();
-    SET_AX(M16(V(0x206f91ef)));
-    SET_BX(0);
-    SET_CX(M16(V(0x206f91f1)));
-    SET_DI(0);
-    (void)table_point((point_words){AX, BX, CX}, DI);
-    SET_AX(M16(V(0x206f91ef)) + M16(V(0x206fdc1f)));
-    SET_BX(0);
-    SET_CX(M16(V(0x206f91f1)));
-    SET_DI(1);
-    (void)table_point((point_words){AX, BX, CX}, DI);
-    SET_AX(M16(V(0x206f91ef)) + M16(V(0x206fdc1f)));
-    SET_BX(0);
-    SET_CX(M16(V(0x206f91f1)) + M16(V(0x206fdc23)));
-    SET_DI(2);
-    (void)table_point((point_words){AX, BX, CX}, DI);
-    SET_AX(M16(V(0x206f91ef)));
-    SET_BX(0);
-    SET_CX(M16(V(0x206f91f1)) + M16(V(0x206fdc23)));
-    SET_DI(3);
-    (void)table_point((point_words){AX, BX, CX}, DI);
+    uint32_t i;
+
+    surface_colour((uint16_t)(0x6900 | M16(V(0x206fdc14)) >> 8));
+    for (i = 0; i < 4; i++) {
+        uint16_t x = M16(V(0x206f91ef)), z = M16(V(0x206f91f1));
+
+        if (i == 1 || i == 2)
+            x = (uint16_t)(x + M16(V(0x206fdc1f)));
+        if (i >= 2)
+            z = (uint16_t)(z + M16(V(0x206fdc23)));
+        (void)table_point((point_words){x, 0, z}, (uint16_t)i);
+    }
     polygon_restart();
-    eax = 0;
-    table_first();
-    eax = 1;
-    table_next();
-    eax = 2;
-    table_next();
-    eax = 3;
-    table_next();
+    indexed_flat_first(0);
+    (void)indexed_flat_next(1);
+    (void)indexed_flat_next(2);
+    (void)indexed_flat_next(3);
     polygon_close();
 }
 
@@ -12523,26 +12372,15 @@ static void tile_flat(void)
  * vertices fit the block (0x206fdc1a), else flat. */
 static void tile_texture_grid(void)
 {
-    uint32_t p;
+    uint16_t vertices;
 
-    SET_AX(0x100);
-    M16(V(0x206fd926)) = AX;
-    M16(V(0x206fd928)) = AX;
-    SET_AX(M16(V(0x206fdc1f)));
-    SET_DX(M16(V(0x206fdc21)));
-    div16(M16(V(0x206fd926)));
-    M16(V(0x206fd922)) = AX;
-    SET_AX(M16(V(0x206fdc23)));
-    SET_DX(M16(V(0x206fdc25)));
-    div16(M16(V(0x206fd928)));
-    M16(V(0x206fd924)) = AX;
+    M16(V(0x206fd926)) = 0x100;
+    M16(V(0x206fd928)) = 0x100;
+    M16(V(0x206fd922)) = fs98_div16(M16(V(0x206fdc21)), M16(V(0x206fdc1f)), M16(V(0x206fd926)), NULL);
+    M16(V(0x206fd924)) = fs98_div16(M16(V(0x206fdc25)), M16(V(0x206fdc23)), M16(V(0x206fd928)), NULL);
     if (!tile_whole()) {
-        p = 4u * M16(V(0x206fd922));
-        M16(V(0x206fd922)) = (uint16_t)p;
-        p = 4u * M16(V(0x206fd924));
-        SET_AX(p);
-        SET_DX(p >> 16);
-        M16(V(0x206fd924)) = AX;
+        M16(V(0x206fd922)) = (uint16_t)(4u * M16(V(0x206fd922)));
+        M16(V(0x206fd924)) = (uint16_t)(4u * M16(V(0x206fd924)));
         M16(V(0x206fd926)) = 0x40;
         M16(V(0x206fd928)) = 0x40;
         M8(V(0x206fdc1d)) = 0;
@@ -12552,12 +12390,10 @@ static void tile_texture_grid(void)
     M16(V(0x206f91f1)) = (uint16_t)-(M16(V(0x206fdc23)) >> 1);
     M16(V(0x206fdc0e)) = M16(V(0x206f91e1));
     M16(V(0x206fdc10)) = M16(V(0x206f91e9));
-    SET_AX(M16(V(0x206fd922)) + 1);
-    SET_BX(M16(V(0x206fd924)) + 1);
-    p = (uint32_t)AX * BX;
-    SET_AX(p);
-    SET_DX(p >> 16);
-    if (AX < M16(V(0x206fdc1a)))
+    /* RETAIL BUG (kept): G3D-27 -- only 16 bits of the vertex count are compared: 0x10000 vertices pass. */
+    vertices = (uint16_t)((uint32_t)(uint16_t)(M16(V(0x206fd922)) + 1) *
+                          (uint16_t)(M16(V(0x206fd924)) + 1));
+    if (vertices < M16(V(0x206fdc1a)))
         tile_grid();
     else
         tile_flat();
@@ -15156,7 +14992,6 @@ static routine_fn routine(uint32_t a)
     case 0x206f0bb7: return op_textured_face;
     case 0x206f1978: return op_plane_facet;
     case 0x206e90c1: return op_grid;
-    case 0x206e9508: return grid_cell;
     case 0x206f0343: return op_texture;
     case 0x206f0672: return op_texture_again;
     case 0x206e6d23: return op_texture_name;
@@ -15179,7 +15014,6 @@ static routine_fn routine(uint32_t a)
     case 0x206f3370: return runway_lights;
     case 0x206f32e7: return runway_approach_lights;
     case 0x206eb66b: return op_scatter;         /* 0x7f */
-    case 0x206e9e2f: return tile_cell;
     case 0x206eb17d: return tile_scatter_cell;
     case 0x206ea7d0: return tile_texture_origin;
     case 0x206eb5dc: return view_turned_cofactors;

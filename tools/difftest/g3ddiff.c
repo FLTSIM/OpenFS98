@@ -1421,11 +1421,11 @@ static void put_regs(void)
         regs_out[6], (int)(esp_after - (saved_esp - 4 * call_nargs)));
 }
 
-/* Reserve the same two 64 KiB granules for every rebuilt data image.
- * ImportTable moves by pages between plain, observed and mesh-C builds.
+/* Reserve the same fixed range for every rebuilt data image.
+ * ImportTable moves by pages between plain, observed and mesh-C builds, and down as .text shrinks.
  * Using its exact address here shifted even retail's random stream. */
-#define SEED_IMAGE_RVA 0x20000u
-#define SEED_IMAGE_SPAN 0x20000u
+#define SEED_IMAGE_RVA 0x16000u
+#define SEED_IMAGE_SPAN 0x2a000u
 
 static uint32_t random_register_seed(void)
 {

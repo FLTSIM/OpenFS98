@@ -2584,12 +2584,142 @@ G2Q2_ROWS = [
     ("bld-template-scale", "L", r"template[12]-copy native \d+ lebx:"),
     ("bld-entry-high", "L", r"entry-stub native \d+ l(?:ecx|edx):"),
 ]
-POSITION_D = frozenset(name for name, lane, _ in POSITION_ROWS + G2O_ROWS + G2P_ROWS + G2Q1_ROWS + G2Q2_ROWS if lane == "D")
-POSITION_WITNESS = {name: witness for name, _, witness in POSITION_ROWS + G2O_ROWS + G2P_ROWS + G2Q1_ROWS + G2Q2_ROWS}
+# g2r1: the walk, the grids and the ground tiles.  Lane (L) rows with their witnesses; both trees' forms.
+G2R1_TYPED = "static void tile_cell(uint16_t col, uint16_t row)"
+G2R1_CANDIDATE_EDITS = {
+    'grid-walk-order-rows': ('        for (r = (int16_t)M16(V(0x206fdc04)); r > (int16_t)M16(V(0x206fd91c)); r--)\n            ROW((uint16_t)r)\n        for (r = (int16_t)M16(V(0x206fdc02)); r < (int16_t)M16(V(0x206fd91c)); r++)\n            ROW((uint16_t)r)\n',
+        '        for (r = (int16_t)M16(V(0x206fdc02)); r < (int16_t)M16(V(0x206fd91c)); r++)\n            ROW((uint16_t)r)\n        for (r = (int16_t)M16(V(0x206fdc04)); r > (int16_t)M16(V(0x206fd91c)); r--)\n            ROW((uint16_t)r)\n'),
+    'grid-walk-order-cols': ('        for (c2 = (int16_t)M16(V(0x206fdbfe)); c2 < (int16_t)M16(V(0x206fd91a)); c2++) \\\n            cell_callback((uint16_t)c2, (row));                               \\\n        for (c2 = (int16_t)M16(V(0x206fdc00)); c2 > (int16_t)M16(V(0x206fd91a)); c2--) \\\n            cell_callback((uint16_t)c2, (row));                               \\\n',
+        '        for (c2 = (int16_t)M16(V(0x206fdc00)); c2 > (int16_t)M16(V(0x206fd91a)); c2--) \\\n            cell_callback((uint16_t)c2, (row));                               \\\n        for (c2 = (int16_t)M16(V(0x206fdbfe)); c2 < (int16_t)M16(V(0x206fd91a)); c2++) \\\n            cell_callback((uint16_t)c2, (row));                               \\\n'),
+    'grid-walk-clamp-count': ('        M16(V(to)) = (int16_t)sum > (int16_t)M16(V(top)) ? M16(V(top)) : sum;',
+        '        M16(V(to)) = (int16_t)sum > (int16_t)M16(V(top)) ? M16(V(top)) + 1 : sum;'),
+    'grid-walk-restore': ('    for (i = 11; i-- > 0; )\n        M16(V(at[i])) = keep[i];\n    M32(V(0x206fd910))',
+        '    for (i = 10; i-- > 0; )\n        M16(V(at[i])) = keep[i];\n    M32(V(0x206fd910))'),
+    'grid-walk-divide': ('    return fs98_idiv16(offset & 0x8000 ? 0xffff : 0, offset, size, NULL);',
+        '    return fs98_idiv16(0, offset, size, NULL);'),
+    'grid-walk-callback': ('        SET_BX(col);\n        SET_CX(row);\n        routine(at)();',
+        '        SET_BX(col + 1);\n        SET_CX(row);\n        routine(at)();'),
+    'grid-odd-sign': ('        if (!grid_facing(corner + 0x10, corner, below))',
+        '        if (grid_facing(corner + 0x10, corner, below))'),
+    'grid-even-sign': ('            M16(V(0x206fd926)) = k2, M16(V(0x206fd93c)) = k0;\n            if (back)',
+        '            M16(V(0x206fd926)) = k2, M16(V(0x206fd93c)) = k0;\n            if (!back)'),
+    'grid-restore': ('            M16(V(0x206fd93e)) = k1, M16(V(0x206fd93c)) = k0;\n            if (!back)',
+        '            M16(V(0x206fd93e)) = k1;\n            if (!back)'),
+    'grid-uv-swap': ('        v[2 - i].c[1] = (uint32_t)(uv & 0xff) << 16;\n        v[2 - i].c[0] = (uint32_t)(uv >> 8) << 16;',
+        '        v[2 - i].c[0] = (uint32_t)(uv & 0xff) << 16;\n        v[2 - i].c[1] = (uint32_t)(uv >> 8) << 16;'),
+    'grid-skip-sign': ('        M32(V(0x206f9126)) = p + (uint32_t)(int32_t)(int16_t)n;',
+        '        M32(V(0x206f9126)) = p + n;'),
+    'grid-loop-reset': ('            x = 0;\n            z = (uint16_t)(z + M16(V(0x206fd928)));',
+        '            x = M16(V(0x206fd926));\n            z = (uint16_t)(z + M16(V(0x206fd928)));'),
+    'grid-floor-c90': ('                M16(g + 0xc90) = 0;\n                polygon_count();',
+        '                polygon_count();'),
+    'grid-slot-height': ('            M16(slot + 0xe) = M16(p);\n            height = M16(p + 2);\n            M16(slot + 0xc) = height;\n            p += 4;\n            transform_to((point_words){x + M16(V(0x206f91ef)), height, z + M16(V(0x206f91f1))}, slot);\n',
+        '            M16(slot + 0xe) = M16(p);\n            height = M16(p + 2);\n            p += 4;\n            transform_to((point_words){x + M16(V(0x206f91ef)), height, z + M16(V(0x206f91f1))}, slot);\n'),
+    'tile-copy-slot': ('            for (i = 0; i < 12; i++)\n                M8(out + i) = M8(slot + i);',
+        '            for (i = 0; i < 8; i++)\n                M8(out + i) = M8(slot + i);'),
+    'tile-count-after': ('    if (vertices < M16(V(0x206fdc1a)))',
+        '    if ((uint32_t)(uint16_t)(M16(V(0x206fd922)) + 1) * (uint16_t)(M16(V(0x206fd924)) + 1) < M16(V(0x206fdc1a)))'),
+    'tile-restart': ('    polygon_restart();\n    indexed_flat_first(0);',
+        '    indexed_flat_first(0);'),
+    'tile-index-width': ('((uint32_t)(int32_t)(int16_t)index << 4) + M32(V(0x206fdc16))',
+        '(uint32_t)(int32_t)(int16_t)(uint16_t)(index << 4) + M32(V(0x206fdc16))'),
+    'grid-index-width': ('    corner = (uint32_t)(int32_t)(int16_t)(uint16_t)(M16(V(0x206fd93a)) << 4) + M32(V(0x206f912a));',
+        '    corner = ((uint32_t)(int32_t)(int16_t)M16(V(0x206fd93a)) << 4) + M32(V(0x206f912a));'),
+    'tile-cell-index-width': ('    base = (uint32_t)(int32_t)(int16_t)(uint16_t)(M16(V(0x206fd93a)) << 4) + M32(V(0x206fdc16));',
+        '    base = (uint32_t)(uint16_t)(M16(V(0x206fd93a)) << 4) + M32(V(0x206fdc16));'),   # the word loses its sign
+}
+G2R1_BASELINE_EDITS = {
+    'grid-walk-order-rows': G2R1_CANDIDATE_EDITS['grid-walk-order-rows'],
+    'grid-walk-order-cols': ('        for (c2 = (int16_t)M16(V(0x206fdbfe)); c2 < (int16_t)M16(V(0x206fd91a)); c2++) \\\n            CELL((uint16_t)c2, (row))                                         \\\n        for (c2 = (int16_t)M16(V(0x206fdc00)); c2 > (int16_t)M16(V(0x206fd91a)); c2--) \\\n            CELL((uint16_t)c2, (row))                                         \\\n',
+        '        for (c2 = (int16_t)M16(V(0x206fdc00)); c2 > (int16_t)M16(V(0x206fd91a)); c2--) \\\n            CELL((uint16_t)c2, (row))                                         \\\n        for (c2 = (int16_t)M16(V(0x206fdbfe)); c2 < (int16_t)M16(V(0x206fd91a)); c2++) \\\n            CELL((uint16_t)c2, (row))                                         \\\n'),
+    'grid-walk-clamp-count': ('            SET_AX(M16(V(top)));                                              \\\n',
+        '            SET_AX(M16(V(top)) + 1);                                          \\\n'),
+    'grid-walk-restore': G2R1_CANDIDATE_EDITS['grid-walk-restore'],
+    'grid-walk-divide': ('    SET_DX((int16_t)AX < 0 ? 0xffff : 0);\n    idiv16(M16(V(0x206fd926)));',
+        '    SET_DX(0);\n    idiv16(M16(V(0x206fd926)));'),
+    'grid-walk-callback': ('      SET_BX(b_); SET_CX(c_); routine(',
+        '      SET_BX(b_ + 1); SET_CX(c_); routine('),
+    'grid-odd-sign': ('        if (!grid_facing())\n            grid_triangle();\n        k0',
+        '        if (grid_facing())\n            grid_triangle();\n        k0'),
+    'grid-even-sign': G2R1_CANDIDATE_EDITS['grid-even-sign'],
+    'grid-restore': G2R1_CANDIDATE_EDITS['grid-restore'],
+    'grid-uv-swap': G2R1_CANDIDATE_EDITS['grid-uv-swap'],
+    'grid-skip-sign': ('        eax = (uint32_t)(int32_t)(int16_t)AX;\n        esi += eax;',
+        '        eax = AX;\n        esi += eax;'),
+    'grid-loop-reset': G2R1_CANDIDATE_EDITS['grid-loop-reset'],
+    'grid-floor-c90': ('                M16(edi + 0xc90) = 0;\n                polygon_count();',
+        '                polygon_count();'),
+    'grid-slot-height': ('            M16(edi + 0xe) = M16(esi);\n            SET_BX(M16(esi + 2));\n            M16(edi + 0xc) = BX;\n            esi += 4;\n            {\n                uint32_t s = esi;\n\n                SET_AX(x + M16(V(0x206f91ef)));\n                SET_DX(z + M16(V(0x206f91f1)));\n                point_from_words();\n                esi = s;\n            }\n',
+        '            M16(edi + 0xe) = M16(esi);\n            SET_BX(M16(esi + 2));\n            esi += 4;\n            {\n                uint32_t s = esi;\n\n                SET_AX(x + M16(V(0x206f91ef)));\n                SET_DX(z + M16(V(0x206f91f1)));\n                point_from_words();\n                esi = s;\n            }\n'),
+    'tile-copy-slot': ('            for (i = 0; i < 12; i++)\n                M8(edi + i) = M8(esi + i);',
+        '            for (i = 0; i < 8; i++)\n                M8(edi + i) = M8(esi + i);'),
+    'tile-count-after': ('    if (AX < M16(V(0x206fdc1a)))',
+        '    if (p < M16(V(0x206fdc1a)))'),
+    'tile-restart': ('    polygon_restart();\n    eax = 0;\n    table_first();',
+        '    eax = 0;\n    table_first();'),
+    'tile-index-width': ('    eax = (uint32_t)(int32_t)(int16_t)index << 4;\n    eax += M32(V(0x206fdc16));',
+        '    eax = (uint32_t)(int32_t)(int16_t)(uint16_t)(index << 4);\n    eax += M32(V(0x206fdc16));'),
+    'grid-index-width': ('    corner = (uint32_t)(int32_t)(int16_t)AX + M32(V(0x206f912a));',
+        '    corner = ((uint32_t)(int32_t)(int16_t)M16(V(0x206fd93a)) << 4) + M32(V(0x206f912a));'),
+    'tile-cell-index-width': G2R1_CANDIDATE_EDITS['tile-cell-index-width'],
+}
+G2R1_ROWS = [
+    ('grid-walk-order-rows', "L", r"walk-\S+ walk \d+ lecx:"),
+    ('grid-walk-order-cols', "L", r"walk-\S+ walk \d+ lebx:"),
+    ('grid-walk-clamp-count', "L", r"walk-\S+ walk \d+ l(?:ebx|ecx):"),
+    ('grid-walk-restore', "L", r"walk-\S+ end \d+ wimage:"),
+    ('grid-walk-divide', "L", r"walk-before walk \d+ l(?:ebx|ecx):"),
+    ('grid-walk-callback', "L", r"walk-\S+ walk \d+ lebx:"),
+    ('grid-odd-sign', "L", r"(?:grid|floor|facing|eye)-\S+ end \d+ (?:draws|drawn):"),
+    ('grid-even-sign', "L", r"(?:grid|floor|facing|eye)-\S+ end \d+ (?:draws|drawn):"),
+    ('grid-restore', "L", r"(?:grid|floor|facing|eye)-\S+ end \d+ (?:wimage|wglobal|draws|drawn):"),
+    ('grid-uv-swap', "L", r"(?:grid|floor|facing|eye)-\S+ end \d+ (?:draws|drawn):"),
+    ('grid-skip-sign', "L", r"skip-2000 e93dc \d+ lesi:"),
+    ('grid-loop-reset', "L", r"loop-dz-0 e948e \d+ l(?:eax|esi|edi):"),
+    ('grid-floor-c90', "L", r"floor-\S+ end \d+ (?:draws|drawn|wglobal):"),
+    ('grid-slot-height', "L", r"grid-\S+ end \d+ (?:block|draws|drawn|wglobal|wimage):"),
+    ('tile-copy-slot', "L", r"(?:tile|detail)-\S+ end \d+ block:"),
+    ('tile-count-after', "L", r"count-wrap end \d+ wimage:"),
+    ('tile-restart', "L", r"tile-flat-\S+ end \d+ (?:draws|drawn|wglobal):"),
+    ('tile-index-width', "L", r"vertex-800 ea3b4 \d+ leax:"),
+    ('grid-index-width', "L", r"cell-\S+-800 e9(?:573|674) \d+ leax:"),
+    ('tile-cell-index-width', "L", r"tcell-\S+-800 e(?:9f0c|a067) \d+ leax:"),
+]
+# the inherited tile rows whose anchors the typed code moved (scored as before)
+G2R1_INHERITED_EDITS = {
+    'tile-height-edge': ('    else if (row == 0)\n        bit = 0x04;',
+        '    else if (row == 0)\n        bit = 0x40;'),
+    'tile-height-add': ('(uint8_t)(p + (p >> 8))',
+        '(uint8_t)(p ^ (p >> 8))'),
+    'tile-step': ('        M32(V(0x206fd940)) = fs98_div32(0, 0xff0000, M16(V(0x206fd922)), NULL);',
+        '        M32(V(0x206fd940)) = fs98_div32(0, 0xff0000, M16(V(0x206fd922)), NULL) + 1;'),
+    'tile-floor-height': ('            (int16_t)M16(g + 0xce2) <= (int16_t)M16(V(0x206fdbfa))) {',
+        '            (int16_t)M16(g + 0xce2) < (int16_t)M16(V(0x206fdbfa))) {'),
+    'tile-vertex-word': ('M16(out + 0xe) = (uint16_t)((p >> 16) + M16(V(0x206fdc14)));',
+        'M16(out + 0xe) = (uint16_t)((p >> 16) + M16(V(0x206fdc12)));'),
+    'tile-facing-sign': ('    return (int32_t)(sum >> 32) < 0;\n}\n\n/* A textured triangle',
+        '    return (int32_t)(sum >> 32) <= 0;\n}\n\n/* A textured triangle'),
+    'tile-first-word': ('    if (first)\n        M16(V(0x206f921b)) = word;\n    if (M16(V(0x206fdc31)) == 0)',
+        '    if (first)\n        M16(V(0x206f921b)) = word ^ 1;\n    if (M16(V(0x206fdc31)) == 0)'),
+    'tile-ret': ('    M32(V(0x206fd968)) = ret;\n    observe_textured(TEXTURED_TILE_RETURN, 0, 0);\n    fast_triangle(0, vertices);',
+        '    M32(V(0x206fd968)) = ret + 1;\n    observe_textured(TEXTURED_TILE_RETURN, 0, 0);\n    fast_triangle(0, vertices);'),
+    'tile-diag': (' ^ sar16(M16(V(0x206fdc10)), shift);',
+        ';'),
+    'tile-whole-one': ('        mask = rows == 0 ? 0xf0 : 0xf3;',
+        '        mask = rows == 0 ? 0xf0 : 0xfc;'),
+    'tile-fit': ('    if (vertices < M16(V(0x206fdc1a)))\n        tile_grid();',
+        '    if (vertices <= M16(V(0x206fdc1a)))\n        tile_grid();'),
+    'tile-flat-colour': ('(0x6900 | M16(V(0x206fdc14)) >> 8)',
+        '(0x6800 | M16(V(0x206fdc14)) >> 8)'),
+    'tile-cell-eye': ('                M16(g + 0x832) = 2;\n        }\n    }\n}',
+        '                M16(g + 0x832) = 3;\n        }\n    }\n}'),
+}
+POSITION_D = frozenset(name for name, lane, _ in POSITION_ROWS + G2O_ROWS + G2P_ROWS + G2Q1_ROWS + G2Q2_ROWS + G2R1_ROWS if lane == "D")
+POSITION_WITNESS = {name: witness for name, _, witness in POSITION_ROWS + G2O_ROWS + G2P_ROWS + G2Q1_ROWS + G2Q2_ROWS + G2R1_ROWS}
 
 
 def position_entries(source_text, lane="D"):
-    """The g2n, g2o, g2p, g2q1 and g2q2 rows of one lane for this source's form (D: scored here, plus rel-alt-early)."""
+    """The g2n, g2o, g2p, g2q1, g2q2 and g2r1 rows of one lane for this source's form (D: scored here, plus rel-alt-early)."""
     typed = POSITION_TYPED in source_text
     edits = POSITION_CANDIDATE_EDITS if typed else POSITION_BASELINE_EDITS
     names = [name for name, row_lane, _ in POSITION_ROWS if row_lane == lane]
@@ -2608,6 +2738,8 @@ def position_entries(source_text, lane="D"):
     rows.update((name, (name, *g2q1[name])) for name, row_lane, _ in G2Q1_ROWS if row_lane == lane)
     g2q2 = G2Q2_CANDIDATE_EDITS if G2Q2_TYPED in source_text else G2Q2_BASELINE_EDITS
     rows.update((name, (name, *g2q2[name])) for name, row_lane, _ in G2Q2_ROWS if row_lane == lane and name in g2q2)
+    g2r1 = G2R1_CANDIDATE_EDITS if G2R1_TYPED in source_text else G2R1_BASELINE_EDITS
+    rows.update((name, (name, *g2r1[name])) for name, row_lane, _ in G2R1_ROWS if row_lane == lane)
     return rows
 
 
@@ -2652,6 +2784,8 @@ def entries_for_source(source_text, broad=False):
     available.update(position_entries(source_text))
     if G2Q2_TYPED in source_text:   # the inherited building rows, re-anchored on the typed code; reasons kept
         available.update((entry[0], (entry[0], *G2Q2_CANDIDATE_EDITS[entry[0]], *entry[3:])) for entry in BREAKS if entry[0].startswith("bld-"))
+    if G2R1_TYPED in source_text:
+        available.update((entry[0], (entry[0], *G2R1_INHERITED_EDITS[entry[0]], *entry[3:])) for entry in BREAKS if entry[0] in G2R1_INHERITED_EDITS)
     return [entry for name, entry in available.items()
             if all(observer in source_text for observer in ENTRY_OBSERVERS.get(name, ()))
             and (name != "ground-count-word" or "_g3dtfb" in source_text)

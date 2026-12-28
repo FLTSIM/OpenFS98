@@ -2,9 +2,9 @@
 title: "Story 1.9, slice g2r1: G3D's grid and tile drawing pass typed values"
 type: 'refactor'
 created: '2026-12-21'
-status: 'ready-for-dev'
+status: 'done'
 route: 'dispatch'
-baseline_commit: ''   # main, once 1.9g2q2 is committed
+baseline_commit: '7229fc1'   # with 1.9g2q2's patch
 review_loop_iteration: 1
 context: []
 ---
@@ -62,6 +62,8 @@ context: []
 
 **Decided (2026-12-21, user):** approved at Checkpoint 1. Ask First 1: delete the five helpers, after a fresh search for callers.
 
+**Decided (2026-12-26, user):** `g3ddiff.c`'s seed window starts at RVA 0x16000 (`SEED_IMAGE_RVA` 0x16000, `SEED_IMAGE_SPAN` 0x2a000), because this slice's `.data` lies at 0x1f000. The documented counts that move with it take their measured new values.
+
 </frozen-after-approval>
 
 ## Code Map
@@ -79,13 +81,13 @@ Line numbers are from the uncommitted g2o tree; later slices move them. Recheck 
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] Worktree from main after 1.9g2q2; re-derive line numbers, pins, totals and the identity reference.
-- [ ] Reach first: count executions and branches of 0x15 and the tile drawing by producer, cell parity and grid or flat at N=20000, before any row is written.
-- [ ] `src/g3d/g3d.c` -- the conversions, then a paired N=200 checkpoint.
-- [ ] `docs/retail-bugs.md` and the source -- register hazards (a), (b) and (c) as "kept", one id each, and mark the code `RETAIL BUG (kept)` at `e93c2`, the vertex loop at `e948e` and `ea682`. The next free ids are G3D-25 to G3D-27 if g2q1 takes G3D-24.
-- [ ] `g3d_position_suite.inc` -- new kinds, traps and vectors; freeze the inventory with its negative controls; keep the vector and trap-name guards.
-- [ ] `tools/g3d_breaks.py`, `check_break_verdicts.py`, `break_selection_snapshot.json` -- two-tree forms for the 16 rows and about 18 new rows (trace §F), one for each hazard and one for each index rule among them.
-- [ ] Queue and helpers; `docs/modules/g3d.md`, `docs/tools.md`, `deferred-work.md`.
+- [x] Worktree from main after 1.9g2q2; re-derive line numbers, pins, totals and the identity reference.
+- [x] Reach first: count executions and branches of 0x15 and the tile drawing by producer, cell parity and grid or flat at N=20000, before any row is written.
+- [x] `src/g3d/g3d.c` -- the conversions, then a paired N=200 checkpoint.
+- [x] `docs/retail-bugs.md` and the source -- register hazards (a), (b) and (c) as "kept", one id each, and mark the code `RETAIL BUG (kept)` at `e93c2`, the vertex loop at `e948e` and `ea682`. The next free ids are G3D-25 to G3D-27 if g2q1 takes G3D-24.
+- [x] `g3d_position_suite.inc` -- new kinds, traps and vectors; freeze the inventory with its negative controls; keep the vector and trap-name guards.
+- [x] `tools/g3d_breaks.py`, `check_break_verdicts.py`, `break_selection_snapshot.json` -- two-tree forms for the 16 rows and about 18 new rows (trace §F), one for each hazard and one for each index rule among them.
+- [x] Queue and helpers; `docs/modules/g3d.md`, `docs/tools.md`, `deferred-work.md`.
 
 **Acceptance Criteria:**
 - **Checkpoint and walk:** Given both trees, when they run paired at N=200 and then N=20000 (observed x87, plain x87, mesh-C), then there are 0 differences and both footers equal 1.9g2q2's final counts.
@@ -120,3 +122,14 @@ Line numbers are from the uncommitted g2o tree; later slices move them. Recheck 
 **Commands:**
 - `python3 -B tools/check_break_verdicts.py`, `check_break_selectors.py`, `check_raw_dumps.py`, `check_retail_bugs.py`, `git diff --check` -- expected: pass
 - the full queue -- expected: PASS with a verified seal, timing reported against 1.9g2q2's
+
+The full queue passed on 2026-12-27: `/media/steve/Data/openfs98/p19g2r1/run.NhBdH6`, `queue.done` -> `acceptance.sha256` = `07313b5adf400d771b8a8554173971e0efb8b3ddc79c8bc5f1fe16f73b8b60a7` (5,508 files). It tests 1.9g2q2 and this slice together, against 1.9g2q1.
+
+- **Totals:** baseline matrix 166/167 + position rows 152/152 = 318/319; candidate 166/167 + 153/153 = 319/320. The sole miss is the known `plane-facet-skip`.
+- **Companion lane:** 44,910 keys, 0 differences; 1.9g2q1's keys are unchanged. Self-test: 174 traps, 17,325 controls caught. Poison changed nothing.
+- **Walk:** N=20000 with observed x87, plain x87 and mesh-C, 0 differ. The totals moved only with the seed range decided above (`docs/tools.md`).
+- **Flights:** all per tree and mode. With sound, ANTILLES (all four), STKITTS (candidate, both modes; baseline, all ours), WAIKIKI (candidate, G3D only), EFIS1 and NASDA (baseline, all ours) and OAHUTOUR (candidate, all ours) were nondeterministic or differed; without it they matched. This covers 1.9g2q2's flights, which its quick queue left out.
+- **Reuse:** T1, T3, T5 and T8 came from 1.9g2q1's run; T6 and T9 ran fresh.
+- **Time:** 17:32 from preparation to verdict, on a machine shared with other work.
+- **Known, not from this slice:** `grid_cells` re-reads `206fd91c` at each cell of the eye's row, where the CD holds it in CX (`deferred-work.md`).
+- **Landing:** tested on 7272b5a plus g2o to g2q2, merged onto bfb5219. `src/g3d`, the lane, the walk and the rows equal the tested files; only `docs/` and `tools/check_break_verdicts.py` needed merging.

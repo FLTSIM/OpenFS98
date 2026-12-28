@@ -157,10 +157,11 @@ The mixed probe separately checks actual service and callback frames.
 See [open differences](../open-differences.md) for the accepted layouts.
 
 For random register seeds, `g3ddiff` excludes rebuilt module RVAs
-`[0x20000, 0x40000)` on both walks. The mesh-C ImportTable moved from
+`[0x16000, 0x40000)` on both walks (`[0x20000, 0x40000)` until 1.9g2r1, whose
+plain module has its data at `0x1f000`). The mesh-C ImportTable moved from
 `0x24020` to `0x23020`. Rejecting just the actual image changed which
-draw seeded EBP in scenario 1169, even on the CD walk. The fixed two
-64 KiB granules keep retries independent of that move. Pinned runs
+draw seeded EBP in scenario 1169, even on the CD walk. The fixed range
+keeps retries independent of that move. Pinned runs
 require the image to fit, and ordinary runs still reject real image
 pointers. See `~/openfs98-verify/p19g2l/round6/first.log` and
 `run.3T9JWP/private-{baseline,candidate}/compare.tsv`.
@@ -1428,3 +1429,27 @@ against ours (Story 3.1b). Functions not listed have the same instructions. The 
 
 Only in `tools/delta_446.tsv`: 1 rows of the export and import tables, 12 artefacts of the matching tools.
 <!-- delta-446 end -->
+
+### Ground grids and the drawing of ground tiles (Story 1.9g2r1)
+
+Opcode `0x15` and the tile drawing pass typed values instead of register-model
+globals. `op_grid` keeps only the program counter in `esi`.
+
+| CD | Ours | Form |
+| --- | --- | --- |
+| `206e8d73` | `grid_cells` | `void grid_cells(uint32_t routine_at)` |
+| `206e9706`, `206e9796` | `grid_facing`, `grid_triangle` | the three corners' addresses |
+| `206e960a`, `206e9508` | `grid_cell_eye`, `grid_cell` | `void grid_cell(uint16_t col, uint16_t row)` |
+| `206e9e2f` | `tile_cell` | `void tile_cell(uint16_t col, uint16_t row)` |
+| `206ea4fd` | `tile_corner_height` | returns the height |
+| `206e99e2`, `ea3aa`/`ea456`, `ea4d3`, `ea1b4`.. | `tile_grid`, `tile_vertex`, `tile_triangle_close`, `tile_triangle` | locals |
+| `206ea5a6`, `ea7a1`, `ea6cb` | `tile_texture_grid`, `tile_whole`, `tile_flat` | locals |
+| `206e8af7`, `206e1a02` | `surface_colour`, `polygon_restart` | typed |
+
+The walk calls `grid_cell` and `tile_cell` directly for `206e9508` and
+`206e9e2f`. For every other address (the scatter cell `206eb17d`) the one
+adapter, `cell_callback`, puts the column in BX and the row in CX and calls
+`routine()`. The five helpers that lost their last caller (`table_first`,
+`table_next`, `point_from_words`, `div32`, `idiv16`) are gone.
+
+Kept on purpose: G3D-25, G3D-26 and G3D-27.

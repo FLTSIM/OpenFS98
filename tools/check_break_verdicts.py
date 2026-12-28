@@ -804,6 +804,9 @@ CHANGED_FUNCTIONS['tools/g3d_breaks.py'] += ('transform_entries',)  # where rota
 # Story 1.9g2q2: the building rows in the companion lane, both forms but for bld-template-edi (the baseline has that fault), and
 # entries_for_source re-anchoring BREAKS' 17 bld- rows on the typed code; no inherited verdict changed.
 ADDED['tools/g3d_breaks.py'] += ('G2Q2_TYPED', '_G2Q2_SHARED', 'G2Q2_CANDIDATE_EDITS', 'G2Q2_BASELINE_EDITS', 'G2Q2_ROWS')
+# Story 1.9g2r1: the walk, grid and tile rows in the companion lane, both forms, and entries_for_source re-anchoring 13 inherited
+# tile rows on the typed code; no inherited verdict changed.
+ADDED['tools/g3d_breaks.py'] += ('G2R1_TYPED', 'G2R1_CANDIDATE_EDITS', 'G2R1_BASELINE_EDITS', 'G2R1_ROWS', 'G2R1_INHERITED_EDITS')
 CHANGED_ENTRIES = {'tools/g3d_breaks.py': {'SURFACE_WITNESSES': ('facet-gate-word',)},
                    # Story 1.9h2b2: callback-edx-result without CONTROLS_EDX=1, and the new axis-reset-edx row's witness
                    'tools/controls_breaks.py': {'WITNESS': ('callback-edx-result', 'axis-reset-edx')},

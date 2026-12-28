@@ -18,7 +18,9 @@ enum position_kind {
     /* g2q1: the strips and the sized lights, a program of their opcodes one handler at a time; edge_lights by itself */
     POS_STRIP, POS_EDGE,
     /* g2q2: 0x49 run to its end (POS_BUILD stops at its call), and a scattered building's stub */
-    POS_BUILDING, POS_SCATTERED
+    POS_BUILDING, POS_SCATTERED,
+    /* g2r1: the cell walk, 0x15, a ground tile, and one grid or tile cell */
+    POS_WALK, POS_GRID, POS_GTILE, POS_CELL
 };
 
 /* What a g2p vector's nested program does. */
@@ -79,6 +81,14 @@ struct position_building {
     uint32_t entry, target;          /* POS_SCATTERED: the stub; what replaces 0x49's entry of 0x206fdb9c, 1 the recorder */
 };
 
+/* The g2r1 kinds' inputs beside the strips' GLOBAL and view. */
+struct position_grid {
+    uint16_t cols, rows, dx, dz, x0, z0, range;     /* 0x206fd922.., the origin, 0x206fd92a and 92c */
+    uint16_t height, map, textured, capacity, origin[2], cell[2], arrivals;
+    uint32_t size[2];                /* the tile's: 0x206fdc1f and fdc23 as dwords */
+    uint8_t edges, shift, nest, flat, tile;
+};
+
 struct position_vector {
     char name[40];
     uint8_t kind;
@@ -93,6 +103,7 @@ struct position_vector {
     struct position_turned turned;   /* g2p kinds only */
     struct position_strip strip;     /* g2q1 and g2q2 kinds only */
     struct position_building building;   /* g2q2 kinds only */
+    struct position_grid grid;       /* g2r1 kinds only */
 };
 
 /* the range-boundary vectors' geometry and measured distance word (see their comment) */
@@ -102,7 +113,7 @@ struct position_vector {
 #define CHECK_D4D 0x0123u   /* G+d4d for CHECK_LAT: CHECK_LAT >> 16 */
 
 #define POS_ME(x) ((x) & 0xffffffffffffull)
-#define POSITION_MAX_VECTORS 800   /* g2n's 97, g2o's 36, g2p's 191, g2q1's and g2q2's; position_add() refuses to overflow */
+#define POSITION_MAX_VECTORS 1300  /* g2n's 97, g2o's 36, g2p's 191, the later slices'; position_add() refuses to overflow */
 static struct position_vector position_vectors[POSITION_MAX_VECTORS];
 static unsigned position_count;
 
@@ -355,6 +366,11 @@ static void position_build_round1(void)
 
 #include "g3d_position_strips.inc"
 #include "g3d_position_buildings.inc"
+static void position_build_grids(void);
+static void position_setup_grid(const struct position_vector *v);
+static void position_grid_state(void);
+static int position_grid_stops(uint32_t at);
+void position_walk(void);
 
 static void position_build_vectors(void)
 {
@@ -753,6 +769,7 @@ static void position_build_vectors(void)
     position_build_round1();
     position_build_strips();
     position_build_buildings();
+    position_build_grids();
 }
 
 #define POSITION_TRAP(address) {address, 0, 0, 0, 0}
@@ -823,6 +840,10 @@ static struct flat_trap position_traps[] = {
     POSITION_TRAP(0x206f6290), POSITION_TRAP(0x206f6b00), POSITION_TRAP(0x206f5a0c), POSITION_TRAP(0x206f5a11),
     POSITION_TRAP(0x206f626c), POSITION_TRAP(0x206f6271), POSITION_TRAP(0x206f6adc), POSITION_TRAP(0x206f6ae1),
     POSITION_TRAP(0x206f7930), POSITION_TRAP(0x206f7935),
+    /* g2r1: the skip, the vertex loop, the tile's count, and the cells' and vertices' addresses before they are read */
+    POSITION_TRAP(0x206e93dc), POSITION_TRAP(0x206e948e), POSITION_TRAP(0x206ea68c), POSITION_TRAP(0x206e9573),
+    POSITION_TRAP(0x206e9674), POSITION_TRAP(0x206e9f0c), POSITION_TRAP(0x206ea067), POSITION_TRAP(0x206ea3b4),
+    POSITION_TRAP(0x206ea460),
     /* UTIL +0x2c, +0x48, +0x4c entries, filled in at setup: keyed by the CD call site their arguments name */
     POSITION_TRAP(0), POSITION_TRAP(0), POSITION_TRAP(0),
     /* UTIL +0x40 and WINDOW +0x2c, for the g2p kinds */
@@ -889,6 +910,10 @@ static const struct { uint32_t address; uint8_t dwords, words; } position_live[]
     {0x206f6290, 0, LIVE_OPERANDS | LIVE_I}, {0x206f6b00, 0, LIVE_OPERANDS | LIVE_I},
     {0x206f5a0c, LIVE_I, 0}, {0x206f5a11, 0, 0}, {0x206f626c, LIVE_I, 0}, {0x206f6271, 0, 0},
     {0x206f6adc, LIVE_I, 0}, {0x206f6ae1, 0, 0}, {0x206f7930, LIVE_I, 0}, {0x206f7935, 0, 0},
+    /* g2r1 */
+    {0x206e93dc, LIVE_S, 0}, {0x206e948e, LIVE_S | LIVE_I, LIVE_A | LIVE_D}, {0x206ea68c, 0, LIVE_A},
+    {0x206e9573, LIVE_A, 0}, {0x206e9674, LIVE_A, 0}, {0x206e9f0c, LIVE_A, 0}, {0x206ea067, LIVE_A, 0},
+    {0x206ea3b4, LIVE_A, 0}, {0x206ea460, LIVE_A, 0},
 };
 
 static const struct position_vector *position_vector;
@@ -1145,7 +1170,9 @@ static void position_record_live(const char *trap, const uint32_t r[7], uint32_t
     position_bytes("g2fc", position_g + 0x2fc, 0x20);
     position_bytes("gd4c", position_g + 0xd4c, 4);
     position_bytes("g5b0", position_g + 0x5b0, 0x18);
-    if (position_vector && position_vector->kind >= POS_BUILDING) {
+    if (position_vector && position_vector->kind >= POS_WALK) {
+        position_grid_state();
+    } else if (position_vector && position_vector->kind >= POS_BUILDING) {
         position_building_state();
     } else if (position_vector && position_vector->kind >= POS_STRIP) {
         position_strip_state();
@@ -1291,7 +1318,7 @@ static void position_model_event(uint32_t at, uint32_t a, uint32_t c, uint32_t d
 static void position_turned_event(uint32_t at, uint32_t valid, const uint32_t r[7])
 {
     position_event(at, r, 0, position_cw(), NULL, valid & 0x7f);
-    if (position_vector->strip.stop == at) {
+    if (position_grid_stops(at)) {
         position_stopped = 1;
         fault_land();
     }
@@ -1389,7 +1416,7 @@ static LONG WINAPI position_breakpoint(EXCEPTION_POINTERS *exception)
 
             position_event(at, r, c->Esp, (uint16_t)c->FloatSave.ControlWord,
                            at == 0x206e69bf ? (const uint8_t *)c->FloatSave.RegisterArea : NULL, 0);
-            if ((at == 0x206e99db && position_vector->kind == POS_BUILD) || position_vector->strip.stop == at) {
+            if ((at == 0x206e99db && position_vector->kind == POS_BUILD) || position_grid_stops(at)) {
                 position_stopped = 1;
                 c->Eip = (DWORD)(uintptr_t)fault_land;
                 c->Esp = saved_esp - 64;
@@ -1651,6 +1678,8 @@ static void position_setup_building(const struct position_vector *v)
         w32(image + 0x4b9c + 4 * (v->strip.words[1] & 0x8000 ? v->strip.words[1] & 3 : v->strip.words[1] >> 3 & 3), t->target == 1 ? (uint32_t)(uintptr_t)position_recorder : t->target);
 }
 
+#include "g3d_position_grids.inc"
+
 /* The handler of the instruction at the counter. */
 static uint32_t position_strip_handler(void)
 {
@@ -1714,7 +1743,9 @@ static void position_setup(const struct position_vector *v)
     if (v->k != 0)
         memcpy(image + 0x48c0, &v->k, 8);
     if (v->kind >= POS_STRIP) {
-        if (v->kind >= POS_BUILDING)
+        if (v->kind >= POS_WALK)
+            position_setup_grid(v);
+        else if (v->kind >= POS_BUILDING)
             position_setup_building(v);
         else
             position_setup_strip(v);
@@ -1883,6 +1914,7 @@ static const uint32_t position_cd[] = {
     [POS_SHADOW] = 0x206e723f, [POS_OWN_SHADOW] = 0x206e8bda, [POS_OBJECT_SHADOW] = 0x206e747f,
     [POS_SHADOW_RUN] = 0x206e87d1, [POS_GROUND] = 0x206e7047,
     [POS_STRIP] = 0, [POS_EDGE] = 0x206f4f06, [POS_BUILDING] = 0x206e997d, [POS_SCATTERED] = 0,
+    [POS_WALK] = 0x206e8d73, [POS_GRID] = 0x206e90c1, [POS_GTILE] = 0x206ea5a6, [POS_CELL] = 0,
 };
 
 /* Poisoned high halves for every register a routine may leave (0x49 is called with them). */
@@ -1945,6 +1977,14 @@ static void position_call(const struct position_vector *v, unsigned call)
     if (v->kind == POS_EDGE)
         regs_in[0] = 0xa1a10000u | v->strip.words[0], regs_in[1] = 0xb2b20000u | v->strip.words[1],
         regs_in[2] = 0xc3c30000u | v->strip.words[2];
+    if (v->kind == POS_WALK)
+        regs_in[0] = (uint32_t)(uintptr_t)position_walk;
+    if (v->kind == POS_CELL) {
+        call_target = v->grid.tile ? 0x206e9e2f : 0x206e9508;
+        regs_in[0] = v->grid.tile;
+        regs_in[1] = 0xb2b20000u | v->grid.cell[0], regs_in[2] = 0xc3c30000u | v->grid.cell[1];
+    }
+    position_arrivals = 0;
     position_stopped = 0;
     faulted = 0;
     in_g3d = 1;
@@ -1957,7 +1997,8 @@ static void position_call(const struct position_vector *v, unsigned call)
                 *position_modeled[i] = regs_in[i];
             if (v->kind == POS_BOX || v->kind == POS_TBOX || v->kind == POS_BUILD ||
                 v->kind == POS_SCALE || v->kind == POS_CHECK || v->kind == POS_AGAIN ||
-                (v->kind >= POS_TURNED_CALL && v->kind != POS_GROUND && v->kind != POS_EDGE))
+                (v->kind >= POS_TURNED_CALL && v->kind != POS_GROUND && v->kind != POS_EDGE &&
+                 v->kind != POS_WALK && v->kind != POS_GTILE && v->kind != POS_CELL))
                 lookup(call_target)();
             else if (call_ours(v->kind, regs_in[0]) != 0 && v->kind >= POS_TURNED_CALL)
                 position_uncalled = 1;     /* a kind the observed build does not know: never a silent no-op */

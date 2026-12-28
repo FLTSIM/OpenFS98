@@ -33,6 +33,9 @@ static void position_setup_grid(const struct position_vector *v)
             exit(3);
         }
         position_grid_block = memory + 0x10000 + position_placement * 0x100;
+#if defined(G3D_POSITION_NEGATIVE) && G3D_POSITION_NEGATIVE == 4   /* the point table too: a tile's scatter records it */
+        position_grid_block = memory + 0x10000;
+#endif
     }
     block = position_grid_block;
     memset(block - 0x10000, 0, 0x2ff00);
@@ -64,6 +67,7 @@ static void position_setup_grid(const struct position_vector *v)
     }
     case POS_GTILE:
     case POS_CELL:
+    case POS_OPTILE:
         w16(image + 0x4c1f, (uint16_t)t->size[0]), w16(image + 0x4c21, (uint16_t)(t->size[0] >> 16));
         w16(image + 0x4c23, (uint16_t)t->size[1]), w16(image + 0x4c25, (uint16_t)(t->size[1] >> 16));
         w16(image + 0x4c31, t->textured);
@@ -91,11 +95,22 @@ static int position_grid_stops(uint32_t at)
 
 /* The state the walk, grid and tile routines write: whatever changed in the image and GLOBAL (the walk's saved words, the
  * cells' cells and the vertex copies among them), the point table or vertex block, and what HG2D was given. */
+/* g2r2: the texture's name and the two lit words modes 0x33 and 0x44 keep are pointers into a side's own image, so as the
+ * CD's addresses and not among the bytes */
+static void position_optile_name(void)
+{
+    if (position_vector->kind == POS_OPTILE)
+    {
+        position_pointer("pdc2d", 0x4c2d), position_pointer("pdce9", 0x4ce9), position_pointer("pdced", 0x4ced);
+    }
+}
+
 static void position_grid_state(void)
 {
     printf(" wimage=0");
     for (unsigned i = 0; i < IMAGE_SIZE; i++)
-        if (cur->image[i] != position_image_before[i] && i - 0x126 >= 4)
+        if (cur->image[i] != position_image_before[i] && i - 0x126 >= 4 &&
+            (position_vector->kind != POS_OPTILE || (i - 0x4c2d >= 4 && i - 0x4ce9 >= 8)))
             printf("%05x%02x", i, cur->image[i]);
     printf(" wglobal=0");
     for (unsigned i = 0; i < sizeof global; i++)
@@ -104,6 +119,7 @@ static void position_grid_state(void)
     position_pointer("p9126", 0x126);
     printf(" block=%08x", fnv(position_grid_block, 0x8000));
     printf(" draws=%08x drawn=%08x", cur->length, fnv((const uint8_t *)cur->transcript, cur->length));
+    position_optile_name();
 }
 
 /* A walk's cell: BX the column, CX the row.  With `nest`, the first cell starts another walk, on a 2 x 1 grid. */

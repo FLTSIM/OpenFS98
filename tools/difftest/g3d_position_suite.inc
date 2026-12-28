@@ -20,7 +20,8 @@ enum position_kind {
     /* g2q2: 0x49 run to its end (POS_BUILD stops at its call), and a scattered building's stub */
     POS_BUILDING, POS_SCATTERED,
     /* g2r1: the cell walk, 0x15, a ground tile, and one grid or tile cell */
-    POS_WALK, POS_GRID, POS_GTILE, POS_CELL
+    POS_WALK, POS_GRID, POS_GTILE, POS_CELL,
+    POS_OPTILE                   /* g2r2: a ground tile's opcode (0x3d), its mode and nested program */
 };
 
 /* What a g2p vector's nested program does. */
@@ -36,7 +37,8 @@ enum position_nested {
     NEST_DASHES,          /* g2q1: the strip's own dash program */
     NEST_MOVE,            /* g2q2: a callback that moves GLOBAL to a copy, whose drawing state is set */
     NEST_COPY,            /* g2q2: a callback that keeps EBX, ECX, EDX and EBP at GLOBAL's end */
-    NEST_BUILT_IN         /* g2q2: the building's own colours or template */
+    NEST_BUILT_IN,        /* g2q2: the building's own colours or template */
+    NEST_ORIGIN           /* g2r2: 0x8c to 0x206ea7d0, the texture's origin, then NEST_RECORD */
 };
 
 /* The g2p kinds' inputs. */
@@ -89,6 +91,13 @@ struct position_grid {
     uint8_t edges, shift, nest, flat, tile;
 };
 
+/* The g2r2 kind's inputs, beside the grids': the operand's eleven words and what op_tile reads besides. */
+struct position_optile {
+    uint16_t words[11], map917c, names, season, ground[2];
+    int32_t eye[3];                  /* world units */
+    uint8_t south, yaw, nest;
+};
+
 struct position_vector {
     char name[40];
     uint8_t kind;
@@ -103,6 +112,7 @@ struct position_vector {
     struct position_turned turned;   /* g2p kinds only */
     struct position_strip strip;     /* g2q1 and g2q2 kinds only */
     struct position_building building;   /* g2q2 kinds only */
+    struct position_optile op;           /* the g2r2 kind only */
     struct position_grid grid;       /* g2r1 kinds only */
 };
 
@@ -113,7 +123,7 @@ struct position_vector {
 #define CHECK_D4D 0x0123u   /* G+d4d for CHECK_LAT: CHECK_LAT >> 16 */
 
 #define POS_ME(x) ((x) & 0xffffffffffffull)
-#define POSITION_MAX_VECTORS 1300  /* g2n's 97, g2o's 36, g2p's 191, the later slices'; position_add() refuses to overflow */
+#define POSITION_MAX_VECTORS 1500  /* g2n's 97, g2o's 36, g2p's 191, the later slices'; position_add() refuses to overflow */
 static struct position_vector position_vectors[POSITION_MAX_VECTORS];
 static unsigned position_count;
 
@@ -367,6 +377,7 @@ static void position_build_round1(void)
 #include "g3d_position_strips.inc"
 #include "g3d_position_buildings.inc"
 static void position_build_grids(void);
+static void position_build_optiles(void);
 static void position_setup_grid(const struct position_vector *v);
 static void position_grid_state(void);
 static int position_grid_stops(uint32_t at);
@@ -770,6 +781,7 @@ static void position_build_vectors(void)
     position_build_strips();
     position_build_buildings();
     position_build_grids();
+    position_build_optiles();
 }
 
 #define POSITION_TRAP(address) {address, 0, 0, 0, 0}
@@ -844,6 +856,10 @@ static struct flat_trap position_traps[] = {
     POSITION_TRAP(0x206e93dc), POSITION_TRAP(0x206e948e), POSITION_TRAP(0x206ea68c), POSITION_TRAP(0x206e9573),
     POSITION_TRAP(0x206e9674), POSITION_TRAP(0x206e9f0c), POSITION_TRAP(0x206ea067), POSITION_TRAP(0x206ea3b4),
     POSITION_TRAP(0x206ea460),
+    /* g2r2: 0x3d after its operand, the texture's name, round each of the four nested runs, and the kind after the tile */
+    POSITION_TRAP(0x206ea98b), POSITION_TRAP(0x206ea9f1), POSITION_TRAP(0x206eaaff), POSITION_TRAP(0x206eab20),
+    POSITION_TRAP(0x206eab6f), POSITION_TRAP(0x206eab8c), POSITION_TRAP(0x206eabd2), POSITION_TRAP(0x206eabef),
+    POSITION_TRAP(0x206eadfb), POSITION_TRAP(0x206eae16), POSITION_TRAP(0x206eae82),
     /* UTIL +0x2c, +0x48, +0x4c entries, filled in at setup: keyed by the CD call site their arguments name */
     POSITION_TRAP(0), POSITION_TRAP(0), POSITION_TRAP(0),
     /* UTIL +0x40 and WINDOW +0x2c, for the g2p kinds */
@@ -914,6 +930,14 @@ static const struct { uint32_t address; uint8_t dwords, words; } position_live[]
     {0x206e93dc, LIVE_S, 0}, {0x206e948e, LIVE_S | LIVE_I, LIVE_A | LIVE_D}, {0x206ea68c, 0, LIVE_A},
     {0x206e9573, LIVE_A, 0}, {0x206e9674, LIVE_A, 0}, {0x206e9f0c, LIVE_A, 0}, {0x206ea067, LIVE_A, 0},
     {0x206ea3b4, LIVE_A, 0}, {0x206ea460, LIVE_A, 0},
+    /* g2r2: the name's address; the registers the four programs enter with (EDI the last corner tested, or GLOBAL);
+     * the kind (AL only) */
+    {0x206ea98b, 0, 0}, {0x206ea9f1, LIVE_A, 0},
+    {0x206eaaff, LIVE_B | LIVE_C | LIVE_D | LIVE_I | LIVE_P, 0}, {0x206eab20, 0, 0},
+    {0x206eab6f, LIVE_B | LIVE_C | LIVE_D | LIVE_I | LIVE_P, 0}, {0x206eab8c, 0, 0},
+    {0x206eabd2, LIVE_B | LIVE_C | LIVE_D | LIVE_I | LIVE_P, 0}, {0x206eabef, 0, 0},
+    {0x206eadfb, LIVE_B | LIVE_C | LIVE_D | LIVE_I | LIVE_P, 0}, {0x206eae16, 0, 0},
+    {0x206eae82, 0, LIVE_A},
 };
 
 static const struct position_vector *position_vector;
@@ -943,7 +967,7 @@ static int position_address(const char *trap, unsigned index, int live)
     };
 
     if (live && position_vector->kind >= POS_STRIP)
-        return index == 4 || index == 5;
+        return index == 4 || index == 5 || (index == 0 && !strcmp(trap, "ea9f1"));
     if (live)
         return index == 1 || index == 4 || index == 5 || (index == 0 && !strcmp(trap, "ef162"));
     for (unsigned i = 0; i < sizeof inherited / sizeof *inherited; i++)
@@ -1465,6 +1489,11 @@ static void position_nested_program(uint8_t *at, uint8_t nested)
         w16(at + 0x16, 0x22);
         position_nested_program(at + 0x80, NEST_RECORD);
         break;
+    case NEST_ORIGIN:
+        w16(at, 0x8c);
+        w32(at + 2, 0x206ea7d0);
+        position_nested_program(at + 6, NEST_RECORD);
+        break;
     case NEST_COFACTORS:
         w16(at, 0x8c);
         w32(at + 2, 0x206eb5dc);
@@ -1679,6 +1708,7 @@ static void position_setup_building(const struct position_vector *v)
 }
 
 #include "g3d_position_grids.inc"
+#include "g3d_position_tiles.inc"
 
 /* The handler of the instruction at the counter. */
 static uint32_t position_strip_handler(void)
@@ -1749,6 +1779,8 @@ static void position_setup(const struct position_vector *v)
             position_setup_building(v);
         else
             position_setup_strip(v);
+        if (v->kind == POS_OPTILE)
+            position_setup_optile(v);
         position_move_global(v->strip.moved);
         memcpy(position_image_before, image, IMAGE_SIZE);
         memcpy(position_global_before, position_g, sizeof global);
@@ -1915,6 +1947,7 @@ static const uint32_t position_cd[] = {
     [POS_SHADOW_RUN] = 0x206e87d1, [POS_GROUND] = 0x206e7047,
     [POS_STRIP] = 0, [POS_EDGE] = 0x206f4f06, [POS_BUILDING] = 0x206e997d, [POS_SCATTERED] = 0,
     [POS_WALK] = 0x206e8d73, [POS_GRID] = 0x206e90c1, [POS_GTILE] = 0x206ea5a6, [POS_CELL] = 0,
+    [POS_OPTILE] = 0x206ea8b2,
 };
 
 /* Poisoned high halves for every register a routine may leave (0x49 is called with them). */

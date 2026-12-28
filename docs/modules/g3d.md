@@ -1453,3 +1453,27 @@ adapter, `cell_callback`, puts the column in BX and the row in CX and calls
 `table_next`, `point_from_words`, `div32`, `idiv16`) are gone.
 
 Kept on purpose: G3D-25, G3D-26 and G3D-27.
+
+### The ground tile opcode, its modes and names (Story 1.9g2r2)
+
+`op_tile` and its modes pass typed values. `esi` is only the program
+counter the interpreter hands the opcode.
+
+| CD | Ours | Form |
+| --- | --- | --- |
+| `206ea8b2` | `op_tile` | locals |
+| `206ead2e` | `tile_mode_22` | `void tile_mode_22(uint16_t step)` |
+| `206eaac3`, `eab2b`, `eab8d` | `tile_mode_11`, `_33`, `_44` | locals |
+| `206eae34` | `tile_out` | returns the corner's address, 0 when the tile is out |
+| `206eae9a`, `eaeea`, `eaf09` | `tile_texture`, `hex_byte`, `tile_kind_name` | typed |
+| `206eae82` | `tile_after` | `void tile_after(uint8_t kind)` |
+
+The modes hand `tile_out`'s address to their program as EDI (mode `0x22`
+hands GLOBAL), as the CD does. A native callback in a mode's program also
+sees registers the CD's routines left there, which are published by name:
+`publish_outcode_registers` (EBX, ECX, EDX, EBP after `206eae34`),
+`publish_tile_index_ebx` (modes `0x33`, `0x44`) and
+`publish_tile_22_registers` (mode `0x22`). The register-model code had
+left other values in ECX, EDX and EBP there (and in EBX at mode `0x11`'s).
+No callback was found that reads them. `tile_program_at` is gone
+(`run_nested`).

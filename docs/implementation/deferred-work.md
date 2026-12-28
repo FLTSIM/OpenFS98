@@ -414,10 +414,17 @@
 ## Story 1.9g2r1 (2026-12-26, code only)
 
 - source_spec: `docs/implementation/spec-1-9g2r1-g3d-grid-and-tile-drawing.md`
-- Not run yet: flights and the queue.
+- Full queue passed (2026-12-27), with all 74 flights.
 - Register mirrors to delete with the interpreter's register model (g2ab2) or with the scatter's conversion (g2s): BX and CX in `cell_callback`; `tile_scatter_grid` still passes its cell to the walk by address.
 - `op_tile` and its modes keep their registers (g2r2).
 - `grid_cells` reads `0x206fd91c` again at each cell of the eye's row; the CD keeps it in CX from `206e9011`. Older than this slice. No cell or callback found that leaves the word changed (nested walks restore it, `206e9097`). Read it once when the walk is next touched.
+
+## Story 1.9g2r2 (2026-12-28)
+
+- source_spec: `docs/implementation/spec-1-9g2r2-g3d-tile-opcode.md`
+- Quick queue passed (2026-12-28). It leaves out the flights, the inherited rows and the inherited poison modes; the next full queue runs them.
+- Register mirrors to delete with the interpreter's register model (g2ab2): `publish_outcode_registers`, `publish_tile_index_ebx`, `publish_tile_22_registers`.
+- Inside the scatter that `tile_after` starts with `0x206f917c` clear, the registers at the scatter's eye calls differ from before and from the CD in AL, ESI and EDI (`206eb553`) and in ESI (`206e6a34`, the call to `UTIL +0x48`). Nothing reads them there; `tile_scatter` is g2s's.
 
 ## Deferred from: FRAMELOCK +0x10 flag-word fix (2026-12-18)
 

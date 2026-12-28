@@ -499,6 +499,8 @@ tools/ofs main-dialogs                    # 47 menu commands and dialog steps in
 # 299/300 on the candidate and 298/299 on the baseline (sole miss plane-facet-skip). One rule: the baseline's EDI in a template's run must differ.
 # Story 1.9g2r1: 20 walk, grid and tile rows (G2R1_ROWS), all L rows in the companion lane; vectors in tools/difftest/g3d_position_grids.inc. 13 of
 # the inherited tile rows are re-anchored on the typed code (G2R1_INHERITED_EDITS) and scored as before.
+# Story 1.9g2r2: 8 ground tile opcode rows (G2R2_ROWS), L rows in the companion lane (50380 keys over both placements; every g2r1 key kept;
+# vectors in tools/difftest/g3d_position_tiles.inc); 8 more of the inherited tile rows are re-anchored (G2R2_INHERITED_EDITS).
 tools/ofs hostdiff-run N=20000            # HOST (id 1, FLTSIM98.EXE) slices 1-28, all 194 services, real files in bin/difftest/hostfs -> 0 differ (~11 min)
 tools/ofs host-breaks                     # HOST broken on purpose -> 505 breaks (498 ran until the 2026-11-24 anchor repair), 467 caught, 15 proven equivalent, 21 crash, 2 rare display paths missed at N=2000 (caught at N=3000) (~5 h)
 python3 tools/check_raw_dumps.py  # no raw retail dump in git (`src/`, `include/`, `tools/difftest/`) beyond tools/raw_dumps_allowed.txt (may only shrink, bar an entry newly detected by a stricter rule, with its reason on its line; Story 1.4; the shrink rule is enforced against `git show HEAD:` of the allowlist, pending edits only, skipped with a note when HEAD has none; (c) also follows the `tools/*.sh` wrappers' own `python3 tools/x.py` lines; `--self-test` covers the ratchet and the wrappers) -> raw dumps: 6 allowed dump files, 54 scripts reading orig/ (1 gen, 17 resource, 36 oracle), none new, exit 0

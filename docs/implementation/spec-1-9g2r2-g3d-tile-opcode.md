@@ -2,9 +2,9 @@
 title: "Story 1.9, slice g2r2: G3D's ground tile opcode and its modes pass typed values"
 type: 'refactor'
 created: '2026-12-21'
-status: 'ready-for-dev'
+status: 'done'
 route: 'dispatch'
-baseline_commit: ''   # main, once 1.9g2r1 is committed
+baseline_commit: 'a856505'
 review_loop_iteration: 1
 context: []
 ---
@@ -49,6 +49,8 @@ context: []
 
 **Decided (2026-12-21, user):** approved at Checkpoint 1. Ask First 1: pass retail's value, the last corner tested.
 
+**Decided (2026-12-27, user; place corrected with the user's approval 2026-12-28):** in the scatter that `tile_after` starts, AL, ESI and EDI at the scatter's eye calls may differ from the CD, and the lane does not compare registers at the scatter's internal traps, provided the code review also finds that nothing reads them. 1.9g2s rewrites that code.
+
 </frozen-after-approval>
 
 ## Code Map
@@ -66,12 +68,12 @@ Line numbers are from the uncommitted g2o tree; later slices move them. Recheck 
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] Worktree from main after 1.9g2r1; re-derive line numbers, pins, totals and the identity reference.
-- [ ] Reach first: count executions and branches of 0x3d by mode, kind class, corner i and season at N=20000, before any row is written.
-- [ ] `src/g3d/g3d.c` -- the conversions, then a paired N=200 checkpoint.
-- [ ] `g3d_position_suite.inc` -- new kinds, traps and vectors; freeze the inventory with its negative controls.
-- [ ] `tools/g3d_breaks.py`, `check_break_verdicts.py`, `break_selection_snapshot.json` -- two-tree forms for the 10 rows and about 8 new rows: mode context, mode PC, mode EDI, corner order, flag after an undrawn mode, mode-0 PC, unknown mode, scatter gate.
-- [ ] Queue and helpers; `docs/modules/g3d.md`, `docs/tools.md`, `deferred-work.md`.
+- [x] Worktree from main after 1.9g2r1; re-derive line numbers, pins, totals and the identity reference.
+- [x] Reach first: count executions and branches of 0x3d by mode, kind class, corner i and season at N=20000, before any row is written.
+- [x] `src/g3d/g3d.c` -- the conversions, then a paired N=200 checkpoint.
+- [x] `g3d_position_suite.inc` -- new kinds, traps and vectors; freeze the inventory with its negative controls.
+- [x] `tools/g3d_breaks.py`, `check_break_verdicts.py`, `break_selection_snapshot.json` -- two-tree forms for the 10 rows and about 8 new rows: mode context, mode PC, mode EDI, corner order, flag after an undrawn mode, mode-0 PC, unknown mode, scatter gate.
+- [x] Queue and helpers; `docs/modules/g3d.md`, `docs/tools.md`, `deferred-work.md`.
 
 **Acceptance Criteria:**
 - **Checkpoint and walk:** Given both trees, when they run paired at N=200 and then N=20000 (observed x87, plain x87, mesh-C), then there are 0 differences and both footers equal 1.9g2r1's final counts.
@@ -89,6 +91,13 @@ Line numbers are from the uncommitted g2o tree; later slices move them. Recheck 
 - **Serial and process:** the same serial steps and counts as 1.9g2r1's queue pass. Helpers are frozen before the smoke run; smoke, resume and full runs verify their seals.
 
 ## Implementation Notes
+
+**Results (2026-12-28).** Quick queue passed (prep to verdict 2:01; 1.9g2r1's full queue took 17:32); the smoke run before it passed on its second start, after a row total left over from 1.9g2r1 was corrected in the helpers. The quick queue leaves out the flights, the inherited rows and the inherited poison modes; the next full queue runs them.
+
+- Walk, N=200 and N=20000, both x87 forms and mesh-C, both trees: 0 differ, 1.9g2r1's final counts. Lane: 50,380 keys, 0 differ. Rows: 8 of 8 caught on both trees; the 10 inherited rows keep their verdicts. Only `G3D.DLL` changes.
+- EBX, ECX, EDX and EBP at the four nested runs are now the CD's, through named mirrors, since a native 0x8c callback sees them. The baseline left other values there; they are listed differences of the baseline only.
+- Review (Sonnet 5.6): no fault in the C. 30 mode 0x22 vectors did nothing and no vector carried out of the low height word; both fixed, and the lane now fails when a tile vector does not reach what it is named for.
+- The review found nothing that reads AL, ESI or EDI in the scatter. The difference was measured at the scatter's eye calls (`b553`, `6a34`); no tile vector reaches the sin and cos call at `206e6b19`.
 
 ## Spec Change Log
 

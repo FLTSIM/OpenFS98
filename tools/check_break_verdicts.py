@@ -807,6 +807,10 @@ ADDED['tools/g3d_breaks.py'] += ('G2Q2_TYPED', '_G2Q2_SHARED', 'G2Q2_CANDIDATE_E
 # Story 1.9g2r1: the walk, grid and tile rows in the companion lane, both forms, and entries_for_source re-anchoring 13 inherited
 # tile rows on the typed code; no inherited verdict changed.
 ADDED['tools/g3d_breaks.py'] += ('G2R1_TYPED', 'G2R1_CANDIDATE_EDITS', 'G2R1_BASELINE_EDITS', 'G2R1_ROWS', 'G2R1_INHERITED_EDITS')
+# Story 1.9g2r2: the ground tile opcode's rows in the companion lane, both forms, and 8 inherited tile rows re-anchored the same
+# way; no inherited verdict changed.
+ADDED['tools/g3d_breaks.py'] += ('G2R2_TYPED', '_CONTEXT', 'G2R2_CANDIDATE_EDITS', 'G2R2_BASELINE_EDITS', 'G2R2_ROWS',
+                                 'G2R2_INHERITED_EDITS')
 CHANGED_ENTRIES = {'tools/g3d_breaks.py': {'SURFACE_WITNESSES': ('facet-gate-word',)},
                    # Story 1.9h2b2: callback-edx-result without CONTROLS_EDX=1, and the new axis-reset-edx row's witness
                    'tools/controls_breaks.py': {'WITNESS': ('callback-edx-result', 'axis-reset-edx')},

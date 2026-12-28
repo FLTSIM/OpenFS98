@@ -2135,6 +2135,59 @@ POSITION_ROWS = [
     ("unpack-no-shift", "D", r"image \+0x48b[ef]:"), ("mirror-relative-edx", "L", r"queue-\S+ end \d+ edx:"),
 ]
 POSITION_UNSCORED = ("rel-alt-early",)
+G2R2_TYPED = "static uint32_t tile_out(void)"
+_CONTEXT = "M32(V(0x206f919c)) = 0;\n            run_nested(V(0x206fe47a), corner);"
+G2R2_CANDIDATE_EDITS = {
+    'tile-mode-context': ('            ' + _CONTEXT, '            run_nested(V(0x206fe47a), corner);'),
+    'tile-mode-pc': ('            run_nested(M32(V(0x206ff4d2) + index * 4), corner);\n',
+        '            run_nested(M32(V(0x206ff4d2) + index * 4), corner);\n            M32(V(0x206f9126)) = M32(V(0x206ff4d2) + index * 4);\n'),
+    'tile-mode22-edi': ('run_nested(V(0x206fe4ac), g);', 'run_nested(V(0x206fe4ac), g + 2);'),
+    'tile-corner-order': ('    slot = M32(V(0x206f912a));\n    for (i = 0; i < 4; i++, slot += 0x10) {',
+        '    slot = M32(V(0x206f912a)) + 0x30;\n    for (i = 0; i < 4; i++, slot -= 0x10) {'),
+    'tile-flag-undrawn': ('        tile_grid();\n    }\n    M16(V(0x206fdc37)) = 1;',
+        '        tile_grid();\n        M16(V(0x206fdc37)) = 1;\n    }'),
+    'tile-mode0-pc': ('    M32(V(0x206f9126)) = operand + 4;\n    if (mode == 0)\n        return;\n',
+        '    if (mode == 0)\n        return;\n    M32(V(0x206f9126)) = operand + 4;\n'),
+    'tile-unknown-mode': ('    case 0x44:\n        tile_mode_44();\n        break;\n    }',
+        '    case 0x44:\n    default:\n        tile_mode_44();\n        break;\n    }'),
+    'tile-scatter-gate': ('(kind >= 0x81 && kind <= 0x82)', '(kind >= 0x81 && kind <= 0x83)'),
+}
+G2R2_BASELINE_EDITS = {
+    'tile-mode-context': ('        M32(V(0x206f919c)) = 0;\n        tile_program_at(V(0x206fe47a));',
+        '        tile_program_at(V(0x206fe47a));'),
+    'tile-mode-pc': ('        tile_program_at(M32(V(0x206ff4d2) + ebx * 4));\n',
+        '        tile_program_at(M32(V(0x206ff4d2) + ebx * 4));\n        M32(V(0x206f9126)) = M32(V(0x206ff4d2) + ebx * 4);\n'),
+    'tile-mode22-edi': ('            tile_program_at(V(0x206fe4ac));\n',
+        '        {\n            edi += 2;\n            tile_program_at(V(0x206fe4ac));\n        }\n'),
+    'tile-corner-order': ('    edi = M32(V(0x206f912a));\n    for (i = 0; i < 4; i++) {\n        if (i)\n            edi += 0x10;',
+        '    edi = M32(V(0x206f912a)) + 0x30;\n    for (i = 0; i < 4; i++) {\n        if (i)\n            edi -= 0x10;'),
+    'tile-flag-undrawn': G2R2_CANDIDATE_EDITS['tile-flag-undrawn'],
+    'tile-mode0-pc': ('    M32(V(0x206f9126)) = esi;\n    if (BL == 0)\n        return;\n',
+        '    if (BL == 0)\n        return;\n    M32(V(0x206f9126)) = esi;\n'),
+    'tile-unknown-mode': G2R2_CANDIDATE_EDITS['tile-unknown-mode'],
+    'tile-scatter-gate': ('(AL >= 0x81 && AL <= 0x82)', '(AL >= 0x81 && AL <= 0x83)'),
+}
+G2R2_ROWS = [
+    ('tile-mode-context', "L", r"m(?:11|55)-\S+ native \d+ wimage:"),
+    ('tile-mode-pc', "L", r"m44-\S+ (?:eabef|eae82|end) \d+ p9126:"),
+    ('tile-mode22-edi', "L", r"m22-\S+ native \d+ ledi:"),
+    ('tile-corner-order', "L", r"m(?:11|33|44)-\S+ (?:eaaff|eab6f|eabd2|native) \d+ ledi:"),
+    ('tile-flag-undrawn', "L", r"m(?:11|55)-k8[89]-clear end \d+ wimage:"),
+    ('tile-mode0-pc', "L", r"(?:dt|m00)-\S+ end \d+ p9126:"),
+    ('tile-unknown-mode', "L", r"(?:m66|h)-\S+ end \d+ pdced:"),
+    ('tile-scatter-gate', "L", r"m(?:11|44)-after-83 end \d+ wimage:"),
+]
+# the inherited tile rows whose anchors the typed code moved (scored as before)
+G2R2_INHERITED_EDITS = {
+    'tile-hex': ('        M16(V(0x206fe508)) = hex_byte(kind);', '        M16(V(0x206fe508)) = (uint16_t)(hex_byte(kind) + 1);'),
+    'tile-name-season': ('(uint32_t)M16(G + 0x248) * 0xc + names', '(uint32_t)M16(G + 0x248) * 0xb + names'),
+    'tile-detail': ('        if ((int16_t)magnitude < (int16_t)step)', '        if ((int16_t)magnitude <= (int16_t)step)'),
+    'tile-height48': ('(uint16_t)(0 - borrow) + carry);', '(uint16_t)(0 - borrow));'),
+    'tile-33-kind': ('        index |= 0x10;', '        index |= 0x8;'),
+    'tile-season-south': ('        season = (uint16_t)((season + 2) & 3);', '        season = (uint16_t)((season + 1) & 3);'),
+    'tile-origin': ('    M16(g + 0xca4) = 0x8000;', '    M16(g + 0xca4) = 0x8001;'),
+    'tile-out': ('            return slot;\n    }\n    return 0;\n}', '            return slot;\n    }\n    return slot;\n}'),
+}
 POSITION_D = frozenset(name for name, lane, _ in POSITION_ROWS if lane == "D")
 POSITION_WITNESS = {name: witness for name, _, witness in POSITION_ROWS}
 
@@ -2714,12 +2767,12 @@ G2R1_INHERITED_EDITS = {
     'tile-cell-eye': ('                M16(g + 0x832) = 2;\n        }\n    }\n}',
         '                M16(g + 0x832) = 3;\n        }\n    }\n}'),
 }
-POSITION_D = frozenset(name for name, lane, _ in POSITION_ROWS + G2O_ROWS + G2P_ROWS + G2Q1_ROWS + G2Q2_ROWS + G2R1_ROWS if lane == "D")
-POSITION_WITNESS = {name: witness for name, _, witness in POSITION_ROWS + G2O_ROWS + G2P_ROWS + G2Q1_ROWS + G2Q2_ROWS + G2R1_ROWS}
+POSITION_D = frozenset(name for name, lane, _ in POSITION_ROWS + G2O_ROWS + G2P_ROWS + G2Q1_ROWS + G2Q2_ROWS + G2R1_ROWS + G2R2_ROWS if lane == "D")
+POSITION_WITNESS = {name: witness for name, _, witness in POSITION_ROWS + G2O_ROWS + G2P_ROWS + G2Q1_ROWS + G2Q2_ROWS + G2R1_ROWS + G2R2_ROWS}
 
 
 def position_entries(source_text, lane="D"):
-    """The g2n, g2o, g2p, g2q1, g2q2 and g2r1 rows of one lane for this source's form (D: scored here, plus rel-alt-early)."""
+    """The g2n, g2o, g2p, g2q1, g2q2, g2r1 and g2r2 rows of one lane for this source's form (D: scored here, plus rel-alt-early)."""
     typed = POSITION_TYPED in source_text
     edits = POSITION_CANDIDATE_EDITS if typed else POSITION_BASELINE_EDITS
     names = [name for name, row_lane, _ in POSITION_ROWS if row_lane == lane]
@@ -2740,6 +2793,8 @@ def position_entries(source_text, lane="D"):
     rows.update((name, (name, *g2q2[name])) for name, row_lane, _ in G2Q2_ROWS if row_lane == lane and name in g2q2)
     g2r1 = G2R1_CANDIDATE_EDITS if G2R1_TYPED in source_text else G2R1_BASELINE_EDITS
     rows.update((name, (name, *g2r1[name])) for name, row_lane, _ in G2R1_ROWS if row_lane == lane)
+    g2r2 = G2R2_CANDIDATE_EDITS if G2R2_TYPED in source_text else G2R2_BASELINE_EDITS
+    rows.update((name, (name, *g2r2[name])) for name, row_lane, _ in G2R2_ROWS if row_lane == lane)
     return rows
 
 
@@ -2786,6 +2841,8 @@ def entries_for_source(source_text, broad=False):
         available.update((entry[0], (entry[0], *G2Q2_CANDIDATE_EDITS[entry[0]], *entry[3:])) for entry in BREAKS if entry[0].startswith("bld-"))
     if G2R1_TYPED in source_text:
         available.update((entry[0], (entry[0], *G2R1_INHERITED_EDITS[entry[0]], *entry[3:])) for entry in BREAKS if entry[0] in G2R1_INHERITED_EDITS)
+    if G2R2_TYPED in source_text:
+        available.update((entry[0], (entry[0], *G2R2_INHERITED_EDITS[entry[0]], *entry[3:])) for entry in BREAKS if entry[0] in G2R2_INHERITED_EDITS)
     return [entry for name, entry in available.items()
             if all(observer in source_text for observer in ENTRY_OBSERVERS.get(name, ()))
             and (name != "ground-count-word" or "_g3dtfb" in source_text)

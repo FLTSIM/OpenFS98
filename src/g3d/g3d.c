@@ -12404,120 +12404,104 @@ static void tile_texture_grid(void)
  * 0x206fdc23, its corner (+0xc96, +0xc9e) at minus half each. */
 static void tile_texture_origin(void)
 {
-    uint32_t v;
+    uint32_t g = G, v;
 
-    edi = G;
     v = ((uint32_t)M16(V(0x206fdc1f)) << 16) - 0x8000;
-    SET_AX(v);
-    SET_DX(v >> 16);
-    M16(edi + 0xcac) = AX;
-    M16(edi + 0xcae) = DX;
-    M16(edi + 0xca4) = 0x8000;
-    M16(edi + 0xca6) = 0;
+    M16(g + 0xcac) = (uint16_t)v;
+    M16(g + 0xcae) = (uint16_t)(v >> 16);
+    M16(g + 0xca4) = 0x8000;
+    M16(g + 0xca6) = 0;
     v = ((uint32_t)M16(V(0x206fdc23)) << 16) - 0x8000;
-    SET_AX(v);
-    SET_DX(v >> 16);
-    M16(edi + 0xcb0) = AX;
-    M16(edi + 0xcb2) = DX;
-    M16(edi + 0xca8) = 0x8000;
-    M16(edi + 0xcaa) = 0;
-    SET_AX(-(M16(V(0x206fdc1f)) >> 1));
-    M16(edi + 0xc96) = AX;
-    SET_AX(-(M16(V(0x206fdc23)) >> 1));
-    M16(edi + 0xc9e) = AX;
+    M16(g + 0xcb0) = (uint16_t)v;
+    M16(g + 0xcb2) = (uint16_t)(v >> 16);
+    M16(g + 0xca8) = 0x8000;
+    M16(g + 0xcaa) = 0;
+    M16(g + 0xc96) = (uint16_t)-(M16(V(0x206fdc1f)) >> 1);
+    M16(g + 0xc9e) = (uint16_t)-(M16(V(0x206fdc23)) >> 1);
 }
 
-/* 0x206eae34 -- the carry when the tile's four corners (table points 0..3)
- * are all out of view on one side. */
-static int tile_out(void)
+/* What eae34's last outcode (0x206e187f) leaves in EBX, ECX, EDX and EBP: a
+ * native callback in a mode's program gets them. */
+static void publish_outcode_registers(flat_vertex vertex)
 {
-    uint32_t i;
+    ebx = vertex.x + 0x80000000u;
+    ecx = vertex.y + 0x80000000u;
+    edx = 0x80000000u - vertex.depth;
+    ebp = vertex.depth - 1 + 0x80000000u;
+}
+
+/* 0x206eae34 -- the tile's four corners (table points 0..3): 0 when all are
+ * out of view on one side, else the slot of the last one tested, which the
+ * modes' programs enter with in EDI. */
+static uint32_t tile_out(void)
+{
+    uint32_t i, slot;
 
     M8(V(0x206fdc0a)) = 0xff;
-    edi = M32(V(0x206f912a));
-    for (i = 0; i < 4; i++) {
-        if (i)
-            edi += 0x10;
-        SET_AX(table_outcode(edi));
-        M8(V(0x206fdc0a)) &= AL;
+    slot = M32(V(0x206f912a));
+    for (i = 0; i < 4; i++, slot += 0x10) {
+        uint8_t code = table_outcode(slot);
+
+        publish_outcode_registers(read_vertex(slot));
+        M8(V(0x206fdc0a)) &= code;
         if (M8(V(0x206fdc0a)) == 0)
-            return 0;
+            return slot;
     }
-    return 1;
+    return 0;
 }
 
-/* 0x206eaeea -- al as two hex digits, the high one first. */
-static void hex_byte(void)
+/* 0x206eaeea -- a byte as two hex digits, the high one in the low byte. */
+static uint16_t hex_byte(uint8_t value)
 {
-    SET_AH(AL);
-    SET_AL(AL & 0xf0);
-    SET_CL(4);
-    SET_AL(AL >> CL);
-    SET_AL(AL + 0x30);
-    if (AL > 0x39)
-        SET_AL(AL + 7);
-    { uint8_t t = AH; SET_AH(AL); SET_AL(t); }
-    SET_AL(AL & 0xf);
-    SET_AL(AL + 0x30);
-    if (AL > 0x39)
-        SET_AL(AL + 7);
-    { uint8_t t = AH; SET_AH(AL); SET_AL(t); }
+    uint8_t high = (uint8_t)((value >> 4) + 0x30), low = (uint8_t)((value & 0xf) + 0x30);
+
+    if (high > 0x39)
+        high = (uint8_t)(high + 7);
+    if (low > 0x39)
+        low = (uint8_t)(low + 7);
+    return (uint16_t)(high | low << 8);
 }
 
-/* 0x206eae9a -- the texture name for kind al: kinds 0..0xe and 0x80..0x8f
+/* 0x206eae9a -- the texture name for a kind: kinds 0..0xe and 0x80..0x8f
  * from tables (0x206fdb00, 0x206fdb3c), the rest written in hex into one
  * of two names (0x206fe4e8 below 0x80, else 0x206fe7c6). */
-static void tile_texture(void)
+static uint32_t tile_texture(uint8_t kind)
 {
-    SET_AH(0);
-    if (AX <= 0xe) {
-        ebx = AX;
-        eax = M32(V(0x206fdb00) + ebx * 4);
-    } else if (AX >= 0x80 && AX <= 0x8f) {
-        SET_AX(AX & 0x7f);
-        ebx = AX;
-        eax = M32(V(0x206fdb3c) + ebx * 4);
-    } else if (AX < 0x80) {
-        hex_byte();
-        M16(V(0x206fe508)) = AX;
-        eax = V(0x206fe4e8);
-    } else {
-        hex_byte();
-        M16(V(0x206fe7e6)) = AX;
-        eax = V(0x206fe7c6);
+    if (kind <= 0xe)
+        return M32(V(0x206fdb00) + kind * 4u);
+    if (kind >= 0x80 && kind <= 0x8f)
+        return M32(V(0x206fdb3c) + (kind & 0x7fu) * 4);
+    if (kind < 0x80) {
+        M16(V(0x206fe508)) = hex_byte(kind);
+        return V(0x206fe4e8);
     }
+    M16(V(0x206fe7e6)) = hex_byte(kind);
+    return V(0x206fe7c6);
 }
 
 /* 0x206eaf09 -- the twelve bytes of the kind's texture names (by the
  * season, GLOBAL +0x248, unless the table has one) to 0x206fe4d2. */
 static void tile_kind_name(uint8_t kind)
 {
-    uint32_t i;
+    uint32_t low = kind & 0xfu, names, i;
 
-    ebx = kind & 0xf;
-    if (ebx >= 0xc)
-        ebx = 0;
-    esi = M32(V(0x206fd96c) + ebx * 4);
-    if (M32(esi) == 1) {
-        esi += 4;
-    } else {
-        eax = (uint32_t)M16(G + 0x248) * 0xc;
-        esi = eax + esi + 4;
-    }
-    edi = V(0x206fe4d2);
+    if (low >= 0xc)
+        low = 0;
+    names = M32(V(0x206fd96c) + low * 4);
+    if (M32(names) == 1)
+        names += 4;
+    else
+        names = (uint32_t)M16(G + 0x248) * 0xc + names + 4;
     for (i = 0; i < 12; i++)
-        M8(edi + i) = M8(esi + i);
-    esi += 12;
-    edi += 12;
-    ecx = 0;
+        M8(V(0x206fe4d2) + i) = M8(names + i);
 }
 
 static void tile_scatter(void);
 
 /* 0x206eae82 -- after the tile, kinds 0x81, 0x82 and 0x8e scatter. */
-static void tile_after(void)
+static void tile_after(uint8_t kind)
 {
-    if (AL == 0x8e || (AL >= 0x81 && AL <= 0x82))
+    if (kind == 0x8e || (kind >= 0x81 && kind <= 0x82))
         tile_scatter();
 }
 
@@ -12824,6 +12808,8 @@ static void tile_scatter(void)
 static void tile_lit(uint32_t at)
 {
     if (M16(V(0x206f917c)) != 0) {
+        uint16_t word;
+
         M16(V(0x206fd922)) = 4;
         M16(V(0x206fd924)) = 4;
         M16(V(0x206fd926)) = 0x40;
@@ -12832,25 +12818,14 @@ static void tile_lit(uint32_t at)
         M16(V(0x206f91f1)) = 0xff80;
         M16(V(0x206fdbf8)) = 0;
         M16(V(0x206fdbfa)) = 0x10;
-        SET_AX(M16(at));
-        M16(V(0x206fdc14)) = AX;
-        SET_AX(-AX + M16(at + 2));
-        M16(V(0x206fdc12)) = AX;
+        word = M16(at);
+        M16(V(0x206fdc14)) = word;
+        M16(V(0x206fdc12)) = (uint16_t)(M16(at + 2) - word);
         M16(V(0x206fdc0e)) = M16(V(0x206f91e1));
         M16(V(0x206fdc10)) = M16(V(0x206f91e9));
         tile_grid();
     }
     M16(V(0x206fdc37)) = 1;
-}
-
-/* Run a built-in program, the counter kept. */
-static void tile_program_at(uint32_t program)
-{
-    uint32_t keep_pc = M32(V(0x206f9126));
-
-    M32(V(0x206f9126)) = program;
-    interpret();
-    M32(V(0x206f9126)) = keep_pc;
 }
 
 /* 0x206eaac3 -- modes 0x11 and 0x55: kinds 0x88, 0x89 lit; else, in view
@@ -12866,15 +12841,24 @@ static void tile_mode_11(void)
         tile_lit(V(0x206fde4d));
         return;
     }
-    if (M16(V(0x206f917c)) == 0 && !tile_out()) {
-        uint32_t keep_context = M32(V(0x206f919c));
+    if (M16(V(0x206f917c)) == 0) {
+        uint32_t corner = tile_out();
 
-        M32(V(0x206f919c)) = 0;
-        tile_program_at(V(0x206fe47a));
-        M32(V(0x206f919c)) = keep_context;
+        if (corner != 0) {
+            uint32_t keep_context = M32(V(0x206f919c));
+
+            M32(V(0x206f919c)) = 0;
+            run_nested(V(0x206fe47a), corner);
+            M32(V(0x206f919c)) = keep_context;
+        }
     }
-    SET_AL(M8(V(0x206fdc1c)));
-    tile_after();
+    tile_after(M8(V(0x206fdc1c)));
+}
+
+/* EBX at the program of modes 0x33 and 0x44: its index, for a native callback. */
+static void publish_tile_index_ebx(uint32_t index)
+{
+    ebx = index;
 }
 
 /* 0x206eab2b -- mode 0x33, in view and unless 0x206f917c: by the edge
@@ -12882,16 +12866,20 @@ static void tile_mode_11(void)
  * by the four a program. */
 static void tile_mode_33(void)
 {
-    if (M16(V(0x206f917c)) != 0 || tile_out())
+    uint32_t corner, index;
+
+    if (M16(V(0x206f917c)) != 0)
         return;
-    SET_BL(M8(V(0x206fdc1d)));
-    SET_BX(BX & 0xf);
+    corner = tile_out();
+    if (corner == 0)
+        return;
+    index = M8(V(0x206fdc1d)) & 0xfu;
     if (M8(V(0x206fdc1c)) >= 6 && M8(V(0x206fdc1c)) <= 7)
-        SET_BX(BX | 0x10);
-    ebx = BX;
-    M32(V(0x206fdce9)) = M32(V(0x206fdea1) + ebx * 4);
-    ebx &= 0xf;
-    tile_program_at(M32(V(0x206fde61) + ebx * 4));
+        index |= 0x10;
+    M32(V(0x206fdce9)) = M32(V(0x206fdea1) + index * 4);
+    index &= 0xf;
+    publish_tile_index_ebx(index);
+    run_nested(M32(V(0x206fde61) + index * 4), corner);
 }
 
 /* 0x206eab8d -- mode 0x44: as 0x33 by the low two bits (and 4), from
@@ -12899,18 +12887,38 @@ static void tile_mode_33(void)
  * tile_after(). */
 static void tile_mode_44(void)
 {
-    if (M16(V(0x206f917c)) == 0 && !tile_out()) {
-        SET_BL(M8(V(0x206fdc1d)));
-        SET_BX(BX & 3);
-        if (M8(V(0x206fdc1c)) >= 6 && M8(V(0x206fdc1c)) <= 7)
-            SET_BX(BX | 4);
-        ebx = BX;
-        M32(V(0x206fdced)) = M32(V(0x206ff4e2) + ebx * 4);
-        SET_BX(BX & 3);
-        tile_program_at(M32(V(0x206ff4d2) + ebx * 4));
+    if (M16(V(0x206f917c)) == 0) {
+        uint32_t corner = tile_out();
+
+        if (corner != 0) {
+            uint32_t index = M8(V(0x206fdc1d)) & 3u;
+
+            if (M8(V(0x206fdc1c)) >= 6 && M8(V(0x206fdc1c)) <= 7)
+                index |= 4;
+            M32(V(0x206fdced)) = M32(V(0x206ff4e2) + index * 4);
+            index &= 3;
+            publish_tile_index_ebx(index);
+            run_nested(M32(V(0x206ff4d2) + index * 4), corner);
+        }
     }
-    SET_AL(M8(V(0x206fdc1c)));
-    tile_after();
+    tile_after(M8(V(0x206fdc1c)));
+}
+
+/* What mode 0x22's program gets: EBX the kind's high four bits doubled, ECX
+ * the names' rep count run out, EDX what the eye's third axis (0x206e63ee)
+ * left -- the high dword of its doubled word, one more when not 0 -- and BP
+ * the detail threshold the operand stopped at. */
+static void publish_tile_22_registers(uint32_t g, uint8_t kind, uint16_t step)
+{
+    uint32_t scale = M32(g + 0x320);
+    uint32_t carry = (uint32_t)(((uint64_t)((uint32_t)M16(g + 0x316) << 16) * scale) >> 32);
+    uint64_t eye = (uint64_t)((int64_t)(int32_t)M32(g + 0x318) * (int32_t)scale) + carry;
+    uint32_t high = (uint32_t)((eye << 1) >> 32);
+
+    ebx = (uint32_t)(kind >> 4) * 2;
+    ecx = 0;
+    edx = high != 0 ? high + 1 : 0;
+    SET_BP(step);
 }
 
 /* 0x206ead2e -- mode 0x22 (with 0x206f917c): with a texture, its names
@@ -12919,53 +12927,41 @@ static void tile_mode_44(void)
  * south, +0x566 negative; 0xe four more); the height scale by its high
  * four; with a texture the program at 0x206fe4ac; the textured tile.
  * GLOBAL +0xcce cleared, 0x206fdc37 set. */
-static void tile_mode_22(void)
+static void tile_mode_22(uint16_t step)
 {
     if (M16(V(0x206f917c)) != 0) {
-        uint16_t kind;
+        uint32_t g;
+        uint16_t season, low;
+        uint8_t kind;
 
-        if (M16(V(0x206fdc31)) != 0) {
-            SET_AL(M8(V(0x206fdc1c)));
-            tile_kind_name(AL);
-        }
-        SET_BH(0);
-        SET_BL(M8(V(0x206fdc1c)));
-        kind = BX;
-        SET_BX(BX & 0xf);
-        edi = G;
-        SET_AX(M16(edi + 0x248));
-        if ((int16_t)M16(edi + 0x566) < 0) {
-            SET_AL(AL + 2);
-            SET_AX(AX & 3);
-        }
-        if (BX == 0xd || BX == 0xe) {
-            if (BX == 0xe)
-                SET_AX(AX + 4);
-            SET_BX(AX + AX);
-            ebx = BX;
-            SET_AX(retail_word(V(0x206fde29) + ebx));
-            M16(V(0x206fdc14)) = AX;
-            SET_AX(-AX + retail_word(V(0x206fde39) + ebx));
-            M16(V(0x206fdc12)) = AX;
-        } else {
-            SET_BX(BX + BX);
-            ebx = BX;
-            SET_AX(M16(V(0x206fddf5) + ebx));
-            M16(V(0x206fdc14)) = AX;
-            SET_AX(-AX + M16(V(0x206fde0f) + ebx));
-            M16(V(0x206fdc12)) = AX;
-        }
-        SET_BX(kind >> 4);
-        SET_BX(BX + BX);
-        ebx = BX;
-        SET_AX(retail_word(V(0x206fde51) + ebx));   /* kinds 0x80.. read the pointers after */
-        M16(V(0x206fdbfa)) = AX;
         if (M16(V(0x206fdc31)) != 0)
-            tile_program_at(V(0x206fe4ac));
+            tile_kind_name(M8(V(0x206fdc1c)));
+        kind = M8(V(0x206fdc1c));
+        low = kind & 0xf;
+        g = G;
+        season = M16(g + 0x248);
+        if ((int16_t)M16(g + 0x566) < 0)
+            season = (uint16_t)((season + 2) & 3);
+        if (low == 0xd || low == 0xe) {
+            uint32_t at = (uint16_t)((uint16_t)(season + (low == 0xe ? 4 : 0)) * 2);
+            uint16_t word = retail_word(V(0x206fde29) + at);
+
+            M16(V(0x206fdc14)) = word;
+            M16(V(0x206fdc12)) = (uint16_t)(retail_word(V(0x206fde39) + at) - word);
+        } else {
+            uint16_t word = M16(V(0x206fddf5) + low * 2u);
+
+            M16(V(0x206fdc14)) = word;
+            M16(V(0x206fdc12)) = (uint16_t)(M16(V(0x206fde0f) + low * 2u) - word);
+        }
+        M16(V(0x206fdbfa)) = retail_word(V(0x206fde51) + (kind >> 4) * 2u);   /* kinds 0x80.. read the pointers after */
+        if (M16(V(0x206fdc31)) != 0) {
+            publish_tile_22_registers(g, kind, step);
+            run_nested(V(0x206fe4ac), g);
+        }
         tile_texture_grid();
     }
-    edi = G;
-    M16(edi + 0xcce) = 0;
+    M16(G + 0xcce) = 0;
     M16(V(0x206fdc37)) = 1;
 }
 
@@ -12978,101 +12974,74 @@ static void tile_mode_22(void)
  * points 0..3 and the mode's drawing. */
 static void op_tile(void)
 {
-    uint32_t r, borrow, carry;
+    static const uint32_t operands[9] = { 0x206fdc1c, 0x206fdc1e, 0x206fdc1f, 0x206fdc21, 0x206fdc23,
+                                          0x206fdc25, 0x206fdc39, 0x206fdc3b, 0x206f91e1 };
+    uint32_t operand = esi + 2, g, i, table, r, borrow, carry;
+    uint16_t word = 0, magnitude, step, doubled = 1, low, middle;
+    uint8_t mode = 0;
 
-    edi = G;
-    M16(edi + 0xca0) = 0;
-    M16(V(0x206fdc31)) = M16(edi + 0x39c);
-    M16(V(0x206fdc33)) = M16(edi + 0x11bc);
-    M16(V(0x206fdc35)) = M16(edi + 0x12a4);
-    esi += 2;
-    lods16();
-    M16(V(0x206fdc1c)) = AX;
-    lods16();
-    M16(V(0x206fdc1e)) = AX;
-    SET_BL(AL);
-    lods16();
-    M16(V(0x206fdc1f)) = AX;
-    lods16();
-    M16(V(0x206fdc21)) = AX;
-    lods16();
-    M16(V(0x206fdc23)) = AX;
-    lods16();
-    M16(V(0x206fdc25)) = AX;
-    lods16();
-    M16(V(0x206fdc39)) = AX;
-    lods16();
-    M16(V(0x206fdc3b)) = AX;
-    lods16();
-    M16(V(0x206f91e1)) = AX;
-    SET_DX(1);
+    g = G;
+    M16(g + 0xca0) = 0;
+    M16(V(0x206fdc31)) = M16(g + 0x39c);
+    M16(V(0x206fdc33)) = M16(g + 0x11bc);
+    M16(V(0x206fdc35)) = M16(g + 0x12a4);
+    for (i = 0; i < 9; i++, operand += 2) {
+        word = M16(operand);
+        M16(V(operands[i])) = word;
+        if (i == 1)
+            mode = (uint8_t)word;
+    }
     M16(V(0x206fdc57)) = 0;
-    SET_CL(5);
-    SET_AX(sar16(AX, CL));
-    if (AX & 0x8000)
-        SET_AX(~AX);
-    edi = V(0x206fdc4b);
+    magnitude = sar16(word, 5);
+    if (magnitude & 0x8000)
+        magnitude = (uint16_t)~magnitude;
+    table = V(0x206fdc4b);
     do {
-        SET_BP(M16(edi));
-        if ((int16_t)AX < (int16_t)BP)
+        step = M16(table);
+        if ((int16_t)magnitude < (int16_t)step)
             break;
-        edi += 2;
-        SET_DX(DX + DX);
+        table += 2;
+        doubled = (uint16_t)(doubled + doubled);
         M16(V(0x206fdc57)) += 1;
-    } while (edi != V(0x206fdc55));
-    M16(V(0x206fdc55)) = DX;
-    lods16();
-    M16(V(0x206f91e9)) = AX;
-    lods16();
-    M16(V(0x206fdc27)) = AX;
-    M32(V(0x206f9126)) = esi;
-    if (BL == 0)
+    } while (table != V(0x206fdc55));
+    M16(V(0x206fdc55)) = doubled;
+    M16(V(0x206f91e9)) = M16(operand);
+    M16(V(0x206fdc27)) = M16(operand + 2);
+    M32(V(0x206f9126)) = operand + 4;
+    if (mode == 0)
         return;
     r = (uint32_t)M16(V(0x206fdc39)) - M16(V(0x206f91d9));
-    SET_AX(r);
+    low = (uint16_t)r;
     borrow = (r >> 16) & 1;
     r = (uint32_t)M16(V(0x206fdc3b)) - M16(V(0x206f91db)) - borrow;
-    SET_CX(r);
+    middle = (uint16_t)r;
     borrow = (r >> 16) & 1;
-    SET_DX(0 - borrow);
-    edi = G;
-    r = (uint32_t)M16(edi + 0x30a) + AX;
-    M16(edi + 0x30a) = (uint16_t)r;
+    g = G;
+    r = (uint32_t)M16(g + 0x30a) + low;
+    M16(g + 0x30a) = (uint16_t)r;
     carry = r >> 16;
-    r = (uint32_t)M16(edi + 0x30c) + CX + carry;
-    M16(edi + 0x30c) = (uint16_t)r;
+    r = (uint32_t)M16(g + 0x30c) + middle + carry;
+    M16(g + 0x30c) = (uint16_t)r;
     carry = r >> 16;
-    M16(edi + 0x30e) = (uint16_t)(M16(edi + 0x30e) + DX + carry);
+    M16(g + 0x30e) = (uint16_t)(M16(g + 0x30e) + (uint16_t)(0 - borrow) + carry);
     eye_from_offsets();
     if (M8(V(0x206fdc1e)) == 0x22) {
-        tile_mode_22();
+        tile_mode_22(step);
         return;
     }
-    SET_AL(M8(V(0x206fdc1c)));
-    tile_texture();
-    M32(V(0x206fdc2d)) = eax;
+    M32(V(0x206fdc2d)) = tile_texture(M8(V(0x206fdc1c)));
     M16(V(0x206f91ef)) = (uint16_t)-(M16(V(0x206fdc1f)) >> 1);
     M16(V(0x206f91f1)) = (uint16_t)-(M16(V(0x206fdc23)) >> 1);
-    SET_AX(M16(V(0x206f91ef)) + M16(V(0x206fdc1f)));
-    SET_BX(0);
-    SET_CX(M16(V(0x206f91f1)));
-    SET_DI(0);
-    (void)table_point((point_words){AX, BX, CX}, DI);
-    SET_AX(M16(V(0x206f91ef)) + M16(V(0x206fdc1f)));
-    SET_BX(0);
-    SET_CX(M16(V(0x206f91f1)) + M16(V(0x206fdc23)));
-    SET_DI(1);
-    (void)table_point((point_words){AX, BX, CX}, DI);
-    SET_AX(M16(V(0x206f91ef)));
-    SET_BX(0);
-    SET_CX(M16(V(0x206f91f1)) + M16(V(0x206fdc23)));
-    SET_DI(2);
-    (void)table_point((point_words){AX, BX, CX}, DI);
-    SET_AX(M16(V(0x206f91ef)));
-    SET_BX(0);
-    SET_CX(M16(V(0x206f91f1)));
-    SET_DI(3);
-    (void)table_point((point_words){AX, BX, CX}, DI);
+    for (i = 0; i < 4; i++) {
+        uint16_t x = M16(V(0x206f91ef)), z;
+
+        if (i < 2)
+            x = (uint16_t)(x + M16(V(0x206fdc1f)));
+        z = M16(V(0x206f91f1));
+        if (i == 1 || i == 2)
+            z = (uint16_t)(z + M16(V(0x206fdc23)));
+        (void)table_point((point_words){x, 0, z}, (uint16_t)i);
+    }
     switch (M8(V(0x206fdc1e))) {
     case 0x11:
     case 0x55:

@@ -5,6 +5,7 @@
 #include "fs98/abi.h"
 #include "fs98/arena.h"
 #include "mfc_cstring.h"
+#include "mfc_extension.h"
 #include "mfc_memory.h"
 #include "mfc_object.h"
 #include "mfc_private.h"
@@ -18,7 +19,6 @@
 typedef int __attribute__((thiscall)) error_message_fn(fs98_addr self, fs98_addr text, uint32_t room, fs98_addr help);
 typedef int __attribute__((thiscall)) message_box_fn(fs98_addr self, fs98_addr text, uint32_t type, uint32_t help);
 
-extern __declspec(dllimport) int __stdcall fs98_mfc42cd_1200(fs98_addr text, uint32_t type, uint32_t help);   /* AfxMessageBox */
 
 fs98_addr fs98mfc_350_exception(fs98_addr self)    /* 5f4154f0: the dword at +4 is MFC's m_bAutoDelete */
 {
@@ -103,6 +103,6 @@ int fs98mfc_5651_report_error(fs98_addr self, uint32_t type, uint32_t message)  
 
     if (fs98_call(M32(M32(self) + FS98MFC_EXCEPTION_GET_ERROR_MESSAGE), error_message_fn)(self, fs98_handle(text), sizeof text,
                                                                                           fs98_handle(&help)))
-        return fs98_mfc42cd_1200(fs98_handle(text), type, help);
+        return fs98mfc_1200_message_box(fs98_handle(text), type, help);
     return fs98mfc_1199_message_box(message ? message : DEFAULT_MESSAGE, type, help);
 }

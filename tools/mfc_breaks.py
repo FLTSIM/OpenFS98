@@ -202,6 +202,59 @@ SOURCE_BREAKS = [
     ('13ae3-no-cleanup', 'mfc_state.c', ('clean_handle_map', 'fs98mfc_696_map_destroy(cleanups->self + MAP_SIZE);', ';'), ('internal 413ae3 throwing delete', 'calls')),
     ('3028-rethrow-magic', 'mfc_tls.c', (None, '"5:  pushl $0x10\\n    call _fs98mfc_1569_unlock@4\\n    pushl $0\\n    pushl $0\\n    call __CxxThrowException@8\\n"', '"5:  pushl $0x10\\n    call _fs98mfc_1569_unlock@4\\n    pushl $7f\\n    pushl $3\\n    pushl $1\\n    pushl $0xe06d7363\\n    call _RaiseException@16\\n"\n    ".section .rdata,\\"dr\\"\\n7:  .long 0x19930521, 0, 0\\n    .text\\n"'), ('internal #3028 CException', 'throw')),
     ('1244-not-stored', 'mfc_state.c', ('fs98mfc_1244_set_new_handler', 'FIELD(state, module_thread_state, new_handler) = handler;', '(void)handler;'), ('internal #1244', 'heap')),
+    # Story 2.4b
+    ('266-other-list', 'mfc_extension.c', ('fs98mfc_266_class_init', 'STATE_AT(state, classes)', 'STATE_AT(state, factories)'), ('#266 AFX_CLASSINIT', 'heap')),
+    ('342-no-lock', 'mfc_extension.c', ('fs98mfc_342_dll_library', 'fs98mfc_1196_lock(0);', ''), ('#342 CDynLinkLibrary', 'calls')),
+    ('342-wrong-field', 'mfc_extension.c', ('fs98mfc_342_dll_library', 'FIELD(self, dyn_link_library, is_system) = is_system;', 'M32(self + 0x34) = is_system;'), ('#342 CDynLinkLibrary', 'heap')),
+    ('1182-no-park', 'mfc_extension.c', ('fs98mfc_1182_init_extension', 'M32(STATE_AT(state, factories)) = M32(STATE_AT(state, saved_factories));', 'M32(STATE_AT(state, factories)) = M32(STATE_AT(state, saved_classes));'), ('#1182 a new block', 'state')),
+    ('1182-no-slots', 'mfc_extension.c', ('fs98mfc_1182_init_extension', 'fs98mfc_1183_own_slots(module);', ''), ('#1182 set up before', 'calls')),
+    ('1200-argument-order', 'mfc_extension.c', ('fs98mfc_1200_message_box', '(app, text, type, help)', '(app, text, help, type)'), ('#1200 AfxMessageBox', 'calls')),
+    ('1253-all-ignored', 'mfc_extension.c', ('fs98mfc_1253_term_extension', 'all || ', ''), ('#1253 all', 'calls')),
+    ('1253-no-lock', 'mfc_extension.c', ('fs98mfc_1253_term_extension', 'fs98mfc_1196_lock(0);', ''), ("#1253 its module's", 'calls')),
+    ('1253-keeps-cache', 'mfc_extension.c', ('fs98mfc_1253_term_extension', 'fs98mfc_1235_clear_message_cache();', ''), ('#1253 all', 'state')),
+    ('2976-wrong-map', 'mfc_cmdtarget.c', ('fs98mfc_2976_connection_map', 'FS98MFC_CD(connection_map)', 'FS98MFC_CD(command_map)'), ('#2976', 'result')),
+    ('2985-wrong-map', 'mfc_cmdtarget.c', ('fs98mfc_2985_command_map', 'FS98MFC_CD(command_map)', 'FS98MFC_CD(connection_map)'), ('#2985', 'result')),
+    ('3081-wrong-map', 'mfc_cmdtarget.c', ('fs98mfc_3081_dispatch_map', 'FS98MFC_CD(dispatch_map)', 'FS98MFC_CD(event_sink_map)'), ('#3081', 'result')),
+    ('3136-wrong-map', 'mfc_cmdtarget.c', ('fs98mfc_3136_event_sink_map', 'FS98MFC_CD(event_sink_map)', 'FS98MFC_CD(dispatch_map)'), ('#3136', 'result')),
+    ('3262-wrong-map', 'mfc_cmdtarget.c', ('fs98mfc_3262_interface_map', 'FS98MFC_CD(interface_map)', 'FS98MFC_CD(dispatch_map)'), ('#3262', 'result')),
+    ('2982-wrong-constant', 'mfc_exports.c', ('fs98mfc_export_2982', 'return fs98mfc_zero();', 'return fs98mfc_one();'), ('#2982', 'result')),
+    ('3079-wrong-constant', 'mfc_exports.c', ('fs98mfc_export_3079', 'return fs98mfc_zero();', 'return fs98mfc_one();'), ('#3079', 'result')),
+    ('3147-wrong-constant', 'mfc_exports.c', ('fs98mfc_export_3147', 'return fs98mfc_zero();', 'return fs98mfc_one();'), ('#3147', 'result')),
+    ('3259-wrong-constant', 'mfc_exports.c', ('fs98mfc_export_3259', 'return fs98mfc_zero();', 'return fs98mfc_one();'), ('#3259', 'result')),
+    ('3825-wrong-constant', 'mfc_exports.c', ('fs98mfc_export_3825', 'return fs98mfc_zero();', 'return fs98mfc_one();'), ('#3825', 'result')),
+    ('3831-wrong-constant', 'mfc_exports.c', ('fs98mfc_export_3831', 'return fs98mfc_zero();', 'return fs98mfc_one();'), ('#3831', 'result')),
+    ('4080-wrong-constant', 'mfc_exports.c', ('fs98mfc_export_4080', 'return fs98mfc_one();', 'return fs98mfc_zero();'), ('#4080', 'result')),
+    ('4465-wrong-constant', 'mfc_exports.c', ('fs98mfc_export_4465', 'return fs98mfc_one();', 'return fs98mfc_zero();'), ('#4465', 'result')),
+    ('3830-wrong-constant', 'mfc_cmdtarget.c', ('fs98mfc_3830_get_type_lib', '0x80029c4au', '0x80029c4bu'), ('#3830', 'result')),
+    ('4424-wrong-slot', 'mfc_cmdtarget.c', ('fs98mfc_4424_on_cmd_msg', 'VIRTUAL(self, 0x30, getter_fn)', 'VIRTUAL(self, 0x34, getter_fn)'), ('#4424 sig 0c', 'calls')),
+    ('4424-no-base-map', 'mfc_cmdtarget.c', ('fs98mfc_4424_on_cmd_msg', 'map = fs98_call(FIELD(map, message_map, base_map), base_map_fn)()', 'map = 0'), ('#4424 base map', 'calls')),
+    ('4424-no-command-message', 'mfc_cmdtarget.c', ('fs98mfc_4424_on_cmd_msg', 'message = WM_COMMAND;', 'message = WM_COMMAND + 1;'), ('#4424 sig 02', 'calls')),
+    ('4424-creator-offset', 'mfc_cmdtarget.c', ('fs98mfc_4424_on_cmd_msg', '+ 0x1054', '+ 0x1050'), ('#4424 code -2', 'calls')),
+    ('1145-last-id', 'mfc_cmdtarget.c', ('fs98mfc_1145_find_entry', 'id <= FIELD', 'id < FIELD'), ('#4424 sig 0c', 'calls')),
+    ('4037f3-28-arguments', 'mfc_cmdtarget.c', ('fs98mfc_4037f3_dispatch', 'handler3_fn)(target, id, second, first)', 'handler3_fn)(target, id, first, second)'), ('#4424 sig 28', 'calls')),
+    ('4037f3-27-result', 'mfc_cmdtarget.c', ('fs98mfc_4037f3_dispatch', 'return signature & 1 ? done : 1;', 'return 1;'), ('#4424 sig 27', 'result')),
+    ('4037f3-read-order', 'mfc_cmdtarget.c', ('fs98mfc_4037f3_dispatch', 'first = M32(extra), second = M32(extra + 4);', 'second = M32(extra + 4), first = M32(extra);'), ('internal 4037f3 extra unreadable', 'fault')),
+    ('48dc31-no-terminate', 'mfc_cmdtarget.c', ('terminate_filter', '== 0xe06d7363', '== 0xe06d7364'), ('internal 48dc31 second throw', 'result')),
+    ('4037f3-unknown-runs', 'mfc_cmdtarget.c', ('fs98mfc_4037f3_dispatch', 'default:\n        return 0;', 'default:\n        return 1;'), ('#4424 unknown signature', 'result')),
+    ('4037f3-update-kept', 'mfc_cmdtarget.c', ('fs98mfc_4037f3_dispatch', 'M32(extra + 0x1c) = 0;', ''), ('#4424 sig 2c', 'heap')),
+    ('4037f3-info-member', 'mfc_cmdtarget.c', ('fs98mfc_4037f3_dispatch', 'M32(info + 4) = handler;', 'M32(info + 4) = signature;'), ('#4424 handler info', 'heap')),
+    ('4424-iid-short', 'mfc_cmdtarget.c', ('find_interface', '0x10)', '0xc)'), ('#4424 code -3 by iid', 'heap')),
+    ('4424-interface-offset', 'mfc_cmdtarget.c', ('find_interface', 'M32(extra + 4) = M32(entry + 8);', 'M32(extra + 4) = M32(entry + 4);'), ('#4424 code -3', 'heap')),
+    ('4622-no-lock', 'mfc_cmdtarget.c', ('fs98mfc_4622_on_final_release', 'fs98mfc_1196_lock(0xd);', ''), ('#4622 OnFinalRelease', 'calls')),
+    ('4622-wrong-slot', 'mfc_cmdtarget.c', ('fs98mfc_4622_on_final_release', 'M32(vtable + 4)', 'M32(vtable + 0x28)'), ('#4622 OnFinalRelease', 'calls')),
+    ('6309-one-interface', 'mfc_cmdtarget.c', ('fs98mfc_6309_release_cache', 'M32(self + 8) = 0;', ''), ('internal #6309 last', 'heap')),
+    ('290-wrong-field', 'mfc_cmdtarget.c', ('fs98mfc_290_cmd_target', 'M32(self + 0x14) = 1;', 'M32(self + 0x14) = 0;'), ('internal #290', 'heap')),
+    ('614-dispatch-kept', 'mfc_cmdtarget.c', ('fs98mfc_614_cmd_target_destroy', 'VIRTUAL(dispatch, 0x1c, self_fn)(dispatch);', ';'), ('internal #614 dispatch', 'calls')),
+    ('48dc31-array-one-short', 'mfc_cmdtarget.c', ('fs98mfc_delete_cmd_target', 'while (--i >= 0) {', 'while (--i > 0) {'), ('internal 48dc31 array', 'calls')),
+    ('2237-size', 'mfc_cmdtarget.c', ('fs98mfc_2237_new_wnd', 'sizeof(struct fs98mfc_wnd)', 'sizeof(struct fs98mfc_wnd) + 4'), ('internal #2237', 'calls')),
+    ('655-not-unlinked', 'mfc_extension.c', ('fs98mfc_655_dll_library_destroy', 'fs98mfc_5589_list_remove(STATE_AT(FIELD(self, cmd_target, module_state), libraries), self);', ''), ('internal #655', 'heap')),
+    ('5589-head', 'mfc_extension.c', ('fs98mfc_5589_list_remove', 'if (node == item) {', 'if (0) {'), ('internal #5589 head', 'result')),
+    ('5589-unlink', 'mfc_extension.c', ('fs98mfc_5589_list_remove', 'M32(node + M32(list + 4)) = M32(item + M32(list + 4));', 'M32(node + M32(list + 4)) = 0;'), ('internal #5589 later', 'heap')),
+    ('2427-tls-kept', 'mfc_extension.c', ('fs98mfc_2427_delete_record_values', 'TlsSetValue(FIELD(self, slot_data, tls_index), NULL);', ''), ('internal #2428 all', 'calls')),
+    ('2427-other-module', 'mfc_extension.c', ('fs98mfc_2427_delete_record_values', '!module || ', ''), ('internal #2427 every module', 'calls')),
+    ('2428-no-lock', 'mfc_extension.c', ('fs98mfc_2428_delete_values', 'EnterCriticalSection(lock);', ''), ('internal #2428 all', 'calls')),
+    ('1637-takes-owned', 'mfc_extension.c', ('fs98mfc_1637_assign_module', '!M32(entry + 4) && ', ''), ('internal #1637', 'state')),
+    ('1235-size', 'mfc_extension.c', ('fs98mfc_1235_clear_message_cache', '0x1800', '0x17fc'), ('internal #1235', 'calls')),
 ]
 
 
@@ -215,12 +268,14 @@ def source_run(name, edits, n):
     for file, edit in edits:
         (mfc / file).write_text(edited((mfc / file).read_text(), edit))
     (tree / 'mfc42.def').write_text(preprocessed('-include', 'fs98/retail_abi.h', '-DFS98MFC_COUNT', source=mfc / 'mfc42.def'))
-    (tree / 'cd.def').write_text('LIBRARY MFC42CD.DLL\nEXPORTS\n    fs98_mfc42cd_anchor@0 @1168 NONAME\n    fs98_mfc42cd_1200@12 @1200 NONAME\n')
+    (tree / 'cd.def').write_text('LIBRARY MFC42CD.DLL\nEXPORTS\n    fs98_mfc42cd_anchor@0 @1168 NONAME\n    fs98_mfc42cd_567 @567 NONAME\n')
     subprocess.run(['i686-w64-mingw32-dlltool', '-d', 'cd.def', '-l', 'libcd.a'], cwd=tree, check=True)
+    (tree / 'term.def').write_text('LIBRARY msvcrt.dll\nEXPORTS\n    fs98_msvcrt_terminate == ?terminate@@YAXXZ\n')
+    subprocess.run(['i686-w64-mingw32-dlltool', '-d', 'term.def', '-l', 'libterm.a'], cwd=tree, check=True)
     subprocess.run(['i686-w64-mingw32-gcc', *module_flags.FLAGS, '-std=c99', '-O2', '-fno-builtin', '-fno-tree-loop-distribute-patterns',
                     '-DFS98MFC_COUNT', '-I' + str(ROOT / 'include'), '-shared', '-nostdlib', '-Wl,--entry=_DllMain@12',
                     '-Wl,--disable-dynamicbase', '-Wl,--image-base=0x5f300000', '-o', 'MFC42.DLL', *sorted(str(p) for p in mfc.glob('*.c')),
-                    'mfc42.def', 'libcd.a', '-lmsvcrt', '-lkernel32', '-luser32', '-lgcc'], cwd=tree, check=True)
+                    'mfc42.def', 'libcd.a', 'libterm.a', '-lmsvcrt', '-lkernel32', '-luser32', '-lgcc'], cwd=tree, check=True)
     for copy in ('MFC42CD.DLL', 'MFC42RT.DLL'):
         shutil.copyfile(ROOT / 'cd/mfc42.dll', tree / copy)
     for f in ['mfcdiff.exe'] + ['res%d.dll' % i for i in range(4)]:
@@ -286,7 +341,8 @@ def run(name, text, ordinals, n, harness=None, real=False):
         (tree / 'mfcdiff.c').write_text(harness.replace('"../../src/', '"%s/src/' % ROOT)
                                         .replace('"mfcdiff_23a.inc"', '"%s/tools/difftest/mfcdiff_23a.inc"' % ROOT)
                                         .replace('"mfcdiff_23b.inc"', '"%s/tools/difftest/mfcdiff_23b.inc"' % ROOT)
-                                        .replace('"mfcdiff_24a.inc"', '"%s/tools/difftest/mfcdiff_24a.inc"' % ROOT))
+                                        .replace('"mfcdiff_24a.inc"', '"%s/tools/difftest/mfcdiff_24a.inc"' % ROOT)
+                                        .replace('"mfcdiff_24b.inc"', '"%s/tools/difftest/mfcdiff_24b.inc"' % ROOT))
         subprocess.run(['i686-w64-mingw32-gcc', *module_flags.FLAGS, '-std=c99', '-O2', '-o', 'mfcdiff.exe', 'mfcdiff.c'], cwd=tree, check=True)
     else:
         shutil.copyfile(OUTPUT / 'mfcdiff.exe', tree / 'mfcdiff.exe')
@@ -326,10 +382,10 @@ def main():
 
     def unbroken_source():
         done = source_run('unbroken-source', [], n)
-        if (not lane.clean(done.returncode, done.stdout, done.stderr) or 'reach: 41 replaced ordinals, 0 bad\n' not in done.stdout
+        if (not lane.clean(done.returncode, done.stdout, done.stderr) or 'reach: 62 replaced ordinals, 0 bad\n' not in done.stdout
                 or ', 0 differ\n' not in done.stdout.split('mfcdiff: ')[-1]):
             raise SystemExit('unbroken source: exit %d\n%s%s' % (done.returncode, done.stdout, done.stderr))
-        print('unbroken source: 0 differ, 41 ordinals ours and called')
+        print('unbroken source: 0 differ, 62 ordinals ours and called')
 
     def unbroken_real():
         done = run('unbroken-real', text, real_ordinals, n, real=True)

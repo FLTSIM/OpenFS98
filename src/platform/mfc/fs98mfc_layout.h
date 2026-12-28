@@ -104,11 +104,23 @@ struct fs98mfc_win_app {
     uint32_t unknown_7c[18];
 };
 
-struct fs98mfc_dyn_link_library {   /* a node of the module state's chain */
+struct fs98mfc_cmd_target {
     struct fs98mfc_object object;
-    uint32_t unknown_04[8];
+    int32_t references;
+    uint32_t unknown_08[2];
+    uint32_t dispatch;          /* the vtable of an embedded dispatch object, or 0 */
+    uint32_t unknown_14[2];
+    uint32_t module_state;      /* of the module that made it */
+};
+
+struct fs98mfc_dyn_link_library {   /* a node of the module state's chain */
+    struct fs98mfc_cmd_target target;
+    uint32_t module;
     uint32_t resources;
-    uint32_t unknown_28[4];
+    uint32_t first_class;
+    uint32_t unknown_2c;
+    uint32_t first_factory;
+    uint32_t unknown_34;
     uint32_t is_system;
     uint32_t next;
 };
@@ -166,6 +178,13 @@ _Static_assert(offsetof(struct fs98mfc_win_thread, message) == 0x34, "field CWin
 _Static_assert(sizeof(struct fs98mfc_win_app) == 0xc4, "size CWinApp");
 _Static_assert(offsetof(struct fs98mfc_win_app, show_command) == 0x78, "field CWinApp");
 _Static_assert(sizeof(struct fs98mfc_dyn_link_library) == 0x40, "size CDynLinkLibrary");
+_Static_assert(sizeof(struct fs98mfc_cmd_target) == 0x20, "size CCmdTarget");
+_Static_assert(offsetof(struct fs98mfc_cmd_target, references) == 4, "field CCmdTarget");
+_Static_assert(offsetof(struct fs98mfc_cmd_target, dispatch) == 0x10, "field CCmdTarget");
+_Static_assert(offsetof(struct fs98mfc_cmd_target, module_state) == 0x1c, "field CCmdTarget");
+_Static_assert(offsetof(struct fs98mfc_dyn_link_library, module) == 0x20, "field CDynLinkLibrary");
+_Static_assert(offsetof(struct fs98mfc_dyn_link_library, first_class) == 0x28, "field CDynLinkLibrary");
+_Static_assert(offsetof(struct fs98mfc_dyn_link_library, first_factory) == 0x30, "field CDynLinkLibrary");
 
 /* --- the module state: only the fields FS98 touches; of 0x1090 bytes --- */
 struct fs98mfc_module_state {

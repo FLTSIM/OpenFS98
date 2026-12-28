@@ -2,9 +2,9 @@
 title: 'Story 2.4b: Extension DLLs, CCmdTarget and AfxMessageBox'
 type: 'feature'
 created: '2026-12-26'
-status: 'ready-for-dev'
+status: 'done'
 route: ''
-baseline_commit: ''   # the commit of the story before this one
+baseline_commit: '69c4096'
 review_loop_iteration: 0
 context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/method.md']
 ---
@@ -53,10 +53,10 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/met
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] sources, `.def`, private-table rows, witnesses.
-- [ ] `all.cmake`: `mfc_extension.c`, `mfc_cmdtarget.c` in `mfc_src`, `@567` in the anchor `.def`; the same in `check_mfc42.py` (`SOURCES`, `ALLOWED`, `.def`) and `mfc_breaks.py`'s `.def`. `#5651` calls our `#1200`.
-- [ ] `mfcdiff_24b.inc`: an operation per ordinal and internal, derived command targets whose slots log, message maps with every signature.
-- [ ] `mfc_breaks.py` rows, at least one per ordinal; `docs/modules/mfc42.md`, `docs/tools.md`.
+- [x] sources, `.def`, private-table rows, witnesses.
+- [x] `all.cmake`: `mfc_extension.c`, `mfc_cmdtarget.c` in `mfc_src`, `@567` in the anchor `.def`; the same in `check_mfc42.py` (`SOURCES`, `ALLOWED`, `.def`) and `mfc_breaks.py`'s `.def`. `#5651` calls our `#1200`.
+- [x] `mfcdiff_24b.inc`: an operation per ordinal and internal, derived command targets whose slots log, message maps with every signature.
+- [x] `mfc_breaks.py` rows, at least one per ordinal; `docs/modules/mfc42.md`, `docs/tools.md`.
 
 **Acceptance Criteria:**
 - Given our DLL, when `mfcdiff-run` runs at N=20000, then 0 differ and the 62 ordinals done are ours and called. (`mfcdiff.c`)
@@ -72,6 +72,14 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/met
 - Given `main-dialogs` and `flights-play` with the count build, then they pass, the Options and Flights dialogs open, the reach file has 266, 342 and 1182, and `mfc42.md` lists which of the 21 the game never ran. (`tools/main_dialogs.sh`, `tools/flights_play.sh`)
 
 ## Spec Change Log
+
+## Results (2026-12-27)
+
+- `mfcdiff-run` N=20000: 13,600,001 scenarios, 0 differ. `mfcdiff-real-run`: 280,001, 0 differ. `mfc-breaks`: 176 of 176 caught. `mfc42fwd-run`: 62 ours, 178 forwarded, 0 failures.
+- World's booster harness: all modes 0 differ with 2.4a's counts; breaks 13 of 13 and 3 of 3.
+- `main-dialogs` and `flights-play` pass with the normal and the count build. Of the 21 ordinals the game runs #266, #342, #1182 and #1253; `mfcdiff` alone covers the other 17 (`docs/modules/mfc42.md`).
+- 224 layout witnesses. New retail bug MFC-4 (`#2427`), kept.
+- Codex review: a second C++ throw while an array is cleaned up now ends the program through MSVCRT's `terminate`, as on the CD (tested with a stub in its place), and signatures 0x26 to 0x29 read their two words in the CD's order. A finding on `#1253` was wrong: `5f41f5b1` skips the module comparison when `all` is set. Second review: one double-listed function in `inventory-2-4.md`, removed.
 
 ## Verification
 

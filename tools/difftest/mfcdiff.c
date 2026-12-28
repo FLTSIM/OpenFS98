@@ -3,7 +3,8 @@
  *   mfcdiff.exe [real|base] [seeds] [first seed]     base: Story 2.2's operations alone, for the test DLL of tools/mfc_breaks.py
  *
  * Run from a folder with MFC42.DLL (ours, the count build), MFC42CD.DLL (the CD's, behind ours), MFC42RT.DLL (the CD's again:
- * retail) and res0.dll .. res3.dll (tools/difftest/mfcdiff_res.py). Story 2.3a's operations are in mfcdiff_23a.inc, 2.3b's in mfcdiff_23b.inc.
+ * retail) and res0.dll .. res3.dll (tools/difftest/mfcdiff_res.py). Story 2.3a's operations are in mfcdiff_23a.inc, 2.3b's in mfcdiff_23b.inc,
+ * 2.4a's and 2.4b's in mfcdiff_24a.inc and mfcdiff_24b.inc.
  * Each copy's import slots are replaced before its DllMain, so its whole life runs on the stubs below: their state, and an
  * arena that holds every allocation, exist once per side. Every seed runs each operation of s_ops retail first, then ours first.
  *
@@ -802,6 +803,15 @@ static const struct stub s_real_stubs[] = {
     {"DefWindowProcA", stub_default_window_procedure}, {"SetWindowsHookExA", stub_set_hook}, {"UnhookWindowsHookEx", stub_unhook},
     {"CallNextHookEx", stub_next_hook}, {"BeginPaint", stub_begin_paint},
 };
+static int s_second_throw;          /* this process is mfcdiff_24b.inc's child: terminate is what it is here for */
+static void __cdecl __attribute__((noreturn)) stub_terminate(void)
+{
+    if (s_second_throw)
+        TerminateProcess(GetCurrentProcess(), 77);         /* no DLL goes: the stubs are not for that */
+    fprintf(stderr, "unexpected import terminate in %s, seed=%lx side=%d\n", s_name, (unsigned long)s_seed, s_active);
+    finish(2);
+}
+
 /* every import a compared call or the start-up reaches; another one stops the run ("unexpected import") */
 static const struct stub s_stubs[] = {
     {"malloc", stub_malloc}, {"free", stub_free}, {"realloc", stub_realloc}, {"__dllonexit", stub_dllonexit},
@@ -819,7 +829,7 @@ static const struct stub s_stubs[] = {
     {"GetOEMCP", stub_oem_page}, {"GetCPInfo", stub_page_info}, {"GetVersion", stub_version}, {"GetProcessVersion", stub_process_version}, {"RegisterWindowMessageA", stub_register_message},
     {"RegisterClipboardFormatA", stub_register_message}, {"GetSystemMetrics", stub_metrics}, {"GetSysColor", stub_colour}, {"GetSysColorBrush", stub_brush},
     {"LoadCursorA", stub_cursor}, {"GetDC", stub_get_dc}, {"ReleaseDC", stub_release_dc}, {"GetDeviceCaps", stub_caps},
-    {"GetCursorPos", stub_cursor_position}, {"GetParent", stub_parent},
+    {"GetCursorPos", stub_cursor_position}, {"GetParent", stub_parent}, {"?terminate@@YAXXZ", stub_terminate},
 };
 /* what our DLL's load check and reach file import: real, and nothing of it is logged */
 static const char *const s_ours_own[] = {"GetModuleHandleA", "GetModuleFileNameA", "CreateFileA", "ReadFile", "CloseHandle",
@@ -1414,6 +1424,7 @@ static uint32_t internal_function(uint32_t ordinal, int k);
 #include "mfcdiff_23a.inc"
 #include "mfcdiff_23b.inc"
 #include "mfcdiff_24a.inc"
+#include "mfcdiff_24b.inc"
 
 static const struct op s_ops[] = {
     {"#540 CString()", 540, 0, 'p', 0, SELF, string_new, 1, {0}, NULL, NULL},
@@ -1430,7 +1441,8 @@ static const struct op s_ops[] = {
     {"#2864 CWnd::FromHandle", 2864, 4, 'p', 0, 0, window, 4, {5, 5, 6, 6}, NULL, NULL},
     ROWS_23A,
     ROWS_23B,
-    ROWS_24A
+    ROWS_24A,
+    ROWS_24B
 };
 #define BASE_OPS 12u
 #define OPS (sizeof s_ops / sizeof *s_ops)
@@ -1553,7 +1565,7 @@ static const uint8_t s_real_expected[] = {6, 1};
 _Static_assert(sizeof s_real_ops / sizeof *s_real_ops == sizeof s_real_expected, "an operation without its expected count");
 
 /* comparisons for each seed and order, written down apart from the rows above, whose `steps` drives the loop */
-static const uint8_t s_expected[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 4, EXPECTED_23A, EXPECTED_23B, EXPECTED_24A};
+static const uint8_t s_expected[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 4, EXPECTED_23A, EXPECTED_23B, EXPECTED_24A, EXPECTED_24B};
 _Static_assert(OPS == sizeof s_expected, "an operation without its expected count");
 
 /* handles that a call puts into its own allocations: the step that makes the allocation, its number since start-up, the offset */
@@ -2033,7 +2045,8 @@ static void controls(void)
 static const uint16_t s_must_be_ours[] = {535, 537, 540, 800, 823, 825, 858, 860, 924, 925, 939, 940, 941, 1187, 2614, 2763, 2764, 2784,
                                           2817, 2818, 2915, 4129, 4160, 4277, 4278, 4317, 5572, 5710,
                                           350, 414, 559, 713, 812, 3663, 4083, 5651, 5859, 5862, 6141, 6144,
-                                          1168};
+                                          1168, 266, 342, 1182, 1200, 1253, 2976, 2982, 2985, 3079, 3081, 3136, 3147, 3259, 3262, 3825, 3830,
+                                          3831, 4080, 4424, 4465, 4622};
 
 static int in_our_code(uint32_t address)
 {
@@ -2183,6 +2196,8 @@ int main(int argc, char **argv)
     int k;
 
     load();
+    if (argc > 2 && !strcmp(argv[1], "second-throw"))
+        second_throw_child(atoi(argv[2]));
     s_first_window = s_sides[RETAIL].state.handle_count;
     for (k = 0; k < 2; k++)
         for (i = 0; i < WINDOWS; i++)

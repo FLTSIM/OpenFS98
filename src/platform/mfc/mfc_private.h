@@ -42,7 +42,18 @@
     X(STORAGE, thread_data_vtable, 0x988d4, "2.8a") \
     X(STORAGE, memory_throw_info, 0xafcf0, "2.8a") \
     X(STORAGE, new_handler, 0x5efea, "2.8a")   /* #1201 */ \
-    X(STORAGE, window_procedure, 0x21cf, "2.8a")   /* #1579 */
+    X(STORAGE, window_procedure, 0x21cf, "2.8a")   /* #1579 */ \
+    X(STORAGE, message_cache, 0xcbee8, "2.8b")   /* 0x1800 bytes, cleared when an extension DLL goes (Story 2.4b) */ \
+    X(STORAGE, cmd_target_vtable, 0x9dc3c, "2.8a")   /* the vtables, class records and maps of 2.4b */ \
+    X(STORAGE, dll_library_vtable, 0xa833c, "2.8a") \
+    X(STORAGE, empty_map, 0x9db30, "2.8a") \
+    X(STORAGE, dll_library_class, 0xa82f8, "2.8a") \
+    X(STORAGE, dispatch_map, 0x9db50, "2.8a") \
+    X(STORAGE, event_sink_map, 0x9db80, "2.8a") \
+    X(STORAGE, interface_map, 0x9dbb8, "2.8a") \
+    X(STORAGE, command_map, 0x9dbe0, "2.8a") \
+    X(STORAGE, connection_map, 0x9dbf0, "2.8a") \
+    X(STORAGE, cmd_target_class, 0x9dc10, "2.8a")
 
 #define FS98MFC_PRIVATE_ENUM(kind, name, offset, owner) FS98MFC_PRIVATE_##name = offset,
 enum { FS98MFC_PRIVATE_TABLE(FS98MFC_PRIVATE_ENUM) };

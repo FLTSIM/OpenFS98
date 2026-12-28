@@ -13,9 +13,7 @@
 #include "mfc_private.h"
 #include "mfc_state.h"
 #include "mfc_tls.h"
-#ifdef FS98_RETAIL_ABI
-#include "../../world/world_unwind.h"
-#endif
+#include "mfc_cleanups.h"
 
 #define OFFSET(type, field) offsetof(struct fs98mfc_##type, field)
 #define FIELD(address, type, field) M32((address) + OFFSET(type, field))
@@ -28,20 +26,6 @@ typedef int __attribute__((thiscall)) destroy_window_fn(fs98_addr self);
 
 /* virtual calls: `slot` is the byte offset in the vtable */
 #define VIRTUAL(object, slot, fn) fs98_call(M32(M32(object) + (slot)), fn)
-
-/* A destructor's cleanups, run while an exception passes: `state` counts what is left, as retail's. */
-#ifdef FS98_RETAIL_ABI
-struct cleanups { struct fs98_world_unwind unwind; fs98_addr self; int state; };
-#define CLEANUPS(frame, function, object, first)                                            \
-    struct cleanups frame = {.self = (object), .state = (first)};                           \
-    world_unwind_enter(&frame.unwind, function)
-#define STATE(frame, value) ((frame).state = (value))
-#define LEAVE(frame) world_unwind_leave(&(frame).unwind)
-#else
-#define CLEANUPS(frame, function, object, first) ((void)0)
-#define STATE(frame, value) ((void)0)
-#define LEAVE(frame) ((void)0)
-#endif
 
 /* --- the collections --- */
 fs98_addr fs98mfc_394_map(fs98_addr self, uint32_t block_size)     /* 5f40170a */

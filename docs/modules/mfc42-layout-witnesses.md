@@ -1,6 +1,6 @@
 # Layout witnesses
 
-Where each number of `src/platform/mfc/fs98mfc_layout.h` stands in a retail file: 217 rows, read from the CD's files for Stories 2.2 to 2.4a.
+Where each number of `src/platform/mfc/fs98mfc_layout.h` stands in a retail file: 224 rows, read from the CD's files for Stories 2.2 to 2.4b.
 `tools/check_mfc_layout.py` reads every address again, works the number out of what it finds there, and compares it with the row and with
 the header. [mfc42.md](mfc42.md) explains them. "Proves" names the size, member or
 constant the number belongs to, as the header calls it, so that two of them cannot change places. A size is proven by the class record;
@@ -49,6 +49,7 @@ rows from FS98 show where its code relies on it. A vtable ends where the next dw
 | CComboBox 0x40 | SIMSUI.DLL | `204746d0` | 89 46 40 | `mov DWORD PTR [esi+0x40],eax` | `sizeof wnd` | the combo subclass's first own field |
 | CCheckListBox 0x48 | SIMSUI.DLL | `2047aa86` | 89 46 48 | `mov DWORD PTR [esi+0x48],eax` | `sizeof check_list_box` | CSimsCheckListBox's first own field but two (+0x40, +0x44 are cleared too) |
 | CDialog 0x60 | SIMSUI.DLL | `20474eba` | 89 7e 60 | `mov DWORD PTR [esi+0x60],edi` | `sizeof dialog` | CSimsDialog's first own field |
+| CCmdTarget 0x20 | mfc42.dll | `5f49dc14` | 20 00 00 00 | `0x20` | `sizeof cmd_target` | class record `5f49dc10`, +4 |
 | CDynLinkLibrary 0x40 | Sim.DLL | `223c102b` | 6a 40 | `push 0x40` | `sizeof dyn_link_library` | allocation for #342 |
 | CDynLinkLibrary 0x40 | Alerts.DLL | `2230105b` | 6a 40 | `push 0x40` | `sizeof dyn_link_library` | the same |
 | Thread state 0x118 | mfc42.dll | `5f40957c` | 68 18 01 00 00 | `push 0x118` | `sizeof thread_state` | #2202, `LocalAlloc` |
@@ -101,6 +102,12 @@ rows from FS98 show where its code relies on it. A vtable ends where the next dw
 | Module state +0x1048 | mfc42.dll | `5f4017bd` | 8b b8 48 10 00 00 | `mov edi,DWORD PTR [eax+0x1048]` | `module_state.libraries` | #1194 |
 | Module state +0x1050 | mfc42.dll | `5f4017d1` | 8b b8 50 10 00 00 | `mov edi,DWORD PTR [eax+0x1050]` | `module_state.localised` | #1194 |
 | Module state +4 | mfc42.dll | `5f46aae1` | 8b 40 04 | `mov eax,DWORD PTR [eax+0x4]` | `module_state.app` | #1199, after #1168 |
+| CCmdTarget +0x4 | mfc42.dll | `5f40146c` | 89 46 04 | `mov DWORD PTR [esi+0x4],eax` | `cmd_target.references` | #290 |
+| CCmdTarget +0x10 | mfc42.dll | `5f401475` | 89 7e 10 | `mov DWORD PTR [esi+0x10],edi` | `cmd_target.dispatch` | #290 |
+| CCmdTarget +0x1c | mfc42.dll | `5f401468` | 89 46 1c | `mov DWORD PTR [esi+0x1c],eax` | `cmd_target.module_state` | #290 |
+| CDynLinkLibrary +0x20 | mfc42.dll | `5f40b735` | 89 4e 20 | `mov DWORD PTR [esi+0x20],ecx` | `dyn_link_library.module` | #342 |
+| CDynLinkLibrary +0x28 | mfc42.dll | `5f40b741` | 89 4e 28 | `mov DWORD PTR [esi+0x28],ecx` | `dyn_link_library.first_class` | #342 |
+| CDynLinkLibrary +0x30 | mfc42.dll | `5f40b747` | 89 46 30 | `mov DWORD PTR [esi+0x30],eax` | `dyn_link_library.first_factory` | #342 |
 | CDynLinkLibrary +0x24 | mfc42.dll | `5f40184d` | 8b 5f 24 | `mov ebx,DWORD PTR [edi+0x24]` | `dyn_link_library.resources` | #1194 |
 | CDynLinkLibrary +0x38 | mfc42.dll | `5f401834` | 83 7f 38 00 | `cmp DWORD PTR [edi+0x38],0x0` | `dyn_link_library.is_system` | #1194 |
 | CDynLinkLibrary +0x3c | mfc42.dll | `5f40183e` | 8b 7f 3c | `mov edi,DWORD PTR [edi+0x3c]` | `dyn_link_library.next` | #1194 |

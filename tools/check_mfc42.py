@@ -7,7 +7,7 @@
 The DLL: a PE32 DLL for i386, whole, its sections and data directories where the headers say, its entry point in code; 240 exports
 without names; base 5f300000, no dynamic base, no resources. The ordinals of the finished slices (DONE, rows of docs/modules/mfc42.md)
 are functions in its code; every other one is a forward to its own number in MFC42CD.DLL. With --abi-off all 240 forward. It imports
-MFC42CD.DLL #1168 (and #1200) and only the functions of ALLOWED. The numbers must be the union of what the ten retail binaries import, exports of
+MFC42CD.DLL #1168 (and #567) and only the functions of ALLOWED. The numbers must be the union of what the ten retail binaries import, exports of
 cd/mfc42.dll, and the rows of the table, which may not repeat one. A private function row (mfc_private.h) whose owner slice is done
 fails."""
 import os, re, shutil, struct, subprocess, sys, tempfile
@@ -21,12 +21,14 @@ RETAIL = ["orig/FLTSIM98.EXE", "orig/SIMSUI.DLL"] + ["orig/English/%s" % n for n
 CD, DOC, DEF = "cd/mfc42.dll", "docs/modules/mfc42.md", "src/platform/mfc/mfc42.def"
 PRIVATE = "src/platform/mfc/mfc_private.h"
 SOURCES = ["src/platform/mfc/%s.c" % n for n in ("mfc42", "mfc_private", "mfc_memory", "mfc_cstring",
-                                               "mfc_object", "mfc_array", "mfc_exception", "mfc_tls", "mfc_state", "mfc_exports", "mfc_reach")]
-DONE = ["2.3a", "2.3b", "2.4a"]                 # the slices whose ordinals are ours
+                                               "mfc_object", "mfc_array", "mfc_exception", "mfc_tls", "mfc_state",
+                                               "mfc_extension", "mfc_cmdtarget", "mfc_exports", "mfc_reach")]
+DONE = ["2.3a", "2.3b", "2.4a", "2.4b"]                 # the slices whose ordinals are ours
 ALLOWED = {
-    "MFC42CD.DLL": {1168, 1200},
+    "MFC42CD.DLL": {567, 1168},
     "msvcrt.dll": {"malloc", "free", "memcpy", "memset", "vsprintf", "atoi", "_ismbcdigit", "_mbclen", "_mbsinc", "_mbschr", "_mbsstr",
-                   "_mbspbrk", "wcslen", "_CxxThrowException", "__CxxFrameHandler"},
+                   "_mbspbrk", "wcslen", "_CxxThrowException", "__CxxFrameHandler", "memcmp",
+                   "?terminate@@YAXXZ"},
     "KERNEL32.dll": {"InterlockedIncrement", "InterlockedDecrement", "lstrlenA", "FindResourceA", "IsBadReadPtr", "IsBadWritePtr",
                      "GetModuleHandleA", "GetModuleFileNameA", "CreateFileA", "ReadFile", "CloseHandle",   # the last five: the load check
                      "LocalAlloc", "LocalFree", "LocalReAlloc", "GlobalAlloc", "GlobalReAlloc", "GlobalHandle", "GlobalLock", "GlobalUnlock",
@@ -248,13 +250,17 @@ def build(d, change, *flags, stub=False, abi_off=False):
     new = change(pre)
     anchor, lib, defs, dll = (os.path.join(d, n) for n in ("a.def", "liba.a", "m.def", "MFC42.DLL"))
     with open(anchor, "w") as f:
-        f.write("LIBRARY MFC42CD.DLL\nEXPORTS\n    fs98_mfc42cd_anchor@0 @1168 NONAME\n    fs98_mfc42cd_1200@12 @1200 NONAME\n")
+        f.write("LIBRARY MFC42CD.DLL\nEXPORTS\n    fs98_mfc42cd_anchor@0 @1168 NONAME\n    fs98_mfc42cd_567 @567 NONAME\n")
     with open(defs, "w") as f:
         f.write(new)
     subprocess.run(["i686-w64-mingw32-dlltool", "-d", anchor, "-l", lib], check=True)
+    term = os.path.join(d, "libterm.a")
+    with open(os.path.join(d, "term.def"), "w") as f:
+        f.write("LIBRARY msvcrt.dll\nEXPORTS\n    fs98_msvcrt_terminate == ?terminate@@YAXXZ\n")
+    subprocess.run(["i686-w64-mingw32-dlltool", "-d", os.path.join(d, "term.def"), "-l", term], check=True)
     p = subprocess.run(["i686-w64-mingw32-gcc", *module_flags.FLAGS, "-std=c99", "-O2", "-fno-builtin", "-fno-tree-loop-distribute-patterns",
                         "-I" + include, "-shared", "-nostdlib", "-Wl,--entry=_DllMain@12", "-Wl,--disable-dynamicbase",
-                        "-Wl,--image-base=0x5f300000", *flags, "-o", dll, *sources, defs, lib,
+                        "-Wl,--image-base=0x5f300000", *flags, "-o", dll, *sources, defs, lib, term,
                         *([] if stub else ["-lmsvcrt", "-lkernel32", "-luser32", "-lgcc"])], capture_output=True, text=True)
     return (dll, "") if p.returncode == 0 else (None, p.stderr)
 

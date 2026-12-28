@@ -526,3 +526,12 @@
 - source_spec: `docs/implementation/spec-2-4a-thread-local-storage-and-mfc-state.md`
   summary: The state stays the CD copy's and the CD's code reaches it by address, so our destructors and #2188, #2202 and #2204 run only where our code is the first to need a state, or in the difftest, until 2.8a points the vtables at them.
   evidence: `src/platform/mfc/mfc_private.h` (STORAGE rows, owners 2.8a and 2.8b).
+
+## Deferred from: Story 2.4b (2026-12-27)
+
+- source_spec: `docs/implementation/spec-2-4b-extension-dlls-ccmdtarget-and-afxmessagebox.md`
+  summary: Story 2.8a takes the maps, class records and vtables of `CCmdTarget` and `CDynLinkLibrary` out of the private table (2.8b the message cache) and points the CD's vtables at our slot bodies; until then the CD's own routing (`CDialog::OnCmdMsg`, the window message-map search) does not pass through ours.
+  evidence: `src/platform/mfc/mfc_private.h`, `docs/modules/mfc42.md`.
+- source_spec: `docs/implementation/spec-2-4b-extension-dlls-ccmdtarget-and-afxmessagebox.md`
+  summary: #567 is imported from `MFC42CD.DLL` until 2.5a makes it ours.
+  evidence: `src/platform/mfc/mfc_cmdtarget.c`, `tools/check_mfc42.py` (ALLOWED).

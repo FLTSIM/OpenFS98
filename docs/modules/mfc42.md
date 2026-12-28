@@ -6,6 +6,7 @@ base `5f400000`) is Microsoft's class library. FS98 imports 240 of its ordinals.
 made 28 of them ours: CString, `new` and `delete`, and `CRect::NormalizeRect()`.
 **Story 2.3b (2026-12-26)** added 12: `CObject`'s class test, `CObArray`, `CUIntArray` and `CException`.
 **Story 2.4a (2026-12-26)** added #1168 and the internal functions behind it: thread-local storage, the locks and MFC's three states.
+**Story 2.4b (2026-12-27)** added 21: extension DLLs, `CCmdTarget` and its command dispatch, and `AfxMessageBox`.
 
 ## The DLL
 
@@ -14,7 +15,7 @@ made 28 of them ours: CString, `new` and `delete`, and `CRect::NormalizeRect()`.
 - **Exports:** the 240 ordinals, by number only. Those of an unfinished slice are each a PE forward: `fwd540 = "MFC42CD.#540" @540 NONAME`. The loader writes the CD
   copy's own address into FS98's import slot. No code of ours runs on a call, and an address FS98 stores or compares does not change.
   Call thunks could not do this for the nine data exports.
-- **Imports:** #1168 from `MFC42CD.DLL`, so that the CD's copy starts before ours and stops after it, and what the CD's own bodies
+- **Imports:** #1168 from `MFC42CD.DLL`, so that the CD's copy starts before ours and stops after it, #567 (`CWnd`'s constructor, until 2.5a), MSVCRT's `terminate` (by a `.def` of the build, mingw's library lacks it), and what the CD's own bodies
   call in MSVCRT, KERNEL32 and USER32. `tools/check_mfc42.py` holds the list.
 - **No state of its own:** no MFC state, no resources, no heap, no empty string. Base `5f300000`, no dynamic base; the CD's copy keeps
   `5f400000`. The sources hold nothing of Microsoft's.
@@ -51,7 +52,9 @@ through imports, in the CD's order.
   and set the path for each of our runs. Without the variable the calls are only counted in memory.
 
 **Ordinals the game drivers never ran:** 2.3a's #924, #940, #2614, #2764, #2817 and #2818, and 2.3b's #350, #3663 and
-#5651 (main-dialogs and flights-play with the count build, 2026-12-26). `mfcdiff` alone covers them; the other 32, 2.4a's #1168 among them, ran in the game.
+#5651 (main-dialogs and flights-play with the count build, 2026-12-26). `mfcdiff` alone covers them; the other 32, 2.4a's #1168 among them, ran in the game. Of 2.4b's 21
+only #266, #342, #1182 and #1253 ran there (2026-12-27); #1200, #2976, #2982, #2985, #3079, #3081, #3136, #3147, #3259, #3262, #3825,
+#3830, #3831, #4080, #4424, #4465 and #4622 did not, so `mfcdiff` alone covers them.
 
 **2.3b.** `mfc_object.c`, `mfc_array.c` and `mfc_exception.c`: the 12 ordinals and the 20 internal functions of
 [inventory-2-3.md](../implementation/inventory-2-3.md), which the CD's vtables and class records reach (the other 8 rows there are
@@ -83,6 +86,21 @@ states, their constructors, factories and destructors, and the collections they 
   factories' would free the block when a constructor throws, which none can.
 - **Kept retail bug:** MFC-3 in [retail-bugs.md](../retail-bugs.md).
 
+**2.4b.** `mfc_extension.c` (#1182 and #1253, `CDynLinkLibrary`, the deletion of a module's thread values, #1200) and `mfc_cmdtarget.c`
+(`CCmdTarget`, #4424 with its dispatch by signature, #4622 and the slot bodies): 21 ordinals and the 41 internal functions of
+[inventory-2-4.md](../implementation/inventory-2-4.md), of which 31 are callable alone (the other 10 are funclets, run by their parents).
+
+- **One state, the CD copy's,** as 2.4a. The maps, class records and vtables that are written or returned are the CD's (storage rows,
+  owner 2.8a), and so is the message cache that #1253 clears (2.8b). There is no new function row in the private table.
+- **Imports:** #567 joins #1168; #1200 is no longer imported, #5651 calls ours.
+- **Virtual and member calls stay calls:** #1200 the application's slot `+0x94`; #4424 the object's slot `+0x30` (`+0x34` for code -3),
+  each map's base getter and the handler, by its signature, with `this` in ecx; #4622 the slots `+0x28` and `+0x4`, from the vtable read
+  once. In the game `CDialog::OnCmdMsg` and the window's message-map search are still the CD's, so its own command routing does not
+  pass through ours.
+- **Cleanup:** #290, #614, #342, #655 and `new CWnd` (#2237) keep theirs, as does the array destructor, which destroys the elements left; a second C++ throw among
+  those calls `terminate`, as `5f45a447` does.
+- **Kept retail bug:** MFC-4 in [retail-bugs.md](../retail-bugs.md).
+
 ## The layouts
 
 `src/platform/mfc/fs98mfc_layout.h` defines the sizes, fields, vtable slots and records of MFC that FS98's code relies on, each with a
@@ -93,7 +111,7 @@ sizes of the throw record and of a catchable type have no row, so they are not a
 
 ## The difftest
 
-`tools/difftest/mfcdiff.c`, `mfcdiff_23a.inc`, `mfcdiff_23b.inc` and `mfcdiff_24a.inc` (`tools/ofs mfcdiff-run`) call one ordinal in the CD's DLL and in ours with the same input and compare everything.
+`tools/difftest/mfcdiff.c`, `mfcdiff_23a.inc`, `mfcdiff_23b.inc`, `mfcdiff_24a.inc` and `mfcdiff_24b.inc` (`tools/ofs mfcdiff-run`) call one ordinal in the CD's DLL and in ours with the same input and compare everything.
 Story 2.3a added an operation for every ordinal of ours and for every internal function (retail's at its image offset, ours through
 export 7003 of the count build), strings made by one DLL and changed by the other, both ways, and allocations forced to fail: the
 harness's `malloc` returns 0 for the chosen request and the thread's handler calls the CD's, which throws its static memory exception.
@@ -106,6 +124,10 @@ a wrong call. The `#1199` temporary must be freed exactly once after such a thro
 Story 2.4a added #1168 and one operation at least for each callable internal, from the starting state that makes retail take the path:
 cleared slot cells, a second thread, failing `LocalAlloc`, `LocalReAlloc`, `GlobalAlloc` and `TlsAlloc`, Windows NT and Win32s as
 `GetVersion` answers, fixtures whose virtual calls log and can throw, and objects made by one DLL and destroyed by the other.
+
+Story 2.4b added the same for its ordinals and internals: command and interface maps of the harness's, with a handler for each
+signature that logs its arguments; a chain of logging libraries and thread values of two modules on two threads; and libraries built
+by one DLL and removed by the other, with a string that only the library holds read before and after.
 
 - **What Format's vectors leave out.** Retail writes into a block it sizes by its own estimate (MFC-2), so a vector whose whole output
   is longer than that block is refused before either DLL is called, and the run prints how many were. The generator also never makes:
@@ -130,7 +152,7 @@ cleared slot cells, a second thread, failing `LocalAlloc`, `LocalReAlloc`, `Glob
 - **Reach:** the count build of ours (`-DFS98MFC_COUNT`, `src/platform/mfc/fs98mfc_count.h`) lists the ordinals it replaces and counts their
   calls. The run fails if one is not in our DLL, was never called, or did not count a call the harness made. The number of
   comparisons for a seed and order is written down in `s_expected`, apart from the table that drives the loop.
-- **To add an operation:** a row in `s_ops` (or `ROWS_23A`, `ROWS_23B`, `ROWS_24A`), its count in `s_expected` and, for a new import, a stub that logs every argument (`place()` for
+- **To add an operation:** a row in `s_ops` (or `ROWS_23A`, `ROWS_23B`, `ROWS_24A`, `ROWS_24B`), its count in `s_expected` and, for a new import, a stub that logs every argument (`place()` for
   an address that may be on the stack).
 
 ### Mode `real`

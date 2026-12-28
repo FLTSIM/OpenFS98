@@ -2,7 +2,7 @@
 
 Replaces the owner column of Story 2.1's `inventory-2-8.md` for its rows marked 2.4a (95) and 2.4b (156), and `inventory-2-3.md` for the 42 rows it moved to 2.4a. Addresses are in `cd/mfc42.dll`. Ordinals of the 240 keep the owner in `docs/modules/mfc42.md`, renamed as below. Vtables, class records, message maps and storage stay the CD copy's until 2.8, whoever writes the functions that use them. Made by `work/gen.py`; static reading.
 
-`#2427` and `#2428` are 2.4b's, so 2.4a's harness uses the CD copy's `#2428` to clean up. Storage and code addresses each slice reads are in `trace.md` 3b.
+`#2427` and `#2428` are 2.4b's: 2.4a's harness cleaned up with the CD copy's `#2428`, and since 2.4b takes `#2428` by side. Storage and code addresses each slice reads are in `trace.md` 3b.
 
 Callable alone (without unwind funclets, handler thunks, `5f41a43f`, `5f41a455`): 2.4a 54 of 87, 2.4b 31 of 41, 2.4c 28 of 42, 2.4d 26 of 26. The rest are parts of their parents.
 

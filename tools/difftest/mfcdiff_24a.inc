@@ -84,12 +84,12 @@ typedef uint32_t __attribute__((thiscall)) this2_fn(uint32_t, uint32_t, uint32_t
 #define GLOBAL(k, offset) AT32(IMAGE_AT(k, offset))
 
 static uint32_t s_made[2][4];            /* what a set_up made, per side */
-static uint32_t s_throws[2];             /* the next virtual call of a fixture throws, once per side */
+static uint32_t s_throws[2];             /* how many of a fixture's next virtual calls throw, per side */
 static int throws_once(void)
 {
     int now = s_throws[s_active] != 0;
 
-    s_throws[s_active] = 0;
+    s_throws[s_active] -= now;
     return now;
 }
 
@@ -366,11 +366,11 @@ static void local_holder_canary(int k, struct call *call)   /* a record below th
 }
 static void seen_canary(const struct call *c) { CHECK(s_factory_runs[RETAIL] == 1 && !c->eax && !AT32(s_made[RETAIL][1])); }
 
-/* a second thread: #3030 makes that thread's record and value, #2854 frees both threads', the CD's #2428 cleans up */
+/* a second thread: #3030 makes that thread's record and value, #2854 frees both threads', #2428 cleans up */
 static uint32_t __cdecl two_threads(void)
 {
     int k = s_active;
-    uint32_t holder = s_made[k][2], data = GLOBAL(k, 0xcbea0), find = internal_function(3030, k), release_slot = internal_function(2854, k), t, got = 0;
+    uint32_t holder = s_made[k][2], data = GLOBAL(k, 0xcbea0), find = internal_function(3030, k), release_slot = internal_function(2854, k), clean = internal_function(2428, k), t, got = 0;
 
     for (t = 0; t < 2; t++) {
         s_sides[k].state.thread = t;
@@ -378,7 +378,7 @@ static uint32_t __cdecl two_threads(void)
     }
     s_sides[k].state.thread = 0;
     ((this1_fn *)release_slot)(data, AT32(holder));
-    ((void (__attribute__((thiscall)) *)(uint32_t, uint32_t, uint32_t))IMAGE_AT(k, 0x13841))(data, 0, 1);
+    ((void (__attribute__((thiscall)) *)(uint32_t, uint32_t, uint32_t))clean)(data, 0, 1);
     return got;
 }
 static void second_thread(int k, struct call *call)

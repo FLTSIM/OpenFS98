@@ -5,6 +5,7 @@
 #include "fs98/abi.h"
 #include "fs98/arena.h"
 #include "fs98mfc_count.h"
+#include "mfc_app.h"
 #include "mfc_cmdtarget.h"
 #include "mfc_cstring.h"
 #include "mfc_extension.h"
@@ -25,7 +26,8 @@ const uint16_t fs98mfc_replaced[] = {535, 537, 540, 800, 823, 825, 858, 860, 924
                                      2817, 2818, 2915, 4129, 4160, 4277, 4278, 4317, 5572, 5710,
                                      350, 414, 559, 713, 812, 3663, 4083, 5651, 5859, 5862, 6141, 6144, 1168,
                                      266, 342, 1182, 1200, 1253, 2976, 2982, 2985, 3079, 3081, 3136, 3147, 3259, 3262, 3825, 3830,
-                                     3831, 4080, 4424, 4465, 4622, 0};
+                                     3831, 4080, 4424, 4465, 4622,
+                                     561, 815, 1089, 1576, 2396, 2554, 2725, 3346, 3738, 3922, 4486, 5199, 5731, 6375, 0};
 /* one atomic count, so that two threads neither lose a call nor both write the first one */
 #define ENTER(ordinal) do { if (__atomic_add_fetch(&fs98mfc_calls[ordinal], 1, __ATOMIC_SEQ_CST) == 1) fs98mfc_reach_line(ordinal); } while (0)
 #else
@@ -119,6 +121,22 @@ uint32_t THISCALL fs98mfc_export_4080(fs98_addr self, uint32_t id) { ENTER(4080)
 uint32_t THISCALL fs98mfc_export_4424(fs98_addr self, uint32_t id, uint32_t code, fs98_addr extra, fs98_addr info) { ENTER(4424); return fs98mfc_4424_on_cmd_msg(self, id, code, extra, info); }
 uint32_t THISCALL fs98mfc_export_4465(fs98_addr self) { ENTER(4465); (void)self; return fs98mfc_one(); }
 void THISCALL fs98mfc_export_4622(fs98_addr self) { ENTER(4622); fs98mfc_4622_on_final_release(self); }
+
+/* Story 2.4c */
+fs98_addr THISCALL fs98mfc_export_561(fs98_addr self, fs98_addr name) { ENTER(561); return fs98mfc_561_win_app(self, name); }
+void THISCALL fs98mfc_export_815(fs98_addr self) { ENTER(815); fs98mfc_815_win_app_destroy(self); }
+void THISCALL fs98mfc_export_1089(fs98_addr self, fs98_addr path) { ENTER(1089); fs98mfc_1089_add_recent_file(self, path); }
+int __stdcall fs98mfc_export_1576(fs98_addr instance, fs98_addr previous, fs98_addr command_line, int32_t show) { ENTER(1576); return fs98mfc_1576_win_main(instance, previous, command_line, show); }
+void THISCALL fs98mfc_export_2396(fs98_addr self) { ENTER(2396); fs98mfc_2396_thread_delete(self); }
+void THISCALL fs98mfc_export_2554(fs98_addr self, int32_t change) { ENTER(2554); fs98mfc_2554_wait_cursor(self, change); }
+uint32_t THISCALL fs98mfc_export_2725(fs98_addr self) { ENTER(2725); return fs98mfc_2725_exit_instance(self); }
+fs98_addr THISCALL fs98mfc_export_3346(fs98_addr self) { ENTER(3346); return fs98mfc_3346_get_main_window(self); }
+fs98_addr THISCALL fs98mfc_export_3738(fs98_addr self) { ENTER(3738); (void)self; return fs98mfc_3738_app_class(); }
+int THISCALL fs98mfc_export_3922(fs98_addr self) { ENTER(3922); return fs98mfc_3922_init_application(self); }
+uint32_t THISCALL fs98mfc_export_4486(fs98_addr self, fs98_addr command) { ENTER(4486); return fs98mfc_4486_dde_command(self, command); }
+uint32_t THISCALL fs98mfc_export_5199(fs98_addr self, fs98_addr name) { ENTER(5199); return fs98mfc_5199_open_document(self, name); }
+uint32_t THISCALL fs98mfc_export_5731(fs98_addr self) { ENTER(5731); return fs98mfc_5731_save_all(self); }
+void THISCALL fs98mfc_export_6375(fs98_addr self, uint32_t data, uint32_t command) { ENTER(6375); fs98mfc_6375_win_help(self, data, command); }
 
 #ifdef FS98MFC_COUNT
 /* The internals as the CD's are called, for the harness alone: they are no exports, and the reach check does not scan them. */
@@ -236,6 +254,36 @@ static void THISCALL internal_1637(fs98_addr self, fs98_addr module) { fs98mfc_1
 static void THISCALL internal_655(fs98_addr self) { fs98mfc_655_dll_library_destroy(self); }
 static fs98_addr THISCALL internal_13e69(fs98_addr self, uint32_t flags) { return fs98mfc_delete_dll_library(self, flags); }
 
+/* 2.4c's */
+static fs98_addr internal_1175(void) { return fs98mfc_1175_current_thread(); }
+static fs98_addr internal_29fb(void) { return fs98mfc_4029fb_main_window(); }
+static int32_t __stdcall internal_2eb2(int32_t code, uint32_t wparam, fs98_addr message) { return fs98mfc_402eb2_message_filter(code, wparam, message); }
+static int __stdcall internal_1160(fs98_addr path, fs98_addr title, int32_t room) { return fs98mfc_1160_file_title(path, title, room); }
+static fs98_addr THISCALL internal_3761(fs98_addr self, fs98_addr section) { return fs98mfc_3761_section_key(self, section); }
+static fs98_addr THISCALL internal_2890(fs98_addr self) { return fs98mfc_2890_registry_key(self); }
+static fs98_addr THISCALL internal_565(fs98_addr self) { return fs98mfc_565_win_thread(self); }
+static void THISCALL internal_2020(fs98_addr self) { fs98mfc_2020_thread_init(self); }
+static int __stdcall internal_1575(fs98_addr instance, fs98_addr previous, fs98_addr command_line, int32_t show) { return fs98mfc_1575_win_init(instance, previous, command_line, show); }
+static void THISCALL internal_5923(fs98_addr self) { fs98mfc_5923_set_handles(self); }
+static void internal_1184(void) { fs98mfc_1184_install_filter(); }
+static fs98_addr internal_2191(void) { return fs98mfc_2191_create_filter_state(); }
+static fs98_addr internal_2201(void) { return fs98mfc_2201_create_filter_data(); }
+static int __stdcall internal_1152(fs98_addr out, fs98_addr path) { return fs98mfc_1152_full_path(out, path); }
+static void __stdcall internal_1174(fs98_addr path, fs98_addr root) { fs98mfc_1174_root(path, root); }
+static void THISCALL internal_817(fs98_addr self) { fs98mfc_817_thread_destroy(self); }
+static void THISCALL internal_586(fs98_addr self) { fs98mfc_586_filter_data_destroy(self); }
+static void THISCALL internal_5750(fs98_addr self) { fs98mfc_5750_save_profile(self); }
+static void internal_1577(void) { fs98mfc_1577_win_term(); }
+static void THISCALL internal_585(fs98_addr self) { fs98mfc_585_filter_state_destroy(self); }
+static uint32_t __stdcall internal_1178(fs98_addr handle) { return fs98mfc_1178_global_free(handle); }
+static int THISCALL internal_6402(fs98_addr self, fs98_addr section, fs98_addr entry, uint32_t value) { return fs98mfc_6402_write_profile_int(self, section, entry, value); }
+static int THISCALL internal_2442(fs98_addr self) { return fs98mfc_2442_delete_temporary(self); }
+static uint32_t internal_3953(void) { return fs98mfc_3953_one(); }
+DELETING_ROW(internal_13b24, fs98mfc_delete_filter_data)
+DELETING_ROW(internal_141e5, fs98mfc_delete_filter_state)
+DELETING_ROW(internal_184ee, fs98mfc_delete_win_thread)
+DELETING_ROW(internal_7571f, fs98mfc_delete_win_app)
+
 const struct fs98mfc_internal fs98mfc_internals[] = {
 #define ROW(ordinal) {ordinal, (void *)internal_##ordinal}
     ROW(1158), ROW(1194), ROW(1584), ROW(1585), ROW(1589), ROW(1636), ROW(2027), ROW(2028), ROW(2068), ROW(2827), ROW(5513), ROW(5514),
@@ -253,6 +301,9 @@ const struct fs98mfc_internal fs98mfc_internals[] = {
     ROW(290), ROW(614), AT(8dc31), ROW(1145), {0x37f3, (void *)fs98mfc_4037f3_dispatch}, ROW(2237), ROW(3353), ROW(3609), ROW(3579),
     AT(bdd8), AT(784b7), AT(bdde), AT(73fbd), AT(74024), AT(1a50), AT(27d5), ROW(3954), AT(61878), AT(61881), AT(618bc), AT(618cf),
     ROW(6309), ROW(5589), ROW(2427), ROW(2428), ROW(1254), ROW(1235), ROW(1183), ROW(1637), ROW(655), AT(13e69),
+    ROW(1175), AT(29fb), AT(2eb2), ROW(1160), ROW(3761), ROW(2890), ROW(565), ROW(2020), ROW(1575), ROW(5923), ROW(1184), ROW(2191),
+    ROW(2201), ROW(1152), ROW(1174), ROW(817), AT(13b24), ROW(586), ROW(5750), ROW(1577), AT(141e5), ROW(585), AT(184ee), ROW(1178),
+    ROW(6402), ROW(2442), AT(7571f), ROW(3953),
     {0, 0}};
 #endif
 #endif

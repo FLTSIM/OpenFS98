@@ -22,19 +22,22 @@ CD, DOC, DEF = "cd/mfc42.dll", "docs/modules/mfc42.md", "src/platform/mfc/mfc42.
 PRIVATE = "src/platform/mfc/mfc_private.h"
 SOURCES = ["src/platform/mfc/%s.c" % n for n in ("mfc42", "mfc_private", "mfc_memory", "mfc_cstring",
                                                "mfc_object", "mfc_array", "mfc_exception", "mfc_tls", "mfc_state",
-                                               "mfc_extension", "mfc_cmdtarget", "mfc_exports", "mfc_reach")]
-DONE = ["2.3a", "2.3b", "2.4a", "2.4b"]                 # the slices whose ordinals are ours
+                                               "mfc_extension", "mfc_cmdtarget", "mfc_app", "mfc_exports", "mfc_reach")]
+DONE = ["2.3a", "2.3b", "2.4a", "2.4b", "2.4c"]                 # the slices whose ordinals are ours
 ALLOWED = {
-    "MFC42CD.DLL": {567, 1168},
+    "MFC42CD.DLL": {567, 1168, 2864},
     "msvcrt.dll": {"malloc", "free", "memcpy", "memset", "vsprintf", "atoi", "_ismbcdigit", "_mbclen", "_mbsinc", "_mbschr", "_mbsstr",
                    "_mbspbrk", "wcslen", "_CxxThrowException", "__CxxFrameHandler", "memcmp",
-                   "?terminate@@YAXXZ"},
+                   "?terminate@@YAXXZ", "_strdup", "_mbsrchr"},
     "KERNEL32.dll": {"InterlockedIncrement", "InterlockedDecrement", "lstrlenA", "FindResourceA", "IsBadReadPtr", "IsBadWritePtr",
                      "GetModuleHandleA", "GetModuleFileNameA", "CreateFileA", "ReadFile", "CloseHandle",   # the last five: the load check
                      "LocalAlloc", "LocalFree", "LocalReAlloc", "GlobalAlloc", "GlobalReAlloc", "GlobalHandle", "GlobalLock", "GlobalUnlock",
                      "TlsAlloc", "TlsGetValue", "TlsSetValue", "InitializeCriticalSection", "EnterCriticalSection", "LeaveCriticalSection",
-                     "GetVersion"},
-    "USER32.dll": {"LoadStringA", "UnhookWindowsHookEx"}}
+                     "GetVersion", "SetErrorMode", "GetCurrentThread", "GetCurrentThreadId", "FreeLibrary", "FindClose", "FindFirstFileA",   # 2.4c's
+                     "GetVolumeInformationA", "GetFullPathNameA", "GlobalFlags", "GlobalFree", "GlobalDeleteAtom", "WritePrivateProfileStringA",
+                     "lstrcatA", "lstrcpyA", "lstrcpynA"},
+    "USER32.dll": {"LoadStringA", "UnhookWindowsHookEx", "SetWindowsHookExA", "CallNextHookEx", "SetCursor", "GetCursorPos",
+                   "GetActiveWindow", "PostMessageA", "UnregisterClassA", "CharUpperA", "wsprintfA"}}
 COUNT, BASE = 240, 0x5f300000
 
 
@@ -250,7 +253,7 @@ def build(d, change, *flags, stub=False, abi_off=False):
     new = change(pre)
     anchor, lib, defs, dll = (os.path.join(d, n) for n in ("a.def", "liba.a", "m.def", "MFC42.DLL"))
     with open(anchor, "w") as f:
-        f.write("LIBRARY MFC42CD.DLL\nEXPORTS\n    fs98_mfc42cd_anchor@0 @1168 NONAME\n    fs98_mfc42cd_567 @567 NONAME\n")
+        f.write("LIBRARY MFC42CD.DLL\nEXPORTS\n    fs98_mfc42cd_anchor@0 @1168 NONAME\n    fs98_mfc42cd_567 @567 NONAME\n    fs98_mfc42cd_2864 @2864 NONAME\n")
     with open(defs, "w") as f:
         f.write(new)
     subprocess.run(["i686-w64-mingw32-dlltool", "-d", anchor, "-l", lib], check=True)

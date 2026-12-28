@@ -19,7 +19,6 @@
 #define FIELD(address, type, field) M32((address) + offsetof(struct fs98mfc_##type, field))
 #define VIRTUAL(object, slot, fn) fs98_call(M32(M32(object) + (slot)), fn)
 
-__declspec(dllimport) void __cdecl fs98_msvcrt_terminate(void);    /* ?terminate@@YAXXZ, by the .def of the build */
 extern __declspec(dllimport) char fs98_mfc42cd_567[];     /* CWnd::CWnd (2.5a's), thiscall: taken as an address */
 
 typedef void __attribute__((thiscall)) delete_fn(fs98_addr self, uint32_t flags);
@@ -79,21 +78,11 @@ __attribute__((noinline)) void fs98mfc_614_cmd_target_destroy(fs98_addr self)
 }
 
 #ifdef FS98_RETAIL_ABI
-/* 5f45a41d, 5f45a447: a C++ exception out of one of the remaining destructors ends the program */
-static EXCEPTION_DISPOSITION __cdecl terminate_filter(EXCEPTION_RECORD *record, void *frame, CONTEXT *context, void *dispatcher)
-{
-    (void)frame; (void)context; (void)dispatcher;
-    if (record->ExceptionCode == 0xe06d7363 && !(record->ExceptionFlags & (EXCEPTION_UNWINDING | EXCEPTION_EXIT_UNWIND)))
-        fs98_msvcrt_terminate();
-    return ExceptionContinueSearch;
-}
-
 static __attribute__((noinline)) void destroy_targets(fs98_addr self, int32_t count)     /* 5f45a3dd */
 {
     struct fs98_world_unwind frame;
 
-    world_unwind_enter(&frame, NULL);
-    frame.handler = terminate_filter;
+    terminate_enter(&frame);
     while (--count >= 0)
         fs98mfc_614_cmd_target_destroy(self + (uint32_t)count * sizeof(struct fs98mfc_cmd_target));
     world_unwind_leave(&frame);

@@ -90,18 +90,46 @@ struct fs98mfc_dialog {
 
 struct fs98mfc_win_thread {
     struct fs98mfc_object object;
-    uint32_t unknown_04[7];
+    uint32_t unknown_04[6];
+    uint32_t module_state;      /* CCmdTarget's: of the module that made it */
     uint32_t main_window;
-    uint32_t unknown_24[4];
+    uint32_t active_window;     /* wins over main_window */
+    uint32_t auto_delete;
+    uint32_t handle;            /* of the thread, closed with the object */
+    uint32_t thread_id;
     uint32_t message[7];        /* the current MSG */
-    uint32_t unknown_50[7];
+    uint32_t unknown_50[2];
+    uint32_t library_release;   /* a function that AfxWinTerm calls with (1, 0) */
+    uint32_t unknown_5c;
+    uint32_t cursor_position[2];
+    uint32_t last_message;
 };
 
 struct fs98mfc_win_app {
     struct fs98mfc_win_thread thread;
-    uint32_t unknown_6c[3];
+    uint32_t instance;
+    uint32_t previous_instance;
+    uint32_t command_line;
     int32_t show_command;
-    uint32_t unknown_7c[18];
+    uint32_t app_name;          /* these strings are _strdup's, freed with the object */
+    uint32_t registry_key;
+    uint32_t document_manager;
+    uint32_t prompt_context;
+    uint32_t exe_name;
+    uint32_t help_path;
+    uint32_t profile;
+    uint32_t device_mode;       /* two global handles */
+    uint32_t device_names;
+    uint32_t unknown_a0;
+    int32_t wait_count;
+    uint32_t wait_cursor;       /* the cursor to put back */
+    uint32_t recent_files;
+    uint32_t command_info;
+    uint16_t app_atom;
+    uint16_t system_atom;
+    uint32_t preview_pages;
+    uint32_t unknown_bc;
+    uint32_t unload;            /* a function that ExitInstance calls */
 };
 
 struct fs98mfc_cmd_target {
@@ -173,10 +201,38 @@ _Static_assert(offsetof(struct fs98mfc_wnd, window) == 0x20, "field CWnd");
 _Static_assert(sizeof(struct fs98mfc_check_list_box) == 0x48, "size CCheckListBox");
 _Static_assert(sizeof(struct fs98mfc_dialog) == 0x60, "size CDialog");
 _Static_assert(sizeof(struct fs98mfc_win_thread) == 0x6c, "size CWinThread");
+_Static_assert(offsetof(struct fs98mfc_win_thread, module_state) == 0x1c, "field CWinThread");
 _Static_assert(offsetof(struct fs98mfc_win_thread, main_window) == 0x20, "field CWinThread");
+_Static_assert(offsetof(struct fs98mfc_win_thread, active_window) == 0x24, "field CWinThread");
+_Static_assert(offsetof(struct fs98mfc_win_thread, auto_delete) == 0x28, "field CWinThread");
+_Static_assert(offsetof(struct fs98mfc_win_thread, handle) == 0x2c, "field CWinThread");
+_Static_assert(offsetof(struct fs98mfc_win_thread, thread_id) == 0x30, "field CWinThread");
 _Static_assert(offsetof(struct fs98mfc_win_thread, message) == 0x34, "field CWinThread");
+_Static_assert(offsetof(struct fs98mfc_win_thread, library_release) == 0x58, "field CWinThread");
+_Static_assert(offsetof(struct fs98mfc_win_thread, cursor_position) == 0x60, "field CWinThread");
+_Static_assert(offsetof(struct fs98mfc_win_thread, last_message) == 0x68, "field CWinThread");
 _Static_assert(sizeof(struct fs98mfc_win_app) == 0xc4, "size CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, instance) == 0x6c, "field CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, previous_instance) == 0x70, "field CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, command_line) == 0x74, "field CWinApp");
 _Static_assert(offsetof(struct fs98mfc_win_app, show_command) == 0x78, "field CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, app_name) == 0x7c, "field CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, registry_key) == 0x80, "field CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, document_manager) == 0x84, "field CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, prompt_context) == 0x88, "field CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, exe_name) == 0x8c, "field CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, help_path) == 0x90, "field CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, profile) == 0x94, "field CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, device_mode) == 0x98, "field CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, device_names) == 0x9c, "field CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, wait_count) == 0xa4, "field CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, wait_cursor) == 0xa8, "field CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, recent_files) == 0xac, "field CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, command_info) == 0xb0, "field CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, app_atom) == 0xb4, "field CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, system_atom) == 0xb6, "field CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, preview_pages) == 0xb8, "field CWinApp");
+_Static_assert(offsetof(struct fs98mfc_win_app, unload) == 0xc0, "field CWinApp");
 _Static_assert(sizeof(struct fs98mfc_dyn_link_library) == 0x40, "size CDynLinkLibrary");
 _Static_assert(sizeof(struct fs98mfc_cmd_target) == 0x20, "size CCmdTarget");
 _Static_assert(offsetof(struct fs98mfc_cmd_target, references) == 4, "field CCmdTarget");
@@ -192,7 +248,7 @@ struct fs98mfc_module_state {
     uint32_t app;               /* the current CWinApp */
     uint32_t instance;
     uint32_t resources;
-    uint32_t unknown_10;
+    uint32_t app_name;          /* the application's */
     uint8_t is_dll;
     uint8_t resources_late;     /* the module's own resources are searched after the libraries' */
     uint8_t unknown_16[6];
@@ -201,7 +257,8 @@ struct fs98mfc_module_state {
     uint32_t unknown_24;
     uint32_t saved_factories;   /* the same for `factories` */
     uint32_t factories;
-    uint32_t unknown_30[0x403];
+    uint32_t unknown_30[3];
+    char unregister_list[0x1000];   /* window class names, each ended by a newline */
     uint32_t window_procedure;
     uint32_t version;
     uint32_t unknown_1044;
@@ -217,7 +274,9 @@ struct fs98mfc_module_state {
 _Static_assert(offsetof(struct fs98mfc_module_state, app) == 4, "field Module state");
 _Static_assert(offsetof(struct fs98mfc_module_state, instance) == 8, "field Module state");
 _Static_assert(offsetof(struct fs98mfc_module_state, resources) == 0xc, "field Module state");
+_Static_assert(offsetof(struct fs98mfc_module_state, app_name) == 0x10, "field Module state");
 _Static_assert(offsetof(struct fs98mfc_module_state, is_dll) == 0x14, "field Module state");
+_Static_assert(offsetof(struct fs98mfc_module_state, unregister_list) == 0x3c, "field Module state");
 _Static_assert(offsetof(struct fs98mfc_module_state, saved_classes) == 0x1c, "field Module state");
 _Static_assert(offsetof(struct fs98mfc_module_state, classes) == 0x20, "field Module state");
 _Static_assert(offsetof(struct fs98mfc_module_state, saved_factories) == 0x28, "field Module state");
@@ -231,7 +290,9 @@ _Static_assert(sizeof(struct fs98mfc_module_state) == 0x1090, "size Module state
 
 /* --- the module-thread state (#1169): +4, +0x14 are CObjects and the lists from +0x30 are CMapPtrToPtr, CMapPtrToPtr, CPtrList --- */
 struct fs98mfc_module_thread_state {
-    uint32_t unknown_00[5];
+    uint32_t unknown_00;
+    uint32_t thread;            /* the current CWinThread */
+    uint32_t unknown_08[3];
     uint32_t handle_maps[5];    /* CHandleMap *, made on first use */
     uint32_t new_handler;       /* what #823 calls when malloc fails; the CD's throws */
     uint32_t unknown_2c;
@@ -240,6 +301,7 @@ struct fs98mfc_module_thread_state {
     uint32_t tooltip_list[7];
 };
 _Static_assert(sizeof(struct fs98mfc_module_thread_state) == 0x84, "size Module-thread state");
+_Static_assert(offsetof(struct fs98mfc_module_thread_state, thread) == 0x4, "field Module-thread state");
 _Static_assert(offsetof(struct fs98mfc_module_thread_state, handle_maps) == 0x14, "field Module-thread state");
 _Static_assert(offsetof(struct fs98mfc_module_thread_state, new_handler) == 0x28, "field Module-thread state");
 _Static_assert(offsetof(struct fs98mfc_module_thread_state, window_map) == 0x30, "field Module-thread state");

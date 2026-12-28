@@ -1,6 +1,6 @@
 # Layout witnesses
 
-Where each number of `src/platform/mfc/fs98mfc_layout.h` stands in a retail file: 224 rows, read from the CD's files for Stories 2.2 to 2.4b.
+Where each number of `src/platform/mfc/fs98mfc_layout.h` stands in a retail file: 255 rows, read from the CD's files for Stories 2.2 to 2.4c.
 `tools/check_mfc_layout.py` reads every address again, works the number out of what it finds there, and compares it with the row and with
 the header. [mfc42.md](mfc42.md) explains them. "Proves" names the size, member or
 constant the number belongs to, as the header calls it, so that two of them cannot change places. A size is proven by the class record;
@@ -121,6 +121,37 @@ rows from FS98 show where its code relies on it. A vtable ends where the next dw
 | Module-thread state +0x30 | mfc42.dll | `5f4097da` | 8d 4e 30 | `lea ecx,[esi+0x30]` | `module_thread_state.window_map` | #271 |
 | Module-thread state +0x4c | mfc42.dll | `5f4097ed` | 8d 4e 4c | `lea ecx,[esi+0x4c]` | `module_thread_state.menu_map` | #271 |
 | Module-thread state +0x68 | mfc42.dll | `5f4097fb` | 8d 4e 68 | `lea ecx,[esi+0x68]` | `module_thread_state.tooltip_list` | #271 |
+| CWinThread +0x1c | mfc42.dll | `5f40b337` | 8b 5e 1c | `mov ebx,DWORD PTR [esi+0x1c]` | `win_thread.module_state` | #561 |
+| CWinThread +0x24 | mfc42.dll | `5f402a15` | 8b 41 24 | `mov eax,DWORD PTR [ecx+0x24]` | `win_thread.active_window` | #3346 |
+| CWinThread +0x28 | mfc42.dll | `5f4184dc` | 83 79 28 00 | `cmp DWORD PTR [ecx+0x28],0x0` | `win_thread.auto_delete` | #2396 |
+| CWinThread +0x2c | mfc42.dll | `5f40b353` | 89 46 2c | `mov DWORD PTR [esi+0x2c],eax` | `win_thread.handle` | #561 |
+| CWinThread +0x30 | mfc42.dll | `5f40b35f` | 89 46 30 | `mov DWORD PTR [esi+0x30],eax` | `win_thread.thread_id` | #561 |
+| CWinThread +0x58 | mfc42.dll | `5f413c5e` | 8b 40 58 | `mov eax,DWORD PTR [eax+0x58]` | `win_thread.library_release` | #1577 |
+| CWinThread +0x60 | mfc42.dll | `5f40b42a` | 8d 46 60 | `lea eax,[esi+0x60]` | `win_thread.cursor_position` | #2020 |
+| CWinThread +0x68 | mfc42.dll | `5f40b43d` | 89 7e 68 | `mov DWORD PTR [esi+0x68],edi` | `win_thread.last_message` | #2020 |
+| CWinApp +0x6c | mfc42.dll | `5f40b4d5` | 89 70 6c | `mov DWORD PTR [eax+0x6c],esi` | `win_app.instance` | #1575 |
+| CWinApp +0x70 | mfc42.dll | `5f40b4d8` | 89 48 70 | `mov DWORD PTR [eax+0x70],ecx` | `win_app.previous_instance` | #1575 |
+| CWinApp +0x74 | mfc42.dll | `5f40b4df` | 89 48 74 | `mov DWORD PTR [eax+0x74],ecx` | `win_app.command_line` | #1575 |
+| CWinApp +0x7c | mfc42.dll | `5f40b334` | 89 7e 7c | `mov DWORD PTR [esi+0x7c],edi` | `win_app.app_name` | #561 |
+| CWinApp +0x80 | mfc42.dll | `5f409ed9` | ff b3 80 00 00 00 | `push DWORD PTR [ebx+0x80]` | `win_app.registry_key` | #2890 |
+| CWinApp +0x84 | mfc42.dll | `5f413ccd` | 8b 8e 84 00 00 00 | `mov ecx,DWORD PTR [esi+0x84]` | `win_app.document_manager` | #815 |
+| CWinApp +0x88 | mfc42.dll | `5f461aae` | 89 87 88 00 00 00 | `mov DWORD PTR [edi+0x88],eax` | `win_app.prompt_context` | #6375 |
+| CWinApp +0x8c | mfc42.dll | `5f40b565` | 83 be 8c 00 00 00 00 | `cmp DWORD PTR [esi+0x8c],0x0` | `win_app.exe_name` | #5923 |
+| CWinApp +0x90 | mfc42.dll | `5f40b5bf` | 83 be 90 00 00 00 00 | `cmp DWORD PTR [esi+0x90],0x0` | `win_app.help_path` | #5923 |
+| CWinApp +0x94 | mfc42.dll | `5f40b5ee` | 83 be 94 00 00 00 00 | `cmp DWORD PTR [esi+0x94],0x0` | `win_app.profile` | #5923 |
+| CWinApp +0x98 | mfc42.dll | `5f413d14` | 8b 86 98 00 00 00 | `mov eax,DWORD PTR [esi+0x98]` | `win_app.device_mode` | #815 |
+| CWinApp +0x9c | mfc42.dll | `5f413d22` | 8b 86 9c 00 00 00 | `mov eax,DWORD PTR [esi+0x9c]` | `win_app.device_names` | #815 |
+| CWinApp +0xa4 | mfc42.dll | `5f40612c` | 01 be a4 00 00 00 | `add DWORD PTR [esi+0xa4],edi` | `win_app.wait_count` | #2554 |
+| CWinApp +0xa8 | mfc42.dll | `5f406155` | 89 86 a8 00 00 00 | `mov DWORD PTR [esi+0xa8],eax` | `win_app.wait_cursor` | #2554 |
+| CWinApp +0xac | mfc42.dll | `5f40d094` | 83 b9 ac 00 00 00 00 | `cmp DWORD PTR [ecx+0xac],0x0` | `win_app.recent_files` | #1089 |
+| CWinApp +0xb0 | mfc42.dll | `5f413bd3` | 8b 86 b0 00 00 00 | `mov eax,DWORD PTR [esi+0xb0]` | `win_app.command_info` | #2725 |
+| CWinApp +0xb4 | mfc42.dll | `5f413d30` | 66 8b 86 b4 00 00 00 | `mov ax,WORD PTR [esi+0xb4]` | `win_app.app_atom` | #815 |
+| CWinApp +0xb6 | mfc42.dll | `5f413d46` | 66 8b 86 b6 00 00 00 | `mov ax,WORD PTR [esi+0xb6]` | `win_app.system_atom` | #815 |
+| CWinApp +0xb8 | mfc42.dll | `5f413c18` | 83 be b8 00 00 00 00 | `cmp DWORD PTR [esi+0xb8],0x0` | `win_app.preview_pages` | #5750 |
+| CWinApp +0xc0 | mfc42.dll | `5f413bf3` | 8b 86 c0 00 00 00 | `mov eax,DWORD PTR [esi+0xc0]` | `win_app.unload` | #2725 |
+| Module state +0x10 | mfc42.dll | `5f40b5bc` | 89 47 10 | `mov DWORD PTR [edi+0x10],eax` | `module_state.app_name` | #5923 |
+| Module state +0x3c | mfc42.dll | `5f413c39` | 83 c5 3c | `add ebp,0x3c` | `module_state.unregister_list` | #1577 |
+| Module-thread state +0x4 | mfc42.dll | `5f401119` | 8b 40 04 | `mov eax,DWORD PTR [eax+0x4]` | `module_thread_state.thread` | #1175 |
 | Thread data +0x4 | mfc42.dll | `5f41419c` | 8b 76 04 | `mov esi,DWORD PTR [esi+0x4]` | `thread_data.next` | #2854 |
 | Thread data +0x8 | mfc42.dll | `5f414180` | 3b 5e 08 | `cmp ebx,DWORD PTR [esi+0x8]` | `thread_data.count` | #2854 |
 | Thread data +0xc | mfc42.dll | `5f414185` | 8b 46 0c | `mov eax,DWORD PTR [esi+0xc]` | `thread_data.values` | #2854 |

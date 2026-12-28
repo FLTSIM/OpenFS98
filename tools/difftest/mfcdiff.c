@@ -1,10 +1,11 @@
 /* One MFC ordinal in the CD's MFC42.DLL and in ours, everything compared (Story 2.2, docs/modules/mfc42.md).
  *
- *   mfcdiff.exe [real|base] [seeds] [first seed]     base: Story 2.2's operations alone, for the test DLL of tools/mfc_breaks.py
+ *   mfcdiff.exe [real|real-base|base] [seeds] [first seed]     base, real-base: Story 2.2's operations alone, for the test DLL of
+ *                                                             tools/mfc_breaks.py
  *
  * Run from a folder with MFC42.DLL (ours, the count build), MFC42CD.DLL (the CD's, behind ours), MFC42RT.DLL (the CD's again:
  * retail) and res0.dll .. res3.dll (tools/difftest/mfcdiff_res.py). Story 2.3a's operations are in mfcdiff_23a.inc, 2.3b's in mfcdiff_23b.inc,
- * 2.4a's and 2.4b's in mfcdiff_24a.inc and mfcdiff_24b.inc.
+ * 2.4a's, 2.4b's and 2.4c's in mfcdiff_24a.inc, mfcdiff_24b.inc and mfcdiff_24c.inc.
  * Each copy's import slots are replaced before its DllMain, so its whole life runs on the stubs below: their state, and an
  * arena that holds every allocation, exist once per side. Every seed runs each operation of s_ops retail first, then ours first.
  *
@@ -55,6 +56,7 @@ struct call_entry { const char *name; char kinds[8]; uint32_t values[7]; };    /
 
 /* what the stubs keep for one side, and what a scenario puts back */
 struct state {
+    uint32_t filter_hook, filter_procedure, cursor;     /* the message filter's hook, beside the CBT hook; the cursor shown */
     uint32_t used, block_count, handle_count, tls_count, last_error, error_mode, atom_count, adjust_fdiv, thread, tls[2][64];    /* tls: of each thread */
     uint32_t handles[MAX_HANDLES];
     struct block blocks[MAX_BLOCKS];
@@ -74,7 +76,7 @@ struct side {
     uint8_t first[MAX_DATA];            /* .data before DllMain */
     uint8_t relocated[MAX_DATA / 4];
     struct seen seen;                   /* what can be seen of the side's windows after its call */
-    HHOOK real_hook;
+    HHOOK real_hook, real_filter;
     uint32_t vtable;                    /* real mode: CWnd's vtable with this side's address of #6374 */
 };
 struct snapshot { struct state state; uint8_t data[MAX_DATA], arena[ARENA_SIZE], kinds[ARENA_SIZE / 4]; };
@@ -509,9 +511,16 @@ static uint32_t __cdecl stub_strdup(const char *text)
     declare(s_active, p, strlen(text) + 1, AS_BYTES);
     return note("np", hash(text), p);
 }
+/* what 2.4c's imports answer: both sides hear the same */
+static struct {
+    uint32_t path_ok, volume_ok, volume_flags, find_ok, global_locks, profile_ok, active_window;
+    char full[0x104];
+    void (*thrower)(void);              /* GetVolumeInformationA throws instead */
+    const char *module_path;            /* GetModuleFileNameA's answer for an instance, when set */
+} s_env;
 static uint32_t WINAPI stub_module_name(uint32_t module, char *to, uint32_t room)       /* the same file name for both copies */
 {
-    const char *name = module ? "C:\\FS98\\MFC42.DLL" : "C:\\FS98\\FLTSIM98.EXE";
+    const char *name = module && s_env.module_path ? s_env.module_path : module ? "C:\\FS98\\MFC42.DLL" : "C:\\FS98\\FLTSIM98.EXE";
     CHECK(room > strlen(name));
     strcpy(to, name);
     return note("pnn", module, room, strlen(name));
@@ -564,6 +573,11 @@ static uint32_t WINAPI stub_caps(uint32_t dc, uint32_t i) { return note("hnn", d
  * Every USER32 import reached translates them, and so do the two ways user32 calls MFC: the hook and the window procedure. */
 static const char *const s_window_classes[2] = {"fs98mfcR", "fs98mfcO"};
 static LRESULT CALLBACK hook_thunk(int code, WPARAM wparam, LPARAM lparam);
+static LRESULT CALLBACK filter_thunk(int code, WPARAM wparam, LPARAM lparam)        /* the message filter's: no window to translate */
+{
+    CHECK(s_sides[s_active].state.filter_procedure);
+    return ((LRESULT (CALLBACK *)(int, WPARAM, LPARAM))s_sides[s_active].state.filter_procedure)(code, wparam, lparam);
+}
 static LRESULT CALLBACK procedure_thunk(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
 
 static HWND real_of(uint32_t handle)
@@ -673,6 +687,13 @@ static uint32_t WINAPI stub_set_hook(int id, uint32_t procedure, uint32_t module
 {
     struct side *side = &s_sides[s_active];
 
+    if (id == WH_MSGFILTER) {
+        CHECK(!side->state.filter_hook && !side->real_filter);
+        side->state.filter_hook = new_handle(s_active);
+        side->state.filter_procedure = procedure;
+        CHECK((side->real_filter = SetWindowsHookExA(id, filter_thunk, NULL, GetCurrentThreadId())) != NULL);
+        return note("npnnh", id, procedure, module, thread, side->state.filter_hook);
+    }
     CHECK(id == WH_CBT && !side->state.hook && !side->real_hook);
     side->state.hook = new_handle(s_active);
     side->state.hook_procedure = procedure;
@@ -685,6 +706,12 @@ static uint32_t WINAPI stub_unhook(uint32_t hook)
     struct side *side = &s_sides[s_active];
     uint32_t ok = hook && hook == side->state.hook;
 
+    if (hook && hook == side->state.filter_hook) {
+        CHECK(UnhookWindowsHookEx(side->real_filter));
+        side->real_filter = NULL;
+        side->state.filter_hook = side->state.filter_procedure = 0;
+        return note("hn", hook, 1);
+    }
     if (ok) {
         CHECK(UnhookWindowsHookEx(side->real_hook));
         side->real_hook = NULL;
@@ -795,6 +822,81 @@ static int __cdecl stub_vsprintf(char *to, const char *format, void *args)
 static int WINAPI stub_bad_read(const void *p, uint32_t n) { int bad = IsBadReadPtr(p, n); return note("pnn", place(p), n, bad); }
 static int WINAPI stub_bad_write(void *p, uint32_t n) { int bad = IsBadWritePtr(p, n); return note("pnn", place(p), n, bad); }
 
+/* 2.4c's imports, answered from s_env */
+static uint32_t WINAPI stub_set_filter_unreal(int id, uint32_t procedure, uint32_t module, uint32_t thread)
+{
+    return note("npnnn", id, procedure, module, thread, 0x5f0000f4u);
+}
+static uint32_t WINAPI stub_next_unreal(uint32_t hook, int code, uint32_t wparam, uint32_t lparam)
+{
+    return note("pnnpn", hook, code, wparam, lparam, 0x1234u + code);
+}
+static uint32_t WINAPI stub_free_library(uint32_t library) { return note("pn", library, 1); }
+static uint32_t WINAPI stub_find_close(uint32_t search) { return note("nn", search, 1); }
+static uint32_t WINAPI stub_find_first(const char *name, WIN32_FIND_DATAA *found)
+{
+    strcpy(found->cFileName, "Found.Name");
+    note("nn", hash(name), s_env.find_ok);
+    return s_env.find_ok ? 0x77 : ~0u;
+}
+static uint32_t WINAPI stub_volume(const char *root, char *name, uint32_t name_room, DWORD *serial, DWORD *longest, DWORD *flags, char *system, uint32_t system_room)
+{
+    note("nnnn", hash(root), name_room + system_room, U(name) | U(serial) | U(system), s_env.volume_ok);
+    if (s_env.thrower)
+        s_env.thrower();
+    if (s_env.volume_ok) {
+        *longest = 255;
+        *flags = s_env.volume_flags;
+    }
+    return s_env.volume_ok;
+}
+static uint32_t WINAPI stub_full_path(const char *path, uint32_t room, char *to, char **part)
+{
+    char *slash;
+
+    note("nnn", hash(path), room, s_env.path_ok);
+    if (!s_env.path_ok)
+        return 0;
+    strcpy(to, s_env.full);
+    slash = strrchr(to, '\\');
+    *part = slash ? slash + 1 : to;
+    return strlen(to);
+}
+static uint32_t WINAPI stub_global_flags(uint32_t handle) { return note("pn", handle, 0x0300u | s_env.global_locks); }
+static uint32_t WINAPI stub_global_free(uint32_t handle) { return note("pn", handle, 0x6f); }
+static uint32_t WINAPI stub_delete_atom(uint32_t atom) { return note("nn", atom, 0); }
+static uint32_t WINAPI stub_close_handle(uint32_t handle) { return note("pn", handle, 1); }
+static uint32_t WINAPI stub_write_profile(const char *section, const char *entry, const char *value, const char *file)
+{
+    return note("nnnnn", hash(section), hash(entry), hash(value), file ? hash(file) : 0, s_env.profile_ok);
+}
+static uint32_t WINAPI stub_upper(char *text)
+{
+    note("nv", hash(text));
+    for (char *p = text; *p; p++)
+        *p = *p >= 'a' && *p <= 'z' ? *p - 32 : *p;
+    return U(text);
+}
+static uint32_t WINAPI stub_post(uint32_t window, uint32_t message, uint32_t wparam, uint32_t lparam) { return note("hnnnn", window, message, wparam, lparam, 1); }
+static uint32_t WINAPI stub_set_cursor(uint32_t cursor)
+{
+    uint32_t previous = s_sides[s_active].state.cursor;
+
+    s_sides[s_active].state.cursor = cursor;
+    return note("pp", cursor, previous);
+}
+static uint32_t WINAPI stub_active_window(void)
+{
+    return note("n", s_env.active_window ? 0x00660000u + s_env.active_window : 0);        /* FromHandle keys a number */
+}
+static int __cdecl stub_wsprintf(char *to, const char *format, uint32_t value)
+{
+    int length = sprintf(to, format, value);
+
+    note("nnn", hash(format), value, length);
+    return length;
+}
+static uint32_t WINAPI stub_unregister(const char *name, uint32_t instance) { return note("npn", hash(name), instance, 1); }
 struct stub { const char *name; void *function; };
 static const struct stub s_real_stubs[] = {
     {"CreateWindowExA", stub_create_window}, {"DestroyWindow", stub_destroy_window}, {"IsWindow", stub_is_window}, {"GetParent", stub_get_parent},
@@ -830,6 +932,11 @@ static const struct stub s_stubs[] = {
     {"RegisterClipboardFormatA", stub_register_message}, {"GetSystemMetrics", stub_metrics}, {"GetSysColor", stub_colour}, {"GetSysColorBrush", stub_brush},
     {"LoadCursorA", stub_cursor}, {"GetDC", stub_get_dc}, {"ReleaseDC", stub_release_dc}, {"GetDeviceCaps", stub_caps},
     {"GetCursorPos", stub_cursor_position}, {"GetParent", stub_parent}, {"?terminate@@YAXXZ", stub_terminate},
+    {"SetWindowsHookExA", stub_set_filter_unreal}, {"CallNextHookEx", stub_next_unreal}, {"FreeLibrary", stub_free_library},   /* 2.4c's */
+    {"FindClose", stub_find_close}, {"FindFirstFileA", stub_find_first}, {"GetVolumeInformationA", stub_volume}, {"GetFullPathNameA", stub_full_path},
+    {"GlobalFlags", stub_global_flags}, {"GlobalFree", stub_global_free}, {"GlobalDeleteAtom", stub_delete_atom}, {"CloseHandle", stub_close_handle},
+    {"WritePrivateProfileStringA", stub_write_profile}, {"CharUpperA", stub_upper}, {"PostMessageA", stub_post}, {"SetCursor", stub_set_cursor},
+    {"GetActiveWindow", stub_active_window}, {"wsprintfA", stub_wsprintf}, {"UnregisterClassA", stub_unregister},
 };
 /* what our DLL's load check and reach file import: real, and nothing of it is logged */
 static const char *const s_ours_own[] = {"GetModuleHandleA", "GetModuleFileNameA", "CreateFileA", "ReadFile", "CloseHandle",
@@ -852,7 +959,7 @@ static void *directory(HMODULE module, int index)
     return rva ? base + rva : NULL;
 }
 
-static void replace_imports(HMODULE module, int k, int our_dll)
+static void replace_imports(HMODULE module, int k, int our_dll)      /* our_dll 2: after its load check, the two calls of 2.4c alone */
 {
     static uint8_t *code;
     static uint32_t length;
@@ -884,7 +991,9 @@ static void replace_imports(HMODULE module, int k, int our_dll)
                 continue;
             for (i = 0; our_dll && i < sizeof s_ours_own / sizeof *s_ours_own && strcmp(name, s_ours_own[i]); i++)
                 ;
-            if (our_dll && i < sizeof s_ours_own / sizeof *s_ours_own)
+            if (our_dll == 1 && i < sizeof s_ours_own / sizeof *s_ours_own)
+                continue;
+            if (our_dll == 2 && strcmp(name, "CloseHandle") && strcmp(name, "GetModuleFileNameA"))
                 continue;
             for (i = 0; i < sizeof s_stubs / sizeof *s_stubs; i++)
                 if (!strcmp(name, s_stubs[i].name))
@@ -974,6 +1083,7 @@ static void load(void)
     s_ours = LoadLibraryA("MFC42.DLL");
     s_active = RETAIL;
     CHECK(LoadLibraryA("MFC42RT.DLL") && s_ours && s_sides[OURS].module && s_sides[RETAIL].module);
+    replace_imports(s_ours, OURS, 2);
     s_ours_size = ((IMAGE_NT_HEADERS *)((uint8_t *)s_ours + ((IMAGE_DOS_HEADER *)s_ours)->e_lfanew))->OptionalHeader.SizeOfImage;
     CHECK(s_sides[OURS].base == 0x5f400000);    /* so that "CTL_" reads as an address in it; `setarch -R` keeps the place free */
     CHECK(s_sides[RETAIL].base != s_sides[OURS].base && s_sides[RETAIL].data_size == s_sides[OURS].data_size);
@@ -1169,6 +1279,8 @@ static void compare_state(void)
         differ(STATE, "thread slots, last error, error mode, messages or handles: %lu %lu %lu %lu %lu != %lu %lu %lu %lu %lu", (unsigned long)r->tls_count,
                (unsigned long)r->last_error, (unsigned long)r->error_mode, (unsigned long)r->atom_count, (unsigned long)r->handle_count, (unsigned long)o->tls_count,
                (unsigned long)o->last_error, (unsigned long)o->error_mode, (unsigned long)o->atom_count, (unsigned long)o->handle_count);
+    if (s_real && (!same_value(r->filter_hook, o->filter_hook, AS_HANDLE) || !same_value(r->filter_procedure, o->filter_procedure, BY_MEANING)))
+        differ(STATE, "the message filter");
     if (s_real && (!same_value(r->hook, o->hook, AS_HANDLE) || !same_value(r->hook_procedure, o->hook_procedure, BY_MEANING)
                    || !same_value(r->procedure, o->procedure, BY_MEANING)))
         differ(STATE, "the hook or the window procedure");
@@ -1425,6 +1537,7 @@ static uint32_t internal_function(uint32_t ordinal, int k);
 #include "mfcdiff_23b.inc"
 #include "mfcdiff_24a.inc"
 #include "mfcdiff_24b.inc"
+#include "mfcdiff_24c.inc"
 
 static const struct op s_ops[] = {
     {"#540 CString()", 540, 0, 'p', 0, SELF, string_new, 1, {0}, NULL, NULL},
@@ -1442,7 +1555,8 @@ static const struct op s_ops[] = {
     ROWS_23A,
     ROWS_23B,
     ROWS_24A,
-    ROWS_24B
+    ROWS_24B,
+    ROWS_24C
 };
 #define BASE_OPS 12u
 #define OPS (sizeof s_ops / sizeof *s_ops)
@@ -1557,15 +1671,17 @@ static const struct op s_window_steps[] = {
     {"#6374 WM_USER+7", 6374, 16, 'n', 0, 0, message_probe, 1, {5}, NULL, send_message},
     {"#2446 DestroyWindow", 2446, 0, 'n', 0, 0, window_destroy, 1, {3}, NULL, NULL},
 };
+#define BASE_REAL_OPS 2u
 static const struct op s_real_ops[] = {
     {"window: create to destroy", 0, 0, 'v', 0, 0, NULL, 6, {0}, s_window_steps, NULL},
     {"#470 CPaintDC() failing", 470, 4, 'p', 1, 0, paint_no_window, 1, {0}, NULL, NULL},
+    ROWS_24C_REAL
 };
-static const uint8_t s_real_expected[] = {6, 1};
+static const uint8_t s_real_expected[] = {6, 1, EXPECTED_24C_REAL};
 _Static_assert(sizeof s_real_ops / sizeof *s_real_ops == sizeof s_real_expected, "an operation without its expected count");
 
 /* comparisons for each seed and order, written down apart from the rows above, whose `steps` drives the loop */
-static const uint8_t s_expected[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 4, EXPECTED_23A, EXPECTED_23B, EXPECTED_24A, EXPECTED_24B};
+static const uint8_t s_expected[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 4, EXPECTED_23A, EXPECTED_23B, EXPECTED_24A, EXPECTED_24B, EXPECTED_24C};
 _Static_assert(OPS == sizeof s_expected, "an operation without its expected count");
 
 /* handles that a call puts into its own allocations: the step that makes the allocation, its number since start-up, the offset */
@@ -1583,6 +1699,8 @@ static void enter_windows(int k)
 
     if (side->state.hook && !side->real_hook)
         CHECK((side->real_hook = SetWindowsHookExA(WH_CBT, hook_thunk, NULL, GetCurrentThreadId())) != NULL);
+    if (side->state.filter_hook && !side->real_filter)
+        CHECK((side->real_filter = SetWindowsHookExA(WH_MSGFILTER, filter_thunk, NULL, GetCurrentThreadId())) != NULL);
     s_logging = 1;
 }
 
@@ -1672,6 +1790,9 @@ static void leave_windows(int k)
     if (side->real_hook)
         CHECK(UnhookWindowsHookEx(side->real_hook));
     side->real_hook = NULL;
+    if (side->real_filter)
+        CHECK(UnhookWindowsHookEx(side->real_filter));
+    side->real_filter = NULL;
 }
 
 static void compare_seen(void)
@@ -1964,7 +2085,7 @@ static uint32_t compare_step(const struct op *op, int first, uint32_t random)
         op->seen(r);
         s_active = OURS;
     }
-    if (s_real) {
+    if (s_real && op->internal != 1184) {      /* the filter's row makes no window: its `seen` is its witness */
         s_active = RETAIL;
         witness(op, r);
         s_active = OURS;
@@ -2046,7 +2167,8 @@ static const uint16_t s_must_be_ours[] = {535, 537, 540, 800, 823, 825, 858, 860
                                           2817, 2818, 2915, 4129, 4160, 4277, 4278, 4317, 5572, 5710,
                                           350, 414, 559, 713, 812, 3663, 4083, 5651, 5859, 5862, 6141, 6144,
                                           1168, 266, 342, 1182, 1200, 1253, 2976, 2982, 2985, 3079, 3081, 3136, 3147, 3259, 3262, 3825, 3830,
-                                          3831, 4080, 4424, 4465, 4622};
+                                          3831, 4080, 4424, 4465, 4622,
+                                          561, 815, 1089, 1576, 2396, 2554, 2725, 3346, 3738, 3922, 4486, 5199, 5731, 6375};
 
 static int in_our_code(uint32_t address)
 {
@@ -2156,9 +2278,9 @@ static void make_windows(void)
         memset((void *)side->state.parent_object, 0, sizeof(struct fs98mfc_wnd));
         ((struct fs98mfc_wnd *)side->state.parent_object)->window = side->state.parent_handle;
         declare(k, side->state.parent_object + offsetof(struct fs98mfc_wnd, window), 4, AS_HANDLE);
-        /* the thread state (block 3) keeps the hook's handle at +0x2c */
-        CHECK(side->state.block_count > 3 && side->state.blocks[3].size >= 0x30);
-        declare(k, (uint32_t)side->arena + side->state.blocks[3].offset + 0x2c, 4, AS_HANDLE);
+        /* the thread state (block 3) keeps the two hooks' handles at +0x2c and +0x30 */
+        CHECK(side->state.block_count > 3 && side->state.blocks[3].size >= 0x34);
+        declare(k, (uint32_t)side->arena + side->state.blocks[3].offset + 0x2c, 8, AS_HANDLE);
         side->vtable = allocate(k, slots * 4, STATE);
         for (i = 0; i < slots; i++)
             ((uint32_t *)side->vtable)[i] = ((uint32_t *)(side->base + WND_VTABLE))[i];
@@ -2183,14 +2305,15 @@ static void destroy_windows(void)
 
 int main(int argc, char **argv)
 {
-    int real = argc > 1 && !strcmp(argv[1], "real"), base = argc > 1 && !strcmp(argv[1], "base");
+    int real_base = argc > 1 && !strcmp(argv[1], "real-base");         /* mode real for the test DLL: Story 2.2's rows alone */
+    int real = real_base || (argc > 1 && !strcmp(argv[1], "real")), base = argc > 1 && !strcmp(argv[1], "base");
     static uint8_t declared[FS98MFC_ORDINALS];
     argc -= real | base;
     argv += real | base;
     s_real = real;
     const struct op *ops = real ? s_real_ops : s_ops;
     const uint8_t *expected = real ? s_real_expected : s_expected;
-    uint32_t op_count = real ? sizeof s_real_ops / sizeof *s_real_ops : base ? BASE_OPS : OPS;
+    uint32_t op_count = real_base ? BASE_REAL_OPS : real ? sizeof s_real_ops / sizeof *s_real_ops : base ? BASE_OPS : OPS;
     uint32_t n = argc > 1 ? strtoul(argv[1], NULL, 0) : 200, first_seed = argc > 2 ? strtoul(argv[2], NULL, 0) : 1;
     uint32_t i, op, digests[8], compared[OPS][2] = {{0}}, differed[OPS] = {0}, areas[OPS] = {0}, *aid;
     int k;

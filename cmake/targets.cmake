@@ -906,6 +906,7 @@ ofs_target(mfcdiff-run
     [==[cp bin/mfc42/count/MFC42.DLL bin/mfc-diff/mfcdiff.exe bin/mfc-diff/res?.dll bin/mfc-diff/run/]==]
     [==[cp cd/mfc42.dll bin/mfc-diff/run/MFC42CD.DLL]==]
     [==[cp cd/mfc42.dll bin/mfc-diff/run/MFC42RT.DLL]==]
+    [==[cp cd/MSVCRT.DLL bin/mfc-diff/run/MSVCRTCD.DLL]==]
     [==[cd bin/mfc-diff/run && WINEDEBUG=-all setarch -R wine mfcdiff.exe ${N:-20000}]==]
   )
 

@@ -7,6 +7,7 @@ made 28 of them ours: CString, `new` and `delete`, and `CRect::NormalizeRect()`.
 **Story 2.3b (2026-12-26)** added 12: `CObject`'s class test, `CObArray`, `CUIntArray` and `CException`.
 **Story 2.4a (2026-12-26)** added #1168 and the internal functions behind it: thread-local storage, the locks and MFC's three states.
 **Story 2.4b (2026-12-27)** added 21: extension DLLs, `CCmdTarget` and its command dispatch, and `AfxMessageBox`.
+**Story 2.4c (2026-12-27)** added 14: `CWinApp`, `AfxWinMain` with start-up and exit, and the message-filter hook.
 
 ## The DLL
 
@@ -15,7 +16,7 @@ made 28 of them ours: CString, `new` and `delete`, and `CRect::NormalizeRect()`.
 - **Exports:** the 240 ordinals, by number only. Those of an unfinished slice are each a PE forward: `fwd540 = "MFC42CD.#540" @540 NONAME`. The loader writes the CD
   copy's own address into FS98's import slot. No code of ours runs on a call, and an address FS98 stores or compares does not change.
   Call thunks could not do this for the nine data exports.
-- **Imports:** #1168 from `MFC42CD.DLL`, so that the CD's copy starts before ours and stops after it, #567 (`CWnd`'s constructor, until 2.5a), MSVCRT's `terminate` (by a `.def` of the build, mingw's library lacks it), and what the CD's own bodies
+- **Imports:** #1168 from `MFC42CD.DLL`, so that the CD's copy starts before ours and stops after it, #567 (`CWnd`'s constructor, until 2.5a) and #2864 (`CWnd::FromHandle`, until 2.5a), MSVCRT's `terminate` (by a `.def` of the build, mingw's library lacks it), and what the CD's own bodies
   call in MSVCRT, KERNEL32 and USER32. `tools/check_mfc42.py` holds the list.
 - **No state of its own:** no MFC state, no resources, no heap, no empty string. Base `5f300000`, no dynamic base; the CD's copy keeps
   `5f400000`. The sources hold nothing of Microsoft's.
@@ -54,7 +55,8 @@ through imports, in the CD's order.
 **Ordinals the game drivers never ran:** 2.3a's #924, #940, #2614, #2764, #2817 and #2818, and 2.3b's #350, #3663 and
 #5651 (main-dialogs and flights-play with the count build, 2026-12-26). `mfcdiff` alone covers them; the other 32, 2.4a's #1168 among them, ran in the game. Of 2.4b's 21
 only #266, #342, #1182 and #1253 ran there (2026-12-27); #1200, #2976, #2982, #2985, #3079, #3081, #3136, #3147, #3259, #3262, #3825,
-#3830, #3831, #4080, #4424, #4465 and #4622 did not, so `mfcdiff` alone covers them.
+#3830, #3831, #4080, #4424, #4465 and #4622 did not, so `mfcdiff` alone covers them. Of 2.4c's 14, #561, #815, #1576, #2725, #3346 and
+#3922 ran there (2026-12-27); #1089, #2396, #2554, #3738, #4486, #5199, #5731 and #6375 did not, so `mfcdiff` alone covers them.
 
 **2.3b.** `mfc_object.c`, `mfc_array.c` and `mfc_exception.c`: the 12 ordinals and the 20 internal functions of
 [inventory-2-3.md](../implementation/inventory-2-3.md), which the CD's vtables and class records reach (the other 8 rows there are
@@ -101,6 +103,22 @@ states, their constructors, factories and destructors, and the collections they 
   those calls `terminate`, as `5f45a447` does.
 - **Kept retail bug:** MFC-4 in [retail-bugs.md](../retail-bugs.md).
 
+**2.4c.** `mfc_app.c`: `CWinApp` and `CWinThread`, `AfxWinInit`, `AfxWinMain`, `AfxWinTerm`, the message-filter hook, the profile and
+registry writers and the two objects the hook installer makes: 14 ordinals and the 42 internal functions of
+[inventory-2-4.md](../implementation/inventory-2-4.md), of which 28 are callable alone.
+
+- **One state, the CD copy's.** The vtables written (`CWinApp` `+0x9fac4`, `CWinThread` `+0x9f964`), the class record, the cells of the
+  application and the hook's state and the loader's ADVAPI32 cells are storage rows (2.8a and 2.8b). The application's five strings are
+  `_strdup`'s and freed with `free`, so either copy may destroy the other's. No new function row.
+- **The hook.** `#1184` hands Windows the CD copy's procedure (`+0x2eb2`), so ours runs only in the difftest until 2.8a. It finds its
+  thread with `#1175`: the module-thread state's, else the application.
+- **Imports:** #2864 joins #567 and #1168.
+- **Virtual calls stay virtual,** from the vtable each is read from in retail; `#2442` and `#1576` read it once.
+- **Cleanup:** #561, #565, #815, #817, #585, #586 and `AfxFullPath`'s string keep theirs (`world_unwind.h`). A second C++ throw while
+  a thread or command target is destroyed by a clean-up calls `terminate`, as the CD's runtime does over a funclet (`terminate_enter`,
+  `mfc_cleanups.h`, shared with 2.4b's array destructor).
+- **As retail:** `AfxWinInit` cuts the module's name at its last `.` without looking whether there is one.
+
 ## The layouts
 
 `src/platform/mfc/fs98mfc_layout.h` defines the sizes, fields, vtable slots and records of MFC that FS98's code relies on, each with a
@@ -111,7 +129,7 @@ sizes of the throw record and of a catchable type have no row, so they are not a
 
 ## The difftest
 
-`tools/difftest/mfcdiff.c`, `mfcdiff_23a.inc`, `mfcdiff_23b.inc`, `mfcdiff_24a.inc` and `mfcdiff_24b.inc` (`tools/ofs mfcdiff-run`) call one ordinal in the CD's DLL and in ours with the same input and compare everything.
+`tools/difftest/mfcdiff.c`, `mfcdiff_23a.inc`, `mfcdiff_23b.inc`, `mfcdiff_24a.inc`, `mfcdiff_24b.inc` and `mfcdiff_24c.inc` (`tools/ofs mfcdiff-run`) call one ordinal in the CD's DLL and in ours with the same input and compare everything.
 Story 2.3a added an operation for every ordinal of ours and for every internal function (retail's at its image offset, ours through
 export 7003 of the count build), strings made by one DLL and changed by the other, both ways, and allocations forced to fail: the
 harness's `malloc` returns 0 for the chosen request and the thread's handler calls the CD's, which throws its static memory exception.
@@ -128,6 +146,13 @@ cleared slot cells, a second thread, failing `LocalAlloc`, `LocalReAlloc`, `Glob
 Story 2.4b added the same for its ordinals and internals: command and interface maps of the harness's, with a handler for each
 signature that logs its arguments; a chain of logging libraries and thread values of two modules on two threads; and libraries built
 by one DLL and removed by the other, with a string that only the library holds read before and after.
+
+Story 2.4c added the same for its ordinals and internals: an EXE's module state and an application whose slots log, the registry's
+four cells pointed at logging functions, and the path, volume, global-handle and window imports answered by stubs. In mode `real` a row
+installs the message filter with `#1184` beside a CBT hook and sends one message with `CallMsgFilterA`; wine hands the hook a copy of
+the `MSG`, so the message's contents are compared.
+The second throw of #815 runs in a child process whose retail copy gets the CD's `MSVCRT.DLL` frame handler (copied beside the harness as
+`MSVCRTCD.DLL`): wine's builtin one lets the exception pass.
 
 - **What Format's vectors leave out.** Retail writes into a block it sizes by its own estimate (MFC-2), so a vector whose whole output
   is longer than that block is refused before either DLL is called, and the run prints how many were. The generator also never makes:

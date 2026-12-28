@@ -2,9 +2,9 @@
 title: 'Story 2.4c: CWinApp, start-up and exit'
 type: 'feature'
 created: '2026-12-26'
-status: 'ready-for-dev'
+status: 'done'
 route: ''
-baseline_commit: ''   # the commit of the story before this one
+baseline_commit: '320cb69'
 review_loop_iteration: 0
 context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/method.md']
 ---
@@ -53,11 +53,11 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/met
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] **First: the delivery check alone.** With the CD's hook only, in mode `real`: `#1184` installs, `CallMsgFilterA` runs, slot +0x78 logs. If wine delivers nothing, stop and report before writing bodies.
-- [ ] sources, `.def`, private-table rows, witnesses.
-- [ ] `all.cmake`: `mfc_app.c` in `mfc_src`, `@2864` in the anchor `.def`; the same in `check_mfc42.py` and `mfc_breaks.py`.
-- [ ] `mfcdiff_24c.inc`: an operation per ordinal and internal, on an EXE-like module state (is-DLL 0) and a derived application whose slots log; mode `real`: the hook.
-- [ ] `mfc_breaks.py` rows, at least one per ordinal; `docs/modules/mfc42.md`, `docs/tools.md`.
+- [x] **First: the delivery check alone.** With the CD's hook only, in mode `real`: `#1184` installs, `CallMsgFilterA` runs, slot +0x78 logs. If wine delivers nothing, stop and report before writing bodies.
+- [x] sources, `.def`, private-table rows, witnesses.
+- [x] `all.cmake`: `mfc_app.c` in `mfc_src`, `@2864` in the anchor `.def`; the same in `check_mfc42.py` and `mfc_breaks.py`.
+- [x] `mfcdiff_24c.inc`: an operation per ordinal and internal, on an EXE-like module state (is-DLL 0) and a derived application whose slots log; mode `real`: the hook.
+- [x] `mfc_breaks.py` rows, at least one per ordinal; `docs/modules/mfc42.md`, `docs/tools.md`.
 
 **Acceptance Criteria:**
 - Given our DLL, when `mfcdiff-run` runs at N=20000, then 0 differ and the 76 ordinals done are ours and called. (`mfcdiff.c`)
@@ -76,6 +76,13 @@ context: ['{project-root}/OpenFS98/AGENTS.md', '{project-root}/OpenFS98/docs/met
 - Given `main-dialogs` and `flights-play` with the count build, then the game starts and passes, the reach file has 561, 1576 and 3922, and `mfc42.md` lists which of the 14 never ran. (`tools/main_dialogs.sh`, `tools/flights_play.sh`)
 
 ## Spec Change Log
+
+## Results (2026-12-28)
+
+- `mfcdiff-run` N=20000: 16,200,001 scenarios, 0 differ. `mfcdiff-real-run`: 320,001, 0 differ. `mfc-breaks`: 230 of 230 caught. `mfc42fwd-run`: 76 ours, 164 forwarded, 0 failures. Repeated on a856505; there the first break run stopped when `mfcdiff.exe` hung past its 900 s limit, and a full rerun caught all 230.
+- `main-dialogs` and `flights-play` pass with the normal and the count build. Of the 14 ordinals the game runs #561, #815, #1576, #2725, #3346 and #3922; `mfcdiff` alone covers the other 8 (`docs/modules/mfc42.md`).
+- World's booster harness: 0 differ, its breaks caught. 255 layout witnesses.
+- First review (Codex): a second C++ throw during the clean-up of #561, #565, #815 and #817 now ends the program through `terminate`, as on the CD. The test shows it on the CD's side with the CD's own MSVCRT frame handler, because wine's lets the second throw pass. Six witnesses strengthened and seven breaks added; one half of a finding on #1174 was wrong (`5f40c843` is a second read, as ours). Second review (Sonnet 5.6): no findings.
 
 ## Verification
 

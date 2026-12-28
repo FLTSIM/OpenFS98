@@ -53,7 +53,23 @@
     X(STORAGE, interface_map, 0x9dbb8, "2.8a") \
     X(STORAGE, command_map, 0x9dbe0, "2.8a") \
     X(STORAGE, connection_map, 0x9dbf0, "2.8a") \
-    X(STORAGE, cmd_target_class, 0x9dc10, "2.8a")
+    X(STORAGE, cmd_target_class, 0x9dc10, "2.8a") \
+    X(STORAGE, reg_create_key, 0xc9070, "2.8b")   /* ADVAPI32's cells of the CD copy's loader (Story 2.4c) */ \
+    X(STORAGE, reg_open_key, 0xc9080, "2.8b") \
+    X(STORAGE, reg_close_key, 0xc9084, "2.8b") \
+    X(STORAGE, reg_set_value, 0xc9090, "2.8b") \
+    X(STORAGE, no_document_manager, 0xc9438, "2.8b")   /* the application's cells */ \
+    X(STORAGE, wait_cursor_handle, 0xcda0c, "2.8b") \
+    X(STORAGE, static_doc_manager, 0xcdc70, "2.8b") \
+    X(STORAGE, static_object, 0xcdc74, "2.8b")   /* deleted with the application */ \
+    X(STORAGE, filter_state_cell, 0xcdc78, "2.8b")   /* what the message filter's installer makes */ \
+    X(STORAGE, filter_data_cell, 0xcdc7c, "2.8b") \
+    X(STORAGE, filter_state_vtable, 0x98e7c, "2.8a")   /* the vtables, class record and hook procedure of 2.4c */ \
+    X(STORAGE, thread_vtable, 0x9f964, "2.8a") \
+    X(STORAGE, filter_data_vtable, 0x9f9ec, "2.8a") \
+    X(STORAGE, app_class, 0x9fa98, "2.8a") \
+    X(STORAGE, app_vtable, 0x9fac4, "2.8a") \
+    X(STORAGE, message_filter, 0x2eb2, "2.8a")
 
 #define FS98MFC_PRIVATE_ENUM(kind, name, offset, owner) FS98MFC_PRIVATE_##name = offset,
 enum { FS98MFC_PRIVATE_TABLE(FS98MFC_PRIVATE_ENUM) };

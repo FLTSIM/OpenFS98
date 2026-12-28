@@ -544,3 +544,12 @@
 - source_spec: `docs/implementation/spec-2-4b-extension-dlls-ccmdtarget-and-afxmessagebox.md`
   summary: #567 is imported from `MFC42CD.DLL` until 2.5a makes it ours.
   evidence: `src/platform/mfc/mfc_cmdtarget.c`, `tools/check_mfc42.py` (ALLOWED).
+
+## Deferred from: Story 2.4c (2026-12-27)
+
+- source_spec: `docs/implementation/spec-2-4c-cwinapp-startup-and-exit.md`
+  summary: #2864 (`CWnd::FromHandle`, #3346's last resort) is imported from `MFC42CD.DLL` until 2.5a makes it ours.
+  evidence: `src/platform/mfc/mfc_app.c`, `tools/check_mfc42.py` (ALLOWED).
+- source_spec: `docs/implementation/spec-2-4c-cwinapp-startup-and-exit.md`
+  summary: `#1184` hands Windows the CD copy's hook procedure, and `CWinApp`'s vtable and the loader's ADVAPI32 cells stay the CD's, so our slot bodies and `+0x2eb2` run in the game only after 2.8a and 2.8b.
+  evidence: `src/platform/mfc/mfc_private.h` (STORAGE rows), `docs/modules/mfc42.md`.

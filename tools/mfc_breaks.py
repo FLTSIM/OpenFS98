@@ -112,8 +112,8 @@ REAL_BREAKS = [
     ('window-post-other-side', 'isolation', (None, 'note("hnv", window, hash(text)); ',
                                              'note("hnv", window, hash(text)); PostMessageA(s_active == OURS ? FindWindowA(s_window_classes[RETAIL], "parent") : real_of(window), WM_USER + 1, 5, 0); ')),
     # by both sides, to a window that belongs to neither
-    ('window-post-stray', 'isolation', (None, '    side->real_hook = NULL;\n}\n\nstatic void compare_seen',
-                                        '    side->real_hook = NULL;\n    static HWND stray;\n'
+    ('window-post-stray', 'isolation', (None, '    side->real_filter = NULL;\n}\n\nstatic void compare_seen',
+                                        '    side->real_filter = NULL;\n    static HWND stray;\n'
                                         '    if (!stray) stray = CreateWindowExA(0, "STATIC", "", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);\n'
                                         '    PostMessageA(stray, WM_USER + 1, 5, 0);\n}\n\nstatic void compare_seen')),
 ]
@@ -234,7 +234,7 @@ SOURCE_BREAKS = [
     ('4037f3-28-arguments', 'mfc_cmdtarget.c', ('fs98mfc_4037f3_dispatch', 'handler3_fn)(target, id, second, first)', 'handler3_fn)(target, id, first, second)'), ('#4424 sig 28', 'calls')),
     ('4037f3-27-result', 'mfc_cmdtarget.c', ('fs98mfc_4037f3_dispatch', 'return signature & 1 ? done : 1;', 'return 1;'), ('#4424 sig 27', 'result')),
     ('4037f3-read-order', 'mfc_cmdtarget.c', ('fs98mfc_4037f3_dispatch', 'first = M32(extra), second = M32(extra + 4);', 'second = M32(extra + 4), first = M32(extra);'), ('internal 4037f3 extra unreadable', 'fault')),
-    ('48dc31-no-terminate', 'mfc_cmdtarget.c', ('terminate_filter', '== 0xe06d7363', '== 0xe06d7364'), ('internal 48dc31 second throw', 'result')),
+    ('48dc31-no-terminate', 'mfc_cleanups.h', ('terminate_filter', '== 0xe06d7363', '== 0xe06d7364'), ('internal 48dc31 second throw', 'result')),
     ('4037f3-unknown-runs', 'mfc_cmdtarget.c', ('fs98mfc_4037f3_dispatch', 'default:\n        return 0;', 'default:\n        return 1;'), ('#4424 unknown signature', 'result')),
     ('4037f3-update-kept', 'mfc_cmdtarget.c', ('fs98mfc_4037f3_dispatch', 'M32(extra + 0x1c) = 0;', ''), ('#4424 sig 2c', 'heap')),
     ('4037f3-info-member', 'mfc_cmdtarget.c', ('fs98mfc_4037f3_dispatch', 'M32(info + 4) = handler;', 'M32(info + 4) = signature;'), ('#4424 handler info', 'heap')),
@@ -255,6 +255,61 @@ SOURCE_BREAKS = [
     ('2428-no-lock', 'mfc_extension.c', ('fs98mfc_2428_delete_values', 'EnterCriticalSection(lock);', ''), ('internal #2428 all', 'calls')),
     ('1637-takes-owned', 'mfc_extension.c', ('fs98mfc_1637_assign_module', '!M32(entry + 4) && ', ''), ('internal #1637', 'state')),
     ('1235-size', 'mfc_extension.c', ('fs98mfc_1235_clear_message_cache', '0x1800', '0x17fc'), ('internal #1235', 'calls')),
+    # Story 2.4c
+    ('561-wrong-default', 'mfc_app.c', ('fs98mfc_561_win_app', 'M32(self + 0xbc) = 0x200;', 'M32(self + 0xbc) = 0x100;'), ('#561 CWinApp(name)', 'heap')),
+    ('815-missing-free', 'mfc_app.c', ('fs98mfc_815_win_app_destroy', 'free(CSTR(APP(self, profile)));', ''), ('#815 all members', 'calls')),
+    ('815-missing-delete', 'mfc_app.c', ('fs98mfc_815_win_app_destroy', 'VIRTUAL(object, 0x14, delete_fn)(object, 1);', ';'), ('#815 all members', 'calls')),
+    ('815-dll-statics', 'mfc_app.c', ('fs98mfc_815_win_app_destroy', 'if (!M8(state + AT(module_state, is_dll))) {', 'if (1) {'), ("#815 a DLL's", 'calls')),
+    ('815-funclet', 'mfc_app.c', ('fs98mfc_815_win_app_destroy', 'CLEANUPS(frame, clean_thread, self, 0);', 'CLEANUPS(frame, clean_cmd_target, self, 0);'), ('#815 a member throws', 'calls')),
+    ('1089-no-full-path', 'mfc_app.c', ('fs98mfc_1089_add_recent_file', 'fs98mfc_1152_full_path(fs98_handle(full), path);', 'lstrcpyA(full, CSTR(path));'), ('#1089 AddToRecentFileList', 'calls')),
+    ('1576-exit-code', 'mfc_app.c', ('fs98mfc_1576_win_main', 'result = fs98_call(M32(vtable + 0x70), self_fn)(app);', 'fs98_call(M32(vtable + 0x70), self_fn)(app);'), ('#1576 InitInstance fails', 'result')),
+    ('2396-wrong-flags', 'mfc_app.c', ('fs98mfc_2396_thread_delete', '(self, 1);', '(self, 0);'), ('#2396 CWinThread::Delete', 'calls')),
+    ('2554-saves-later', 'mfc_app.c', ('fs98mfc_2554_wait_cursor', 'APP(self, wait_count) == 1', 'APP(self, wait_count) == 2'), ('#2554 DoWaitCursor', 'heap')),
+    ('2725-exit-code', 'mfc_app.c', ('fs98mfc_2725_exit_instance', 'AT(win_thread, message) + 8', 'AT(win_thread, message) + 4'), ('#2725 ExitInstance', 'result')),
+    ('2725-shell-command', 'mfc_app.c', ('fs98mfc_2725_exit_instance', '!= 5', '!= 4'), ('#2725 shell command 5', 'calls')),
+    ('3346-wrong-window', 'mfc_app.c', ('fs98mfc_3346_get_main_window', 'window = THREAD(self, active_window);', 'window = THREAD(self, main_window);'), ('#3346 GetMainWnd', 'result')),
+    ('3738-wrong-record', 'mfc_app.c', ('fs98mfc_3738_app_class', 'FS98MFC_CD(app_class)', 'FS98MFC_CD(app_vtable)'), ('#3738 GetRuntimeClass', 'result')),
+    ('3922-wrong-result', 'mfc_app.c', ('fs98mfc_3922_init_application', 'return 1;', 'return 0;'), ('#3922 InitApplication', 'result')),
+    ('4486-wrong-default', 'mfc_app.c', ('fs98mfc_4486_dde_command', ': 0;', ': 1;'), ('#4486 OnDDECommand', 'result')),
+    ('5199-wrong-argument', 'mfc_app.c', ('fs98mfc_5199_open_document', '(manager, name)', '(manager, name + 1)'), ('#5199 OpenDocumentFile', 'calls')),
+    ('5731-wrong-default', 'mfc_app.c', ('fs98mfc_5731_save_all', ': 1;', ': 0;'), ('#5731 SaveAllModified', 'result')),
+    ('6375-wrong-message', 'mfc_app.c', ('fs98mfc_6375_win_help', '0x36a', '0x36b'), ('#6375 WinHelp', 'calls')),
+    ('1175-app-wins', 'mfc_app.c', ('fs98mfc_1175_current_thread', 'return thread ? thread :', 'return !thread ? thread :'), ('5f401114 current thread', 'result')),
+    ('29fb-wrong-slot', 'mfc_app.c', ('fs98mfc_4029fb_main_window', '0x7c', '0x58'), ('5f4029fb main window', 'calls')),
+    ('2eb2-argument-order', 'mfc_app.c', ('fs98mfc_402eb2_message_filter', '(thread, code, message)', '(thread, message, code)'), ("5f402eb2 the thread's", 'calls')),
+    ('2eb2-in-a-dll', 'mfc_app.c', ('fs98mfc_402eb2_message_filter', '!M8(state + AT(module_state, is_dll)) && ', ''), ('5f402eb2 passed on', 'calls')),
+    ('1160-no-colon', 'mfc_app.c', ('fs98mfc_1160_file_title', "c == ':'", "c == ';'"), ('5f4044ec file title', 'heap')),
+    ('1174-root-not-cut', 'mfc_app.c', ('fs98mfc_1174_root', 'M8(p + 1) = 0;', ';'), ('5f40c7c3 root', 'heap')),
+    ('1152-case', 'mfc_app.c', ('fs98mfc_1152_full_path', 'FS_CASE_IS_PRESERVED', 'FS_CASE_SENSITIVE'), ('5f40c72a full path', 'calls')),
+    ('1152-funclet', 'mfc_app.c', ('clean_string', 'fs98mfc_800_cstring_delete(((struct cleanups *)frame)->self);', ';'), ('5f40c72a the volume throws', 'calls')),
+    ('2890-wrong-key', 'mfc_app.c', ('fs98mfc_2890_registry_key', 'name = APP(self, profile);', ';'), ('5f409e97 registry key', 'calls')),
+    ('3761-wrong-access', 'mfc_app.c', ('fs98mfc_3761_section_key', '0x2001f', '0x20019'), ('5f409e51 section key', 'calls')),
+    ('6402-wrong-type', 'mfc_app.c', ('fs98mfc_6402_write_profile_int', 'REG_DWORD', 'REG_BINARY'), ('5f418c1b write profile int', 'calls')),
+    ('565-wrong-vtable', 'mfc_app.c', ('fs98mfc_565_win_thread', 'FS98MFC_CD(thread_vtable)', 'FS98MFC_CD(app_vtable)'), ('5f40b3e7 CWinThread()', 'heap')),
+    ('2020-wrong-default', 'mfc_app.c', ('fs98mfc_2020_thread_init', 'auto_delete) = 1;', 'auto_delete) = 2;'), ('5f40b424 thread init', 'heap')),
+    ('1575-error-mode', 'mfc_app.c', ('fs98mfc_1575_win_init', '| 0x8001', '| 0x8000'), ('5f40b4a4 AfxWinInit', 'calls')),
+    ('5923-help-string', 'mfc_app.c', ('fs98mfc_5923_set_handles', '".HLP"', '".HLX"'), ('5f40b507 set handles', 'heap')),
+    ('5923-profile-string', 'mfc_app.c', ('fs98mfc_5923_set_handles', '".INI"', '".INX"'), ('5f40b507 set handles', 'heap')),
+    ('1184-hooks-a-dll', 'mfc_app.c', ('fs98mfc_1184_install_filter', 'if (M8(fs98mfc_1168_module_state() + AT(module_state, is_dll)))', 'if (0)'), ('5f40b8ae a DLL', 'calls')),
+    ('1184-wrong-procedure', 'mfc_app.c', ('fs98mfc_1184_install_filter', 'FS98MFC_CD(message_filter)', 'FS98MFC_CD(filter_data_vtable)'), ('5f40b8ae install filter', 'calls')),
+    ('2191-size', 'mfc_app.c', ('fs98mfc_2191_create_filter_state', '0x30', '0x2c'), ('5f40b906 filter state', 'calls')),
+    ('2201-wrong-vtable', 'mfc_app.c', ('fs98mfc_2201_create_filter_data', 'FS98MFC_CD(filter_data_vtable)', 'FS98MFC_CD(notrack_vtable)'), ('5f40b91c filter data', 'heap')),
+    ('817-handle-kept', 'mfc_app.c', ('fs98mfc_817_thread_destroy', 'CloseHandle(fs98_ptr(handle));', ';'), ('5f4137f2 its own thread', 'calls')),
+    ('586-vtable-kept', 'mfc_app.c', ('fs98mfc_586_filter_data_destroy', 'M32(self) = FS98MFC_CD(notrack_vtable);', ';'), ('5f413b3f filter data gone', 'heap')),
+    ('585-library-kept', 'mfc_app.c', ('fs98mfc_585_filter_state_destroy', 'FreeLibrary(fs98_ptr(library));', ';'), ('5f414200 filter state gone', 'calls')),
+    ('5750-wrong-entry', 'mfc_app.c', ('fs98mfc_5750_save_profile', '"PreviewPages"', '"PreviewPage"'), ('#2725 registry', 'calls')),
+    ('5750-own-pages', 'mfc_app.c', ('fs98mfc_5750_save_profile', 'APP(app, preview_pages)', 'APP(self, preview_pages)'), ('#2725 ExitInstance', 'calls')),
+    ('1577-hook-kept', 'mfc_app.c', ('fs98mfc_1577_win_term', 'FIELD(thread, thread_state, cbt_hook) = 0;', ';'), ('5f413c27 AfxWinTerm', 'state')),
+    ('1178-one-unlock-less', 'mfc_app.c', ('fs98mfc_1178_global_free', 'locks; locks--', 'locks > 1; locks--'), ('5f4188f1 free a global', 'calls')),
+    ('2442-wrong-answer', 'mfc_app.c', ('fs98mfc_2442_delete_temporary', 'return mine;', 'return !mine;'), ('5f422183 delete temporary', 'result')),
+    ('3953-wrong-result', 'mfc_app.c', ('fs98mfc_3953_one', 'return 1;', 'return 2;'), ('5f47573b returns 1', 'result')),
+    ('815-no-terminate', 'mfc_app.c', ('clean_thread', 'terminate_enter(&guard);', 'world_unwind_enter(&guard, NULL);'), ('#815 second throw', 'result')),
+    ('2eb2-copies-message', 'mfc_app.c', ('fs98mfc_402eb2_message_filter', 'return VIRTUAL(thread, 0x78, two_fn)(thread, code, message);', '{ MSG copy = *(MSG *)fs98_ptr(message); return VIRTUAL(thread, 0x78, two_fn)(thread, code, fs98_handle(&copy)); }'), ("5f402eb2 the thread's", 'calls')),
+    ('1577-no-unhook', 'mfc_app.c', ('fs98mfc_1577_win_term', 'UnhookWindowsHookEx(fs98_ptr(hook));\n            FIELD(thread, thread_state, message_hook)', 'FIELD(thread, thread_state, message_hook)'), ('#1576 AfxWinMain', 'calls')),
+    ('6402-wrong-data', 'mfc_app.c', ('fs98mfc_6402_write_profile_int', 'entry, 0, REG_DWORD, &value, 4)', 'entry, 0, REG_DWORD, &self, 4)'), ('#2725 registry', 'calls')),
+    ('5923-first-dot', 'mfc_app.c', ('fs98mfc_5923_set_handles', "_mbsrchr((const uint8_t *)name.path, '.')", "_mbschr((const uint8_t *)name.path, '.')"), ('5f40b507 set handles', 'heap')),
+    ('2554-no-restore', 'mfc_app.c', ('fs98mfc_2554_wait_cursor', 'SetCursor(fs98_ptr(previous));', '(void)previous;'), ('#2554 DoWaitCursor', 'calls')),
+    ('586-no-release', 'mfc_app.c', ('fs98mfc_586_filter_data_destroy', 'fs98_call(release, void_fn)();', ';'), ('5f413b3f filter data gone', 'calls')),
 ]
 
 
@@ -268,7 +323,7 @@ def source_run(name, edits, n):
     for file, edit in edits:
         (mfc / file).write_text(edited((mfc / file).read_text(), edit))
     (tree / 'mfc42.def').write_text(preprocessed('-include', 'fs98/retail_abi.h', '-DFS98MFC_COUNT', source=mfc / 'mfc42.def'))
-    (tree / 'cd.def').write_text('LIBRARY MFC42CD.DLL\nEXPORTS\n    fs98_mfc42cd_anchor@0 @1168 NONAME\n    fs98_mfc42cd_567 @567 NONAME\n')
+    (tree / 'cd.def').write_text('LIBRARY MFC42CD.DLL\nEXPORTS\n    fs98_mfc42cd_anchor@0 @1168 NONAME\n    fs98_mfc42cd_567 @567 NONAME\n    fs98_mfc42cd_2864 @2864 NONAME\n')
     subprocess.run(['i686-w64-mingw32-dlltool', '-d', 'cd.def', '-l', 'libcd.a'], cwd=tree, check=True)
     (tree / 'term.def').write_text('LIBRARY msvcrt.dll\nEXPORTS\n    fs98_msvcrt_terminate == ?terminate@@YAXXZ\n')
     subprocess.run(['i686-w64-mingw32-dlltool', '-d', 'term.def', '-l', 'libterm.a'], cwd=tree, check=True)
@@ -278,6 +333,7 @@ def source_run(name, edits, n):
                     'mfc42.def', 'libcd.a', 'libterm.a', '-lmsvcrt', '-lkernel32', '-luser32', '-lgcc'], cwd=tree, check=True)
     for copy in ('MFC42CD.DLL', 'MFC42RT.DLL'):
         shutil.copyfile(ROOT / 'cd/mfc42.dll', tree / copy)
+    shutil.copyfile(ROOT / 'cd/MSVCRT.DLL', tree / 'MSVCRTCD.DLL')      # for the second throw of #815, in a child
     for f in ['mfcdiff.exe'] + ['res%d.dll' % i for i in range(4)]:
         shutil.copyfile(OUTPUT / f, tree / f)
     env = {**os.environ, 'WINEDEBUG': '-all', 'WINEDLLOVERRIDES': 'winedbg.exe=d'}
@@ -342,14 +398,15 @@ def run(name, text, ordinals, n, harness=None, real=False):
                                         .replace('"mfcdiff_23a.inc"', '"%s/tools/difftest/mfcdiff_23a.inc"' % ROOT)
                                         .replace('"mfcdiff_23b.inc"', '"%s/tools/difftest/mfcdiff_23b.inc"' % ROOT)
                                         .replace('"mfcdiff_24a.inc"', '"%s/tools/difftest/mfcdiff_24a.inc"' % ROOT)
-                                        .replace('"mfcdiff_24b.inc"', '"%s/tools/difftest/mfcdiff_24b.inc"' % ROOT))
+                                        .replace('"mfcdiff_24b.inc"', '"%s/tools/difftest/mfcdiff_24b.inc"' % ROOT)
+                                        .replace('"mfcdiff_24c.inc"', '"%s/tools/difftest/mfcdiff_24c.inc"' % ROOT))
         subprocess.run(['i686-w64-mingw32-gcc', *module_flags.FLAGS, '-std=c99', '-O2', '-o', 'mfcdiff.exe', 'mfcdiff.c'], cwd=tree, check=True)
     else:
         shutil.copyfile(OUTPUT / 'mfcdiff.exe', tree / 'mfcdiff.exe')
     env = {**os.environ, 'WINEDEBUG': '-all', 'WINEDLLOVERRIDES': 'winedbg.exe=d'}     # a crash must end, not wait for a debugger
     if not real:
         env.pop('DISPLAY', None)
-    return harness_run(tree, ['real' if real else 'base', str(n)], env)
+    return harness_run(tree, ['real-base' if real else 'base', str(n)], env)
 
 
 def harness_run(tree, args, env):
@@ -382,10 +439,10 @@ def main():
 
     def unbroken_source():
         done = source_run('unbroken-source', [], n)
-        if (not lane.clean(done.returncode, done.stdout, done.stderr) or 'reach: 62 replaced ordinals, 0 bad\n' not in done.stdout
+        if (not lane.clean(done.returncode, done.stdout, done.stderr) or 'reach: 76 replaced ordinals, 0 bad\n' not in done.stdout
                 or ', 0 differ\n' not in done.stdout.split('mfcdiff: ')[-1]):
             raise SystemExit('unbroken source: exit %d\n%s%s' % (done.returncode, done.stdout, done.stderr))
-        print('unbroken source: 0 differ, 62 ordinals ours and called')
+        print('unbroken source: 0 differ, 76 ordinals ours and called')
 
     def unbroken_real():
         done = run('unbroken-real', text, real_ordinals, n, real=True)

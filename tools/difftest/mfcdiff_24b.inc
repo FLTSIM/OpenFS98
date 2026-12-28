@@ -455,25 +455,64 @@ static void seen_targets_thrown(const struct call *c)        /* the first of the
 /* Two of the three throw: the second ends the program (retail: MSVCRT's terminate, stubbed to leave with TERMINATED). Each side
  * runs it once, in a process of its own (mode "second-throw"). */
 #define TERMINATED 77
-static void second_throw_child(int k)
+static void app_throws_twice(int k, struct call *call);        /* mfcdiff_24c.inc */
+/* #815's case. Wine's builtin runtime lets an exception out of a funclet pass, so retail's frames are given the CD's own
+ * __CxxFrameHandler (MSVCRT.DLL, copied beside the harness as MSVCRTCD.DLL). It calls that runtime's terminate(), which is not the
+ * import, so its handler leaves the same way. */
+static void __cdecl leave_terminated(void) { TerminateProcess(GetCurrentProcess(), TERMINATED); }
+static void retail_on_the_cd_runtime(void)
+{
+    HMODULE runtime = LoadLibraryA("MSVCRTCD.DLL");
+    IMAGE_IMPORT_DESCRIPTOR *import = directory(s_sides[RETAIL].module, IMAGE_DIRECTORY_ENTRY_IMPORT);
+    uint8_t *base = (uint8_t *)s_sides[RETAIL].module;
+    void (*(__cdecl *set_terminate)(void (__cdecl *)(void)))(void);
+    uint32_t handler, found = 0;
+    DWORD old;
+
+    CHECK(runtime);
+    handler = U(GetProcAddress(runtime, "__CxxFrameHandler"));
+    set_terminate = (void *)GetProcAddress(runtime, "?set_terminate@@YAP6AXXZP6AXXZ@Z");
+    CHECK(handler && set_terminate);
+    for (; import->Name; import++) {
+        uint32_t *names = (void *)(base + import->OriginalFirstThunk), *slots = (void *)(base + import->FirstThunk);
+
+        for (; *names; names++, slots++)
+            if (!(*names >> 31) && !strcmp((char *)base + *names + 2, "__CxxFrameHandler")) {
+                CHECK(VirtualProtect(slots, 4, PAGE_READWRITE, &old));
+                *slots = handler;
+                found++;
+            }
+    }
+    CHECK(found == 1);
+    set_terminate(leave_terminated);
+}
+static void second_throw_child(int n)        /* n: the side, plus 2 for #815's case */
 {
     struct call call;
+    int k = n & 1;
 
     s_second_throw = 1;
     memset(&call, 0, sizeof call);
     s_active = k;
-    targets(k, &call, 2);
-    AT32(call.self - 4) = 3;
-    s_throws[k] = 2;
-    call.function = internal_function(0x8dc31, k);
-    call.count = 1;
+    if (n < 2) {
+        targets(k, &call, 2);
+        AT32(call.self - 4) = 3;
+        s_throws[k] = 2;
+        call.function = internal_function(0x8dc31, k);
+        call.count = 1;
+    } else {
+        if (k == RETAIL)
+            retail_on_the_cd_runtime();
+        app_throws_twice(k, &call);
+        call.function = U(GetProcAddress(k == OURS ? s_ours : s_sides[RETAIL].module, (const char *)815));
+    }
     mfc_call(&call);
     TerminateProcess(GetCurrentProcess(), 1);
 }
-static uint32_t __cdecl second_throw(void)
+static uint32_t child_exit(int n)
 {
-    static uint32_t exited[2];          /* the exit code + 1 */
-    int k = s_active;
+    static uint32_t exited[4];          /* the exit code + 1 */
+    int k = n;
 
     if (!exited[k]) {
         SECURITY_ATTRIBUTES inherit = {sizeof inherit, NULL, TRUE};
@@ -494,6 +533,8 @@ static uint32_t __cdecl second_throw(void)
     }
     return exited[k] - 1;
 }
+static uint32_t __cdecl second_throw(void) { return child_exit(s_active); }
+static uint32_t __cdecl second_throw_app(void) { return child_exit(2 + s_active); }
 static void nothing_set(int k, struct call *call) { (void)k; (void)call; }
 static void seen_terminated(const struct call *c) { CHECK(c->eax == TERMINATED); }
 

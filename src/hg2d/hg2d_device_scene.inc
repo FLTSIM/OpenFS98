@@ -67,12 +67,26 @@ static uint32_t device_half(uint32_t value)
     return (uint32_t)((int32_t)(value - ((int32_t)value < 0 ? 0xffffffffu : 0)) >> 1);
 }
 
-uint32_t STDCALL __attribute__((used)) hg2d_device_begin(uint32_t *surface)
+/* r: retail's ecx, edx, eax (left.h), NULL with the ABI off. */
+static uint32_t device_begin(uint32_t *surface, uint32_t *r)
 {
     if ((surface[2] & 0x4000) && WORD(0x28940) && surface[0x9c / 4] == WORD(0x28940)) {
         uint32_t instance = WORD(0x289d0), *object = POINTER(instance), *vtable = POINTER(object[0]), *view;
+#if defined(FS98_RETAIL_ABI)
+        {
+            /* Retail has not touched the caller's edx when it calls BeginScene (.text+0x5b8f2), so the call gets it, and a failing
+             * BeginScene is the last to leave ecx and edx. */
+            uint32_t eax, ecx, edx = r[LEFT_EDX];
+            __asm__ volatile("pushl %[instance]\n\tcall *%[method]" : "=a"(eax), "=c"(ecx), "+d"(edx)
+                             : [instance] "r"(instance), [method] "r"(vtable[10]) : "memory", "cc");
+            WORD(0x5f20) = eax;
+            if (eax) { r[LEFT_ECX] = ecx; r[LEFT_EDX] = edx; return 0; }
+        }
+#else
+        (void)r;
         WORD(0x5f20) = ((call_one)(uintptr_t)vtable[10])(instance);
         if (WORD(0x5f20)) return 0;
+#endif
         GLOBAL_WORD(0xd48) |= 0x4000;
         GLOBAL_WORD(0x12a4) = (GLOBAL_WORD(0x12a4) & ~2u) | 0x19;
         hg2d_device_dispatch(ADDRESS(hg2d_image + 0x28880));
@@ -91,6 +105,20 @@ uint32_t STDCALL __attribute__((used)) hg2d_device_begin(uint32_t *surface)
     }
     return 0;
 }
+
+#if defined(FS98_RETAIL_ABI)
+uint32_t STDCALL hg2d_device_begin(uint32_t *surface);
+static void STDCALL __attribute__((used)) device_begin_left(uint32_t *surface, uint32_t *r)
+{
+    r[LEFT_EAX] = device_begin(surface, r);
+}
+FS98_LEFT(hg2d_device_begin@4, device_begin_left, 1, 8);
+#else
+uint32_t STDCALL __attribute__((used)) hg2d_device_begin(uint32_t *surface)
+{
+    return device_begin(surface, NULL);
+}
+#endif
 
 uint32_t STDCALL __attribute__((used)) hg2d_device_end(uint32_t *surface)
 {

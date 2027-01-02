@@ -19,6 +19,7 @@
 #include <fs98/host.h>
 
 #include "util_imports.h"
+#include "fs98/left.h"
 
 /* Byte-emitting initialiser macros: each carries one typed value, little endian. */
 #define U8(x)  (uint8_t)(x)
@@ -1160,17 +1161,41 @@ const char * FS98_STDCALL fs98_util_longer_string(const char *a, const char *b)
  * with a host stub returning a known sequence it becomes perfectly testable,
  * because what matters is the state left behind, and that is observable.
  */
-void FS98_STDCALL fs98_util_init(void)
+/* `r`, when not NULL, takes what the host's clock left: the CD returns that. */
+static uint32_t fs98_util_ticks(uint32_t *r)
+{
+#if defined(FS98_RETAIL_ABI) && defined(FS98_UTIL_MODULE)
+    if (r)
+        return fs98_left_call(r, *(void **)((uint8_t *)FS98_UTIL_HOST + FS98_HOST_S_TICKS), 0);
+#endif
+    (void)r;
+    return FS98_HOST_TICKS(FS98_UTIL_HOST)();
+}
+
+static void fs98_util_init_body(uint32_t *r)
 {
     uint32_t t;
 
-    fs98_util_rand_state = FS98_HOST_TICKS(FS98_UTIL_HOST)();
+    fs98_util_rand_state = fs98_util_ticks(r);
 
     do {
-        t = FS98_HOST_TICKS(FS98_UTIL_HOST)();
+        t = fs98_util_ticks(r);
     } while (t == 0);
     fs98_util_frand_state = 1.0 / (double)t;
 }
+
+void FS98_STDCALL fs98_util_init(void)
+{
+    fs98_util_init_body(0);
+}
+
+#if defined(FS98_RETAIL_ABI) && defined(FS98_UTIL_MODULE)
+void __attribute__((used)) FS98_STDCALL fs98_util_init_left(uint32_t *r)
+{
+    fs98_util_init_body(r);
+}
+FS98_LEFT(fs98_util_init_abi, fs98_util_init_left, 0, 4);
+#endif
 
 /* ---- slot 0xc4: double to 32.16, signed ----------------------------------
  *

@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "fs98/numeric.h"
+#include "regslots.h"
 
 typedef char *(FS98_STDCALL *fs98_numeric_format_fn)(const void *value,
                                                      uint32_t format,
@@ -219,6 +220,133 @@ static int test_parse_range_one(fs98_numeric_parse_range_fn retail,
     return 0;
 }
 
+/* ---- Story 1.9j5b1: the registers, through both DLLs' Linkages ---------------------------- */
+static uint32_t regs_format_id, regs_minutes;
+/* +0x18: retail's digit loops leave edx, but for the eight empty formats, an id out of range, and the host's strlen on the two
+ * latitude and longitude formats with fractional minutes on.  +0x04: what the C runtime left. */
+static uint32_t numeric_scrap(const struct regs_call *r, uint32_t offset)
+{
+    const uint32_t id = regs_format_id & ~0x10000u;
+    (void)r;
+    if (offset == 0x04)
+        return REGS_EAX | REGS_ECX | REGS_EDX;
+    if (offset != 0x18 || id >= 0x51 || id == 5 || id == 8 || id == 9 || id == 0xd || id == 0x10 || id == 0x11 || id == 0x18 || id == 0x35)
+        return 0;
+    return (id == 0x14 || id == 0x15) && regs_minutes ? 0 : REGS_EDX;
+}
+
+static int test_registers(HMODULE retail_module)
+{
+    static const uint64_t values[] = {
+        0, 1, 9, 10, 99, 360, 0x7fff, 0x8000, 0xffff, 0x10000, 0x7fffffffull, 0x80000000ull, 0xffffffffull, 0x100000000ull,
+        0x1234ffff5678ull, 0x8000000000000000ull, 0xffffffffffffffffull, 0x0000000100000000ull, 0x000047b200000000ull };
+    static const char *const texts[] = {
+        "", "0", "1", "-1", "99", "999999", "1000000", "9999999", "10000000", "65536", ".5", "1.5", "12345.25", "18350", "18500", "360",
+        "196608.28", "196608.2802", "196609", "200000",        /* formats 3e, 3f: the CD's limit is 0x3000047b1 */
+        "360.5", "361", "90000", "123456789012", "abc", "++1", "E123* 45.67'", "N45* 30.00'", "1:2" };
+    static const uint8_t ranges[2][16] = { { 0 }, { 1, 0, 0, 0, 0xff, 0xff, 0xff, 0x7f, 1, 0, 0, 0, 0xff, 0xff, 0xff, 0x7f } };
+    HMODULE ours = LoadLibraryA("NUMERIC_ours.dll");
+    struct fs98_import *imports[2];
+    uint8_t *link[2], retail_out[128];
+    static uint8_t out[128], data[24], first[24];
+    uint32_t display, units, digits, id, i, flag, s, side;
+    uint32_t differ = 0, comparisons = 0, mismatches = 0;
+
+    if (ours == 0) {
+        printf("cannot load NUMERIC_ours.dll (error %lu)\n", (unsigned long)GetLastError());
+        return 2;
+    }
+    TEST_SLOT(host_blob, 0xa8, regs_stub((const void *)stub_config, 0));
+    TEST_SLOT(host_blob, 0x2a0, regs_stub((const void *)stub_load_string, 0));
+    TEST_SLOT(host_blob, 0x2b8, regs_stub((const void *)stub_strlen, 0));
+    TEST_SLOT(util_blob, 0xc0, regs_stub((const void *)stub_fixed48_to_double, 0));
+    TEST_SLOT(util_blob, 0xc8, regs_stub((const void *)stub_fixed48_to_double_signed, 0));
+    for (side = 0; side < 2; side++) {
+        HMODULE module = side ? ours : retail_module;
+        imports[side] = (struct fs98_import *)GetProcAddress(module, "ImportTable");
+        imports[side][0].link = (fs98_addr)(uintptr_t)host_blob;
+        imports[side][1].link = (fs98_addr)(uintptr_t)global_blob;
+        imports[side][2].link = (fs98_addr)(uintptr_t)util_blob;
+        link[side] = (uint8_t *)regs_wrap("NUMERIC", GetProcAddress(module, "Linkage"), 0x24, (int)side);
+    }
+    regs_scrap = numeric_scrap;
+#define SLOT(side, off) (*(void **)(link[side] + (off)))
+    for (display = 0; display < 2; display++) {
+        for (digits = display ? 1 : 2; digits <= (display ? 4u : 2u); digits++) {
+            display_fractional = (int32_t)display;
+            fractional_digits = (int32_t)digits;
+            regs_minutes = display;
+            for (side = 0; side < 2; side++)
+                ((fs98_numeric_init_fn)SLOT(side, 0x04))();
+            regs_compare();
+            for (units = 0; units < 3; units++) {
+                *(int16_t *)(global_blob + 0xc18) = (int16_t)units;
+                *(int32_t *)(global_blob + 0x20) = 0x12345;
+                *(uint16_t *)(global_blob + 0x2a0) = 0x1111;
+                *(uint16_t *)(global_blob + 0x2a2) = 0x203;
+                for (id = 0; id < 0x53; id++) {
+                    for (flag = 0; flag < 2; flag++) {
+                        for (i = 0; i < sizeof values / sizeof values[0]; i++) {
+                            char *result[2];
+                            regs_format_id = id | (flag << 16);
+                            for (side = 0; side < 2; side++) {
+                                memset(out, 0xa5, sizeof out);
+                                result[side] = ((fs98_numeric_format_fn)SLOT(side, 0x18))(&values[i], regs_format_id,
+                                                                                          (char *)out);
+                                if (side == 0)
+                                    memcpy(retail_out, out, sizeof out);
+                            }
+                            comparisons++;
+                            mismatches += result[0] != result[1] || memcmp(retail_out, out, sizeof out) != 0;
+                            differ = regs_compare();
+                        }
+                    }
+                    for (s = 0; s <= sizeof texts / sizeof texts[0]; s++) {
+                        char formatted[128] = "";
+                        const char *text = s < sizeof texts / sizeof texts[0] ? texts[s] : NULL;
+                        if (s == sizeof texts / sizeof texts[0]) {      /* retail's own spelling of a value */
+                            regs_format_id = id;
+                            for (side = 0; side < 2; side++) {
+                                memset(out, 0, sizeof out);
+                                ((fs98_numeric_format_fn)SLOT(side, 0x18))(&values[id % 12], id, (char *)out);
+                            }
+                            strcpy(formatted, (char *)out);
+                            regs_compare();
+                            text = formatted;
+                        }
+                        for (flag = 0; flag < 3; flag++) {
+                            int32_t result[2];
+                            for (side = 0; side < 2; side++) {
+                                memset(data, 0xa5, sizeof data);
+                                result[side] = flag == 0 ? ((fs98_numeric_parse_fn)SLOT(side, 0x1c))(text, id, data)
+                                    : ((fs98_numeric_parse_range_fn)SLOT(side, 0x20))(text, id, data, ranges[flag - 1]);
+                                if (side == 0)
+                                    memcpy(first, data, sizeof data);
+                            }
+                            comparisons++;
+                            if ((result[0] != result[1] || memcmp(first, data, sizeof data) != 0) && mismatches++ < 40)
+                                printf("parse differs: id %02x flag %u text [%s] result %d retail %d\n", id, flag,
+                                       text ? text : "", (int)result[1], (int)result[0]);
+                            differ = regs_compare();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (side = 0; side < 2; side++) {                  /* no output: the services' early way out */
+        ((fs98_numeric_parse_fn)SLOT(side, 0x1c))("1", 0x1a, NULL);
+        ((fs98_numeric_parse_range_fn)SLOT(side, 0x20))("1", 0x1a, NULL, ranges[1]);
+    }
+    for (side = 0; side < 2; side++)
+        ((fs98_numeric_init_fn)SLOT(side, 0x08))();
+    regs_compare();
+#undef SLOT
+    printf("numeric through the DLLs: %u comparisons, %u mismatches\n", comparisons, mismatches);
+    differ = regs_report();
+    return mismatches != 0 || differ != 0;
+}
+
 int main(void)
 {
     static const uint64_t edge_values[] = {
@@ -401,6 +529,8 @@ int main(void)
         printf("numeric parser: %lu comparisons, %d mismatches\n",
                (unsigned long)parse_vector, failures);
     }
+    if (failures == 0)
+        failures = test_registers(retail_module);
     FreeLibrary(retail_module);
     return failures != 0;
 }

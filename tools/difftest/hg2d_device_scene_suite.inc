@@ -29,7 +29,15 @@ static uint32_t device_scene_check(uint32_t entry, uint32_t first, uint32_t seco
 {
     uint32_t arguments[2] = {first,second}, result, index;
     touched = NULL; check_carry = 0; draw_fault_code = draw_fault_address = draw_fault_access = 0; draw_active = 1;
-    result = invoke_draw(entry, arguments, count, 0xaabbccdd); draw_active = 0;
+    {
+        const uint32_t slot = entry == device_begin_entry[side] ? 0x9c : entry == device_end_entry[side] ? 0xa0 :
+                              entry == device_select_entry[side] ? 0xbc : 0;
+        const uint32_t thunk = slot ? hg2d_thunk(slot, entry) : entry;      /* the dispatcher has no slot */
+        regs_mark((const void *)&draw_active);
+        result = invoke_draw(thunk, arguments, count, 0xaabbccdd);
+        regs_recover((const void *)&draw_active);
+    }
+    draw_active = 0;
     event(draw_fault_code);
     for (index = 0; index < 7; index++) if (index != 0 && index != 2 && index != 3) event(draw_registers[index]);
     for (index = 0; index < 0xc0; index += 4) event(device_linkage_value(WORD(images[side], 0x38 + index)));

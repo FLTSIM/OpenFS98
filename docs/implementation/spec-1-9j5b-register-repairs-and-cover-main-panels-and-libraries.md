@@ -2,7 +2,7 @@
 title: 'Story 1.9j5b: registers of MAIN, PANELS, UTIL, NUMERIC and HG2D, and cover for CONTROLS, SIM1, GLOBAL and SIMSUI'
 type: 'refactor'
 created: '2026-12-23'
-status: 'ready-for-dev'
+status: 'in-progress'
 baseline_commit: 'main after 1.9j2 and 1.9j4 land (traced at 88c8b5e; main is 6a1351b, same sources for these modules)'
 route: 'dispatch'
 review_loop_iteration: 0
@@ -50,6 +50,12 @@ Trace: `/media/steve/Data/openfs98/p19j5/trace-j5.md` and `inventory-j5c.md`. No
 
 **Decided (2026-12-23, user):** approved with every Ask First recommendation above. The rest as in 1.9j5a's decision.
 
+**Decided (2026-12-28, user):** the HG2D register checks stay strict. An equal value inside retail's image on both sides is accepted at five spots only, each tied to its suite: `+0x78` eax (`gouraud`), `+0xb4` ecx, `+0xb8` ecx and edx, `+0xb0` eax (`textures`). Each use is printed, and a spot unused in the whole run fails it.
+**Decided (2026-12-28, user):** PANELS `+0x6c`'s leftovers of the 37 variable callbacks, and the same callbacks behind `+0x64`'s rows, are value rows of 1.9j5c, counted and printed as not compared.
+
+**Decided (2027-01-01, user):** `controlsdiff` accepts an `ecx` inside retail's image that is equal on both sides at one named spot only, CONTROLS Linkage +0x44, done like the five HG2D spots: each use is counted and printed, and a full run that never uses it fails. Every other register and slot stays strict, and an unequal `ecx` at +0x44 still fails.
+
+**Decided (2027-01-01, user):** `panelsdiff` compares `memmove` copies to or from pixel buffers byte for byte, as the installed-gauge build already did. Every other copy keeps the pointer normalisation.
 </frozen-after-approval>
 
 ## Repairs
@@ -126,6 +132,114 @@ For `70`, the argument passes through ecx for kinds 0, 2, 4, 6 and through edx f
 - **Against the inventory:** all 18 confirmed; the ten new ones are not in it.
 - **Still to read, case by case:** MAIN `20` and `a8`, NUMERIC `18`'s formats, UTIL `98`'s host calls.
 
+### NUMERIC `+0x18` by format (read 2026-12-27 for Story 1.9j5b1)
+
+`format` without bit 16 is the id. A null `output` means the module's buffer. In each row the register not named is kept.
+
+| Id | `eax` | `ecx` | `edx` |
+|---|---|---|---|
+| `51` and above | 0 | kept | kept |
+| `05 08 09 0d 10 11 18 35` (empty routine) | output | kept | kept |
+| `03 0a 0f 16 17 1d 1e 26 27 39 3a 3c 3d 41`-`4a 4e 4f 50` (signed) | output | low byte the sign put in the first byte (`2087445b`, `20874469`) | digit loop's scrap |
+| `14 15` with HOST fractional minutes (`[2087619c]`) on | output | as HOST `+0x2b8` left | as HOST `+0x2b8` left |
+| `14 15` with it off | output | 0 (the loops in `2087447c` count down) | digit loop's scrap |
+| every other id | output | kept | digit loop's scrap |
+| bit 16 set (every id below `51`) | output | the output's first byte past a sign (`208745ee`) | as above (`208745ee` moves it only when it strips) |
+
+The scrap is not reproduced and not compared (`numericdiff`'s `numeric_scrap`).
+
+### PANELS, the routines not read (read 2026-12-28 for Story 1.9j5b1)
+
+A static reading of the CD's PANELS.DLL; no run yet. **host** = as that host call left them. **scrap** = not reproduced, not compared.
+`[x]` is a field of the element. **ftol** = the high half of the last MSVCRT `_ftol` (the sign of its result): an import's leftover.
+The dispatchers enter a routine with `eax` = the element; `+0x40` with `ecx` = the argument and `edx` = the kind, the others with `ecx` = the kind.
+
+**`64`, install, by the element's kind**
+
+| kind, routine | path | `eax` | `ecx` | `edx` |
+|---|---|---|---|---|
+| 0 `10009e70` | `[24]` not 0 | `[24]` | the argument | 0 |
+| 0 | flag bit 1 set | `[30]` | host `+0x1b4` | host `+0x1b4` |
+| 0 | bit 1 clear | `[30]` | as the bitmap loader `100091a0` | as `100091a0` |
+| 1 `1000a170` | every | `[84]` | `[88]` | as `1000a470` (below) |
+| 2 `1000ae40` | host `+0x20c` fails (`[b8]` 0) | host | host | host |
+| 2 | bit 1 set | host `+0x1b4` | host | host |
+| 2 | bit 1 clear | 0 | `e+0xc8` | the surface's last row pointer (`10007300`: bits + rows * stride) |
+| 3 `1000b770` | every | `[30]` | gauge `+0x48` | ftol |
+| 4 `1000bbf0` | `[70]` 0 | 0 | the argument | 4 |
+| 4 | host `+0x20c` fails | host | host | host |
+| 4 | else | `[30]` | as `100088b0` on `e+0x3c` | as `100088b0` |
+| 5 `1000c130` | bit 1 set | host `+0x1b4` | host | host |
+| 5 | bit 1 clear | `[30]` | 0 | `[98] != [90]`: the images' height difference. Else `[64] != [5c]`: the second image's `+4`. Else as `100088b0` on `e+0x70` |
+| 6 `1000c720` | bit 1 set | `[30]` | host `+0x1b4` | host `+0x1b4` |
+| 6 | bit 1 clear | `[30]` | `[108]` | `[104]` |
+| 7 `1000d330` | every | the element | the argument | 7 |
+
+`100091a0` leaves what its last host `+0x1b4` call left, unless the surface's first word is 1: then the pixel converters' registers (scrap),
+or host `+0x1b4`'s where `10005660` gave up on a failure.
+
+**`74`, the drawing routines**
+
+| kind, routine | path | `eax` | `ecx` | `edx` |
+|---|---|---|---|---|
+| 0 to 6 | flags `40000000` and `80000000` set | as walker `78` (`10001b10`) | as `78` | as `78` |
+| 0 to 6 | drawn | host `+0x88` | host | host |
+| 0 `10009f80` | `40000000` only | flags | 0 | kept |
+| 0 | `[40]` 0, or flag `80000000` set | flags | `[40]` | kept |
+| 1 `1000a790` | `[bc]` 0 | 0 | gauge `+0x34` | gauge `+0x38` |
+| 1 | `40000000` only | flags | gauge `+0x34` | gauge `+0x38` |
+| 1 | not moved | `[98]` | `[94]` | ftol (in `10009460`) |
+| 2 `1000b280` | `40000000` only | the element | 2 | kept |
+| 2 | not changed (two exits) | scrap (FPU status) | 3 | `e+0xa8` |
+| 3 `1000b9a0` | `40000000` only | the element | 3 | kept |
+| 3 | `[94]` 0 | 0 | 3 | kept |
+| 3 | not moved | `[c]` | `[18]` | `[1c]` |
+| 4 `1000be10` | `[7c]` 0 | the element | 4 | kept |
+| 4 | hidden or index -1, not drawn before | the index source | 0 or 1 | flags |
+| 4 | same frame | `[74]` | 1 (stepping) or 0 | flags |
+| 4 | the frame has no image | `[74]` * 16 | 0 | flags |
+| 5 `1000c460` | `40000000` only | the element | 5 | kept |
+| 5 | not moved | ftol of `[7c]` | `[1c]` | ftol |
+| 6 `1000cda0` | `40000000` only | flags | 6 | kept |
+| 6 | not moved | the new y (`[c8]`) | the new x | the new y |
+| 7 `10009f20` | every | the element | 7 | kept |
+
+**`6c` kind 1, `1000a470`** (also run by install kind 1)
+
+| path | `eax` | `ecx` | `edx` |
+|---|---|---|---|
+| failure state 4 or 1 | the state | the state routine's | kept |
+| needle still slewing (`[78]` > 0, flag `80000000`, difference above it) | scrap (FPU status) | `[80]`, or as callback `[60]` | scrap |
+| within `[78]` of the shown value | `[88]` | as above | `[84]` |
+| callback `[64]` | callback | callback | callback |
+| else | `[84]` | `[88]` | as callback `[60]`; without it, callback `[5c]`'s or `[48]`; with a needle table `[70]` and neither, scrap |
+
+**The value reader `10008980`** (`eax` = the variable at every built-in exit)
+
+A variable with a callback in the table (`1000f614 + 16 * id`, 37 ids, all PANELS routines) leaves the callback's registers. **Those 37 routines are not read.**
+With a null pointer `[4]` it leaves `100088b0`'s. Else, by the type `[8]`, with `p` = `[4]`:
+
+| types | `ecx` | `edx` |
+|---|---|---|
+| 0, 1, 6, 0x11, 0x14, 0x16, 0x1e-0x20, 0x22 and above 0x26 | `p` | 0 |
+| 2, 4, 5 | `p` | the byte at `p` |
+| 3, 9, 0x0b | the value, sign-extended | 0 |
+| 7, 8, 0x0a, 0x0c-0x10, 0x1c, 0x1d | `p` | the word at `p` (`p+2` for 0x1c, 0x1d) |
+| 0x12, 0x13, 0x15, 0x18, 0x19, 0x24 | the dword at `p` | 0 |
+| 0x17, 0x23, 0x26 | `p` | the dword at `p` |
+| 0x1a, 0x1b | the dword at `p+4` | 0 |
+| 0x21 | the dword at `p+4` | the dword at `p` |
+| 0x25 | `p` | 0 |
+
+**`100088b0`**: type 0: `ecx` 0, `edx` as entered. A callback id: the callback's. A null link: `ecx` = id * 16, `edx` 0. Else `ecx` = `[8]`, `edx` = `[4]`.
+
+**`7c` kind 2, `1000b630`**: every call it makes is conditional. The registers are those of the last call made (`100073e0`, host `+0x1b8`,
+the GDI imports, host `+0x214`), overwritten by the later loads of the path: `eax` = `[b8]` (0) when host `+0x214` is not called;
+`ecx` = `[dc]` from `1000b69b` until the next call. `edx` = the host pointer before `+0x214`.
+
+**The pixel loops**: `10005fb0` leaves `eax` 0 after its loop and pointers into the bitmaps in `ecx`, `edx` (scrap); without both images
+`eax` 0 and `ecx`, `edx` as entered. `100060d0` by surface type: copy and convert loops, scrap.
+
 ### Checkpoint 2, MAIN
 
 | slot | CD | lost | retail leaves | change |
@@ -140,6 +254,10 @@ For `70`, the argument passes through ecx for kinds 0, 2, 4, 6 and through edx f
 | `98` | `207e7f59` | eax, edx 68 | kind 0 with GLOBAL `+0xdce` set: all kept. Kinds 1, 2, 3 and above: what G3D `+0x24` left | L, `main_clouds.inc:399` |
 | `a4` | `207f7ddf` | ecx, edx: probe | both kept; eax: high half kept, ax = the hour's digits | L, `main_season.inc:147` |
 | `a8` | `207e7450` | eax 174, ecx 81, edx 131 | the four early ways out keep all. Else what the last UTIL call left; ecx 0 after the last loop | L, `main_spot.inc:252` |
+
+From the 1.9j5b1 review (2026-12-28), for this checkpoint: HG2D `+0xb8` now answers the caller's `eax` on an invalid handle, as retail does.
+Retail's MAIN enters it with the Linkage address in `eax`; ours (`src/main/main_natives.inc`, `CALL(HG2D, 0xb8, f2)`, the end of the function
+that clears `0x20803490`) enters it with a texture handle and keeps the answer. Make that call pass the Linkage address.
 
 ## Code Map
 
@@ -188,17 +306,17 @@ For `70`, the argument passes through ecx for kinds 0, 2, 4, 6 and through edx f
 ## Tasks & Acceptance
 
 **Checkpoint 1 (1.9j5b1):**
-- [ ] Wrap PANELS, UTIL, HG2D, NUMERIC, CONTROLS, SIM1, GLOBAL and SIMSUI. 
-- [ ] **First, before code: read to every exit** the PANELS routines named as not read, and NUMERIC `18`'s formats. Their rows go into the tables above. A leftover that is a loop's scrap is listed as such.
-- [ ] **Before any repair, this checkpoint pins its modules' part of two lists,** made on the unchanged DLLs at the full counts. The files are shared by all slices of 1.9j5: `tools/regs_lost.txt` (retail keeps the register, ours does not) and `tools/regs_values.txt` (retail leaves a definite value, ours another). Each row has module, slot, register and **the slice that owns it.**
+- [x] Wrap PANELS, UTIL, HG2D, NUMERIC, CONTROLS, SIM1, GLOBAL and SIMSUI. 
+- [x] **First, before code: read to every exit** the PANELS routines named as not read, and NUMERIC `18`'s formats. Their rows go into the tables above. A leftover that is a loop's scrap is listed as such.
+- [x] **Before any repair, this checkpoint pins its modules' part of two lists,** made on the unchanged DLLs at the full counts. The files are shared by all slices of 1.9j5: `tools/regs_lost.txt` (retail keeps the register, ours does not) and `tools/regs_values.txt` (retail leaves a definite value, ours another). Each row has module, slot, register and **the slice that owns it.**
   - A checkpoint may add rows for its own modules only, and removes rows it owns only. When it ends, it owns no row any more; every other row is as before, and still fails as listed.
   - A run fails if a slot differs without a row, or has a row and does not differ.
   - One more difference that the full counts show gets a row: a loss by Ask First 5, a value for 1.9j5c, and is reported by name.
   - 1.9j5c's slices retire their own rows. At the final gate both files hold no row.
-- [ ] **The import stubs** leave seeded ecx and edx, the same on both sides, as 1.9j5a's checkpoint 1 describes; whichever slice comes first makes the helper.
-- [ ] **Verify the slots that depend on the stubs** (`inventory-j5c.md`): CONTROLS `04 08 1c 20 24 40 44 48 50 54` and PANELS `04 18 84 90`. One that still differs gets a value row for 1.9j5c.
-- [ ] The 22 repairs: 18 losses and four values. The directed calls of the table above.
-- [ ] Break rows: PANELS and HG2D in their own runners; NUMERIC and UTIL in one small new one, `tools/library_regs_breaks.py`.
+- [x] **The import stubs** leave seeded ecx and edx, the same on both sides, as 1.9j5a's checkpoint 1 describes; whichever slice comes first makes the helper.
+- [x] **Verify the slots that depend on the stubs** (`inventory-j5c.md`): CONTROLS `04 08 1c 20 24 40 44 48 50 54` and PANELS `04 18 84 90`. One that still differs gets a value row for 1.9j5c.
+- [x] The 22 repairs: 18 losses and four values. The directed calls of the table above.
+- [x] Break rows: PANELS and HG2D in their own runners; NUMERIC and UTIL in one small new one, `tools/library_regs_breaks.py`.
 
 **Checkpoint 2 (1.9j5b2):**
 - [ ] `maindiff`: every suite behind the wrapper; `natives` with the thunk at the call; `+0x74` and `+0xa4` called through Linkage directly, with seeds. Since 1.9j5a1 nothing in MAIN calls them that way, so the season and clock suites alone do not test their adapters.
@@ -218,6 +336,15 @@ For `70`, the argument passes through ecx for kinds 0, 2, 4, 6 and through edx f
 - **Flights:** all 74 match. One run may serve 1.9j5a and 1.9j5b together, after the second lands.
 - **ABI off:** with an empty `retail_abi.h` the five modules compile and each slot holds the plain function.
 - **Identity** under the masks, and **lints**: keep entries, arena, retail bugs, divides, break verdicts, break selectors, build wiring.
+
+## Results of checkpoint 1, 1.9j5b1 (2027-01-02)
+
+- **Difftests:** `controlsdiff` 20000, `panelsdiff` 3000, `hg2ddiff` 59 suites, `numericdiff`, `utildiff` (also portable), `simsuidiff` 444 operations and SIM1's entries: 0 differ, registers included. The CONTROLS `+0x44` spot was used 4 times.
+- **Breaks:** the new `panels_breaks.py --registers` 21 of 21, `library_regs_breaks.py` 16 of 16, HG2D's new rows 10 of 10. CONTROLS 84 caught, 3 equivalent. PANELS' older rows and default sample have no new miss; `e_b1a0:4658:ne10` timed out in the full run and was caught when run again.
+- **Register check:** exit 1 in the full run, only because one game of FLIGHTS' `NEWYORK` was killed from outside after its last pass (cause not found), so that flight had no verdict. Every other module passed; FLIGHTS run again alone on all four flights exits 0.
+- **Flights:** 73 of 74 match. `KENNEDY` differs by the known effect of the test directory's name: in five directories the DLLs before and after this checkpoint gave the same frames (`docs/open-differences.md`). `main-dialogs` and `flights-play` pass.
+- **Identity:** only CONTROLS, PANELS, HG2D, NUMERIC and UTIL differ from main, and they equal the tested ones. Lints pass.
+- **Review (Sonnet):** two rounds; the second passed. Two notes are in `deferred-work.md`.
 
 ## Closing Story 1.9
 

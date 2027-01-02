@@ -1850,6 +1850,20 @@ software_abi_mutations = [
      r'pushl $0\n\tpushl 8(%ebp)\n\tcall _polygon_close\n\taddl $4,%esp\n\t', 'perspective_fill'),
 ]
 mutations += software_abi_mutations
+# Story 1.9j5b1: the registers +0x18, +0xb0, +0xb4 and +0xb8 leave, one value a row (the register thunk compares them).
+register_mutations = [
+    ('texture-ecx', '    if (flags & 3) {\n        r[LEFT_ECX] = texture[1];', '    if (!(flags & 3))\n        r[LEFT_ECX] += 1;\n    if (flags & 3) {\n        r[LEFT_ECX] = texture[1];', 'textures'),
+    ('texture-ecx-set', 'r[LEFT_ECX] = texture[1];', 'r[LEFT_ECX] = texture[1] + 1;', 'textures'),
+    ('texture-edx', 'r[LEFT_EDX] = texture[1] & ~0x10000u;', 'r[LEFT_EDX] = (texture[1] & ~0x10000u) ^ 1;', 'textures'),
+    ('texture-eax', 'if (!texture_inside(handle))\n        return;\n    r[LEFT_EDX]', 'if (!texture_inside(handle)) {\n        r[LEFT_EAX] += 1;\n        return;\n    }\n    r[LEFT_EDX]', 'textures'),
+    ('texture-eax-byte', 'r[LEFT_EAX] = texture_update_at(handle, flags, r[LEFT_EAX]);', 'r[LEFT_EAX] = texture_update_at(handle, flags, r[LEFT_EAX]) ^ !(flags & 2);', 'textures'),
+    ('texture-pixel', '((const uint8_t *)POINTER(texture[0]))[0xffff]', '((const uint8_t *)POINTER(texture[0]))[0xffff] + 1u', 'textures'),
+    ('destroy-eax', 'if (!texture_inside(handle))\n        return;\n    result = texture_destroy_at', 'if (!texture_inside(handle)) {\n        r[LEFT_EAX] += 1;\n        return;\n    }\n    result = texture_destroy_at', 'textures'),
+    ('palette-eax', '        r[LEFT_EAX] = left[LEFT_EAX];\n    }', '        r[LEFT_EAX] = left[LEFT_EAX];\n    } else\n        r[LEFT_EAX] += 1;', 'drawing'),
+    ('pixels-ecx', 'r[LEFT_ECX] = ((const uint32_t *)POINTER(handle))[1];', 'r[LEFT_ECX] = ((const uint32_t *)POINTER(handle))[1] + 1;', 'textures'),
+    ('begin-edx', 'edx = r[LEFT_EDX];', 'edx = 0;', 'device_scene'),
+]
+mutations += register_mutations
 software_abi_names = {name for name, _, _, _ in software_abi_mutations}
 # The selection is settled before the fixtures are copied: [N] [FAMILY], HG2D_MUTATION_NAME and HG2D_RESUME_AFTER name rows of the
 # one family (an empty variable is not "unset").

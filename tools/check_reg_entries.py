@@ -23,11 +23,15 @@ FILES = {"ADVDRV": "Modules/ADVDRV.DLL", "MPCHAT": "Modules/mpchat.DLL", "FE": "
          "DYNAMIC": "Modules/DYNAMIC.DLL", "LANDME": "Modules/LANDME.DLL", "REALITY": "Modules/REALITY.DLL",
          "SLEW": "Modules/SLEW.DLL", "WINMSG": "Modules/WINMSG.DLL",
          "BOOSTER": "Modules/BOOSTER.DLL", "DEMO": "Modules/DEMO.DLL", "FACIL": "Modules/facil.dll", "MULTIP": "Modules/multip.dll",
-         "SOUND": "Modules/SOUND.DLL", "WEATHERM": "Modules/WEATHERM.DLL"}
+         "SOUND": "Modules/SOUND.DLL", "WEATHERM": "Modules/WEATHERM.DLL",
+         "NUMERIC": "Modules/NUMERIC.DLL", "UTIL": "Modules/UTIL.DLL", "HG2D": "Modules/HG2D.DLL", "PANELS": "Modules/PANELS.DLL",
+         "GLOBAL": "Modules/GLOBAL.DLL", "SIMSUI": "SIMSUI.DLL",
+         "CONTROLS": "Modules/CONTROLS.DLL"}
 SERVICES = {"ADVDRV": 0x34, "FE": 0x8c, "CHAIN": 0x24, "WINDOW": 0x90,      # the Linkage's size; the others end at +0x18
             "ACONTAIN": 0x40, "ANALYSIS": 0x40, "ATC": 0x2c, "DYNAMIC": 0x1c, "LANDME": 0x1c, "REALITY": 0x20, "SLEW": 0x1c,
             "WINMSG": 0x28,
-            "BOOSTER": 0x20, "DEMO": 0x40, "FACIL": 0x34, "MULTIP": 0x3c, "SOUND": 0x48, "WEATHERM": 0x60}                                                        # DYNAMIC's +0x20 on is its dispatch table
+            "BOOSTER": 0x20, "DEMO": 0x40, "FACIL": 0x34, "MULTIP": 0x3c, "SOUND": 0x48, "WEATHERM": 0x60,
+            "NUMERIC": 0x24, "UTIL": 0xcc, "HG2D": 0xc0, "PANELS": 0xac, "GLOBAL": 0xc, "SIMSUI": 0xc, "CONTROLS": 0x60}                                                      # DYNAMIC's +0x20 on is its dispatch table
 ROW = re.compile(r'\{ "(\w+)", "(\w+)", (\w+), (\w+), (\d+), (\w+), "([\w,]+)", ([^"]*?), (NULL|"\w+"), (\w+), (\w+), (\w+), (\w+), (\w+) \},$')
 
 

@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "regslots.h"
 
 #define STDCALL __attribute__((stdcall))
 #define DATA_SIZE 0x28cd0u
@@ -279,6 +280,73 @@ static void compare(uint32_t result)
     operations++;
 }
 
+/* Every call through a slot goes through the register thunk, which seeds eax, ecx and edx: the fixtures' expectations of a
+ * kept register use hg2d_in, what the last call was given.  Both sides of a scenario have run when side 0 comes again. */
+static HMODULE hg2d_modules[2];
+static uint32_t hg2d_in[3];
+static void hg2d_entered(struct regs_call *entered, uint32_t offset)
+{
+    (void)offset;
+    memcpy(hg2d_in, entered->in, sizeof hg2d_in);
+    entered->saved[0] = ADDRESS(active_suite);     /* the comparison can come after the next suite has started */
+}
+static uint32_t hg2d_thunk(uint32_t slot, uint32_t target)
+{
+    static struct { uint32_t target, thunk; } bound[2][0xc0 / 4];
+    static uint32_t last;
+    if (side == 0 && last == 1) regs_compare();
+    last = side;
+    if (bound[side][slot / 4].target != target) {       /* binding reads the DLL's symbols */
+        bound[side][slot / 4].thunk = regs_bind("HG2D", 0, slot, (int)side, hg2d_modules[side], target);
+        bound[side][slot / 4].target = target;
+    }
+    return bound[side][slot / 4].thunk;
+}
+/* An address in a module's own data: retail's value is not ours', so the two are compared as offsets (hg2d_rule). */
+/* The five spots (user, 2026-12-28) where the same value inside retail's image on both sides is equal: fixture words and one computed number. */
+static const struct { uint32_t offset, reg; const char *suite; } spots[] = {
+    { 0x78, 0, "gouraud" }, { 0xb4, 1, "textures" }, { 0xb8, 1, "textures" }, { 0xb8, 2, "textures" }, { 0xb0, 0, "textures" }
+};
+#define SPOTS (sizeof spots / sizeof *spots)
+static uint32_t spot_used[SPOTS];
+static int spot(uint32_t offset, uint32_t reg, const char *suite)
+{
+    int i;
+    for (i = 0; i < (int)SPOTS; i++)
+        if (spots[i].offset == offset && spots[i].reg == reg && !strcmp(spots[i].suite, suite)) return i;
+    return -1;
+}
+static uint32_t hg2d_scrap(const struct regs_call *retail, uint32_t offset)
+{
+    uint32_t bits = 0, k;
+    for (k = 0; k < 3; k++)
+        if (retail->out[k] != retail->in[k] &&
+            (retail->out[k] - ADDRESS(images[0]) < DATA_SIZE ||
+             (regs_retails(retail->out[k]) && spot(offset, k, (const char *)(uintptr_t)retail->saved[0]) >= 0))) bits |= 1u << k;
+    return bits;
+}
+/* A register of a later slice (a value row in regs_values.txt) is not held to the offset either. */
+static uint32_t hg2d_pinned(uint32_t offset)
+{
+    uint32_t i;
+    for (i = 0; i < REGS_ROWS; i++)
+        if (!strcmp(regs_rows[i].module, "HG2D") && regs_rows[i].id == offset) return regs_pinned[1][i];
+    return 0;
+}
+static int hg2d_rule(const struct regs_call *retail, const struct regs_call *ours, uint32_t offset)
+{
+    const uint32_t bits = hg2d_scrap(retail, offset) & ~hg2d_pinned(offset);
+    uint32_t k;
+    for (k = 0; k < 3; k++) {
+        const int at = spot(offset, k, (const char *)(uintptr_t)retail->saved[0]);
+
+        if (!(bits >> k & 1)) continue;
+        if (at >= 0 && ours->out[k] == retail->out[k]) { spot_used[at]++; continue; }
+        if (ours->out[k] - ADDRESS(images[1]) != retail->out[k] - ADDRESS(images[0])) return 1;
+    }
+    return 0;
+}
+
 static uint32_t call(uint32_t slot, uint32_t first, uint32_t second, uint32_t third)
 {
     uint32_t result, compared, count = 2, seed = 0xaabbccdd;
@@ -299,29 +367,35 @@ static uint32_t call(uint32_t slot, uint32_t first, uint32_t second, uint32_t th
         touched = (uint8_t *)(uintptr_t)first;
     else if (slot == 0xb8 && (second & 2) && valid_handle)
         touched = (uint8_t *)(uintptr_t)*(uint32_t *)(uintptr_t)first;
-    result = invoke(WORD(images[side], 0x38 + slot), first, second, third, seed, count);
+    {
+        /* A handle in eax is this side's own address, which the register cover cannot be given: that call goes straight. */
+        const uint32_t target = WORD(images[side], 0x38 + slot);
+        const uint32_t thunk = handle_seed ? target : hg2d_thunk(slot, target);
+        result = invoke(thunk, first, second, third, seed, count);
+    }
     compared = result;
     if (slot == 0xb0) {
         if (!valid_handle) {
             scalar_counts[handle_seed ? DESTROY_INVALID_HANDLE : DESTROY_INVALID_LINKAGE][side]++;
-            if (!handle_seed) scalar_expect("invalid destroy", result, linkage);
+            if (!handle_seed) scalar_expect("invalid destroy", result, hg2d_in[0]);
         }
         if (handle_seed || !valid_handle) compared = 0;
     } else if (slot == 0xb8) {
         if (!valid_handle) {
             scalar_counts[UPDATE_INVALID][side]++;
-            scalar_expect("invalid update", result, linkage);
+            scalar_expect("invalid update", result, hg2d_in[0]);
             compared = 0;
         } else if (second & 2) {
             scalar_counts[UPDATE_REMAP][side]++;
         } else {
             scalar_counts[UPDATE_BYTE][side]++;
-            scalar_expect("update byte merge", result, (linkage & ~0xffu) | (second & 0xff));
+            scalar_expect("update byte merge", result, (hg2d_in[0] & ~0xffu) | (second & 0xff));
             compared = (uint8_t)result;
         }
     } else if (slot == 0x88) {
         scalar_counts[COLOUR_REMAP][side]++;
-        scalar_expect("remap word merge", result, (linkage & 0xffff0000u) | remapped_word);
+        /* Retail keeps the caller's upper half; ours still takes the Linkage's (+0x88 eax, Story 1.9j5c, regs_values.txt). */
+        scalar_expect("remap word merge", result, ((side ? linkage : hg2d_in[0]) & 0xffff0000u) | remapped_word);
         scalar_expect("stored remap word", *(uint16_t *)(uintptr_t)second, remapped_word);
         compared = (uint16_t)result;
     } else if (slot == 0xa8 || slot == 0xac || slot == 0x7c) {
@@ -611,6 +685,10 @@ int main(int argc, char **argv)
     modules[1] = LoadLibraryA("HG2D_ours.dll");
     CHECK(count > 0 && modules[0] && modules[1] && modules[0] != modules[1]);
     CHECK(ADDRESS(modules[0]) == 0x20730000);
+    hg2d_modules[0] = modules[0]; hg2d_modules[1] = modules[1];
+    regs_scrap = hg2d_scrap;
+    regs_rule = hg2d_rule;
+    regs_on_entry = hg2d_entered;
 
     util = LoadLibraryA("UTIL_retail.dll");
     CHECK(util);
@@ -728,16 +806,17 @@ int main(int argc, char **argv)
         }
     }
     for (side = 0; side < 2; side++) init_imports(modules[side]);
-    host[0x20c / 4] = ADDRESS(host_alloc);
-    host[0x214 / 4] = ADDRESS(host_free);
-    fe[0x1c / 4] = ADDRESS(fe_load);
+    regs_images(images[0], images[1], DATA_SIZE);
+    host[0x20c / 4] = ADDRESS(regs_stub((const void *)host_alloc, 0));
+    host[0x214 / 4] = ADDRESS(regs_stub((const void *)host_free, 0));
+    fe[0x1c / 4] = ADDRESS(regs_stub((const void *)fe_load, 0));
     vtable[2] = ADDRESS(com_release);
     object[0] = ADDRESS(vtable);
-    host[0x290 / 4] = ADDRESS(host_realize);
+    host[0x290 / 4] = ADDRESS(regs_stub((const void *)host_realize, 0));
     active_suite = "lifecycle";
     for (side = 0; side < 2; side++) {
         draw_reset();
-        CHECK(drawing(0x08,0,0,0,0,0,0) == 0xaabbccdd);
+        CHECK(drawing(0x08,0,0,0,0,0,0) == hg2d_in[0]);
     }
     printf("hg2ddiff lifecycle: register-preserving teardown, 0 differ\n");
     run_software_contracts(suite, modules[0]);
@@ -1216,5 +1295,15 @@ int main(int argc, char **argv)
                count, operations / 2, draw_faults / 2);
     }
     report_scalar_counts(suite, textures_and_colours);
-    return 0;
+    regs_compare();
+    {
+        uint32_t i, unused = 0;
+        for (i = 0; i < SPOTS; i++) {
+            printf("hg2d spot +%02x %s %s: used %u\n", spots[i].offset, regs_names[spots[i].reg], spots[i].suite, spot_used[i]);
+            unused += !spot_used[i] && !strcmp(suite, "all");
+        }
+        /* One suite alone does not call every slot: only the whole run requires it (and hgunion.py, a split one). */
+        if (unused) printf("registers: %u spots never used\n", unused);
+        return regs_report_for(strcmp(suite, "all") ? "one-suite" : __BASE_FILE__) != 0 || unused != 0;
+    }
 }

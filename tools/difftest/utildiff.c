@@ -18,6 +18,9 @@
 #include <stdarg.h>
 
 #include "fs98/abi.h"
+#include "fs98/host.h"
+#include "fs98/linkage.h"
+#include "regslots.h"
 int32_t FS98_STDCALL fs98_util_sqrt32(uint32_t v);
 int32_t FS98_STDCALL fs98_util_sqrt64(const void *p);
 int32_t FS98_STDCALL fs98_util_hypot(int16_t a, int16_t b);
@@ -382,6 +385,70 @@ static uint32_t a_piece(char *pool, unsigned slot)
 }
 
 /* 48-bit value: 16-bit low half at +2, 32-bit high half at +4 */
+static void x_fill(uint32_t n)
+{
+    uint32_t *d = (uint32_t *)(x_init + X_DESC), i, k;
+
+    for (k = 0; k < X_ARENA; k++) x_init[k] = (unsigned char)rng();
+    for (k = 0; k < 32; k++) {              /* the string pool */
+        unsigned len = rng() % 13, c;
+        for (c = 0; c < len; c++) x_init[X_POOL + k * 32 + c] = (unsigned char)('a' + rng() % 26);
+        x_init[X_POOL + k * 32 + len] = 0;
+    }
+    /* strings the engine may copy out of a variable */
+    for (k = 15; k < 256; k += 16) x_init[X_GLOBAL + k] = 0;
+    for (k = 15; k < 1024; k += 16) x_init[X_ABS + k] = 0;
+
+    for (i = 0; i < n; i++, d += 5) {
+        uint32_t kind, sub, r = rng() % 100;
+        uint32_t *rec = (uint32_t *)(x_init + X_RECS + i * 8);
+
+        kind = (r < 85) ? rng() % 9 : 9 + rng() % 12;
+        r = rng() % 100;
+        if (kind <= 3) {                    /* only what retail survives */
+            if (kind == 0 && r < 25)
+                sub = (r & 1 ? X_BITS8_T : (r & 2 ? X_BITS16_T : X_BITS32_T))
+                      + (rng() % 5 ? 1u << (rng() % 34 % 32) : rng() % 4);
+            else if (r < 35) sub = 0x2001;
+            else if (r < 50) sub = 0x1ffd + rng() % 4;
+            else             sub = 0x2002 + rng() % 12;
+        } else if (kind == 5 && r < 25) {
+            sub = (r & 1 ? X_BITS8_T : X_BITS32_T) + (1u << (rng() % 32));
+        } else if (kind >= 9) {             /* the subtype is not read */
+            sub = 0x2002 + rng() % 12;
+        } else {
+            if (r < 15)      sub = 0x2001;
+            else if (r < 30) sub = 0x2000;
+            else if (r < 50) sub = 0x200e;
+            else if (r < 60) sub = 0x2002 + rng() % 12;
+            else             sub = 0x1000 + rng() % 0x60;
+        }
+
+        d[0] = kind;
+        d[1] = i * 8;
+        d[2] = sub;
+        if (sub == 0x2001) {                /* a callback: never relocated */
+            d[3] = (uint32_t)(uintptr_t)stub_xcb;
+            d[4] = rng() % 2 ? 0 : 2;
+        } else if (rng() % 2) {
+            d[3] = rng() % 224;             /* an offset into GLOBAL */
+            d[4] = 1;
+        } else {
+            d[3] = (uint32_t)(uintptr_t)(x_arena + X_ABS + rng() % 992);
+            d[4] = rng() % 2 ? 0 : 2;
+        }
+
+        /* status: always a pool buffer, for kind 8's reads; value: a
+         * pool buffer where text may flow through it, else a number
+         * the flag handlers will test against 1 */
+        rec[0] = (uint32_t)(uintptr_t)(x_arena + X_POOL + (i * 2) * 32);
+        if (kind == 4 || sub == 0x1ffd)
+            rec[1] = (uint32_t)(uintptr_t)(x_arena + X_POOL + (i * 2 + 1) * 32);
+        else
+            rec[1] = rng() % 4 ? rng() % 3 : rng();
+    }
+}
+
 static void put48(unsigned char *p, uint16_t lo, int32_t hi)
 {
     *(uint16_t *)(p + 2) = lo;
@@ -477,6 +544,41 @@ struct reg_case { unsigned off; const char *args; void *ours; };
 
 #define REG_BUFFERS 4
 static const char *const reg_names[REG_COUNT] = { "eax", "ecx", "edx", "ebx", "esi", "edi", "ebp" };
+
+static const struct reg_case cases[] = {
+    { 0x18, "p", (void *)fs98_util_sqrt64_entry },
+    { 0x1c, "d", (void *)fs98_util_sqrt32_entry },
+    { 0x20, "w", (void *)fs98_util_sqrt16_entry },
+    { 0x24, "pwo", (void *)fs98_util_mul48_s16_entry },
+    { 0x28, "ww", (void *)fs98_util_hypot_entry },
+    { 0x2c, "woo", (void *)fs98_util_sincos_entry },
+    { 0x30, "pno", (void *)fs98_util_div48_u16_entry },
+    { 0x34, "ddwwoo", (void *)fs98_util_rotate2d_entry },
+    { 0x38, "ww", (void *)fs98_util_angle_from_sin_entry },
+    { 0x3c, "dd", (void *)fs98_util_atan2_entry },
+    { 0x40, "pgo", (void *)fs98_util_metres32_to_longitude_entry },
+    { 0x44, "mgo", (void *)fs98_util_metres_to_longitude_entry },
+    { 0x48, "mgo", (void *)fs98_util_longitude_to_metres_entry },
+    { 0x4c, "ppo", (void *)fs98_util_rotate3d_entry },
+    { 0x50, "dd", (void *)fs98_util_stub_50 },
+    { 0x54, "dd", (void *)fs98_util_stub_54 },
+    { 0x58, "dd", (void *)fs98_util_stub_58 },
+    { 0x5c, "", (void *)fs98_util_stub_5c },
+    { 0x60, "po", (void *)fs98_util_unpack_position_entry },
+    { 0x64, "ggdooo", (void *)fs98_util_range_and_bearing48_entry },
+    { 0x68, "ppdoo", (void *)fs98_util_range_and_bearing_entry },
+    { 0x74, "opp", (void *)fs98_util_v48_add_entry },
+    { 0x78, "opp", (void *)fs98_util_v48_sub_entry },
+    { 0x7c, "op", (void *)fs98_util_copy24_entry },
+    { 0x80, "pp", (void *)fs98_util_v48_equal_entry },
+    { 0x84, "opd", (void *)fs98_util_shr48_entry },
+    { 0xb0, "D", (void *)fs98_util_double_to_int_entry },
+    { 0xb4, "D", (void *)fs98_util_double_to_int64_low_entry },
+    { 0xbc, "po", (void *)fs98_util_double_to_fixed48_entry },
+    { 0xc0, "op", (void *)fs98_util_fixed48_to_double_entry },
+    { 0xc4, "po", (void *)fs98_util_double_to_fixed48_signed_entry },
+    { 0xc8, "op", (void *)fs98_util_fixed48_to_double_signed_entry },
+};
 
 static void reg_args(const char *shape, uint32_t *args, int *count, unsigned char in[][64], unsigned char out[][64])
 {
@@ -599,6 +701,303 @@ static void reg_contracts(HMODULE h, HMODULE built, const struct reg_case *cases
             printf("+0x%02x: only %u of %u trials ran\n", cases[c].off, ran, trials);
     }
     RemoveVectoredExceptionHandler(handler);
+}
+#endif
+
+
+#if defined(__i386__)
+/* ---- Story 1.9j5b1: every slot through 1.9j4's wrapper, both DLLs' Linkages ----------------- */
+static unsigned char q_heap[1 << 16];
+static uint32_t q_used, q_entries, q_fail, q_name_ret, q_copy_ret;
+static unsigned q_next;
+
+static uint8_t *q_new(uint32_t size)
+{
+    uint8_t *p = q_heap + q_used;
+    q_used += (size + 15) & ~15u;
+    if (q_used > sizeof q_heap) { printf("register pass: heap full\n"); ExitProcess(2); }
+    return p;
+}
+static int32_t FS98_STDCALL q_alloc(int32_t fl, uint32_t size, void **out, int32_t tag)
+{
+    (void)fl; (void)tag;
+    *out = q_new(size);
+    memset(*out, 0, size);
+    return 0;
+}
+static int32_t FS98_STDCALL q_realloc(int32_t fl, uint32_t size, void **pp)
+{
+    uint8_t *p = q_new(size);
+    (void)fl;
+    if (*pp) memcpy(p, *pp, size);
+    *pp = p;
+    return 0;
+}
+static int32_t FS98_STDCALL q_free(void **pp) { *pp = NULL; return 0; }
+static int32_t FS98_STDCALL q_find_first(struct fs98_host_find **h, const char *dir, const char *pattern, int32_t ext)
+{
+    unsigned depth = 0;
+    const char *d;
+    (void)ext;
+    for (d = dir; *d; d++) depth += *d == '\\';
+    if (q_fail & (pattern && *pattern == '*' ? 2u : 1u) || depth > 2)
+        return -1;
+    *h = (struct fs98_host_find *)(uintptr_t)(0x40 + (pattern && *pattern == '*'));
+    q_next = 0;
+    return 0;
+}
+static int32_t FS98_STDCALL q_find_next(struct fs98_host_find *h, struct fs98_host_find_entry *e)
+{
+    (void)h;
+    if (q_next >= q_entries)
+        return 1;
+    snprintf(e->name, sizeof e->name, "%c%u", 'c' - q_next % 3, q_next);
+    e->type = q_next == 1 ? FS98_HOST_TYPE_DIR : 0;
+    e->size = 100 + q_next;
+    e->writable = q_next & 1;
+    q_next++;
+    return 0;
+}
+static int32_t FS98_STDCALL q_find_close(struct fs98_host_find **h) { *h = NULL; return 0; }
+static int32_t FS98_STDCALL q_join(char *out, const char *drive, const char *dir, const char *name)
+{
+    char text[0x200];
+    snprintf(text, sizeof text, "%s%s%s%s", drive ? drive : "", dir ? dir : "", name && dir && *dir ? "\\" : "", name ? name : "");
+    memcpy(out, text, strlen(text) < 0x104 ? strlen(text) + 1 : 0x104);
+    return (q_fail & 8u) != 0;
+}
+static int32_t FS98_STDCALL q_split(const char *path, char *drive, char *dir, char *name, char *ext)
+{
+    const char *slash = strrchr(path, '\\');
+    drive[0] = 0;
+    dir[0] = 0;
+    if (slash)
+        strncat(dir, path, (size_t)(slash - path));
+    strcpy(name, slash ? slash + 1 : path);
+    if (ext) ext[0] = 0;
+    return (q_fail & 4u) != 0;
+}
+static void * FS98_STDCALL q_list_add(struct fs98_host_list *list)
+{
+    static unsigned char store[2][16 * 0xa08];
+    uint8_t *data = store[list->elem_size == 0x108];
+    list->data = (fs98_addr)(uintptr_t)data;
+    if (list->count >= 16) { printf("register pass: list full\n"); ExitProcess(2); }
+    data += list->count++ * list->elem_size;
+    memset(data, 0, list->elem_size);
+    return data;
+}
+static int32_t FS98_STDCALL q_list_remove(struct fs98_host_list *list, void *rec)
+{
+    uint8_t *end = (uint8_t *)(uintptr_t)list->data + list->count * list->elem_size;
+    memmove(rec, (uint8_t *)rec + list->elem_size, (size_t)(end - (uint8_t *)rec - list->elem_size));
+    list->count--;
+    return 0;
+}
+typedef int32_t (FS98_STDCALL *q_compare_fn)(const void *, const void *);
+static void FS98_STDCALL q_qsort(void *base, uint32_t n, uint32_t size, q_compare_fn compare)
+{
+    static unsigned char swap[0xa08];
+    uint8_t *a = base;
+    uint32_t i, k;
+    for (i = 0; i + 1 < n; i++)
+        for (k = 0; k + 1 < n - i; k++)
+            if (compare(a + k * size, a + (k + 1) * size) > 0) {
+                memcpy(swap, a + k * size, size);
+                memcpy(a + k * size, a + (k + 1) * size, size);
+                memcpy(a + (k + 1) * size, swap, size);
+            }
+}
+static int32_t FS98_STDCALL q_stricmp(const char *a, const char *b) { return strcasecmp(a, b); }
+static int32_t FS98_STDCALL q_name(const char *path, char *out) { if (q_name_ret) strcpy(out, path + strlen(path) - 2); return (int32_t)q_name_ret; }
+static int32_t FS98_STDCALL q_text(const char *path, char *out) { strcpy(out, path); return (int32_t)q_copy_ret; }
+
+struct q_side { HMODULE module; uint8_t *link; };
+static struct q_side q_sides[2];
+static uint32_t q_calls, q_bad;
+
+/* One call with the same arguments on both sides; a fault (random arithmetic) must happen on both. */
+static int q_call(uint32_t side, uint32_t slot_at, const uint32_t *args, int count)
+{
+    static int key;
+    reg_faulted = 0;
+    regs_mark(&key);
+    reg_armed = 1;
+    reg_call(*(void **)(q_sides[side].link + slot_at), args, count);
+    reg_armed = 0;
+    if (reg_faulted)
+        regs_recover(&key);
+    return reg_faulted;
+}
+/* Runs one call on each side over the same `memory` (restored in between) and compares memory, the fault and, after, the registers. */
+static void q_pair(uint32_t slot_at, const uint32_t *args, int count, void *memory, uint32_t size)
+{
+    static unsigned char before[1 << 17], after[1 << 17];
+    const unsigned tick = tick_pos;
+    int fault[2];
+    uint32_t side;
+
+    memcpy(before, memory, size);
+    for (side = 0; side < 2; side++) {
+        memcpy(memory, before, size);
+        memset(q_heap, 0, q_used);
+        q_used = 0;
+        tick_pos = tick;
+        x_nlog = 0;
+        fault[side] = q_call(side, slot_at, args, count);
+        if (side == 0)
+            memcpy(after, memory, size);
+    }
+    q_calls++;
+    if ((fault[0] != fault[1] || (!fault[0] && memcmp(after, memory, size))) && q_bad++ < 8)
+        printf("register pass: +0x%02x differs (fault %d/%d)\n", slot_at, fault[1], fault[0]);
+    regs_compare();
+}
+
+#define Q_ARGS(...) (const uint32_t[]){ __VA_ARGS__ }, (int)(sizeof((const uint32_t[]){ __VA_ARGS__ }) / 4)
+#define Q_P(p) ((uint32_t)(uintptr_t)(p))
+
+/* Retail leaves a definite value everywhere unless named here; see the spec's tables. */
+static uint32_t util_scrap(const struct regs_call *r, uint32_t offset)
+{
+    (void)r; (void)offset;
+    return 0;
+}
+
+static int test_registers(void)
+{
+    static const struct { uint32_t off; void *fn; uint32_t keep; } imports[] = {
+        { 0x24, a_quit, 0 }, { 0x38, stub_ticks, 0 }, { 0x10c, a_dialog, 0 }, { 0x110, a_dialog, 0 }, { 0x114, a_tick, 0 },
+        { 0x15c, q_find_close, 0 }, { 0x160, q_find_next, 0 }, { 0x164, q_find_first, 0 }, { 0x184, q_join, 0 }, { 0x188, q_split, 0 },
+        { 0x20c, q_alloc, 0 }, { 0x210, q_realloc, 0 }, { 0x214, q_free, 0 }, { 0x22c, q_qsort, 0 }, { 0x2a0, a_loadstring, 0 },
+        { 0x2a8, stub_strcpy, 0 }, { 0x2b0, a_strcat, 0 }, { 0x2b8, stub_strlen, 0 }, { 0x2c0, q_stricmp, 0 },
+        { 0x2f8, q_list_add, 0 }, { 0x300, q_list_remove, 0 } };
+    static unsigned char mem[1 << 17];
+    static const char *const words[] = { "", "a", "ab", "abc", "Abc", "hello world", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" };
+    static const char *const paths[] = { "c1", "d\\b1", "dir\\c0", "a\\b\\c", "", "x\\b1" };
+    void *cb_x, *cb_name, *cb_text;
+    PVOID handler;
+    uint32_t i, k, side, v, t, seed_state = rng_state;
+    unsigned c;
+
+    q_sides[0].module = LoadLibraryA("UTIL_retail.dll");
+    q_sides[1].module = LoadLibraryA("UTIL_ours.dll");
+    if (!q_sides[1].module) { printf("cannot load UTIL_ours.dll\n"); return 2; }
+    rng_state = 0x1234567u;
+    memset(host_blob, 0, sizeof host_blob);
+    *(uint32_t *)host_blob = 1;
+    for (i = 0; i < sizeof imports / sizeof imports[0]; i++)
+        HOST_SLOT(imports[i].off) = regs_stub(imports[i].fn, imports[i].keep);
+    memset(numeric_blob, 0, sizeof numeric_blob);
+    *(uint32_t *)numeric_blob = 17;
+    *(void **)(numeric_blob + 0x18) = regs_stub((const void *)stub_format, 0);
+    *(void **)(numeric_blob + 0x1c) = regs_stub((const void *)stub_parse, 0);
+    cb_x = regs_stub((const void *)stub_xcb, 0);
+    cb_name = regs_stub((const void *)q_name, 0);
+    cb_text = regs_stub((const void *)q_text, 0);
+    for (side = 0; side < 2; side++) {
+        struct fs98_import *im = (struct fs98_import *)GetProcAddress(q_sides[side].module, "ImportTable");
+        for (; im->id; im++)
+            im->link = (fs98_addr)(uintptr_t)(im->id == 1 ? host_blob : im->id == 2 ? x_arena : numeric_blob);
+        q_sides[side].link = (uint8_t *)regs_wrap("UTIL", GetProcAddress(q_sides[side].module, "Linkage"), 0xcc, (int)side);
+    }
+    regs_scrap = util_scrap;
+    handler = AddVectoredExceptionHandler(1, reg_fault);
+
+    for (i = 0; i < 4; i++) {
+        tick_pos = i;
+        q_pair(0x04, NULL, 0, mem, 4);
+    }
+    for (i = 0; i < 400; i++) {
+        q_pair(0x6c, NULL, 0, mem, 4);
+        q_pair(0x70, NULL, 0, mem, 4);
+        q_pair(0xb8, NULL, 0, mem, 4);
+    }
+    /* the services of values, as reg_contracts calls them */
+    for (c = 0; c < sizeof cases / sizeof cases[0]; c++)
+        for (t = 0; t < 400; t++) {
+            unsigned char (*in)[64] = (void *)mem, (*out)[64] = (void *)(mem + REG_BUFFERS * 64);
+            uint32_t args[16];
+            int n, b;
+            for (b = 0; b < REG_BUFFERS; b++)
+                for (k = 0; k < 64; k++)
+                    in[b][k] = (unsigned char)((t % 3) ? rng() : (k < 4 ? rng() : 0));
+            memset(out, 0x5a, REG_BUFFERS * 64);
+            reg_args(cases[c].args, args, &n, in, out);
+            for (k = 0; k < REG_COUNT; k++)
+                reg_in[k] = rng();
+            q_pair(cases[c].off, args, n, mem, REG_BUFFERS * 128);
+        }
+    /* +0x88: all 32 type pairs, and a zero count */
+    for (i = 0; i < 4 * 8 * 8; i++) {
+        uint32_t *desc = (uint32_t *)(mem + 512), count = i % 3;
+        for (k = 0; k < 512; k++) mem[k] = (unsigned char)(rng() | 1);
+        for (k = 5; k < 64; k += 6) mem[k] = 0;
+        for (k = 0; k < 3; k++) {
+            desc[4 * k] = i % 3; desc[4 * k + 1] = i / 8 % 4; desc[4 * k + 2] = i % 8; desc[4 * k + 3] = Q_P(mem + 1024 + 128 * k);
+        }
+        q_pair(0x88, Q_ARGS(Q_P(mem), Q_P(desc), count), mem, 2048);
+    }
+    /* +0x8c, +0x90: the exchange test's tables, an eighth as many, and empty ones */
+    for (v = 0; v < 50000; v++) {
+        const int get = v & 1;
+        const uint32_t n = v % 997 == 0 || v % 997 == 1 ? 0 : 1 + rng() % 8;
+        const int32_t mode = (int32_t)(rng() % 3);
+        x_fill(n);
+        for (i = 0; i < n; i++)
+            if (((uint32_t *)(x_init + X_DESC))[5 * i + 2] == 0x2001)
+                ((uint32_t *)(x_init + X_DESC))[5 * i + 3] = Q_P(cb_x);
+        memcpy(x_arena, x_init, X_ARENA);
+        if (get) q_pair(0x90, Q_ARGS(Q_P(x_arena + X_DESC), n, Q_P(x_arena + X_RECS)), x_arena, X_ARENA);
+        else     q_pair(0x8c, Q_ARGS(Q_P(x_arena + X_DESC), n, Q_P(x_arena + X_RECS), (uint32_t)mode), x_arena, X_ARENA);
+    }
+    for (i = 0; i < sizeof words / sizeof words[0] + 1; i++)
+        for (k = 0; k < sizeof words / sizeof words[0] + 1; k++)
+            q_pair(0x9c, Q_ARGS(i ? Q_P(words[i - 1]) : 0, k ? Q_P(words[k - 1]) : 0), mem, 4);
+    /* the file lists */
+    for (q_entries = 0; q_entries < 5; q_entries++)
+        for (q_fail = 0; q_fail < 16; q_fail++) {
+            for (i = 0; i < sizeof paths / sizeof paths[0]; i++) {
+                q_pair(0xa0, Q_ARGS(Q_P(paths[i])), mem, 4);
+                q_pair(0x94, Q_ARGS(Q_P(mem), Q_P(mem + 4), Q_P(paths[i]), Q_P("*"), 2), mem, 8);
+            }
+            for (i = 0; i < 4 * 3 * 27; i++) {
+                const uint32_t stock = i & 1 ? 9004 : 0, user = i & 2 ? 9002 : 0, sort = i / 4 % 3, cb = i / 12;
+                q_name_ret = i % 5 != 0;
+                q_copy_ret = i % 7 != 0;
+                q_pair(0x98, Q_ARGS(stock, user, 2, Q_P(mem), Q_P(mem + 4), cb % 3 ? Q_P(cb_name) : 0, cb / 3 % 3 ? Q_P(cb_text) : 0,
+                                    cb / 9 % 3 ? Q_P(cb_text) : 0, sort), mem, 8);
+            }
+        }
+    /* the alerts */
+    for (v = 0; v < 3000; v++) {
+        static char *pool;
+        static const int answers[] = { 0, 1, 2, 8, 8, 7, -1 };
+        uint32_t p[5], flags = rng() & 0x1f, tag = rng(), lines = rng() % 3;
+        pool = (char *)mem;
+        for (k = 0; k < 5; k++) p[k] = a_piece(pool, k);
+        if (!p[0]) p[0] = 1 + rng() % 500;
+        a_answer = answers[rng() % 7];
+        a_len = 0;
+        q_pair(0xa4, Q_ARGS(flags, tag, p[0], p[1], p[2], p[3], p[4], lines), mem, 5 * 400);
+        q_pair(0xa8, Q_ARGS(Q_P(mem + 4096), tag, p[0], p[1], p[2], p[3], p[4], lines), mem, 4100);
+        a_len = 0;
+        {
+            static uint32_t object[4];
+            unsigned char *o = q_new(0x28);
+            memset(o, 0, 0x28);
+            object[0] = v % 4 ? Q_P(o) : 0;
+            /* the object lives in the heap, which q_pair clears: a null handle and a cleared one */
+            q_pair(0xac, Q_ARGS(Q_P(object)), object, 4);
+        }
+    }
+    for (i = 0; i < 3; i++)
+        q_pair(0x08, NULL, 0, mem, 4);
+    RemoveVectoredExceptionHandler(handler);
+    rng_state = seed_state;
+    printf("util through the DLLs: %u comparisons, %u mismatches\n", q_calls, q_bad);
+    i = regs_report();
+    return q_bad != 0 || i != 0;
 }
 #endif
 
@@ -1428,7 +1827,7 @@ int main(void)
         struct import { uint32_t id; void *link; } *im;
         static unsigned char after[X_ARENA];
         static struct x_call rlog[64];
-        unsigned v, k;
+        unsigned v;
 
         memset(numeric_blob, 0, sizeof numeric_blob);
         *(uint32_t *)numeric_blob = 17;
@@ -1447,68 +1846,10 @@ int main(void)
         for (v = 0; v < 400000; v++) {
             int get = v & 1;
             uint32_t n = 1 + rng() % 8, i;
-            uint32_t *d = (uint32_t *)(x_init + X_DESC);
             int32_t mode = (int32_t)(rng() % 3), rr = 0, oo = 0;
             unsigned rn;
 
-            for (k = 0; k < X_ARENA; k++) x_init[k] = (unsigned char)rng();
-            for (k = 0; k < 32; k++) {              /* the string pool */
-                unsigned len = rng() % 13, c;
-                for (c = 0; c < len; c++) x_init[X_POOL + k * 32 + c] = (unsigned char)('a' + rng() % 26);
-                x_init[X_POOL + k * 32 + len] = 0;
-            }
-            /* strings the engine may copy out of a variable */
-            for (k = 15; k < 256; k += 16) x_init[X_GLOBAL + k] = 0;
-            for (k = 15; k < 1024; k += 16) x_init[X_ABS + k] = 0;
-
-            for (i = 0; i < n; i++, d += 5) {
-                uint32_t kind, sub, r = rng() % 100;
-                uint32_t *rec = (uint32_t *)(x_init + X_RECS + i * 8);
-
-                kind = (r < 85) ? rng() % 9 : 9 + rng() % 12;
-                r = rng() % 100;
-                if (kind <= 3) {                    /* only what retail survives */
-                    if (kind == 0 && r < 25)
-                        sub = (r & 1 ? X_BITS8_T : (r & 2 ? X_BITS16_T : X_BITS32_T))
-                              + (rng() % 5 ? 1u << (rng() % 34 % 32) : rng() % 4);
-                    else if (r < 35) sub = 0x2001;
-                    else if (r < 50) sub = 0x1ffd + rng() % 4;
-                    else             sub = 0x2002 + rng() % 12;
-                } else if (kind == 5 && r < 25) {
-                    sub = (r & 1 ? X_BITS8_T : X_BITS32_T) + (1u << (rng() % 32));
-                } else if (kind >= 9) {             /* the subtype is not read */
-                    sub = 0x2002 + rng() % 12;
-                } else {
-                    if (r < 15)      sub = 0x2001;
-                    else if (r < 30) sub = 0x2000;
-                    else if (r < 50) sub = 0x200e;
-                    else if (r < 60) sub = 0x2002 + rng() % 12;
-                    else             sub = 0x1000 + rng() % 0x60;
-                }
-
-                d[0] = kind;
-                d[1] = i * 8;
-                d[2] = sub;
-                if (sub == 0x2001) {                /* a callback: never relocated */
-                    d[3] = (uint32_t)(uintptr_t)stub_xcb;
-                    d[4] = rng() % 2 ? 0 : 2;
-                } else if (rng() % 2) {
-                    d[3] = rng() % 224;             /* an offset into GLOBAL */
-                    d[4] = 1;
-                } else {
-                    d[3] = (uint32_t)(uintptr_t)(x_arena + X_ABS + rng() % 992);
-                    d[4] = rng() % 2 ? 0 : 2;
-                }
-
-                /* status: always a pool buffer, for kind 8's reads; value: a
-                 * pool buffer where text may flow through it, else a number
-                 * the flag handlers will test against 1 */
-                rec[0] = (uint32_t)(uintptr_t)(x_arena + X_POOL + (i * 2) * 32);
-                if (kind == 4 || sub == 0x1ffd)
-                    rec[1] = (uint32_t)(uintptr_t)(x_arena + X_POOL + (i * 2 + 1) * 32);
-                else
-                    rec[1] = rng() % 4 ? rng() % 3 : rng();
-            }
+            x_fill(n);
 
             fault_vector = v;
             fault_descs = (const uint32_t *)(x_init + X_DESC);
@@ -1614,40 +1955,6 @@ int main(void)
 
 #if defined(__i386__)
     {
-        static const struct reg_case cases[] = {
-            { 0x18, "p", (void *)fs98_util_sqrt64_entry },
-            { 0x1c, "d", (void *)fs98_util_sqrt32_entry },
-            { 0x20, "w", (void *)fs98_util_sqrt16_entry },
-            { 0x24, "pwo", (void *)fs98_util_mul48_s16_entry },
-            { 0x28, "ww", (void *)fs98_util_hypot_entry },
-            { 0x2c, "woo", (void *)fs98_util_sincos_entry },
-            { 0x30, "pno", (void *)fs98_util_div48_u16_entry },
-            { 0x34, "ddwwoo", (void *)fs98_util_rotate2d_entry },
-            { 0x38, "ww", (void *)fs98_util_angle_from_sin_entry },
-            { 0x3c, "dd", (void *)fs98_util_atan2_entry },
-            { 0x40, "pgo", (void *)fs98_util_metres32_to_longitude_entry },
-            { 0x44, "mgo", (void *)fs98_util_metres_to_longitude_entry },
-            { 0x48, "mgo", (void *)fs98_util_longitude_to_metres_entry },
-            { 0x4c, "ppo", (void *)fs98_util_rotate3d_entry },
-            { 0x50, "dd", (void *)fs98_util_stub_50 },
-            { 0x54, "dd", (void *)fs98_util_stub_54 },
-            { 0x58, "dd", (void *)fs98_util_stub_58 },
-            { 0x5c, "", (void *)fs98_util_stub_5c },
-            { 0x60, "po", (void *)fs98_util_unpack_position_entry },
-            { 0x64, "ggdooo", (void *)fs98_util_range_and_bearing48_entry },
-            { 0x68, "ppdoo", (void *)fs98_util_range_and_bearing_entry },
-            { 0x74, "opp", (void *)fs98_util_v48_add_entry },
-            { 0x78, "opp", (void *)fs98_util_v48_sub_entry },
-            { 0x7c, "op", (void *)fs98_util_copy24_entry },
-            { 0x80, "pp", (void *)fs98_util_v48_equal_entry },
-            { 0x84, "opd", (void *)fs98_util_shr48_entry },
-            { 0xb0, "D", (void *)fs98_util_double_to_int_entry },
-            { 0xb4, "D", (void *)fs98_util_double_to_int64_low_entry },
-            { 0xbc, "po", (void *)fs98_util_double_to_fixed48_entry },
-            { 0xc0, "op", (void *)fs98_util_fixed48_to_double_entry },
-            { 0xc4, "po", (void *)fs98_util_double_to_fixed48_signed_entry },
-            { 0xc8, "op", (void *)fs98_util_fixed48_to_double_signed_entry },
-        };
         HMODULE built = LoadLibraryA("UTIL_ours.dll");
         reg_contracts(h, 0, cases, sizeof cases / sizeof cases[0], 400, &checked, &bad);
         if (!built && bad++ < 8)
@@ -1662,6 +1969,10 @@ int main(void)
     fs98_util_sincos(1234, NULL, NULL);
 
     printf("\n%u comparisons, %u mismatches\n", checked, bad);
+#if defined(__i386__)
+    if (!bad && test_registers())
+        bad++;
+#endif
     if (!bad) printf("IDENTICAL\n");
     return bad != 0;
 }

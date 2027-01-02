@@ -760,6 +760,8 @@ RETIRED = {'tools/mdl_crash_breaks.py': ('MARKERS',),
            'tools/controls_breaks.py': ('PINNED_VARIANTS',)}       # Story 1.9h2b2: every chain-edx variant is compared
 # module-level names Cleanup 5b added on purpose: the ids a runner was asked to run (an empty list is all)
 ADDED = {'tools/mpdialog_ui_breaks.py': ('SELECTED',)}
+# Story 1.9j5b1: the --registers rows of panels_breaks.py
+ADDED['tools/panels_breaks.py'] = ('REGISTERS', 'REGISTER_N', 'REGISTER_ROWS', '_HELD', '_NULL')
 # Cleanup 5c, tools/cmake_verify.py: the new form and status tables, the retired break_counts() and the verdict functions it rewrote
 ADDED['tools/cmake_verify.py'] = ('WANT_FORMS', 'TARGET_FORM', 'SCRIPT_FORM', 'CASE_RX', 'FORMS', 'STATUS_REASON', 'BREAK_VERSION', '_L', '_W', '_P', '_PN')
 # Cleanup 6a, tools/check_data_image.py (a data-image checker, not a break verdict): its new owner, fold and tail tables
@@ -910,6 +912,9 @@ CHANGED_FUNCTIONS['tools/sim1r_breaks.py'] = ('main', 'one', 'operation_index')
 # Story 1.9j5a1: MAIN's direct calls, three rows in the situations suite
 ADDED['tools/main_breaks.py'] = ADDED.get('tools/main_breaks.py', ()) + ('DIRECT_CALLS',)
 ADDED_ROWS['tools/main_breaks.py'] = (('day-zero', 'season-omitted', 'clock-omitted'), 'c83e9ca05f62acf0')
+# Story 1.9j5b1: HG2D's register rows
+ADDED['tools/hg2d_breaks.py'] = ADDED.get('tools/hg2d_breaks.py', ()) + ('register_mutations',)
+ADDED_ROWS['tools/hg2d_breaks.py'] = (('texture-ecx', 'texture-ecx-set', 'texture-edx', 'texture-eax', 'texture-eax-byte', 'texture-pixel', 'destroy-eax', 'palette-eax', 'pixels-ecx', 'begin-edx'), '2408ed6eeb5fa937')
 # Story 1.9g2i, this gate itself: CHANGED_ENTRIES, added-table subscripts, and the preservation base moved to ca40f7e
 ADDED['tools/check_break_verdicts.py'] = ('CHANGED_ENTRIES', 'REAIMED', 'REAIMED_GENERATED', 'ADDED_ROWS', 'PINNED_TABLES', 'ADDED', 'CHANGED_FUNCTIONS', 'RETIRED_FUNCTIONS')  # allowlists grow per story by design
 CHANGED_FUNCTIONS['tools/check_break_verdicts.py'] = ('main', 'preservation', 'tables_of', 'effective_changes', 'runner_paths')

@@ -36,6 +36,8 @@
 #include <string.h>
 #include <stdarg.h>
 #include <math.h>
+#define REGS_STUBS 512
+#include "regslots.h"      /* Story 1.9j5b1: Linkage calls go through its thunks */
 
 #define STDCALL __attribute__((stdcall))
 
@@ -53,6 +55,7 @@ struct side {
     HMODULE module;
     struct import *imports;
     uint8_t *link;
+    uint32_t *call;                 /* link with its entries behind regslots.h's thunks */
     uint8_t *image;
     uint8_t *lo, *hi;
     uint8_t pristine[IMAGE_SIZE];
@@ -100,6 +103,9 @@ static unsigned long cover_cmdcb, cover_frame2, cover_frame3, cover_list6, cover
 #define M32(a) (*(uint32_t *)(uintptr_t)(a))
 #define I8(o)  (*(uint8_t *)(cur->image + (o)))
 #define SET_SLOT(t, o, fn) (*(void **)((t) + (o)) = (void *)(fn))
+/* an import: its ecx and edx are seeded, the same on both sides (regslots.h) */
+#define STUB_SLOT(t, o, fn) SET_SLOT(t, o, regs_stub((const void *)(fn), 0))
+static void *demo_stub[2];
 
 static uint32_t rnd(void)
 {
@@ -293,6 +299,17 @@ static uint32_t STDCALL lh_memmove(uint32_t dst, uint32_t src, uint32_t n)
     put("\n  host+0x21c(%s,%s,%#x)", pptr(dst, a), pptr(src, b), n);
     return h_memmove(dst, src, n);
 }
+/* the CD's host +0x218 and +0x21c leave an ecx of their own (regslots.h) */
+static __attribute__((used)) uint32_t STDCALL memset_left_ecx(uint32_t dst, uint32_t byte, uint32_t n)
+{ lh_memset(dst, byte, n); return 0; }
+static __attribute__((used)) uint32_t STDCALL memmove_left_ecx(uint32_t dst, uint32_t src, uint32_t n)
+{
+    const uint32_t ecx = regs_memmove_ecx((const void *)(uintptr_t)dst, (const void *)(uintptr_t)src, n);
+    lh_memmove(dst, src, n);
+    return ecx;
+}
+REGS_HOST_STUB(memset_left);
+REGS_HOST_STUB(memmove_left);
 /* +0x1c4 read joystick `joy` into `block`; return 0 (present).  As the
  * host's 0x40b8f0 does after joyGetPosEx: the caller's axis mask at block+8
  * is narrowed to the device's axes -- wCaps' HASV 8, HASU 4, HASR 2 and HASZ
@@ -1705,41 +1722,41 @@ static void build_stubs(void)
     TRAPS(demo, 7);
 #undef TRAPS
     *(uint32_t *)host = 1;
-    SET_SLOT(host, 0x3c, h_post); SET_SLOT(host, 0x24, h_quit); SET_SLOT(host, 0x48, h_48);
-    SET_SLOT(host, 0x90, h_90); SET_SLOT(host, 0x254, h_menu); SET_SLOT(host, 0x274, h_capture);
-    SET_SLOT(host, 0x278, h_release); SET_SLOT(host, 0x1e8, h_accel_on); SET_SLOT(host, 0x1ec, h_accel_off);
-    SET_SLOT(host, 0x218, lh_memset); SET_SLOT(host, 0x1c4, h_joyread); SET_SLOT(host, 0x21c, lh_memmove);
-    SET_SLOT(host, 0xa8, h_cfg_int); SET_SLOT(host, 0xac, h_cfg_put_int); SET_SLOT(host, 0xc8, h_cfg_str);
-    SET_SLOT(host, 0xcc, h_cfg_put_str); SET_SLOT(host, 0xf8, h_cfg_clear); SET_SLOT(host, 0x100, h_cfg_has);
-    SET_SLOT(host, 0x104, h_prof_has); SET_SLOT(host, 0xd0, h_prof_int); SET_SLOT(host, 0xf0, h_prof_str);
-    SET_SLOT(host, 0x158, h_exists); SET_SLOT(host, 0x184, h_join); SET_SLOT(host, 0x130, h_simdir);
-    SET_SLOT(host, 0x2a0, h_loadstring); SET_SLOT(host, 0x2a8, h_strcpy); SET_SLOT(host, 0x2b0, h_strcat);
-    SET_SLOT(host, 0x2b8, h_strlen); SET_SLOT(host, 0x2c0, h_stricmp); SET_SLOT(host, 0x20c, h_alloc);
-    SET_SLOT(host, 0x214, h_free); SET_SLOT(host, 0x1c0, h_joycount); SET_SLOT(host, 0x1c8, h_joydesc);
-    SET_SLOT(host, 0x1d8, h_acc_new); SET_SLOT(host, 0x1dc, h_acc_free); SET_SLOT(host, 0x1e4, h_acc_load);
-    SET_SLOT(host, 0x1e8, h_acc_on); SET_SLOT(host, 0x1ec, h_acc_off); SET_SLOT(host, 0x1f0, h_acc_empty);
-    SET_SLOT(host, 0x1f4, h_acc_add); SET_SLOT(host, 0x1fc, h_acc_get); SET_SLOT(host, 0xb0, h_keyspec);
-    SET_SLOT(host, 0xb4, h_keyspec_put); SET_SLOT(host, 0xd8, h_keyspec_file); SET_SLOT(host, 0x54, h_wndinst);
-    SET_SLOT(host, 0xe0, h_prof_double); SET_SLOT(acontain, 0x30, acontain_30);
-    SET_SLOT(host, 0x10c, h_run_dialog); SET_SLOT(host, 0x2a4, h_string_copy);
+    STUB_SLOT(host, 0x3c, h_post); STUB_SLOT(host, 0x24, h_quit); STUB_SLOT(host, 0x48, h_48);
+    STUB_SLOT(host, 0x90, h_90); STUB_SLOT(host, 0x254, h_menu); STUB_SLOT(host, 0x274, h_capture);
+    STUB_SLOT(host, 0x278, h_release); STUB_SLOT(host, 0x1e8, h_accel_on); STUB_SLOT(host, 0x1ec, h_accel_off);
+    SET_SLOT(host, 0x218, regs_stub((const void *)memset_left, REGS_ECX)); STUB_SLOT(host, 0x1c4, h_joyread); SET_SLOT(host, 0x21c, regs_stub((const void *)memmove_left, REGS_ECX));
+    STUB_SLOT(host, 0xa8, h_cfg_int); STUB_SLOT(host, 0xac, h_cfg_put_int); STUB_SLOT(host, 0xc8, h_cfg_str);
+    STUB_SLOT(host, 0xcc, h_cfg_put_str); STUB_SLOT(host, 0xf8, h_cfg_clear); STUB_SLOT(host, 0x100, h_cfg_has);
+    STUB_SLOT(host, 0x104, h_prof_has); STUB_SLOT(host, 0xd0, h_prof_int); STUB_SLOT(host, 0xf0, h_prof_str);
+    STUB_SLOT(host, 0x158, h_exists); STUB_SLOT(host, 0x184, h_join); STUB_SLOT(host, 0x130, h_simdir);
+    STUB_SLOT(host, 0x2a0, h_loadstring); STUB_SLOT(host, 0x2a8, h_strcpy); STUB_SLOT(host, 0x2b0, h_strcat);
+    STUB_SLOT(host, 0x2b8, h_strlen); STUB_SLOT(host, 0x2c0, h_stricmp); STUB_SLOT(host, 0x20c, h_alloc);
+    STUB_SLOT(host, 0x214, h_free); STUB_SLOT(host, 0x1c0, h_joycount); STUB_SLOT(host, 0x1c8, h_joydesc);
+    STUB_SLOT(host, 0x1d8, h_acc_new); STUB_SLOT(host, 0x1dc, h_acc_free); STUB_SLOT(host, 0x1e4, h_acc_load);
+    STUB_SLOT(host, 0x1e8, h_acc_on); STUB_SLOT(host, 0x1ec, h_acc_off); STUB_SLOT(host, 0x1f0, h_acc_empty);
+    STUB_SLOT(host, 0x1f4, h_acc_add); STUB_SLOT(host, 0x1fc, h_acc_get); STUB_SLOT(host, 0xb0, h_keyspec);
+    STUB_SLOT(host, 0xb4, h_keyspec_put); STUB_SLOT(host, 0xd8, h_keyspec_file); STUB_SLOT(host, 0x54, h_wndinst);
+    STUB_SLOT(host, 0xe0, h_prof_double); STUB_SLOT(acontain, 0x30, acontain_30);
+    STUB_SLOT(host, 0x10c, h_run_dialog); STUB_SLOT(host, 0x2a4, h_string_copy);
     di_vtables();
     *(uint32_t *)chain = 4;
-    SET_SLOT(chain, 0x18, chain_add); SET_SLOT(chain, 0x1c, chain_remove); SET_SLOT(chain, 0x20, chain_dispatch);
+    STUB_SLOT(chain, 0x18, chain_add); STUB_SLOT(chain, 0x1c, chain_remove); STUB_SLOT(chain, 0x20, chain_dispatch);
     *(uint32_t *)main_m = 3;
-    SET_SLOT(main_m, 0x84, main_84); SET_SLOT(main_m, 0x8c, main_8c); SET_SLOT(main_m, 0x90, main_90);
-    SET_SLOT(main_m, 0xa4, main_a4); SET_SLOT(main_m, 0xac, main_ac); SET_SLOT(main_m, 0xc8, main_c8);
+    STUB_SLOT(main_m, 0x84, main_84); STUB_SLOT(main_m, 0x8c, main_8c); STUB_SLOT(main_m, 0x90, main_90);
+    STUB_SLOT(main_m, 0xa4, main_a4); STUB_SLOT(main_m, 0xac, main_ac); STUB_SLOT(main_m, 0xc8, main_c8);
     *(uint32_t *)window = 10;
-    SET_SLOT(window, 0x24, win_24); SET_SLOT(window, 0x34, win_34); SET_SLOT(window, 0x38, win_38);
-    SET_SLOT(window, 0x3c, win_3c); SET_SLOT(window, 0x40, win_40); SET_SLOT(window, 0x48, win_48);
-    SET_SLOT(window, 0x58, win_58); SET_SLOT(window, 0x5c, win_5c); SET_SLOT(window, 0x60, win_60);
-    SET_SLOT(window, 0x84, win_84); SET_SLOT(window, 0x88, win_88);
-    *(uint32_t *)sound = 39; SET_SLOT(sound, 0x24, sound_24);
-    *(uint32_t *)panels = 15; SET_SLOT(panels, 0x30, panels_30);
-    *(uint32_t *)hg2d = 13; SET_SLOT(hg2d, 0x64, hg2d_64);
+    STUB_SLOT(window, 0x24, win_24); STUB_SLOT(window, 0x34, win_34); STUB_SLOT(window, 0x38, win_38);
+    STUB_SLOT(window, 0x3c, win_3c); STUB_SLOT(window, 0x40, win_40); STUB_SLOT(window, 0x48, win_48);
+    STUB_SLOT(window, 0x58, win_58); STUB_SLOT(window, 0x5c, win_5c); STUB_SLOT(window, 0x60, win_60);
+    STUB_SLOT(window, 0x84, win_84); STUB_SLOT(window, 0x88, win_88);
+    *(uint32_t *)sound = 39; STUB_SLOT(sound, 0x24, sound_24);
+    *(uint32_t *)panels = 15; STUB_SLOT(panels, 0x30, panels_30);
+    *(uint32_t *)hg2d = 13; STUB_SLOT(hg2d, 0x64, hg2d_64);
     *(uint32_t *)acontain = 23;
-    *(uint32_t *)advdrv = 21; SET_SLOT(advdrv, 0x18, advdrv_18);
-    *(uint32_t *)atc = 24; SET_SLOT(atc, 0x24, atc_24);
-    *(uint32_t *)demo = 7; SET_SLOT(demo, 0x24, demo_24);
+    *(uint32_t *)advdrv = 21; STUB_SLOT(advdrv, 0x18, advdrv_18);
+    *(uint32_t *)atc = 24; STUB_SLOT(atc, 0x24, atc_24);
+    *(uint32_t *)demo = 7; SET_SLOT(demo, 0x24, demo_stub[0] = regs_stub((const void *)demo_24, 0));
 }
 
 static uint32_t outside_digest(struct side *s)
@@ -1788,6 +1805,7 @@ static void load_side(struct side *s, const char *path, const char *name)
     patch_iat(s->module, "KERNEL32.dll", "LoadLibraryA", (void *)h_LoadLibraryA);
     patch_iat(s->module, "KERNEL32.dll", "GetProcAddress", (void *)h_GetProcAddress);
     memcpy(s->pristine, s->image, IMAGE_SIZE);
+    s->call = regs_wrap("CONTROLS", s->link, 0x60, !strcmp(name, "ours"));
     s->outside = outside_digest(s);
 }
 
@@ -1847,7 +1865,10 @@ static void g_setup(void)
 
 /* ---- driving ---------------------------------------------------------------- */
 
-#define SVC(off) (*(void **)(cur->link + (off)))
+#define SVC(off) ((void *)(uintptr_t)cur->call[(off) / 4])
+/* a Linkage entry called with a chosen ecx */
+#define SVC2(off, ecx, a, b) (regs_give(REGS_ECX, (ecx)), call2((uint32_t)SVC(off), (ecx), (a), (b)))
+static const char recovery;                 /* the key of the places a fault lands */
 
 /* a stdcall entry called with a chosen ecx, returning eax and the ecx left */
 /* call a stdcall (fn)(a, b) with a chosen ecx; return eax, and the ecx left
@@ -1869,7 +1890,7 @@ static uint32_t record[4];
 static void send_cmd(uint32_t via_chain, uint32_t id, uint32_t value)
 {
     if (!via_chain) {
-        call2((uint32_t)SVC(0x44), 0, id, value);
+        SVC2(0x44, 0, id, value);
         return;
     }
     record[0] = rnd(); record[1] = rnd(); record[2] = value; record[3] = rnd();
@@ -1911,7 +1932,7 @@ static void op(void)
         cmd = rnd_n(4) == 0 ? 0x10000 + rnd_n(0x180) : rnd_n(0x180);
         put("\n#dispatch %#x val %#x ecx %#x", cmd, val, ecx);
         if (counting) { cover_cmd++; if (G8(0x838)) cover_cmd_crash++; }
-        call2((uint32_t)SVC(0x44), ecx, cmd, val);
+        SVC2(0x44, ecx, cmd, val);
         if (!env_noecx) put(" ->ecx %#x", ret_ecx);
         if (env_ecxlog) {       /* evidence: which commands leave an ecx that differs between the sides */
             uint32_t k = cmd & 0x1ff;
@@ -1937,14 +1958,14 @@ static void op(void)
         int32_t w = (int32_t)(rnd() & 0x7fff) - 0x4000;
         put("\n#engine +%#x which %u %d", off, which, w);
         if (counting) cover_engine++;
-        call2((uint32_t)SVC(off), 0, (uint32_t)w, which);
+        SVC2(off, 0, (uint32_t)w, which);
         break;
     }
     case 8: {           /* a pilot event +0x40 (which, value) */
         uint32_t which = rnd_n(0x20), v = rnd();
         put("\n#event %u %#x", which, v);
         if (counting) cover_event++;
-        call2((uint32_t)SVC(0x40), 0, which, v);
+        SVC2(0x40, 0, which, v);
         break;
     }
     case 9:             /* report the radios +0x48 */
@@ -1976,8 +1997,8 @@ static void op(void)
     case 13: {          /* the OBS/transponder steppers at a repeat */
         uint32_t c1 = 0x1007e + rnd_n(4), v1 = rnd(), v2 = rnd();
         put("\n#rep %#x v1=%#x v2=%#x", c1, v1, v2);
-        call2((uint32_t)SVC(0x44), 0, c1, v1);   /* VOR OBI dec/inc */
-        call2((uint32_t)SVC(0x44), 0, 0x100fe, v2);  /* SIM_RATE_DECR */
+        SVC2(0x44, 0, c1, v1);   /* VOR OBI dec/inc */
+        SVC2(0x44, 0, 0x100fe, v2);  /* SIM_RATE_DECR */
         break;
     }
     case 14: {          /* frames: CHAIN list 1 (the joystick poll, then the watcher
@@ -2011,7 +2032,7 @@ static void op(void)
             pairs[i][0] = rnd_n(8) && n_cmd_ids ? cmd_ids[rnd_n(n_cmd_ids)] : rnd();
             pairs[i][1] = rnd();
         }
-        put("\n#keys-list %u -> %#x", n, call2((uint32_t)SVC(0x54), 0, n, (uint32_t)(uintptr_t)pairs));
+        put("\n#keys-list %u -> %#x", n, SVC2(0x54, 0, n, (uint32_t)(uintptr_t)pairs));
         for (i = 0; i < n; i++) put(" %#x:%#x", pairs[i][0], pairs[i][1]);
         break;
     }
@@ -2056,7 +2077,7 @@ static void op(void)
             if (op == 1 || op == 2 || op == 3 || op == 9) for (i = 0; i < 7; i++) put(" %#x", blk[i]);
             else put(" arg %#x", arg);
             if (counting) cover_force++;
-            put(" -> %#x", call2((uint32_t)SVC(0x5c), 0, op, arg));
+            put(" -> %#x", SVC2(0x5c, 0, op, arg));
             if (op == 1) for (i = 0; i < 7; i++) put(" %#x", blk[i]);
             crash_note();
         }
@@ -2205,10 +2226,24 @@ static void joy_setup(void)
     I32(0xbf8c) = rnd_n(4) != 0;  /* enabled, mostly (list 3's coordination needs it off) */
 }
 
+/* Both sides write their transcript into one buffer, so a number inside it reads the same on both: regslots.h's seeds are
+ * any 32 bits, and one that fell in one side's own buffer read as a pointer there and as a number on the other. */
+static char *work, *kept;
+static void side_begin(struct side *s)
+{
+    if (!work && !(work = malloc(TRANSCRIPT_SIZE))) { printf("no memory\n"); exit(2); }
+    cur = s; kept = s->transcript; s->transcript = work; s->length = 0;
+}
+static void side_end(void)
+{
+    memcpy(kept, work, cur->length);
+    cur->transcript = kept; cur = NULL;
+}
+
 static void run_side(struct side *s)
 {
     uint32_t i, nops;
-    cur = s; s->length = 0;
+    side_begin(s);
     adv_ctr = 0;
     ecxlog_n = s == &retail ? 0 : ecxlog_n; ecxlog_i = 0;
     memcpy(s->image, s->pristine, IMAGE_SIZE);
@@ -2221,7 +2256,9 @@ static void run_side(struct side *s)
     memset(ncbs, 0, sizeof ncbs);
     put("scenario %u", scenario);
     inside = 1;
+    regs_mark(&recovery);
     if (__builtin_setjmp(fault_jb) == 0) put(" init -> %#x", call0((uint32_t)SVC(4)));
+    else regs_recover(&recovery);
     inside = 0;
     joy_setup();
     put(" (joysticks %u)\n", I32(0xbf88));
@@ -2230,14 +2267,16 @@ static void run_side(struct side *s)
     crash_was = I32(0xbf98);
     for (i = 0; i < nops && !faulted; i++) {
         op_number = i; inside = 1;
+        regs_mark(&recovery);
         if (__builtin_setjmp(fault_jb) == 0) op();
+        else regs_recover(&recovery);
         inside = 0;
         crash_note();
         put_state();
     }
     fx_dump();
     put("\n");
-    cur = NULL;
+    side_end();
 }
 
 static void show_difference(void)
@@ -2383,6 +2422,17 @@ static void sc(uint32_t fn, uint32_t n, const uint32_t *args, const struct regs 
 {
     put("\n  in: %#x %#x %#x %#x %#x %#x", in->eax, in->ecx, in->edx, in->ebx, in->esi, in->edi);
     nv_stack[nv_depth++] = *in;
+    {
+        uint32_t i;
+
+        for (i = 1; i < 0x60 / 4; i++)
+            if (fn == cur->call[i]) {           /* the thunk would seed them */
+                regs_give(REGS_EAX, in->eax);
+                regs_give(REGS_ECX, in->ecx);
+                regs_give(REGS_EDX, in->edx);
+                break;
+            }
+    }
     seedcall(fn, n, args, in, out);
 }
 static struct regs seeds(void)
@@ -2617,9 +2667,9 @@ static void dv_pilot(uint32_t v)
     in.edi = (uint32_t)(uintptr_t)(global + 0x100);
     G32(0x760) = gate;
     memset(&pilot_capture, 0, sizeof pilot_capture);
-    SET_SLOT(demo, 0x24, capture_pilot_entry);
+    SET_SLOT(demo, 0x24, demo_stub[1] ? demo_stub[1] : (demo_stub[1] = regs_stub((const void *)capture_pilot_entry, 0)));
     sc((uint32_t)(uintptr_t)SVC(0x40), 2, args, &in, &out);
-    SET_SLOT(demo, 0x24, demo_24);
+    SET_SLOT(demo, 0x24, demo_stub[0]);
     put_regs("pilot +0x40", &out, 2, 0);
     caller = pilot_capture.caller == (uintptr_t)global;
     words = pilot_capture.which == (uint16_t)args[0] &&
@@ -2660,7 +2710,7 @@ static void dv_filter(struct side *s)
 
 static void dv_side(struct side *s, uint32_t vec, uint32_t variant)
 {
-    cur = s; s->length = 0; adv_ctr = 0; mouse_cb = 0; reent_mode = 0; nv_depth = 0; never_taken = 0;
+    side_begin(s); adv_ctr = 0; mouse_cb = 0; reent_mode = 0; nv_depth = 0; never_taken = 0;
     memcpy(s->image, s->pristine, IMAGE_SIZE);
     helper_restore(&util); helper_restore(&numeric);
     scenario_seed = (0x1badf00du ^ (vec * 0x9e3779b1u) ^ (variant * 0x85ebca6bu)) | 1;
@@ -2669,13 +2719,17 @@ static void dv_side(struct side *s, uint32_t vec, uint32_t variant)
     memset(ncbs, 0, sizeof ncbs);
     put("directed %s %u", dvs[vec].name, variant);
     inside = 1;
+    regs_mark(&recovery);
     if (__builtin_setjmp(fault_jb) == 0) put(" init -> %#x", call0((uint32_t)SVC(4)));
+    else regs_recover(&recovery);
     inside = 0;
     joy_setup();
     put("\n");
     faulted = 0; inside = 1;
+    regs_mark(&recovery);
     if (__builtin_setjmp(fault_jb) == 0) dvs[vec].fn(variant);
-    SET_SLOT(demo, 0x24, demo_24);
+    else regs_recover(&recovery);
+    SET_SLOT(demo, 0x24, demo_stub[0]);
     inside = 0;
     if (never_taken) {
         if (let_through == 1) DVN(DV_ALL_ENTERED);
@@ -2685,7 +2739,7 @@ static void dv_side(struct side *s, uint32_t vec, uint32_t variant)
     put_state();
     fx_dump();
     put("\n");
-    cur = NULL;
+    side_end();
 }
 
 /* a chain-all difference, by its command: the first line that differs */
@@ -2712,6 +2766,7 @@ static uint32_t directed(void)
         for (v = 0; v < dvs[vec].variants; v++) {
             dv_side(&retail, vec, v);
             dv_side(&ours, vec, v);
+            regs_compare();
             if (!getenv("CONTROLS_LEFTOVERS")) { dv_filter(&retail); dv_filter(&ours); }
             if (retail.length != ours.length || memcmp(retail.transcript, ours.transcript, retail.length)) {
                 if (strlen(which) < 200) sprintf(which + strlen(which), " %u", v);
@@ -2743,6 +2798,39 @@ static uint32_t directed(void)
     return differ;
 }
 
+/* GLOBAL.DLL's two entries: nothing else calls the real module. */
+/* Every register retail writes is compared.  One spot (user, 2027-01-01): at +0x44, an ecx inside retail's image that is the
+ * same on both sides is equal; an unequal one still differs. */
+static uint32_t controls_spot_used;
+static uint32_t controls_scrap(const struct regs_call *retail, uint32_t offset)
+{
+    return offset == 0x44 && retail->out[1] != retail->in[1] && regs_retails(retail->out[1]) ? 2u : 0u;
+}
+static int controls_rule(const struct regs_call *retail, const struct regs_call *ours, uint32_t offset)
+{
+    if (!controls_scrap(retail, offset)) return 0;
+    if (ours->out[1] != retail->out[1]) return 1;
+    controls_spot_used++;
+    return 0;
+}
+static void global_slots(void)
+{
+    static const char *const files[2] = { "GLOBAL_retail.dll", "GLOBAL_ours.dll" };
+    void (__stdcall **link[2])(void);
+    int side, i;
+
+    for (side = 0; side < 2; side++) {
+        HMODULE m = LoadLibraryA(files[side]);
+
+        if (!m) { printf("cannot load %s\n", files[side]); exit(2); }
+        link[side] = regs_wrap("GLOBAL", GetProcAddress(m, "Linkage"), 0x18, side);
+    }
+    for (i = 1; i <= 2; i++) {
+        link[0][i](); link[1][i]();
+        regs_compare();
+    }
+}
+
 int main(int argc, char **argv)
 {
     uint32_t n = argc > 1 ? (uint32_t)arg_count(argv[1]) : 20000;
@@ -2764,6 +2852,10 @@ int main(int argc, char **argv)
     fx_init(retail.module);
     load_side(&ours, "CONTROLS_ours.dll", "ours");
 
+    global_slots();
+    regs_images(retail.image, ours.image, IMAGE_SIZE);
+    regs_scrap = controls_scrap;
+    regs_rule = controls_rule;
     directed_differ = differ = directed();
     if (getenv("CONTROLS_DIRECTED_ONLY") || (differ && getenv("CONTROLS_FIRST"))) n = 0;
     for (i = first; i < first + n; i++) {
@@ -2772,6 +2864,7 @@ int main(int argc, char **argv)
         scenario_seed = rnd() | 1;
         counting = 1; run_side(&retail);
         counting = 0; run_side(&ours);
+        regs_compare();
         if (getenv("CONTROLS_DUMP")) {
             FILE *f = fopen("controls_retail.txt", "wb"); fwrite(retail.transcript, 1, retail.length, f); fclose(f);
             f = fopen("controls_ours.txt", "wb"); fwrite(ours.transcript, 1, ours.length, f); fclose(f);
@@ -2809,5 +2902,10 @@ int main(int argc, char **argv)
     printf("  joystick polls %lu: posted axes %lu, presses %lu, repeats %lu, releases %lu\n",
            cover_jpoll, cover_jaxis, cover_jpress, cover_jrepeat, cover_jrelease);
     printf("  posts %lu, faults (both sides alike) %lu\n", cover_post, cover_faults);
-    return differ ? 1 : 0;
+    printf("controls spot +44 ecx: used %u\n", controls_spot_used);
+    if (!controls_spot_used && first == 0 && n >= 20000) {        /* the full run must meet it */
+        printf("registers: 1 spot never used\n");
+        differ++;
+    }
+    return regs_report() != 0 || differ != 0;
 }

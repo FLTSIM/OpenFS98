@@ -333,6 +333,20 @@ still missed at N=800), and not the harness (changed since only in `GAUGES_DIFF`
 count parsing). Some are the known equivalents above (`smooth_8`'s centre case); the rest are not
 yet analysed, so treat PANELS's break coverage as open.
 
+### Registers (Story 1.9j5b1)
+
+`panelsdiff`'s whole-module mode calls every Linkage entry through `tools/difftest/regslots.h` and directs the paths the flights
+do not reach. No slot loses a register retail keeps. The entries with a contract are adapters that build what retail leaves in
+`r = { ecx, edx, eax }` (`include/fs98/left.h`): +0x3c 44 60 64 6c 70 74 78 7c 9c, and the element forms +0x40 48 4c 50 54 58.
+A callee that keeps a register, a gauge's callback for one, is entered with what retail had there.
+
+Where retail leaves a definite value and ours another, `tools/regs_values.txt` has a 1.9j5c row, grouped by cause: the variables'
+own callbacks (decided 2026-12-28, user), the pixel converters and loops, and the values of +0x5c 80 94 98 a0 a4 a8. A run needs 42
+scenarios or more to meet every row.
+
+`tools/panels_breaks.py --registers` alters one register a row, 17 rows, all caught. `install-unknown-ecx` is caught by the
+harness's own rule for +0x40 past kind 7, since that slot's ecx has a value row.
+
 ## What 6.10.446 changed
 
 Patch Set 1 (`docs/building.md`, "Which CD") links it at `0x20890000` instead of `0x10000000`. The distance is not that of the other modules. This is static reading of both binaries: no 446 code has been run

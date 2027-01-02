@@ -15,6 +15,7 @@
 #include <fs98/host.h>
 
 #include "util_imports.h"
+#include "fs98/left.h"
 
 const char * FS98_STDCALL fs98_util_longer_string(const char *a, const char *b);
 
@@ -174,6 +175,42 @@ int32_t FS98_STDCALL fs98_util_is_dir(const char *path)
  */
 typedef int32_t (FS98_STDCALL *fs98_util_entry_cb)(const char *path, char *out);
 
+/* The three host calls whose ecx and edx can be the last +0x98 leaves: `r`, when not NULL, takes them. */
+#if defined(FS98_RETAIL_ABI) && defined(FS98_UTIL_MODULE)
+#define HOST_LEFT(off) (*(void **)((uint8_t *)(H) + (off)))
+#endif
+static int32_t fs98_util_first(uint32_t *r, struct fs98_host_find **h, const char *dir, int32_t ext)
+{
+#if defined(FS98_RETAIL_ABI) && defined(FS98_UTIL_MODULE)
+    if (r)
+        return fs98_left_call(r, HOST_LEFT(FS98_HOST_S_FIND_FIRST), 4, h, dir, 0, ext);
+#endif
+    (void)r;
+    return FS98_HOST_FIND_FIRST(H)(h, dir, 0, ext);
+}
+static void fs98_util_close(uint32_t *r, struct fs98_host_find **h)
+{
+#if defined(FS98_RETAIL_ABI) && defined(FS98_UTIL_MODULE)
+    if (r) {
+        fs98_left_call(r, HOST_LEFT(FS98_HOST_S_FIND_CLOSE), 1, h);
+        return;
+    }
+#endif
+    (void)r;
+    FS98_HOST_FIND_CLOSE(H)(h);
+}
+static void fs98_util_sort(uint32_t *r, void *data, uint32_t n, int32_t (FS98_STDCALL *compare)(const void *, const void *))
+{
+#if defined(FS98_RETAIL_ABI) && defined(FS98_UTIL_MODULE)
+    if (r) {
+        fs98_left_call(r, HOST_LEFT(FS98_HOST_S_QSORT), 4, data, n, 0xa08, compare);
+        return;
+    }
+#endif
+    (void)r;
+    FS98_HOST_QSORT(H)(data, n, 0xa08, compare);
+}
+
 static struct fs98_host_list fs98_util_list98 = { 0, 0, 0x20, 0xa08, 0, 0, 0 };
 
 static int32_t FS98_STDCALL fs98_util_cmp_name(const void *a, const void *b)
@@ -186,13 +223,9 @@ static int32_t FS98_STDCALL fs98_util_cmp_path(const void *a, const void *b)
     return FS98_HOST_STRICMP(H)((const char *)a + 0x900, (const char *)b + 0x900);
 }
 
-int32_t FS98_STDCALL fs98_util_catalogue(uint32_t stock_id, uint32_t user_id,
-                                         int32_t ext, int32_t *count,
-                                         void **data,
-                                         fs98_util_entry_cb name_cb,
-                                         fs98_util_entry_cb cb100,
-                                         fs98_util_entry_cb cb500,
-                                         int32_t sort)
+static int32_t fs98_util_catalogue_body(uint32_t stock_id, uint32_t user_id, int32_t ext, int32_t *count, void **data,
+                                        fs98_util_entry_cb name_cb, fs98_util_entry_cb cb100, fs98_util_entry_cb cb500,
+                                        int32_t sort, uint32_t *r)
 {
     struct fs98_host_find *h;
     struct fs98_host_find_entry e;
@@ -206,7 +239,7 @@ int32_t FS98_STDCALL fs98_util_catalogue(uint32_t stock_id, uint32_t user_id,
 
     if (stock_id != 0) {
         FS98_HOST_LOADSTRING(H)(stock_id, dir, 0x100);
-        if (FS98_HOST_FIND_FIRST(H)(&h, dir, 0, ext) == 0) {
+        if (fs98_util_first(r, &h, dir, ext) == 0) {
             while (FS98_HOST_FIND_NEXT(H)(h, &e) == 0) {
                 rec = FS98_HOST_LIST_ADD(H)(&fs98_util_list98);
                 *(int32_t *)(rec + 0xa04) = 0;
@@ -222,13 +255,13 @@ int32_t FS98_STDCALL fs98_util_catalogue(uint32_t stock_id, uint32_t user_id,
                     || (cb500 && cb500(path, rec + 0x500) == 0))
                     FS98_HOST_LIST_REMOVE(H)(&fs98_util_list98, rec);
             }
-            FS98_HOST_FIND_CLOSE(H)(&h);
+            fs98_util_close(r, &h);
         }
     }
 
     if (user_id != 0) {
         FS98_HOST_LOADSTRING(H)(user_id, dir, 0x100);
-        if (FS98_HOST_FIND_FIRST(H)(&h, dir, 0, ext) == 0) {
+        if (fs98_util_first(r, &h, dir, ext) == 0) {
             while (FS98_HOST_FIND_NEXT(H)(h, &e) == 0) {
                 rec = FS98_HOST_LIST_ADD(H)(&fs98_util_list98);
                 *(int32_t *)(rec + 0xa04) = e.writable;
@@ -248,7 +281,7 @@ int32_t FS98_STDCALL fs98_util_catalogue(uint32_t stock_id, uint32_t user_id,
                 if (cb500)
                     cb500(path, rec + 0x500);
             }
-            FS98_HOST_FIND_CLOSE(H)(&h);
+            fs98_util_close(r, &h);
         }
     }
 
@@ -268,9 +301,40 @@ int32_t FS98_STDCALL fs98_util_catalogue(uint32_t stock_id, uint32_t user_id,
     fs98_util_list98.pending   = 0;
     fs98_util_list98.data      = 0;
 
+#if defined(FS98_RETAIL_ABI) && defined(FS98_UTIL_MODULE)
+    if (r)
+        r[LEFT_ECX] = (uintptr_t)*data;         /* .text+0x31eb, until a sort */
+#endif
     if (sort == 1)
-        FS98_HOST_QSORT(H)(*data, *count, 0xa08, fs98_util_cmp_name);
+        fs98_util_sort(r, *data, *count, fs98_util_cmp_name);
     else if (sort == 2)
-        FS98_HOST_QSORT(H)(*data, *count, 0xa08, fs98_util_cmp_path);
+        fs98_util_sort(r, *data, *count, fs98_util_cmp_path);
     return 1;
 }
+
+int32_t FS98_STDCALL fs98_util_catalogue(uint32_t stock_id, uint32_t user_id, int32_t ext, int32_t *count, void **data,
+                                         fs98_util_entry_cb name_cb, fs98_util_entry_cb cb100, fs98_util_entry_cb cb500,
+                                         int32_t sort)
+{
+    return fs98_util_catalogue_body(stock_id, user_id, ext, count, data, name_cb, cb100, cb500, sort, 0);
+}
+
+#if defined(FS98_RETAIL_ABI) && defined(FS98_UTIL_MODULE)
+void __attribute__((used)) FS98_STDCALL fs98_util_catalogue_left(uint32_t stock_id, uint32_t user_id, int32_t ext, int32_t *count,
+                                                                 void **data, fs98_util_entry_cb name_cb, fs98_util_entry_cb cb100,
+                                                                 fs98_util_entry_cb cb500, int32_t sort, uint32_t *r)
+{
+    r[LEFT_EAX] = (uint32_t)fs98_util_catalogue_body(stock_id, user_id, ext, count, data, name_cb, cb100, cb500, sort, r);
+}
+FS98_LEFT(fs98_util_catalogue_abi, fs98_util_catalogue_left, 9, 40);
+
+/* +0x94: ecx = the first argument, edx = the count it stored through the second (.text+0x2b73), eax 0. */
+void __attribute__((used)) FS98_STDCALL fs98_util_list_tree_left(void **data, int32_t *count, const char *dir, const char *pattern,
+                                                                 int32_t ext, uint32_t *r)
+{
+    r[LEFT_EAX] = (uint32_t)fs98_util_list_tree(data, count, dir, pattern, ext);
+    r[LEFT_ECX] = (uintptr_t)data;
+    r[LEFT_EDX] = (uint32_t)*count;
+}
+FS98_LEFT(fs98_util_list_tree_abi, fs98_util_list_tree_left, 5, 24);
+#endif

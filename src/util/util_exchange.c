@@ -55,6 +55,8 @@
 #include <fs98/host.h>
 
 #include "util_imports.h"
+#include "fs98/keep.h"
+#include "fs98/left.h"
 
 
 void *fs98_util_global;     /* the harness's stand-in for the GLOBAL link */
@@ -297,17 +299,35 @@ int32_t FS98_STDCALL fs98_util_exchange_put(void *descs, uint32_t n, void *base,
 
 /* ---- slot 0x90: variables into records ----------------------------------- */
 
-typedef void (*fs98_util_get_fn)(struct fs98_util_xdesc *, void *);
+/* Each handler takes the eax it is entered with (the kind) and answers the one the CD's leaves: slot 0x90 returns the last. */
+typedef uint32_t (*fs98_util_get_fn)(struct fs98_util_xdesc *, void *, uint32_t);
 static const fs98_util_get_fn fs98_util_get[X_TABLE];
 
-static void fs98_util_get_sub(struct fs98_util_xdesc *d, void *base)
+static uint32_t fs98_util_get_sub(struct fs98_util_xdesc *d, void *base, uint32_t eax)
 {
     uint32_t i = fs98_util_xindex(d->subtype);
     /* RETAIL BUG (kept): UTIL-12 -- see fs98_util_put_sub.  Not reproduced (UTIL-12): the re-entry and the off-table
      * jump; ours returns without doing anything. */
     if (i < 4 || i >= X_TABLE)
-        return;                                 /* retail crashes; the caller still clears the record's status */
-    fs98_util_get[i](d, base);
+        return eax;                             /* retail crashes; the caller still clears the record's status */
+    return fs98_util_get[i](d, base, eax);
+}
+
+/* What the CD's two flag decoders leave in eax: 0 for a bit in range, else the highest bit of the last difference that is not 0. */
+static uint32_t fs98_util_bits_eax(uint32_t subtype, uint32_t eax)
+{
+    static const uint32_t bases[3] = { X_BITS8, X_BITS16, X_BITS32 };
+    unsigned k, bit;
+
+    for (k = 0; k < 3; k++) {
+        const int one = fs98_util_one_bit(subtype - bases[k], &bit);
+        if (one < 0)
+            break;
+        eax = bit;
+        if (one)
+            return bit < (8u << k) ? 0 : bit;
+    }
+    return eax;
 }
 
 /* +0x24f7 and +0x28c3: the flag as 0 or 1, into the value or the status */
@@ -322,79 +342,85 @@ static void fs98_util_get_bits(struct fs98_util_xdesc *d, uint32_t *out)
 }
 
 /* kinds 0..3, and every path ends by clearing the status */
-static void fs98_util_get_kind(struct fs98_util_xdesc *d, void *base, int bits)
+static uint32_t fs98_util_get_kind(struct fs98_util_xdesc *d, void *base, int bits, uint32_t eax)
 {
     struct fs98_util_xrec *r = REC(d, base);
-    if (bits && d->subtype >= X_BITS8)
+    if (bits && d->subtype >= X_BITS8) {
         fs98_util_get_bits(d, &r->value);
-    else if (d->subtype == X_CALLBACK)
-        CB(d)(d->kind, base, 0);
+        eax = fs98_util_bits_eax(d->subtype, eax);
+    } else if (d->subtype == X_CALLBACK)
+        eax = CB(d)(d->kind, base, 0);
     else
-        fs98_util_get_sub(d, base);
+        eax = fs98_util_get_sub(d, base, eax);
     r->status = 0;
+    return eax;
 }
 
-static void fs98_util_get_k0(struct fs98_util_xdesc *d, void *b) { fs98_util_get_kind(d, b, 1); }
-static void fs98_util_get_k1(struct fs98_util_xdesc *d, void *b) { fs98_util_get_kind(d, b, 0); }
+static uint32_t fs98_util_get_k0(struct fs98_util_xdesc *d, void *b, uint32_t a) { return fs98_util_get_kind(d, b, 1, a); }
+static uint32_t fs98_util_get_k1(struct fs98_util_xdesc *d, void *b, uint32_t a) { return fs98_util_get_kind(d, b, 0, a); }
 
 /* kind 4, text: into the buffer the record's value points at */
-static void fs98_util_get_k4(struct fs98_util_xdesc *d, void *base)
+static uint32_t fs98_util_get_k4(struct fs98_util_xdesc *d, void *base, uint32_t eax)
 {
     struct fs98_util_xrec *r = REC(d, base);
     if (d->subtype == X_STRING)
-        FS98_HOST_STRCPY(FS98_UTIL_HOST)((char *)(uintptr_t)r->value,
-                                         (const char *)VAR(d));
+        eax = (uintptr_t)FS98_HOST_STRCPY(FS98_UTIL_HOST)((char *)(uintptr_t)r->value,
+                                                          (const char *)VAR(d));
     else if (d->subtype == X_CALLBACK)
-        CB(d)(d->kind, base, 0);
+        eax = CB(d)(d->kind, base, 0);
     else
-        NUMERIC_FORMAT(FS98_UTIL_NUMERIC)(VAR(d), d->subtype - 0x1000,
-                                          (char *)(uintptr_t)r->value);
+        eax = (uintptr_t)NUMERIC_FORMAT(FS98_UTIL_NUMERIC)(VAR(d), d->subtype - 0x1000,
+                                                           (char *)(uintptr_t)r->value);
     r->status = 0;
+    return eax;
 }
 
 /* kinds 5..7 write the STATUS word, and do not clear it afterwards */
-static void fs98_util_get_state(struct fs98_util_xdesc *d, void *base, int bits)
+static uint32_t fs98_util_get_state(struct fs98_util_xdesc *d, void *base, int bits, uint32_t eax)
 {
     struct fs98_util_xrec *r = REC(d, base);
-    if (bits && d->subtype >= X_BITS8)
+    if (bits && d->subtype >= X_BITS8) {
         fs98_util_get_bits(d, &r->status);
-    else if (d->subtype == X_CALLBACK)
-        CB(d)(d->kind, base, 0);
+        eax = fs98_util_bits_eax(d->subtype, eax);
+    } else if (d->subtype == X_CALLBACK)
+        eax = CB(d)(d->kind, base, 0);
     else if (d->subtype == X_ADDRESS)
         r->status = d->var;
     else
-        r->status = *(uint32_t *)VAR(d);
+        eax = r->status = *(uint32_t *)VAR(d);
+    return eax;
 }
 
-static void fs98_util_get_k5(struct fs98_util_xdesc *d, void *b) { fs98_util_get_state(d, b, 1); }
-static void fs98_util_get_k6(struct fs98_util_xdesc *d, void *b) { fs98_util_get_state(d, b, 0); }
+static uint32_t fs98_util_get_k5(struct fs98_util_xdesc *d, void *b, uint32_t a) { return fs98_util_get_state(d, b, 1, a); }
+static uint32_t fs98_util_get_k6(struct fs98_util_xdesc *d, void *b, uint32_t a) { return fs98_util_get_state(d, b, 0, a); }
 
 /* kind 8: text into the buffer the record's STATUS word points at */
-static void fs98_util_get_k8(struct fs98_util_xdesc *d, void *base)
+static uint32_t fs98_util_get_k8(struct fs98_util_xdesc *d, void *base, uint32_t eax)
 {
     struct fs98_util_xrec *r = REC(d, base);
+    (void)eax;
     if (d->subtype == X_CALLBACK)
-        CB(d)(d->kind, base, 0);
-    else if (d->subtype == X_ADDRESS)
-        FS98_HOST_STRCPY(FS98_UTIL_HOST)((char *)(uintptr_t)r->status,
-                                         (const char *)VAR(d));
-    else
-        NUMERIC_FORMAT(FS98_UTIL_NUMERIC)(VAR(d), d->subtype - 0x1000,
-                                          (char *)(uintptr_t)r->status);
+        return CB(d)(d->kind, base, 0);
+    if (d->subtype == X_ADDRESS)
+        return (uintptr_t)FS98_HOST_STRCPY(FS98_UTIL_HOST)((char *)(uintptr_t)r->status,
+                                                           (const char *)VAR(d));
+    return (uintptr_t)NUMERIC_FORMAT(FS98_UTIL_NUMERIC)(VAR(d), d->subtype - 0x1000,
+                                                        (char *)(uintptr_t)r->status);
 }
 
-static void fs98_util_get_width(struct fs98_util_xdesc *d, void *base, unsigned w)
+static uint32_t fs98_util_get_width(struct fs98_util_xdesc *d, void *base, unsigned w, uint32_t eax)
 {
     struct fs98_util_xrec *r = REC(d, base);
     if (w == 4)      r->value = *(uint32_t *)VAR(d);
     else if (w == 2) r->value = *(uint16_t *)VAR(d);
     else             r->value = *VAR(d);
     r->status = 0;
+    return eax;
 }
 
-static void fs98_util_get_w4(struct fs98_util_xdesc *d, void *b) { fs98_util_get_width(d, b, 4); }
-static void fs98_util_get_w2(struct fs98_util_xdesc *d, void *b) { fs98_util_get_width(d, b, 2); }
-static void fs98_util_get_w1(struct fs98_util_xdesc *d, void *b) { fs98_util_get_width(d, b, 1); }
+static uint32_t fs98_util_get_w4(struct fs98_util_xdesc *d, void *b, uint32_t a) { return fs98_util_get_width(d, b, 4, a); }
+static uint32_t fs98_util_get_w2(struct fs98_util_xdesc *d, void *b, uint32_t a) { return fs98_util_get_width(d, b, 2, a); }
+static uint32_t fs98_util_get_w1(struct fs98_util_xdesc *d, void *b, uint32_t a) { return fs98_util_get_width(d, b, 1, a); }
 
 static const fs98_util_get_fn fs98_util_get[X_TABLE] = {
     fs98_util_get_k0, fs98_util_get_k1, fs98_util_get_k1, fs98_util_get_k1,
@@ -406,10 +432,9 @@ static const fs98_util_get_fn fs98_util_get[X_TABLE] = {
     fs98_util_get_w4, fs98_util_get_w2, fs98_util_get_w1,
 };
 
-/* RETAIL BUG (fixed, not kept): UTIL-14 -- retail returns whatever the last handler left in EAX, which on some
- * paths is a bit index or the kind number.  Every caller in the retail modules ignores it, so this returns
- * nothing. */
-void FS98_STDCALL fs98_util_exchange_get(void *descs, uint32_t n, void *base)
+/* RETAIL BUG (kept): UTIL-14 -- the service returns whatever the last handler left in eax, on some paths a bit index or the kind
+ * number.  Every caller in the retail modules ignores it; the DLL's entry leaves it (Story 1.9j5b1), the C service returns nothing. */
+static uint32_t fs98_util_exchange_get_body(void *descs, uint32_t n, void *base, uint32_t eax)
 {
     struct fs98_util_xdesc *d = descs;
 
@@ -418,5 +443,22 @@ void FS98_STDCALL fs98_util_exchange_get(void *descs, uint32_t n, void *base)
         /* RETAIL BUG (kept): UTIL-12 -- unbounded kind, as in fs98_util_exchange_put; ours skips a kind past 20 where
          * retail jumps into code (Not reproduced (UTIL-12)). */
         if (d->kind < X_TABLE)                  /* else retail crashes */
-            fs98_util_get[d->kind](d, base);
+            eax = fs98_util_get[d->kind](d, base, d->kind);
+    return eax;
 }
+
+void FS98_STDCALL fs98_util_exchange_get(void *descs, uint32_t n, void *base)
+{
+    fs98_util_exchange_get_body(descs, n, base, 0);
+}
+
+/* +0x8c keeps ecx and edx on every path: its handlers save what they use. */
+FS98_KEEP_ECX_EDX(fs98_util_exchange_put_entry, "_fs98_util_exchange_put@16", 16);
+
+#if defined(FS98_RETAIL_ABI) && defined(FS98_UTIL_MODULE)
+void __attribute__((used)) FS98_STDCALL fs98_util_exchange_get_left(void *descs, uint32_t n, void *base, uint32_t *r)
+{
+    r[LEFT_EAX] = fs98_util_exchange_get_body(descs, n, base, r[LEFT_EAX]);
+}
+FS98_LEFT(fs98_util_exchange_get_abi, fs98_util_exchange_get_left, 3, 16);
+#endif

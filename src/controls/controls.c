@@ -4205,6 +4205,9 @@ uint32_t FS98_STDCALL controls_keys_save(void);               /* .text+0x7bd0 */
 uint32_t FS98_STDCALL controls_keys_list(uint32_t a, uint32_t b);  /* .text+0x7d60 */
 uint32_t FS98_STDCALL controls_dialog(void);                  /* .text+0x7e40 */
 uint32_t FS98_STDCALL controls_force(uint32_t op, uint32_t p);     /* .text+0xa400 */
+#if defined(FS98_RETAIL_ABI)
+void FS98_STDCALL controls_force_abi(uint32_t op, uint32_t p);      /* the same, leaving retail's ecx and edx */
+#endif
 void controls_input_install(void);
 
 /* The image at retail's offsets (0xc020 bytes, the first 0xc00 initialised): ImportTable, Linkage, the state of the
@@ -4775,7 +4778,11 @@ static void controls_install(void)
     M32(D + CT_LINKAGE + 0x50) = fs98_handle(controls_keys_save);
     M32(D + CT_LINKAGE + 0x54) = fs98_handle(controls_keys_list);
     M32(D + CT_LINKAGE + 0x58) = fs98_handle(controls_dialog);
+#if defined(FS98_RETAIL_ABI)
+    M32(D + CT_LINKAGE + 0x5c) = fs98_handle(controls_force_abi);
+#else
     M32(D + CT_LINKAGE + 0x5c) = fs98_handle(controls_force);
+#endif
     M32(D + 0x344) = D + 0xb00;
     M32(D + 0x350) = D + 0xd48;
     for (i = 0; i < sizeof rdata_pointers / sizeof *rdata_pointers; i++)

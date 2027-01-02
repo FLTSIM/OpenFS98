@@ -403,7 +403,7 @@ static void FS98_STDCALL draw_text_native(fs98_addr surface, uint32_t x, uint32_
 }
 #endif
 
-static uint32_t STDCALL draw_flush(void)
+static uint32_t STDCALL __attribute__((unused)) draw_flush(void)
 {
     /* Both MAIN callers discard the clean result. */
     return HALF(0x36c0) ? palette_realize() : 0;

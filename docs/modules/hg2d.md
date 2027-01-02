@@ -158,13 +158,20 @@ Retail details preserved:
 - For an invalid handle, retail destroy echoes incoming eax. PANELS passes
   the handle in eax at `1000adc4`, `1000cd42` and `1000d294` and discards
   the result. G3D at `206f083f` passes the loaded Linkage address (`L`) in
-  eax and forwards the result, so our destroy returns `L`. Every destroy
-  site also passes the handle on the stack. MAIN passes `L` in eax to
-  update, which returns it for an invalid handle.
+  eax and forwards the result. Every destroy site also passes the handle on
+  the stack. MAIN passes `L` in eax to update, which keeps it for an invalid
+  handle. Since Story 1.9j5b1 both entries give back the caller's eax there,
+  as retail does (before, they answered with our Linkage address).
 - Update first clears flag 0x10000. For an in-range handle it replaces only
   al with the flags' low byte; flag bit 1 then replaces eax with the pixels
   pointer while remapping. Either low flag bit sets 0x20000 and clears
-  0x40000. The upper three bytes come from Linkage when no remap occurs.
+  0x40000. The upper three bytes are the caller's eax when no remap occurs
+  (repaired by Story 1.9j5b1; ours took them from our Linkage address).
+- Since Story 1.9j5b1 `+0x18`, `+0xb0`, `+0xb4` and `+0xb8` enter through
+  `include/fs98/left.h` and leave retail's eax, ecx and edx. The dirty path
+  of `+0x18` leaves `+0x5c`'s ecx and edx, which are Story 1.9j5c's
+  (`tools/regs_values.txt`). The harness sends every Linkage call through
+  `tools/difftest/regslots.h`.
 - Pixel access sets 0x10000 even for an empty record, then returns zero.
 
 ## Slice 2: software palettes and colour conversion
@@ -213,7 +220,8 @@ Retail details preserved:
   of the product. Conversion updates the current colour at `0x2079290c`.
 - `+0x70` writes two words, in order, after completing all palette reads.
   `+0x88` writes one word and returns it with the upper half of Linkage,
-  which MAIN and G3D pass in eax.
+  which MAIN and G3D pass in eax. Retail keeps the caller's upper half; with
+  another caller ours differs (Story 1.9j5c, `tools/regs_values.txt`).
 - A normal remap writes only the forward table. Brightness mode also writes
   the inverse table, indexed by the full palette word. Colours 0x74..0x7f
   retain their own mapping. Changing ramp mode sends CHAIN list 0x14 message

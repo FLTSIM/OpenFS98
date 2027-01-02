@@ -22,6 +22,7 @@ __declspec(dllimport) int __cdecl sprintf(char *output, const char *format, ...)
 
 #include "fs98/numeric.h"
 #include "numeric_imports.h"
+#include "fs98/left.h"
 
 /* Byte-emitting initialiser macros: each carries one typed value, little endian.  STRn(s) is
  * a string padded with NULs to n bytes; the padded literal is indexed because a flat byte
@@ -369,7 +370,7 @@ static void fs98_numeric_angle_dms(uint64_t value64, int latitude,
 }
 
 static void fs98_numeric_fractional_angle(const void *input, int latitude,
-                                     char **output_cursor)
+                                     char **output_cursor, uint32_t *r)
 {
     fs98_numeric_fixed_to_double_fn convert;
     double value_double;
@@ -411,16 +412,24 @@ static void fs98_numeric_fractional_angle(const void *input, int latitude,
 
     format_string = (const char *)(fs98_numeric_data + 0x94 - digit_count * 12);
     sprintf(start + 1, format_string, degrees, (double)minutes64 / power);
+#if defined(FS98_RETAIL_ABI) && defined(FS98_NUMERIC_MODULE)
+    /* The CD measures with HOST +0x2b8, and leaves its ecx and edx. */
+    if (r) {
+        *output_cursor += fs98_left_call(r, *(void **)((uint8_t *)FS98_NUMERIC_HOST + 0x2b8), 1, start);
+        return;
+    }
+#endif
+    (void)r;
     *output_cursor += fs98_numeric_strlen(start);
 }
 
-static void fs98_numeric_format_longitude(const void *input, char **output_cursor)
+static void fs98_numeric_format_longitude(const void *input, char **output_cursor, uint32_t *r)
 {
     int64_t signed_value;
     uint64_t magnitude;
 
     if (FS98_NUMERIC_U32(0x19c) != 0) {
-        fs98_numeric_fractional_angle(input, 0, output_cursor);
+        fs98_numeric_fractional_angle(input, 0, output_cursor, r);
         return;
     }
 
@@ -436,13 +445,13 @@ static void fs98_numeric_format_longitude(const void *input, char **output_curso
     fs98_numeric_angle_dms(magnitude, 0, output_cursor);
 }
 
-static void fs98_numeric_format_latitude(const void *input, char **output_cursor)
+static void fs98_numeric_format_latitude(const void *input, char **output_cursor, uint32_t *r)
 {
     int64_t signed_value;
     uint64_t magnitude;
 
     if (FS98_NUMERIC_U32(0x19c) != 0) {
-        fs98_numeric_fractional_angle(input, 1, output_cursor);
+        fs98_numeric_fractional_angle(input, 1, output_cursor, r);
         return;
     }
 
@@ -508,8 +517,8 @@ static void fs98_numeric_format_ground_shift(const uint8_t *bytes, void *global,
     fs98_numeric_digits(value, 6, output_cursor);
 }
 
-char *FS98_STDCALL fs98_numeric_format(const void *input, uint32_t format,
-                                       char *output)
+static char *fs98_numeric_format_body(const void *input, uint32_t format,
+                                      char *output, uint32_t *r)
 {
     const uint8_t *bytes = (const uint8_t *)input;
     void *global = FS98_NUMERIC_GLOBAL;
@@ -594,10 +603,10 @@ char *FS98_STDCALL fs98_numeric_format(const void *input, uint32_t format,
         fs98_numeric_fixed(value >> 8, 8, 3, &write);
         break;
     case 0x14:
-        fs98_numeric_format_longitude(input, &write);
+        fs98_numeric_format_longitude(input, &write, r);
         break;
     case 0x15:
-        fs98_numeric_format_latitude(input, &write);
+        fs98_numeric_format_latitude(input, &write, r);
         break;
     case 0x16:
         wide_value = fs98_numeric_abs_s64(fs98_numeric_load_s48(input), &write);
@@ -852,6 +861,39 @@ char *FS98_STDCALL fs98_numeric_format(const void *input, uint32_t format,
     return start;
 }
 
+char *FS98_STDCALL fs98_numeric_format(const void *input, uint32_t format,
+                                       char *output)
+{
+    return fs98_numeric_format_body(input, format, output, 0);
+}
+
+#if defined(FS98_RETAIL_ABI) && defined(FS98_NUMERIC_MODULE)
+/* The formats whose first byte is a sign the CD chose in cl (.text+0x345b, +0x3469). */
+static int fs98_numeric_signed_format(uint32_t id)
+{
+    return id == 0x03 || id == 0x0a || id == 0x0f || id == 0x16 || id == 0x17 || id == 0x1d || id == 0x1e || id == 0x26 || id == 0x27 ||
+           id == 0x39 || id == 0x3a || id == 0x3c || id == 0x3d || (id >= 0x41 && id <= 0x4a) || (id >= 0x4e && id <= 0x50);
+}
+
+/* +0x18.  Trimming leaves ecx at the first byte past a sign (+0x35ee); else a signed format leaves the sign in cl, and latitude and
+ * longitude in degrees, minutes and seconds count ecx down to 0.  edx is otherwise the digit loops' scrap. */
+void __attribute__((used)) FS98_STDCALL fs98_numeric_format_left(const void *input, uint32_t format, char *output, uint32_t *r)
+{
+    const uint32_t id = format & ~0x10000u;
+    char *start = fs98_numeric_format_body(input, format, output, r);
+
+    r[LEFT_EAX] = (uintptr_t)start;
+    if (start == 0)
+        return;
+    if (format & 0x10000u)
+        r[LEFT_ECX] = (uintptr_t)start + (*start == '-' || *start == '+');
+    else if (fs98_numeric_signed_format(id))
+        r[LEFT_ECX] = (r[LEFT_ECX] & ~0xffu) | (uint8_t)*start;
+    else if ((id == 0x14 || id == 0x15) && FS98_NUMERIC_U32(0x19c) == 0)
+        r[LEFT_ECX] = 0;
+}
+#endif
+
 void FS98_STDCALL fs98_numeric_init(void)
 {
     FS98_IMAGE_END_IN(fs98_numeric_data);  /* not FS98_IMAGE_END: a helper function would add an FDE to this TU's .eh_frame */
@@ -1000,6 +1042,13 @@ static int32_t fs98_numeric_parse_fixed(const char *text,
     return result;
 }
 
+/* The signed formats that convert the value (16, 1d, 1e, 3d, 4e, 50) return 11 when its high dword is beyond +-0xffff. */
+static int fs98_numeric_whole_over(uint64_t value)
+{
+    const uint32_t high = (uint32_t)(value >> 32);
+    return (high >> 31 ? 0u - high : high) > 0xffffu;
+}
+
 static int64_t fs98_numeric_feet_to_metres(int32_t signed_value)
 {
     uint32_t magnitude = (uint32_t)signed_value;
@@ -1135,7 +1184,7 @@ static int32_t fs98_numeric_store_s48(int64_t value, void *output,
 
 static int32_t fs98_numeric_parse_degrees(const char *text, void *output,
                                         const void *range, uint16_t offset_a,
-                                        uint16_t offset_b, int integer_only)
+                                        uint16_t offset_b, int integer_only, uint32_t *edx)
 {
     uint64_t value64;
     uint32_t value;
@@ -1152,10 +1201,13 @@ static int32_t fs98_numeric_parse_degrees(const char *text, void *output,
     value = (uint32_t)value64;
     if (value == 0)
         return 5;
-    if (value > 360u * 65536u)
+    if (value > 360u * 65536u) {
+        if (edx) *edx = value >> 16;
         return 6;
+    }
     if (value == 360u * 65536u)
         value = 0;
+    if (edx) *edx = value % 360u;
     output_word = (uint16_t)(value / 360u + offset_a + offset_b);
     return fs98_numeric_store_u16(output_word, output, range, result);
 }
@@ -1445,10 +1497,9 @@ static int32_t fs98_numeric_parse_angle_text(const char *text, int latitude,
     return 0;
 }
 
-int32_t FS98_STDCALL fs98_numeric_parse_internal(const char *text,
-                                               uint32_t format,
-                                               void *output,
-                                               const void *range)
+/* `edx`, when not NULL, takes what retail leaves there: formats 1a, 1b, 3e, 3f and 4b to 4d write it, the others keep it. */
+static int32_t fs98_numeric_parse_body(const char *text, uint32_t format, void *output,
+                                       const void *range, uint32_t *edx)
 {
     void *global = FS98_NUMERIC_GLOBAL;
     uint32_t id = format & ~0x10000u;
@@ -1523,7 +1574,7 @@ int32_t FS98_STDCALL fs98_numeric_parse_internal(const char *text,
         return fs98_numeric_parse_degrees(text, output,
                                      (const void *)range,
                                      *(uint16_t *)((uint8_t *)global + 0x2a0),
-                                     *(uint16_t *)((uint8_t *)global + 0x2a2), 0);
+                                     *(uint16_t *)((uint8_t *)global + 0x2a2), 0, 0);
     case 0x06: case 0x38:
         if (id == 0x38 && units == 2)
             goto parse_u16_integer;
@@ -1582,7 +1633,7 @@ int32_t FS98_STDCALL fs98_numeric_parse_internal(const char *text,
         return 0;
     case 0x0e:
         return fs98_numeric_parse_degrees(text, output,
-                                     (const void *)range, 0, 0, 0);
+                                     (const void *)range, 0, 0, 0, 0);
     case 0x0f:
         result = fs98_numeric_parse_fixed(text, FS98_NUMERIC_PARSE_SIGNED_INTEGER,
                                       &parsed_value);
@@ -1625,6 +1676,8 @@ int32_t FS98_STDCALL fs98_numeric_parse_internal(const char *text,
             &parsed_value);
         if (result != 0 && result != 13)
             return result;
+        if (fs98_numeric_whole_over(parsed_value))
+            return 11;
         signed_value = (int32_t)((int64_t)parsed_value >> 16);
         converted_value = fs98_numeric_feet_to_metres(signed_value);
         goto store_s48;
@@ -1673,6 +1726,8 @@ store_s48:
         if (result != 0)
             return result;
         value = (uint32_t)(parsed_value >> 16);
+        if (edx && (parsed_value >> 48) == 0)
+            *edx = (uint32_t)parsed_value;
         if ((parsed_value >> 48) != 0 ||
             value > (id == 0x1a ? 999999u : 9999999u))
             return 11;
@@ -1692,6 +1747,8 @@ parse_signed_shift:
                                       &parsed_value);
         if (result != 0 && result != 13)
             return result;
+        if (fs98_numeric_whole_over(parsed_value))
+            return 11;
         signed_value = (int32_t)((int64_t)parsed_value >> 8);
         if (id == 0x1e || id == 0x39)
             signed_value -= *(int32_t *)((uint8_t *)global + 0x20);
@@ -1712,7 +1769,7 @@ parse_u16_integer:
                                  (const void *)range, 0);
     case 0x23:
         return fs98_numeric_parse_degrees(text, output,
-                                     (const void *)range, 0, 0, 0);
+                                     (const void *)range, 0, 0, 0, 0);
     case 0x24: case 0x3b:
         if (id == 0x3b && units == 0)
             goto parse_format_25;
@@ -1792,7 +1849,7 @@ parse_format_27:
         return fs98_numeric_parse_degrees(text, output,
                                      (const void *)range,
                                      *(uint16_t *)((uint8_t *)global + 0x2a0),
-                                     0, 0);
+                                     0, 0, 0);
     case 0x3e: case 0x3f:
         if (id == 0x3f && units == 2) {
             id = 0x40;
@@ -1809,27 +1866,29 @@ parse_format_27:
                                       &parsed_value);
         if (result != 0 && result != 13)
             return result;
-        if (parsed_value > 0x0000000347b1ffffull)
+        if (parsed_value > 0x00000003000047b1ull)        /* 20872c95 */
             return 11;
         converted_value = fs98_numeric_feet_to_metres(
             (int32_t)(parsed_value >> 16));
+        if (edx)
+            *edx = (uint64_t)converted_value >> 32 ? (uint32_t)(parsed_value >> 16) : (uint32_t)converted_value;
         if ((uint64_t)converted_value >> 32)
             return 11;
         return fs98_numeric_store_u32((uint32_t)converted_value, output,
                                  (const void *)range, result);
     case 0x4b:
         return fs98_numeric_parse_degrees(text, output,
-                                     (const void *)range, 0, 0, 1);
+                                     (const void *)range, 0, 0, 1, edx);
     case 0x4c:
         return fs98_numeric_parse_degrees(text, output,
                                      (const void *)range,
                                      *(uint16_t *)((uint8_t *)global + 0x2a0),
-                                     0, 1);
+                                     0, 1, edx);
     case 0x4d:
         return fs98_numeric_parse_degrees(text, output,
                                      (const void *)range,
                                      *(uint16_t *)((uint8_t *)global + 0x2a0),
-                                     *(uint16_t *)((uint8_t *)global + 0x2a2), 1);
+                                     *(uint16_t *)((uint8_t *)global + 0x2a2), 1, edx);
     case 0x50:
         if (units == 2)
             goto parse_s48_fixed;
@@ -1837,12 +1896,35 @@ parse_format_27:
                                       &parsed_value);
         if (result != 0)
             return result;
+        if (fs98_numeric_whole_over(parsed_value))
+            return 11;
         converted_value = fs98_numeric_feet_to_metres(
             (int32_t)((int64_t)parsed_value >> 16));
         goto store_s48;
     }
     return 1;
 }
+
+int32_t FS98_STDCALL fs98_numeric_parse_internal(const char *text,
+                                               uint32_t format,
+                                               void *output,
+                                               const void *range)
+{
+    return fs98_numeric_parse_body(text, format, output, range, 0);
+}
+
+#if defined(FS98_RETAIL_ABI) && defined(FS98_NUMERIC_MODULE)
+void __attribute__((used)) FS98_STDCALL fs98_numeric_parse_left(const char *text, uint32_t format, void *output, uint32_t *r)
+{
+    r[LEFT_EAX] = (uint32_t)fs98_numeric_parse_body(text, format, output, 0, &r[LEFT_EDX]);
+}
+
+void __attribute__((used)) FS98_STDCALL fs98_numeric_parse_internal_left(const char *text, uint32_t format, void *output,
+                                                                         const void *range, uint32_t *r)
+{
+    r[LEFT_EAX] = (uint32_t)fs98_numeric_parse_body(text, format, output, range, &r[LEFT_EDX]);
+}
+#endif
 
 int32_t FS98_STDCALL fs98_numeric_parse(const char *text, uint32_t format,
                                       void *output)
@@ -1866,15 +1948,18 @@ static const char fs98_numeric_degrees_2[] = "%d* %2.2f'";
 static const char fs98_numeric_degrees_3[] = "%d* %2.3f'";
 static const char fs98_numeric_degrees_4[] = "%d* %2.4f'";
 
-/* Retail's three leave ecx alone, and retail's ATC prints a wrong ATIS ceiling if +0x18 does
- * not: see include/fs98/keep.h. */
-#include "fs98/keep.h"
-FS98_KEEP_ECX(numeric_format_entry, "_fs98_numeric_format@12", 12)
-FS98_KEEP_ECX(numeric_parse_entry, "_fs98_numeric_parse@12", 12)
-FS98_KEEP_ECX(numeric_parse_internal_entry, "_fs98_numeric_parse_internal@16", 16)
+/* The three leave what the CD's leave (include/fs98/left.h): retail's ATC prints a wrong ATIS ceiling if +0x18 does not keep ecx. */
+#if defined(FS98_RETAIL_ABI) && defined(FS98_NUMERIC_MODULE)
+FS98_LEFT(numeric_format_entry, fs98_numeric_format_left, 3, 16);
+FS98_LEFT(numeric_parse_entry, fs98_numeric_parse_left, 3, 16);
+FS98_LEFT(numeric_parse_internal_entry, fs98_numeric_parse_internal_left, 4, 20);
 void numeric_format_entry(void);
 void numeric_parse_entry(void);
 void numeric_parse_internal_entry(void);
+#define NUMERIC_LEFT(entry, function) entry
+#else
+#define NUMERIC_LEFT(entry, function) function
+#endif
 
 struct {
     uint32_t id;
@@ -1892,9 +1977,9 @@ struct {
     fs98_numeric_init,
     fs98_numeric_deinit,
     { 0, 0, 0 },
-    (char *(FS98_STDCALL *)(const void *, uint32_t, char *))FS98_KEPT(numeric_format_entry, fs98_numeric_format),
-    (int32_t (FS98_STDCALL *)(const char *, uint32_t, void *))FS98_KEPT(numeric_parse_entry, fs98_numeric_parse),
-    (int32_t (FS98_STDCALL *)(const char *, uint32_t, void *, const void *))FS98_KEPT(numeric_parse_internal_entry, fs98_numeric_parse_internal),
+    (char *(FS98_STDCALL *)(const void *, uint32_t, char *))NUMERIC_LEFT(numeric_format_entry, fs98_numeric_format),
+    (int32_t (FS98_STDCALL *)(const char *, uint32_t, void *))NUMERIC_LEFT(numeric_parse_entry, fs98_numeric_parse),
+    (int32_t (FS98_STDCALL *)(const char *, uint32_t, void *, const void *))NUMERIC_LEFT(numeric_parse_internal_entry, fs98_numeric_parse_internal),
     { 0, 0, 0 },
     {
         fs98_numeric_degrees_0,

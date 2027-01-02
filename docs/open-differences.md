@@ -179,6 +179,27 @@ zero-takes-the-other cases (`208f1373-13da`: no caller passes those flags).
 Every other difference in a value left in eax, ecx or edx is a row of `tools/regs_values.txt` owned by 1.9j5c. The
 harnesses fail on a difference with no row and on a row with no difference.
 
+**NUMERIC, UTIL and HG2D (Story 1.9j5b1).** `numericdiff`, `utildiff` and `hg2ddiff` send their calls through
+`tools/difftest/regslots.h`: NUMERIC's and UTIL's through both DLLs' Linkages, HG2D's at each call (a handle or HG2D's own
+Linkage address given in eax goes straight, since it differs by side). The flights and `tools/reg_contracts.sh` have not
+been rerun on the result.
+
+| repaired (compared with retail) | differs, owned by 1.9j5c (`tools/regs_values.txt`, `tools/regs_lost.txt`) |
+| --- | --- |
+| NUMERIC `+0x18 1c 20`; UTIL `+0x04 8c 90 94 98 a8`; HG2D `+0x18` eax, `+0x9c b0 b4 b8`; HG2D `+0x60 64 ac` no longer lose a register | UTIL `+0xb8` (MSVCRT `modf`'s leftovers); HG2D ecx, edx and eax of the slots listed there (`+0x88` eax: retail keeps the caller's upper half, ours takes our Linkage's); MAIN's destroy call (`src/main/main_natives.inc`, `HG2D, 0xb8`) does not pass the Linkage address in eax as retail does, so on an invalid handle it reads back another value (MAIN, 1.9j5b2) |
+
+**PANELS, CONTROLS, SIM1, GLOBAL and SIMSUI (Story 1.9j5b1).** No PANELS entry loses a register. CONTROLS, SIM1, GLOBAL
+and SIMSUI were not changed.
+
+| entries | compared by | differs, owned by 1.9j5c |
+| --- | --- | --- |
+| PANELS, all 39 | `panelsdiff`, every slot through `regslots.h` | `+0x40 4c 5c 64 6c 70 80 94 98 a0 a4 a8` ([panels.md](modules/panels.md)); `+0x6c` and part of `+0x64`, the 37 variable callbacks, are counted and not compared (user, 2026-12-28) |
+| GLOBAL `+0x04 08` | `controlsdiff`, through `regslots.h` | none |
+| SIMSUI `+0x04 08` | `simsuidiff`, through `regslots.h` | none |
+| CONTROLS, all 20 | `controlsdiff`, through `regslots.h` | `+0x04 4c 58` edx, `+0x08 5c` ecx and edx, `+0x44` edx in value (no lost register: `+0x5c` is behind an adapter that keeps the caller's ecx and edx); an `+0x44` ecx inside retail's image that is equal on both sides is equal (user, 2027-01-01) |
+| SIM1 `+0x04 08 18 28 2c 30 34 38`, not behind `regslots.h` | `sim1diff` (`+0x18 28 2c 30 34 38`), `sim1airdiff` and `sim1statediff` (`+0x04 08`): their own trampoline compares every register exactly, on the test DLLs built from the same sources; `sim1rdiff` compares eax, ecx and edx of init and deinit | none found |
+| SIM1 `+0x1c`, not behind `regslots.h` | `sim1rdiff`: eax, ebx, ebp, esi, edi and the stack | ecx and edx are not compared; retail writes edx and leaves ecx to its last host call, so it keeps neither |
+
 Not reproduced, with no reader found:
 - FE `+0x40` with a kind other than 0 and no file open: ecx and edx. The host's services are fatal there, so only the harness gets this far.
 - The leftovers of entries where retail does not always keep the register.

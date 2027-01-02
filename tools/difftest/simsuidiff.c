@@ -24,6 +24,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include "../../src/simsui/simsui_internal.h"
+#include "regslots.h"      /* Story 1.9j5b1: Linkage init and deinit */
 
 #define BASE 0x20470000u
 #define IMAGE_SIZE 0x2c000u
@@ -840,6 +841,27 @@ static void setup(void)
         }
     }
 }
+/* Linkage init and deinit, the CD's mapped image and the built DLL: nothing else calls them through the table. */
+static int linkage_entries(void)
+{
+    static const char *const files[2] = { "orig/SIMSUI.DLL", "bin/SIMSUI.DLL" };
+    void (__stdcall **link[2])(void);
+    int side, i;
+
+    for (side = 0; side < 2; side++) {
+        /* the CD's MFC42 first: ours imports MFC42.DLL by name */
+        HMODULE m = !side ? (HMODULE)(uintptr_t)BASE : LoadLibraryA("cd\\mfc42.dll") ? LoadLibraryA(files[1]) : NULL;
+
+        if (!m) { fprintf(stderr, "cannot load %s: %lu\n", files[side], GetLastError()); exit(2); }
+        link[side] = regs_wrap("SIMSUI", GetProcAddress(m, "Linkage"), 0x18, side);
+    }
+    for (i = 1; i <= 2; i++) {
+        link[0][i](); link[1][i]();
+        regs_compare();
+    }
+    return regs_report() != 0;
+}
+
 int main(int argc, char **argv)
 {
     uint32_t count = argc > 1 ? arg_count(argv[1]) : 2000;
@@ -855,6 +877,7 @@ int main(int argc, char **argv)
                     DUPLICATE_SAME_ACCESS);
     CreateThread(0, 0, watchdog, 0, 0, 0);
     setup();
+    if (linkage_entries()) return 1;
     if (last >= OP_COUNT) last = (uint32_t)OP_COUNT - 1;
     rng = initial_seed;
     for (s_scenario = 0; s_scenario < count; ++s_scenario) {

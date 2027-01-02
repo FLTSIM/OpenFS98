@@ -53,7 +53,7 @@ for _name in 'alerts alerts_object help views'.split():
 for _name in ('help_ui sim_ui mpchat_ui world_advanced_core world_advanced_life world_advanced_native world_time world_weather world_ui '
               'world_priority world_wareas world_airport_native world_booster_native world_cache_native world_complexity_native '
               'world_copy_native world_dynamic_native world_facilities_native world_files_native world_list_native '
-              'world_position_native world_search_native world_time_native world_weather_native gauges mpdialog_ui').split():
+              'world_position_native world_search_native world_time_native world_weather_native gauges mpdialog_ui library_regs').split():
     RUNNERS[_name + '_breaks.py'] = 'C'
 for _name in ('alerts_ui views_ui ftol mdl mdl_module sim1 sim1_air sim1_state mpdialog_common mpdialog_construction mpdialog_create_failure '
               'mpdialog_exception mpdialog_retained mpdialog_review world world_airport world_airport_life world_booster '
@@ -273,7 +273,7 @@ def inventory():
     for m in re.finditer(r'^ofs_target\(([\w-]*breaks)\n(.*?)^  \)', text, re.S | re.M):
         cmds = re.findall(r'\[==\[(.*?)\]==\]', m.group(2), re.S)
         firsts[m.group(1)] = cmds[0] if cmds else None
-    if sorted(firsts) != sorted(targets) or len(targets) != 96:
+    if sorted(firsts) != sorted(targets) or len(targets) != 97:
         fail('target inventory: %d breaks targets, %d read' % (len(targets), len(firsts)))
     for name, first in firsts.items():
         if first != 'python3 -B tools/break_select.py --target %s' % name:

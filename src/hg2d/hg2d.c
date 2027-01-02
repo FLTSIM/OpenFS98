@@ -116,22 +116,6 @@ static uint32_t texture_release(uint32_t *texture)
     return result;
 }
 
-static uint32_t STDCALL texture_destroy(uint32_t handle, uint32_t flags)
-{
-    uint32_t *texture = POINTER(handle), result;
-    /* RETAIL BUG (kept): HG2D-2 -- G3D passes Linkage in eax and reads the result. */
-    if (!texture_inside(handle))
-        return LINKAGE_ADDRESS;
-    result = texture[3];
-    if (result)
-        result = texture_release(texture);
-    if (texture[0] && !(flags & 1))
-        result = HOST_FREE(ADDRESS(texture));
-    /* RETAIL BUG (kept): HG2D-2 -- free clears only the first four dwords of the record. */
-    texture[0] = texture[1] = texture[2] = texture[3] = 0;
-    return result;
-}
-
 /* .text+0x5edc0, +0xb4: mark accessed and return pixels. */
 static __attribute__((used)) uint32_t STDCALL texture_pixels(uint32_t handle)
 {
@@ -143,22 +127,6 @@ static __attribute__((used)) uint32_t STDCALL texture_pixels(uint32_t handle)
     return texture[0];
 }
 
-static uint32_t STDCALL texture_update(uint32_t handle, uint32_t flags)
-{
-    uint32_t *texture = POINTER(handle), result;
-    /* RETAIL BUG (kept): HG2D-2 -- MAIN passes Linkage in eax. */
-    if (!texture_inside(handle))
-        return LINKAGE_ADDRESS;
-    texture[1] &= ~0x10000u;
-    /* MAIN's Linkage address supplies the high three bytes. */
-    result = (LINKAGE_ADDRESS & ~0xffu) | (flags & 0xff);
-    if (flags & 3) {
-        if (flags & 2)
-            result = texture_remap(POINTER(texture[0]));
-        texture[1] = (texture[1] & ~0x40000u) | 0x20000;
-    }
-    return result;
-}
 
 #include "../../include/fs98/retail_abi.h"
 #include "hg2d_palette.inc"
@@ -229,6 +197,7 @@ __asm__(".section .drectve\n.ascii \""
 #endif
 #include "hg2d_device_text.inc"
 #include "hg2d_device_disc.inc"
+#include "../../include/fs98/left.h"
 #include "hg2d_device_scene.inc"
 
 /* What these slots leave is retail's: see include/fs98/keep.h.  +0x24 has its third argument
@@ -241,13 +210,127 @@ void palette_select_entry(void);
 #endif
 FS98_KEEP_EDX(colour_convert_entry, "_colour_convert@12", 12)
 FS98_KEEP_EDX(colour_remap_entry, "_colour_remap@8", 8)
-FS98_KEEP_EDX(texture_create_entry, "_texture_create@8", 8)
-FS98_KEEP_EDX(texture_pixels_entry, "_texture_pixels@4", 4)
+FS98_KEEP_ECX_EDX(texture_create_entry, "_texture_create@8", 8)    /* +0xac: a rejected descriptor keeps both */
 void draw_depth_point_entry(void);
 void colour_convert_entry(void);
 void colour_remap_entry(void);
 void texture_create_entry(void);
-void texture_pixels_entry(void);
+
+/* Story 1.9j5b1: +0x18, +0xb0, +0xb4 and +0xb8 leave retail's eax, ecx and edx: see include/fs98/left.h.  r starts as the caller's,
+ * so what a path does not write is kept.  Both builds share the bodies; r is NULL without the adapters. */
+/* .text+0x5ed60.  After a release retail leaves ecx = (8 - level) * 2 and edx = -1 << ecx; after the free, what the host left. */
+static uint32_t texture_destroy_at(uint32_t handle, uint32_t flags, uint32_t *r)
+{
+    uint32_t *texture = POINTER(handle), result, level;
+    /* RETAIL BUG (kept): HG2D-2 -- G3D passes Linkage in eax and reads the result. */
+    if (!texture_inside(handle))
+        return LINKAGE_ADDRESS;
+    result = texture[3];
+    if (result) {
+        level = texture[7];
+        result = texture_release(texture);
+#if defined(FS98_RETAIL_ABI)
+        r[LEFT_ECX] = (8u - level) * 2;
+        r[LEFT_EDX] = 0xffffffffu << (r[LEFT_ECX] & 31);
+#else
+        (void)level;
+#endif
+    }
+    if (texture[0] && !(flags & 1)) {
+#if defined(FS98_RETAIL_ABI)
+        r[LEFT_EAX] = WORD(4);
+        result = fs98_left_call(r, HOST_FREE, 1, ADDRESS(texture));
+#else
+        result = HOST_FREE(ADDRESS(texture));
+#endif
+    }
+    /* RETAIL BUG (kept): HG2D-2 -- free clears only the first four dwords of the record. */
+    texture[0] = texture[1] = texture[2] = texture[3] = 0;
+    (void)r;
+    return result;
+}
+
+/* .text+0x5edf0: `caller` is eax, whose upper bytes a path without a remap keeps. */
+static uint32_t texture_update_at(uint32_t handle, uint32_t flags, uint32_t caller)
+{
+    uint32_t *texture = POINTER(handle), result;
+    /* RETAIL BUG (kept): HG2D-2 -- MAIN passes Linkage in eax. */
+    if (!texture_inside(handle))
+        return caller;
+    texture[1] &= ~0x10000u;
+    result = (caller & ~0xffu) | (flags & 0xff);
+    if (flags & 3) {
+        if (flags & 2)
+            result = texture_remap(POINTER(texture[0]));
+        texture[1] = (texture[1] & ~0x40000u) | 0x20000;
+    }
+    return result;
+}
+
+#if defined(FS98_RETAIL_ABI)
+static void STDCALL __attribute__((used)) draw_flush_left(uint32_t *r)
+{
+    /* ecx and edx of the dirty path are whatever the C realize leaves, not yet retail's (+0x5c, Story 1.9j5c). */
+    uint32_t dirty = HALF(0x36c0), left[3] = { r[LEFT_ECX], r[LEFT_EDX], r[LEFT_EAX] };
+    fs98_left_call(left, (const void *)draw_flush, 0);
+    if (dirty) {
+        r[LEFT_ECX] = left[LEFT_ECX];
+        r[LEFT_EDX] = left[LEFT_EDX];
+        r[LEFT_EAX] = left[LEFT_EAX];
+    }
+}
+
+static void STDCALL __attribute__((used)) texture_destroy_left(uint32_t handle, uint32_t flags, uint32_t *r)
+{
+    uint32_t result;
+    if (!texture_inside(handle))
+        return;
+    result = texture_destroy_at(handle, flags, r);
+    r[LEFT_EAX] = result;
+}
+
+static void STDCALL __attribute__((used)) texture_pixels_left(uint32_t handle, uint32_t *r)
+{
+    r[LEFT_EAX] = texture_pixels(handle);
+    if (texture_inside(handle))
+        r[LEFT_ECX] = ((const uint32_t *)POINTER(handle))[1];
+}
+
+/* The paths of the second argument's low two bits. */
+static void STDCALL __attribute__((used)) texture_update_left(uint32_t handle, uint32_t flags, uint32_t *r)
+{
+    const uint32_t *texture = POINTER(handle);
+    if (!texture_inside(handle))
+        return;
+    r[LEFT_EDX] = texture[1] & ~0x10000u;       /* as retail stores it before the second write */
+    r[LEFT_EAX] = texture_update_at(handle, flags, r[LEFT_EAX]);
+    if (flags & 3) {
+        r[LEFT_ECX] = texture[1];
+        if (flags & 2)
+            r[LEFT_EDX] = ((const uint8_t *)POINTER(texture[0]))[0xffff];
+    }
+}
+FS98_LEFT(draw_flush_abi, draw_flush_left, 0, 4);
+FS98_LEFT(texture_destroy_abi, texture_destroy_left, 2, 12);
+FS98_LEFT(texture_pixels_abi, texture_pixels_left, 1, 8);
+FS98_LEFT(texture_update_abi, texture_update_left, 2, 12);
+void draw_flush_abi(void);
+void texture_destroy_abi(void);
+void texture_pixels_abi(void);
+void texture_update_abi(void);
+#define HG2D_LEFT(entry, function) entry
+#else
+static uint32_t STDCALL texture_destroy(uint32_t handle, uint32_t flags)
+{
+    return texture_destroy_at(handle, flags, NULL);
+}
+
+static uint32_t STDCALL texture_update(uint32_t handle, uint32_t flags)
+{
+    return texture_update_at(handle, flags, LINKAGE_ADDRESS);
+}
+#define HG2D_LEFT(entry, function) function
+#endif
 
 __asm__(".globl _ImportTable\n.set _ImportTable, _hg2d_image\n"
         ".globl _Linkage\n.set _Linkage, _hg2d_image + 0x38\n");
@@ -281,7 +364,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 #undef HG2D_DATA_POINTER
         WORD(0x38 + 0x04) = ADDRESS(module_init);
         WORD(0x38 + 0x08) = ADDRESS(module_deinit);
-        WORD(0x38 + 0x18) = ADDRESS(draw_flush);
+        WORD(0x38 + 0x18) = ADDRESS(HG2D_LEFT(draw_flush_abi, draw_flush));
 #if defined(FS98_RETAIL_ABI)
 #define SOFTWARE_ENTRY(name) name
 #else
@@ -360,9 +443,9 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
         WORD(0x38 + 0xa4) = ADDRESS(fan_draw);
         WORD(0x38 + 0xa8) = ADDRESS(texture_load);
         WORD(0x38 + 0xac) = ADDRESS(FS98_KEPT(texture_create_entry, texture_create));
-        WORD(0x38 + 0xb0) = ADDRESS(texture_destroy);
-        WORD(0x38 + 0xb4) = ADDRESS(FS98_KEPT(texture_pixels_entry, texture_pixels));
-        WORD(0x38 + 0xb8) = ADDRESS(texture_update);
+        WORD(0x38 + 0xb0) = ADDRESS(HG2D_LEFT(texture_destroy_abi, texture_destroy));
+        WORD(0x38 + 0xb4) = ADDRESS(HG2D_LEFT(texture_pixels_abi, texture_pixels));
+        WORD(0x38 + 0xb8) = ADDRESS(HG2D_LEFT(texture_update_abi, texture_update));
     }
     return TRUE;
 }

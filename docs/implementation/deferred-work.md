@@ -560,3 +560,12 @@
 - source_spec: `docs/implementation/spec-2-4c-cwinapp-startup-and-exit.md`
   summary: `#1184` hands Windows the CD copy's hook procedure, and `CWinApp`'s vtable and the loader's ADVAPI32 cells stay the CD's, so our slot bodies and `+0x2eb2` run in the game only after 2.8a and 2.8b.
   evidence: `src/platform/mfc/mfc_private.h` (STORAGE rows), `docs/modules/mfc42.md`.
+
+## Deferred from: Story 1.9j5b1 (2027-01-02)
+
+- source_spec: `docs/implementation/spec-1-9j5b-register-repairs-and-cover-main-panels-and-libraries.md`
+  summary: In the native build `tree_op50`, `tree_op17e0` and `tree_op58` now return 0 where they passed on another value (`tree_op50` gave 4 at failure state 4). Their callers were not read; check them before the native build relies on the result.
+  evidence: `src/panels/panels.c`.
+- source_spec: `docs/implementation/spec-1-9j5b-register-repairs-and-cover-main-panels-and-libraries.md`
+  summary: For GLOBAL's two entries `controlsdiff` compares only the registers retail keeps, so another written value there would not show. 1.9j5c, which owns the value rows, should compare them in full.
+  evidence: `tools/difftest/controlsdiff.c` (`global_slots`).

@@ -340,14 +340,14 @@ static uint32_t STDCALL palette_realize(void)
 }
 
 #if defined(FS98_RETAIL_ABI)
-/* These retail entries return the cache's changed bit in carry. */
+/* These retail entries return the cache's changed bit in carry.  An unchanged +0x60 or +0x64 leaves ecx and edx (Story 1.9j5b1). */
 void palette_refresh_entry(void);
 void palette_force(void);
 void palette_select(void);
-__asm__(".text\n_palette_refresh_entry:\n\tcall _palette_refresh_body@0\n\t"
-        "btl $0,_hg2d_palette_changed\n\tret\n"
-        "_palette_force:\n\tcall _palette_force_body@0\n\t"
-        "btl $0,_hg2d_palette_changed\n\tret\n"
+__asm__(".text\n_palette_refresh_entry:\n\tpushl %ecx\n\tpushl %edx\n\tcall _palette_refresh_body@0\n\t"
+        "popl %edx\n\tpopl %ecx\n\tbtl $0,_hg2d_palette_changed\n\tret\n"
+        "_palette_force:\n\tpushl %ecx\n\tpushl %edx\n\tcall _palette_force_body@0\n\t"
+        "popl %edx\n\tpopl %ecx\n\tbtl $0,_hg2d_palette_changed\n\tret\n"
         "_palette_select:\n\tpushl 4(%esp)\n\tcall _palette_select_body@4\n\t"
         "btl $0,_hg2d_palette_changed\n\tret $4\n");
 #endif

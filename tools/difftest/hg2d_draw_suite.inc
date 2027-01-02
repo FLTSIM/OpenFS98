@@ -514,7 +514,18 @@ static uint32_t drawing_seeded(uint32_t slot, const uint32_t *arguments, uint32_
     touched = canvas;
     check_carry = 0;
     draw_active = 1;
-    result = invoke_draw(WORD(images[side], 0x38 + slot), arguments, count, seed);
+    {
+        /* eax: a seed of the fixture's own is given; the linkage, this side's own address, goes straight. */
+        const uint32_t target = WORD(images[side], 0x38 + slot);
+        const int straight = seed == linkage_address();
+        const uint32_t thunk = straight ? target : hg2d_thunk(slot, target);
+        if (!straight) regs_give(REGS_EAX, seed);              /* the fixtures check a kept eax against it */
+        if (!straight && (software_contract_active)) regs_give(REGS_EDX, 0xd0d0d0d0);
+        if (!straight && (software_contract_active || draw_entry_ecx != 0xc0c0c0c0)) regs_give(REGS_ECX, draw_entry_ecx);
+        regs_mark((const void *)&draw_active);                        /* a fault leaves by _draw_resume */
+        result = invoke_draw(thunk, arguments, count, seed);
+        regs_recover((const void *)&draw_active);
+    }
     draw_active = 0;
     if (software_contract_active) {
         software_expect_slot("fault", slot, draw_fault_code, 0);
@@ -637,8 +648,8 @@ static void run_drawing(void)
     static const uint16_t depths[] = {0, 99, 100, 101, 1499, 1500, 0x7fff, 0x8000, 0xffff};
     uint32_t index, alignment, sx, sy, ex, ey, depth, choice;
     draw_reset();
-    CHECK(DRAW(0x1c, 2, 2, 0, 0) == 0xaabbccdd);
-    CHECK(DRAW(0x20, 0xffffffff, 0xffffffff, 0, 0) == 0xaabbccdd);
+    { const uint32_t got = DRAW(0x1c, 2, 2, 0, 0); CHECK(got == hg2d_in[0]); }
+    { const uint32_t got = DRAW(0x20, 0xffffffff, 0xffffffff, 0, 0); CHECK(got == hg2d_in[0]); }
     DRAW(0x1c, surface[1] + 1, surface[2], 0, 0);
     DRAW(0x1c, 0xffffffff, 0xffffffff, 0, 0);
     DRAW(0x2c, -1, 1, 2, 0);

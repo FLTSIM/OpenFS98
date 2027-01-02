@@ -33,6 +33,8 @@
 
 #include "fs98/divide.h"
 #include "fs98/linkage.h"
+#include "fs98/keep.h"
+#include "fs98/left.h"
 #include "panels.h"
 
 /* ---- the x87 ---------------------------------------------------------------------- */
@@ -107,6 +109,47 @@ static int32_t pn_imod(int32_t a, int32_t b)
 /* fild of a dword and of a qword whose high half is zero */
 #define FI(v)  ((long double)(int32_t)(v))
 #define FIU(v) ((long double)(uint32_t)(v))
+
+/* ---- what retail leaves in ecx, edx, eax (Story 1.9j5b1) --------------------------- */
+
+/* A call of `n` arguments that also keeps, in r, the ecx, edx and eax it left: see include/fs98/left.h.  r is NULL with
+ * the ABI off and on the module's own calls. */
+#if defined(FS98_RETAIL_ABI)
+#define LEFT_CALL(r, fn, n, ...) fs98_left_call(r, (const void *)(fn), n, __VA_ARGS__)
+#define PN_LEFT(abi, plain) abi            /* what a Linkage slot holds */
+#define LEFT_CALLD(r, fn, n, a) \
+    fs98_left_calld(r, (const void *)(uintptr_t)(fn), n, a)
+#else
+#define LEFT_CALL(r, fn, n, ...) ((void)(r), (fn)(__VA_ARGS__))
+#define PN_LEFT(abi, plain) plain
+#define LEFT_CALLD(r, fn, n, a) ((void)(r), ((double (FS98_STDCALL *)(__typeof__(a)))(uintptr_t)(fn))(a))
+#endif
+
+/* What the CD had in a register at a call: a callback may keep it. */
+static uint32_t *with(uint32_t *r, int reg, uint32_t v)
+{
+    if (r)
+        r[reg] = v;
+    return r;
+}
+
+/* The same for a double pushed as its argument: high half in ecx, low in edx. */
+static uint32_t *with_double(uint32_t *r, double v)
+{
+    union { double d; uint32_t u[2]; } x;
+
+    x.d = v;
+    return with(with(r, LEFT_ECX, x.u[1]), LEFT_EDX, x.u[0]);
+}
+
+/* +0x78's element routines, nothing drawn: the new flags in eax; ecx 80000000 if the flags' bit 1 is clear, else 0. */
+static void hide_left(uint32_t f, uint32_t *r)
+{
+    if (r) {
+        r[LEFT_EAX] = f & 0x7fffffff;
+        r[LEFT_ECX] = f & 2 ? 0 : f & 0x80000000;
+    }
+}
 
 /* ---- the host's services, by their confirmed ret N -------------------------------- */
 
@@ -211,12 +254,15 @@ static void FS98_STDCALL blit(uint32_t dst, uint32_t src, uint32_t at_dst, uint3
 static void failures_reset_one(uint32_t rec);                    /* 0x10008db0 */
 static void failures_reset(uint32_t list);                       /* 0x10009060 */
 static uint32_t failure_state(uint32_t list);                    /* 0x10009090 */
+static uint32_t failure_state_at(uint32_t list, uint32_t *r);
+static uint32_t var_lookup_at(uint32_t v, uint32_t *r);
+static void tree_op17e0_at(uint32_t e, uint32_t *r);
 static void trim(uint32_t s);                                    /* 0x100090d0 */
 static uint32_t token(uint32_t src, uint32_t dst, uint32_t delim);   /* 0x10009120 */
 static uint32_t resource_bitmap(uint32_t hmod, uint32_t id, uint32_t out, uint32_t el,
                                 uint32_t a5, uint32_t pt, uint32_t a7,
-                                uint32_t scaled);                /* 0x100091a0 */
-static uint32_t surfaces_free(uint32_t p);                       /* 0x10009400 */
+                                uint32_t scaled, uint32_t *r);   /* 0x100091a0 */
+static uint32_t surfaces_free(uint32_t p, uint32_t *r);          /* 0x10009400 */
 static void rotate(uint32_t pt, double angle, uint32_t out);     /* 0x10009460 */
 static uint32_t panel_children_reset(uint32_t e, uint32_t x);    /* 0x10009570 */
 static void dirty_set(uint32_t flags);                           /* 0x10009590 */
@@ -270,18 +316,53 @@ static void FS98_STDCALL panels_init(void)
 #define ELEMENT_FN1(x) static uint32_t FS98_STDCALL e_##x(uint32_t e);
 #define ELEMENT_FN2(x) static uint32_t FS98_STDCALL e_##x(uint32_t e, uint32_t a);
 #define ELEMENT_FN0(x) static uint32_t e_##x(void);
-ELEMENT_FN2(9e70) ELEMENT_FN2(a170) ELEMENT_FN2(ae40) ELEMENT_FN2(b770)
-ELEMENT_FN2(bbf0) ELEMENT_FN2(c130) ELEMENT_FN2(c720) ELEMENT_FN2(d330)
-ELEMENT_FN1(9f20) ELEMENT_FN1(a470) ELEMENT_FN1(b1a0) ELEMENT_FN1(b860)
-ELEMENT_FN1(bd30) ELEMENT_FN1(c300) ELEMENT_FN1(cbf0)
-ELEMENT_FN2(9f30) ELEMENT_FN2(a6f0) ELEMENT_FN2(b250) ELEMENT_FN2(b940)
-ELEMENT_FN2(bd80) ELEMENT_FN2(c3e0) ELEMENT_FN2(ccd0)
-ELEMENT_FN1(9f80) ELEMENT_FN1(a790) ELEMENT_FN1(b280) ELEMENT_FN1(b9a0)
-ELEMENT_FN1(be10) ELEMENT_FN1(c460) ELEMENT_FN1(cda0)
-ELEMENT_FN1(a070) ELEMENT_FN1(acf0) ELEMENT_FN1(b580) ELEMENT_FN1(bae0)
-ELEMENT_FN1(bff0) ELEMENT_FN1(c5f0) ELEMENT_FN1(d1d0)
-ELEMENT_FN1(a110) ELEMENT_FN1(adb0) ELEMENT_FN1(b630) ELEMENT_FN1(bb90)
-ELEMENT_FN1(c0a0) ELEMENT_FN1(c6a0) ELEMENT_FN1(d280)
+static uint32_t e_9e70(uint32_t e, uint32_t a, uint32_t *r);
+static uint32_t e_a170(uint32_t e, uint32_t a, uint32_t *r);
+static uint32_t e_ae40(uint32_t e, uint32_t a, uint32_t *r);
+static uint32_t e_b770(uint32_t e, uint32_t a, uint32_t *r);
+static uint32_t e_bbf0(uint32_t e, uint32_t a, uint32_t *r);
+static uint32_t e_c130(uint32_t e, uint32_t a, uint32_t *r);
+static uint32_t e_c720(uint32_t e, uint32_t a, uint32_t *r);
+static uint32_t e_d330(uint32_t e, uint32_t a, uint32_t *r);
+static uint32_t e_a110(uint32_t e, uint32_t *r);
+static uint32_t e_adb0(uint32_t e, uint32_t *r);
+static uint32_t e_b630(uint32_t e, uint32_t *r);
+static uint32_t e_bb90(uint32_t e, uint32_t *r);
+static uint32_t e_c0a0(uint32_t e, uint32_t *r);
+static uint32_t e_c6a0(uint32_t e, uint32_t *r);
+static uint32_t e_d280(uint32_t e, uint32_t *r);
+static uint32_t e_9f30(uint32_t e, uint32_t a, uint32_t *r);
+static uint32_t e_a6f0(uint32_t e, uint32_t a, uint32_t *r);
+static uint32_t e_b250(uint32_t e, uint32_t a, uint32_t *r);
+static uint32_t e_b940(uint32_t e, uint32_t a, uint32_t *r);
+static uint32_t e_bd80(uint32_t e, uint32_t a, uint32_t *r);
+static uint32_t e_c3e0(uint32_t e, uint32_t a, uint32_t *r);
+static uint32_t e_ccd0(uint32_t e, uint32_t a, uint32_t *r);
+static uint32_t e_9f80(uint32_t e, uint32_t *r);
+static uint32_t e_a790(uint32_t e, uint32_t *r);
+static uint32_t e_b280(uint32_t e, uint32_t *r);
+static uint32_t e_b9a0(uint32_t e, uint32_t *r);
+static uint32_t e_be10(uint32_t e, uint32_t *r);
+static uint32_t e_c460(uint32_t e, uint32_t *r);
+static uint32_t e_cda0(uint32_t e, uint32_t *r);
+static uint32_t e_a470(uint32_t e, uint32_t *r);
+static uint32_t e_b1a0(uint32_t e, uint32_t *r);
+static uint32_t e_b860(uint32_t e, uint32_t *r);
+static uint32_t e_bd30(uint32_t e, uint32_t *r);
+static uint32_t e_c300(uint32_t e, uint32_t *r);
+static uint32_t e_cbf0(uint32_t e, uint32_t *r);
+ELEMENT_FN1(9f20)
+static uint32_t e_a070(uint32_t e, uint32_t *r);
+static uint32_t e_acf0(uint32_t e, uint32_t *r);
+static uint32_t e_b580(uint32_t e, uint32_t *r);
+static uint32_t e_bae0(uint32_t e, uint32_t *r);
+static uint32_t e_bff0(uint32_t e, uint32_t *r);
+static uint32_t e_c5f0(uint32_t e, uint32_t *r);
+static uint32_t e_d1d0(uint32_t e, uint32_t *r);
+
+
+
+
 ELEMENT_FN0(a140) ELEMENT_FN0(ae10) ELEMENT_FN0(b740) ELEMENT_FN0(bbc0)
 ELEMENT_FN0(c100) ELEMENT_FN0(c6f0) ELEMENT_FN0(d300) ELEMENT_FN0(d340)
 
@@ -435,122 +516,255 @@ static uint32_t FS98_STDCALL windows_any_shown(void)
 }
 
 /* 0x10001950 -- Linkage +0x3c: an element's failures and dirty flags */
-static uint32_t FS98_STDCALL element_failures(uint32_t e)
+/* What retail leaves (.text+0x1950): ecx 1; edx GLOBAL if flag bit 0 is set, else what the last even-typed failure record stored, else
+ * the caller's; eax 0 (the list pointer if the list has no record) with the flags in al, GLOBAL if flag bit 1 is set. */
+static void element_failures_at(uint32_t e, uint32_t *r)
 {
     failures_reset(R32(e, 0x2c));
     dirty_set(R32(e, 0x34));
+    if (r) {
+        const uint32_t list = R32(e, 0x2c), flags = R32(e, 0x34);
+        uint32_t p, eax = list;
+
+        if (list != 0 && R32(list, 0) != 0) {
+            eax = 0;
+            for (p = list; R32(p, 0) != 0; p += 0xc)
+                if (R32(p, 0) - 2 <= 16 && !(R32(p, 0) & 1))
+                    r[LEFT_EDX] = R32(p, 8);
+        }
+        r[LEFT_EAX] = flags & 2 ? GLOBAL : (eax & ~0xffu) | (flags & 0xff);
+        r[LEFT_ECX] = 1;
+        if (flags & 1)
+            r[LEFT_EDX] = GLOBAL;
+    }
+}
+
+static __attribute__((unused)) uint32_t FS98_STDCALL element_failures(uint32_t e)
+{
+    element_failures_at(e, NULL);
     return 0;
 }
 
+#if defined(FS98_RETAIL_ABI)
+static __attribute__((used)) void FS98_STDCALL element_failures_left(uint32_t e, uint32_t *r)
+{
+    element_failures_at(e, r);
+}
+FS98_LEFT(element_failures_abi, element_failures_left, 1, 8);
+void FS98_STDCALL element_failures_abi(uint32_t e);
+#endif
+
 /* 0x10001580 -- Linkage +0x40: install an element (its gauge's header's
  * +0x28 is `a`) */
-static uint32_t FS98_STDCALL element_install(uint32_t e, uint32_t a)
+static uint32_t element_install_at(uint32_t e, uint32_t a, uint32_t *r)
 {
     if (e == 0)
         return 0;
     R32(EL_GAUGE(e), 0x28) = a;
+    if (r) {
+        r[LEFT_EAX] = e;
+        r[LEFT_ECX] = a;
+        r[LEFT_EDX] = EL_TYPE(e);
+    }
     switch (EL_TYPE(e)) {
-    case 0: return e_9e70(e, a);
-    case 1: return e_a170(e, a);
-    case 2: return e_ae40(e, a);
-    case 3: return e_b770(e, a);
-    case 4: return e_bbf0(e, a);
-    case 5: return e_c130(e, a);
-    case 6: return e_c720(e, a);
-    case 7: return e_d330(e, a);
+    case 0: return e_9e70(e, a, r);
+    case 1: return e_a170(e, a, r);
+    case 2: return e_ae40(e, a, r);
+    case 3: return e_b770(e, a, r);
+    case 4: return e_bbf0(e, a, r);
+    case 5: return e_c130(e, a, r);
+    case 6: return e_c720(e, a, r);
+    case 7: return e_d330(e, a, r);
     }
     return e;
 }
 
+static __attribute__((unused)) uint32_t FS98_STDCALL element_install(uint32_t e, uint32_t a)
+{
+    return element_install_at(e, a, NULL);
+}
+
+#if defined(FS98_RETAIL_ABI)
+static __attribute__((used)) void FS98_STDCALL element_install_left(uint32_t e, uint32_t a, uint32_t *r)
+{
+    r[LEFT_EAX] = e;                         /* a null element: eax 0, ecx and edx kept */
+    element_install_at(e, a, r);
+}
+FS98_LEFT(element_install_abi, element_install_left, 2, 12);
+void FS98_STDCALL element_install_abi(uint32_t e, uint32_t a);
+#endif
+
 /* 0x10001610 -- Linkage +0x44: clear an element's image flags' top bit */
-static uint32_t FS98_STDCALL element_unmark(uint32_t e)
+static __attribute__((used)) uint32_t FS98_STDCALL element_unmark(uint32_t e)
 {
     if (e != 0)
         R32(e, 0x30) &= 0x7fffffff;
     return e;
 }
 
+FS98_KEEP_ECX_EDX(element_unmark_entry, "_element_unmark@4", 4)
+uint32_t FS98_STDCALL element_unmark_entry(uint32_t e);
+
 /* 0x10001630 -- Linkage +0x48 */
-static uint32_t FS98_STDCALL element_op48(uint32_t e)
+static uint32_t element_op48_at(uint32_t e, uint32_t *r)
 {
+    if (r) {
+        r[LEFT_EAX] = e;
+        r[LEFT_ECX] = EL_TYPE(e);
+    }
     switch (EL_TYPE(e)) {
     case 0: return e_9f20(e);
-    case 1: return e_a470(e);
-    case 2: return e_b1a0(e);
-    case 3: return e_b860(e);
-    case 4: return e_bd30(e);
-    case 5: return e_c300(e);
-    case 6: return e_cbf0(e);
+    case 1: return e_a470(e, r);
+    case 2: return e_b1a0(e, r);
+    case 3: return e_b860(e, r);
+    case 4: return e_bd30(e, r);
+    case 5: return e_c300(e, r);
+    case 6: return e_cbf0(e, r);
     case 7: return e_9f20(e);
     }
     return e;
 }
+
+static __attribute__((unused)) uint32_t FS98_STDCALL element_op48(uint32_t e)
+{
+    return element_op48_at(e, NULL);
+}
+
+#if defined(FS98_RETAIL_ABI)
+static __attribute__((used)) void FS98_STDCALL element_op48_left(uint32_t e, uint32_t *r)
+{
+    element_op48_at(e, r);
+}
+FS98_LEFT(element_op48_abi, element_op48_left, 1, 8);
+void FS98_STDCALL element_op48_abi(uint32_t e);
+#endif
 
 /* 0x100016b0 -- Linkage +0x4c */
-static uint32_t FS98_STDCALL element_op4c(uint32_t e, uint32_t a)
+static uint32_t element_op4c_at(uint32_t e, uint32_t a, uint32_t *r)
 {
+    /* the argument passes through ecx for the even kinds, through edx for the odd ones */
+    if (r) {
+        r[LEFT_EAX] = e;
+        r[LEFT_ECX] = EL_TYPE(e);
+        if (EL_TYPE(e) < 8)
+            r[EL_TYPE(e) & 1 ? LEFT_EDX : LEFT_ECX] = a;
+    }
     switch (EL_TYPE(e)) {
-    case 0: return e_9f30(e, a);
-    case 1: return e_a6f0(e, a);
-    case 2: return e_b250(e, a);
-    case 3: return e_b940(e, a);
-    case 4: return e_bd80(e, a);
-    case 5: return e_c3e0(e, a);
-    case 6: return e_ccd0(e, a);
-    case 7: return e_d330(e, a);
+    case 0: return e_9f30(e, a, r);
+    case 1: return e_a6f0(e, a, r);
+    case 2: return e_b250(e, a, r);
+    case 3: return e_b940(e, a, r);
+    case 4: return e_bd80(e, a, r);
+    case 5: return e_c3e0(e, a, r);
+    case 6: return e_ccd0(e, a, r);
+    case 7: return e_d330(e, a, NULL);
     }
     return e;
 }
 
-/* 0x10001760 -- Linkage +0x50 */
-static uint32_t FS98_STDCALL element_op50(uint32_t e)
+static __attribute__((unused)) uint32_t FS98_STDCALL element_op4c(uint32_t e, uint32_t a)
 {
+    return element_op4c_at(e, a, NULL);
+}
+
+#if defined(FS98_RETAIL_ABI)
+static __attribute__((used)) void FS98_STDCALL element_op4c_left(uint32_t e, uint32_t a, uint32_t *r)
+{
+    element_op4c_at(e, a, r);
+}
+FS98_LEFT(element_op4c_abi, element_op4c_left, 2, 12);
+void FS98_STDCALL element_op4c_abi(uint32_t e, uint32_t a);
+#endif
+
+/* 0x10001760 -- Linkage +0x50 */
+static uint32_t element_op50_at(uint32_t e, uint32_t *r)
+{
+    if (r) {
+        r[LEFT_EAX] = e;
+        r[LEFT_ECX] = EL_TYPE(e);
+    }
     switch (EL_TYPE(e)) {
-    case 0: return e_9f80(e);
-    case 1: return e_a790(e);
-    case 2: return e_b280(e);
-    case 3: return e_b9a0(e);
-    case 4: return e_be10(e);
-    case 5: return e_c460(e);
-    case 6: return e_cda0(e);
+    case 0: return e_9f80(e, r);
+    case 1: return e_a790(e, r);
+    case 2: return e_b280(e, r);
+    case 3: return e_b9a0(e, r);
+    case 4: return e_be10(e, r);
+    case 5: return e_c460(e, r);
+    case 6: return e_cda0(e, r);
     case 7: return e_9f20(e);
     }
     return e;
 }
 
+static __attribute__((unused)) uint32_t FS98_STDCALL element_op50(uint32_t e)
+{
+    return element_op50_at(e, NULL);
+}
+
+#if defined(FS98_RETAIL_ABI)
+static __attribute__((used)) void FS98_STDCALL element_op50_left(uint32_t e, uint32_t *r)
+{
+    element_op50_at(e, r);
+}
+FS98_LEFT(element_op50_abi, element_op50_left, 1, 8);
+void FS98_STDCALL element_op50_abi(uint32_t e);
+#endif
+
 /* 0x100017e0 */
-static uint32_t FS98_STDCALL element_op17e0(uint32_t e)
+static uint32_t element_op17e0(uint32_t e, uint32_t *r)
 {
     if (e == 0)
         return 0;
+    if (r) {
+        r[LEFT_EAX] = e;
+        r[LEFT_ECX] = EL_TYPE(e);
+    }
     switch (EL_TYPE(e)) {
-    case 0: return e_a070(e);
-    case 1: return e_acf0(e);
-    case 2: return e_b580(e);
-    case 3: return e_bae0(e);
-    case 4: return e_bff0(e);
-    case 5: return e_c5f0(e);
-    case 6: return e_d1d0(e);
+    case 0: return e_a070(e, r);
+    case 1: return e_acf0(e, r);
+    case 2: return e_b580(e, r);
+    case 3: return e_bae0(e, r);
+    case 4: return e_bff0(e, r);
+    case 5: return e_c5f0(e, r);
+    case 6: return e_d1d0(e, r);
     case 7: return e_9f20(e);
     }
     return e;
 }
 
 /* 0x10001860 -- Linkage +0x58 */
-static uint32_t FS98_STDCALL element_op58(uint32_t e)
+static uint32_t element_op58_at(uint32_t e, uint32_t *r)
 {
+    if (r) {
+        r[LEFT_EAX] = e;
+        r[LEFT_ECX] = EL_TYPE(e);
+    }
     switch (EL_TYPE(e)) {
-    case 0: return e_a110(e);
-    case 1: return e_adb0(e);
-    case 2: return e_b630(e);
-    case 3: return e_bb90(e);
-    case 4: return e_c0a0(e);
-    case 5: return e_c6a0(e);
-    case 6: return e_d280(e);
+    case 0: return e_a110(e, r);
+    case 1: return e_adb0(e, r);
+    case 2: return e_b630(e, r);
+    case 3: return e_bb90(e, r);
+    case 4: return e_c0a0(e, r);
+    case 5: return e_c6a0(e, r);
+    case 6: return e_d280(e, r);
     case 7: return e_9f20(e);
     }
     return e;
 }
+
+static __attribute__((unused)) uint32_t FS98_STDCALL element_op58(uint32_t e)
+{
+    return element_op58_at(e, NULL);
+}
+
+#if defined(FS98_RETAIL_ABI)
+static __attribute__((used)) void FS98_STDCALL element_op58_left(uint32_t e, uint32_t *r)
+{
+    element_op58_at(e, r);
+}
+FS98_LEFT(element_op58_abi, element_op58_left, 1, 8);
+void FS98_STDCALL element_op58_abi(uint32_t e);
+#endif
 
 /* 0x100018e0 -- Linkage +0x5c: by type alone */
 static uint32_t FS98_STDCALL element_op5c(uint32_t type)
@@ -569,42 +783,76 @@ static uint32_t FS98_STDCALL element_op5c(uint32_t type)
 }
 
 /* 0x10001970 -- Linkage +0x60: a tree's failures, parents set on the way */
-static uint32_t FS98_STDCALL tree_failures(uint32_t e)
+/* A null element keeps all; else the last element walked leaves ecx and edx, and eax is 0 after a child array, empty or not. */
+static void tree_failures_at(uint32_t e, uint32_t *r)
 {
     uint32_t c;
 
     if (e == 0)
-        return 0;
-    element_failures(e);
+        return;
+    element_failures_at(e, r);
     c = EL_CHILDREN(e);
     if (c == 0)
-        return 0;
+        return;
     while (M32(c) != 0) {
-        tree_failures(M32(c));
+        tree_failures_at(M32(c), r);
         R32(M32(c), 0x24) = e;
         c += 4;
     }
+    if (r)
+        r[LEFT_EAX] = 0;
+}
+
+static __attribute__((unused)) uint32_t FS98_STDCALL tree_failures(uint32_t e)
+{
+    tree_failures_at(e, NULL);
     return 0;
 }
+
+#if defined(FS98_RETAIL_ABI)
+static __attribute__((used)) void FS98_STDCALL tree_failures_left(uint32_t e, uint32_t *r)
+{
+    tree_failures_at(e, r);
+}
+FS98_LEFT(tree_failures_abi, tree_failures_left, 1, 8);
+void FS98_STDCALL tree_failures_abi(uint32_t e);
+#endif
 
 /* 0x100019b0 -- Linkage +0x64: install a tree */
-static uint32_t FS98_STDCALL tree_install(uint32_t e, uint32_t a)
+/* As tree_failures_at, with the install routine's leftovers for the element's own. */
+static void tree_install_at(uint32_t e, uint32_t a, uint32_t *r)
 {
     uint32_t c;
 
     if (e == 0)
-        return 0;
-    element_install(e, a);
+        return;
+    element_install_at(e, a, r);
     c = EL_CHILDREN(e);
     if (c == 0)
-        return 0;
+        return;
     while (M32(c) != 0) {
-        tree_install(M32(c), a);
+        tree_install_at(M32(c), a, r);
         R32(M32(c), 0x24) = e;
         c += 4;
     }
+    if (r)
+        r[LEFT_EAX] = 0;
+}
+
+static __attribute__((unused)) uint32_t FS98_STDCALL tree_install(uint32_t e, uint32_t a)
+{
+    tree_install_at(e, a, NULL);
     return 0;
 }
+
+#if defined(FS98_RETAIL_ABI)
+static __attribute__((used)) void FS98_STDCALL tree_install_left(uint32_t e, uint32_t a, uint32_t *r)
+{
+    tree_install_at(e, a, r);
+}
+FS98_LEFT(tree_install_abi, tree_install_left, 2, 12);
+void FS98_STDCALL tree_install_abi(uint32_t e, uint32_t a);
+#endif
 
 /* 0x100019f0 */
 static uint32_t FS98_STDCALL tree_unmark(uint32_t e)
@@ -633,102 +881,198 @@ static uint32_t FS98_STDCALL tree_unmark_entry(uint32_t e)
 }
 
 /* 0x10001a50 -- Linkage +0x6c */
-static uint32_t FS98_STDCALL tree_op48(uint32_t e)
+/* As tree_install_at. */
+static void tree_op48_at(uint32_t e, uint32_t *r)
 {
     uint32_t c;
 
     if (e == 0)
-        return 0;
-    element_op48(e);
+        return;
+    element_op48_at(e, r);
     c = EL_CHILDREN(e);
     if (c == 0)
-        return 0;
+        return;
     while (M32(c) != 0) {
-        tree_op48(M32(c));
+        tree_op48_at(M32(c), r);
         c += 4;
     }
+    if (r)
+        r[LEFT_EAX] = 0;
+}
+
+static __attribute__((unused)) uint32_t FS98_STDCALL tree_op48(uint32_t e)
+{
+    tree_op48_at(e, NULL);
     return 0;
 }
+
+#if defined(FS98_RETAIL_ABI)
+static __attribute__((used)) void FS98_STDCALL tree_op48_left(uint32_t e, uint32_t *r)
+{
+    tree_op48_at(e, r);
+}
+FS98_LEFT(tree_op48_abi, tree_op48_left, 1, 8);
+void FS98_STDCALL tree_op48_abi(uint32_t e);
+#endif
 
 /* 0x10001a80 -- Linkage +0x70 */
-static uint32_t FS98_STDCALL tree_op4c(uint32_t e, uint32_t a)
+/* As tree_install_at. */
+static void tree_op4c_at(uint32_t e, uint32_t a, uint32_t *r)
 {
     uint32_t c;
 
     if (e == 0)
-        return 0;
-    element_op4c(e, a);
+        return;
+    element_op4c_at(e, a, r);
     c = EL_CHILDREN(e);
     if (c == 0)
-        return 0;
+        return;
     while (M32(c) != 0) {
-        tree_op4c(M32(c), a);
+        tree_op4c_at(M32(c), a, r);
         c += 4;
     }
+    if (r)
+        r[LEFT_EAX] = 0;
+}
+
+static __attribute__((unused)) uint32_t FS98_STDCALL tree_op4c(uint32_t e, uint32_t a)
+{
+    tree_op4c_at(e, a, NULL);
     return 0;
 }
+
+#if defined(FS98_RETAIL_ABI)
+static __attribute__((used)) void FS98_STDCALL tree_op4c_left(uint32_t e, uint32_t a, uint32_t *r)
+{
+    tree_op4c_at(e, a, r);
+}
+FS98_LEFT(tree_op4c_abi, tree_op4c_left, 2, 12);
+void FS98_STDCALL tree_op4c_abi(uint32_t e, uint32_t a);
+#endif
 
 /* 0x10001ac0 -- Linkage +0x74: a failed element (3) is not drawn, a
  * blanked one (4) hides its children too */
-static uint32_t FS98_STDCALL tree_op50(uint32_t e)
+/* A null element keeps all.  State 3 is not drawn and leaves 3 in eax; state 4 hides the children; a child array, empty or
+ * not, leaves eax 0. */
+static void tree_op50_at(uint32_t e, uint32_t *r)
 {
     uint32_t c, k;
 
     if (e == 0)
-        return 0;
-    k = failure_state(R32(e, 0x2c));
+        return;
+    k = failure_state_at(R32(e, 0x2c), r);
+    if (r)
+        r[LEFT_EAX] = k;
     if (k != 3)
-        element_op50(e);
+        element_op50_at(e, r);
     if (k == 4)
-        return k;
+        return;
     c = EL_CHILDREN(e);
     if (c == 0)
-        return 0;
+        return;
     while (M32(c) != 0) {
-        tree_op50(M32(c));
+        tree_op50_at(M32(c), r);
         c += 4;
     }
+    if (r)
+        r[LEFT_EAX] = 0;
+}
+
+static __attribute__((unused)) uint32_t FS98_STDCALL tree_op50(uint32_t e)
+{
+    tree_op50_at(e, NULL);
     return 0;
 }
 
+#if defined(FS98_RETAIL_ABI)
+static __attribute__((used)) void FS98_STDCALL tree_op50_left(uint32_t e, uint32_t *r)
+{
+    tree_op50_at(e, r);
+}
+FS98_LEFT(tree_op50_abi, tree_op50_left, 1, 8);
+void FS98_STDCALL tree_op50_abi(uint32_t e);
+#endif
+
 /* 0x10001b10 -- Linkage +0x78 (and +0x54 through 0x10001b50): children
  * first */
-static uint32_t FS98_STDCALL tree_op17e0(uint32_t e)
+/* A null element keeps all; else the element's own routine, which runs last, leaves them. */
+static void tree_op17e0_at(uint32_t e, uint32_t *r)
 {
     uint32_t c;
 
     if (e == 0)
-        return 0;
+        return;
     c = EL_CHILDREN(e);
     if (c != 0)
         while (M32(c) != 0) {
-            tree_op17e0(M32(c));
+            tree_op17e0_at(M32(c), r);
             c += 4;
         }
-    return element_op17e0(e);
+    element_op17e0(e, r);
 }
 
-/* 0x10001b50 -- Linkage +0x54 */
-static uint32_t FS98_STDCALL tree_op17e0_entry(uint32_t e)
+static uint32_t FS98_STDCALL tree_op17e0(uint32_t e)
+{
+    tree_op17e0_at(e, NULL);
+    return 0;
+}
+
+#if defined(FS98_RETAIL_ABI)
+static __attribute__((used)) void FS98_STDCALL tree_op17e0_left(uint32_t e, uint32_t *r)
+{
+    tree_op17e0_at(e, r);
+}
+FS98_LEFT(tree_op17e0_abi, tree_op17e0_left, 1, 8);
+void FS98_STDCALL tree_op17e0_abi(uint32_t e);
+#endif
+
+/* 0x10001b50 -- Linkage +0x54: +0x78 with eax loaded with the element first, so a null one leaves 0 */
+static __attribute__((unused)) uint32_t FS98_STDCALL tree_op17e0_entry(uint32_t e)
 {
     return tree_op17e0(e);
 }
 
+#if defined(FS98_RETAIL_ABI)
+static __attribute__((used)) void FS98_STDCALL tree_op17e0_entry_left(uint32_t e, uint32_t *r)
+{
+    r[LEFT_EAX] = e;
+    tree_op17e0_at(e, r);
+}
+FS98_LEFT(tree_op17e0_entry_abi, tree_op17e0_entry_left, 1, 8);
+void FS98_STDCALL tree_op17e0_entry_abi(uint32_t e);
+#endif
+
 /* 0x10001b60 -- Linkage +0x7c: children first */
-static uint32_t FS98_STDCALL tree_op58(uint32_t e)
+/* As tree_op17e0_at. */
+static void tree_op58_at(uint32_t e, uint32_t *r)
 {
     uint32_t c;
 
     if (e == 0)
-        return 0;
+        return;
     c = EL_CHILDREN(e);
     if (c != 0)
         while (M32(c) != 0) {
-            tree_op58(M32(c));
+            tree_op58_at(M32(c), r);
             c += 4;
         }
-    return element_op58(e);
+    element_op58_at(e, r);
 }
+
+static __attribute__((unused)) uint32_t FS98_STDCALL tree_op58(uint32_t e)
+{
+    tree_op58_at(e, NULL);
+    return 0;
+}
+
+#if defined(FS98_RETAIL_ABI)
+static __attribute__((used)) void FS98_STDCALL tree_op58_left(uint32_t e, uint32_t *r)
+{
+    tree_op58_at(e, r);
+}
+FS98_LEFT(tree_op58_abi, tree_op58_left, 1, 8);
+void FS98_STDCALL tree_op58_abi(uint32_t e);
+#endif
 
 /* 0x10001ba0 -- Linkage +0x80: a gauge's mouse rectangles scaled by its
  * header's +0x34/+0x38 and placed at `pt` */
@@ -881,7 +1225,7 @@ static uint32_t FS98_STDCALL panel_rebuild(uint32_t e, uint32_t ctx)
         return 0;
     h_free(w + 0x10);
     R32(w, 0x10) = 0;
-    surfaces_free(e + 8);
+    surfaces_free(e + 8, NULL);
     r = D32(0x1002503c);
     if (r != 0) {
         R32(w, 0x68) = R32(r, 8) - R32(r, 0);
@@ -1474,7 +1818,7 @@ static uint32_t FS98_STDCALL panel_free(uint32_t e, uint32_t c)
         h_free(w + 0x10);
         WN(0x7c, f1)(fs98_handle(&w));
     }
-    surfaces_free(e + 8);
+    surfaces_free(e + 8, NULL);
     panel_children_reset(e, 0);
     h_list_remove(PANEL_LIST, e);
     return 0;
@@ -2892,14 +3236,19 @@ static uint32_t FS98_STDCALL surface_over(uint32_t out, int32_t w, int32_t h, in
 }
 
 /* 0x100073e0 -- free a surface_over record (not its bits) */
-static uint32_t FS98_STDCALL surface_over_free(uint32_t rec)
+static uint32_t surface_over_free_at(uint32_t rec, uint32_t *r)
 {
     if (rec == 0)
         return 0xffffffff;
     if (R32(rec, 0x10) != 0)
         h_free(rec + 0x10);
-    h_free(&rec);
+    LEFT_CALL(r, HC(0x214, f1), 1, fs98_handle(&rec));
     return 0;
+}
+
+static __attribute__((unused)) uint32_t FS98_STDCALL surface_over_free(uint32_t rec)
+{
+    return surface_over_free_at(rec, NULL);
 }
 
 /* ---- the gauge variables' functions, named in the table at 0x10000610 -------------
@@ -3433,7 +3782,7 @@ static uint32_t FS98_STDCALL named_add(uint32_t ptr, uint32_t type, uint32_t nam
  * retail: the test for a GLOBAL entry (which would take one more
  * indirection) compares the entry's link with GLOBAL's address, which the
  * table never holds. */
-static uint32_t FS98_STDCALL var_init(uint32_t v)
+static uint32_t var_init_at(uint32_t v, uint32_t *r)
 {
     uint32_t id, p;
 
@@ -3443,50 +3792,110 @@ static uint32_t FS98_STDCALL var_init(uint32_t v)
     if (id == 0) {
         R32(v, 4) = 0;
         R32(v, 8) = 0;
+        if (r)
+            r[LEFT_ECX] = 0;
         return 0;
     }
     if (VT(id, 0xc) != 0)
-        return CALL(DA(0x1000f608 + 16 * id), 0xc, f2)(v, 0);
+        return LEFT_CALL(r, CALL(DA(0x1000f608 + 16 * id), 0xc, f2), 2, v, 0);
     p = M32(VT(id, 0));
     if (p == 0) {
         R32(v, 4) = 0;
         R32(v, 8) = 0;
+        if (r) {
+            r[LEFT_ECX] = id * 16;
+            r[LEFT_EDX] = 0;
+        }
         return 0;
     }
     R32(v, 4) = p + VT(id, 4);
     if (VT(id, 0) == GLOBAL)
         R32(v, 4) = M32(p + VT(id, 4));
     R32(v, 8) = VT(id, 8);
+    if (r) {
+        r[LEFT_ECX] = R32(v, 8);
+        r[LEFT_EDX] = R32(v, 4);
+    }
     return VT(id, 8);
 }
 
+static uint32_t FS98_STDCALL var_init(uint32_t v)
+{
+    return var_init_at(v, NULL);
+}
+
 /* 0x10008920 -- Linkage +0x9c: a variable by name from the list */
-static uint32_t FS98_STDCALL named_find(uint32_t v, uint32_t name)
+/* With no record everything is kept; a miss leaves what the last compare left. */
+static void named_find_at(uint32_t v, uint32_t name, uint32_t *r)
 {
     uint32_t rec;
 
     R32(v, 4) = 0;
     R32(v, 8) = 0;
     for (rec = D32(0x10010e88); rec != 0; rec = R32(rec, 0xc))
-        if (h_strcmp(name, R32(rec, 0)) == 0) {
+        if (LEFT_CALL(r, HC(0x2bc, f2), 2, fs98_handle(name), R32(rec, 0)) == 0) {
             R32(v, 4) = R32(rec, 4);
             R32(v, 8) = R32(rec, 8);
-            return 0;
+            if (r) {
+                r[LEFT_EDX] = R32(rec, 4);
+                r[LEFT_EAX] = R32(rec, 8);
+            }
+            return;
         }
+}
+
+static __attribute__((unused)) uint32_t FS98_STDCALL named_find(uint32_t v, uint32_t name)
+{
+    named_find_at(v, name, NULL);
     return 0;
 }
 
+#if defined(FS98_RETAIL_ABI)
+static __attribute__((used)) void FS98_STDCALL named_find_left(uint32_t v, uint32_t name, uint32_t *r)
+{
+    named_find_at(v, name, r);
+}
+FS98_LEFT(named_find_abi, named_find_left, 2, 12);
+void FS98_STDCALL named_find_abi(uint32_t v, uint32_t name);
+#endif
+
 /* 0x10008980 -- Linkage +0xa0: a gauge's variable's value, by its function
  * or as its type reads its pointer */
-static uint32_t FS98_STDCALL var_lookup(uint32_t v)
+/* What the built-in readers of 10008980 leave, by type: the pointer, or what was read. */
+static void value_left(uint32_t v, uint32_t p, uint32_t *r)
+{
+    uint32_t c = p, d = 0;
+
+    switch (R32(v, 8)) {
+    case 0x02: case 0x04: case 0x05: d = M8(p); break;
+    case 0x03: c = (uint32_t)(int8_t)M8(p); break;
+    case 0x09: case 0x0b: c = (uint32_t)(int16_t)M16(p); break;
+    case 0x07: case 0x08: case 0x0a: case 0x0c: case 0x0d: case 0x0e: case 0x0f: case 0x10: d = M16(p); break;
+    case 0x1c: case 0x1d: d = M16(p + 2); break;
+    case 0x12: case 0x13: case 0x15: case 0x18: case 0x19: case 0x24: c = M32(p); break;
+    case 0x17: case 0x23: case 0x26: d = M32(p); break;
+    case 0x1a: case 0x1b: c = M32(p + 4); break;
+    case 0x21: c = M32(p + 4); d = M32(p); break;
+    }
+    r[LEFT_EAX] = v;
+    r[LEFT_ECX] = c;
+    r[LEFT_EDX] = d;
+}
+
+static uint32_t var_lookup_at(uint32_t v, uint32_t *r)
 {
     uint32_t p, id = R32(v, 0);
 
     if (VT(id, 0xc) != 0)
-        return CALL(DA(0x1000f608 + 16 * id), 0xc, f2)(v, 1);
+        return LEFT_CALL(r, CALL(DA(0x1000f608 + 16 * id), 0xc, f2), 2, v, 1);
     p = R32(v, 4);
-    if (p == 0)
-        return var_init(v);
+    if (p == 0) {
+        if (r)
+            r[LEFT_EDX] = 0;
+        return var_init_at(v, r);
+    }
+    if (r)
+        value_left(v, p, r);
     switch (R32(v, 8)) {
     case 0x01: R32(v, 0xc) = 0; R32(v, 0x10) = M8(p) != 0 ? 0x3ff00000 : 0; break;
     case 0x02: VAL(v) = (double)FI(M8(p)); break;
@@ -3514,6 +3923,11 @@ static uint32_t FS98_STDCALL var_lookup(uint32_t v)
     case 0x25: R32(v, 0xc) = p; break;
     }
     return 0;
+}
+
+static uint32_t FS98_STDCALL var_lookup(uint32_t v)
+{
+    return var_lookup_at(v, NULL);
 }
 
 /* 0x10008ce0 -- Linkage +0xa4: unpublish a named variable.  The records
@@ -3618,6 +4032,24 @@ static uint32_t failure_state(uint32_t list)
     }
 }
 
+/* failure_state, keeping retail's ecx (.text+0x9090): the record it stopped at or the end of the list; the list if that
+ * has no record.  It does not write edx. */
+static uint32_t failure_state_at(uint32_t list, uint32_t *r)
+{
+    if (r) {
+        uint32_t p = list;
+
+        if (list != 0 && R32(list, 8) != 0)
+            do {
+                if (M8(R32(p, 8)) == 2 || M8(R32(p, 8)) == 1)
+                    break;
+                p += 0xc;
+            } while (R32(p, 8) != 0);
+        r[LEFT_ECX] = p;
+    }
+    return failure_state(list);
+}
+
 /* 0x100090d0 -- strip a string's leading blanks and tabs in place and its
  * trailing blanks, tabs and commas.  An empty result reads one byte before
  * the string, as retail does, and strips from there if that is blank. */
@@ -3684,7 +4116,8 @@ static uint32_t token(uint32_t src, uint32_t dst, uint32_t delim)
  * an {x, y} moved and scaled to match.  A bitmap that is not 8 or 24 bits,
  * or that fails, gets a blank surface of the size. */
 static uint32_t resource_bitmap(uint32_t hmod, uint32_t id, uint32_t out, uint32_t g,
-                                uint32_t a5, uint32_t pt, uint32_t a7, uint32_t scaled)
+                                uint32_t a5, uint32_t pt, uint32_t a7, uint32_t scaled,
+                                uint32_t *r)
 {
     uint32_t type = R32(R32(g, 0x3c), 0x80);
     uint32_t info, wide = 0, high = g;    /* retail reuses arg 4's slot for the height */
@@ -3738,19 +4171,21 @@ static uint32_t resource_bitmap(uint32_t hmod, uint32_t id, uint32_t out, uint32
         R32(out, 0) = R32(out, 4);
         return R32(out, 4);
     }
-    return h_surface_new(out, wide, high, type);
+    return LEFT_CALL(r, HC(0x1b4, f4), 4, fs98_handle(out), wide, high, type);
 }
 
 /* 0x10009400 -- free a surface group {a, b, c, d}: b is a itself when only
  * one was made */
-static uint32_t surfaces_free(uint32_t p)
+static uint32_t surfaces_free(uint32_t p, uint32_t *r)
 {
-    h_surface_free(R32(p, 0));
+    LEFT_CALL(r, HC(0x1b8, f1), 1, R32(p, 0));
     if (R32(p, 4) != R32(p, 0))
-        h_surface_free(R32(p, 4));
-    h_surface_free(R32(p, 8));
-    h_surface_free(R32(p, 0xc));
+        LEFT_CALL(r, HC(0x1b8, f1), 1, R32(p, 4));
+    LEFT_CALL(r, HC(0x1b8, f1), 1, R32(p, 8));
+    LEFT_CALL(r, HC(0x1b8, f1), 1, R32(p, 0xc));
     R32(p, 0) = R32(p, 4) = R32(p, 8) = R32(p, 0xc) = 0;
+    if (r)
+        r[LEFT_EAX] = 0;
     return 0;
 }
 
@@ -4061,24 +4496,31 @@ typedef double (FS98_STDCALL *pn_fd2)(double);
 /* ---- type 0: a still bitmap ---- */
 
 /* 0x10009e70 -- op 40: load the bitmap (2: also its background's surface) */
-static uint32_t FS98_STDCALL e_9e70(uint32_t e, uint32_t hmod)
+static uint32_t e_9e70(uint32_t e, uint32_t hmod, uint32_t *r)
 {
     uint32_t keep = 0, img;
 
-    if (R32(e, 0x24) != 0)
+    if (R32(e, 0x24) != 0) {
+        if (r) {
+            r[LEFT_EAX] = R32(e, 0x24);
+            r[LEFT_EDX] = 0;
+        }
         return 0;
+    }
     dirty_set(R32(e, 0x34));
     failures_reset(R32(e, 0x2c));
     if (!(R32(e, 0x30) & 0x10) && (R32(e, 0x30) & 1) && R32(e, 0x24) == 0)
         keep = R32(R32(R32(e, 0x20), 0x40), 0xc);
-    resource_bitmap(hmod, R32(e, 4), e + 0x3c, R32(e, 0x20), keep, e + 8, R32(e, 0x30), 1);
+    resource_bitmap(hmod, R32(e, 4), e + 0x3c, R32(e, 0x20), keep, e + 8, R32(e, 0x30), 1, r);
     if (R32(e, 0x30) & 2) {
         img = R32(e, 0x3c);
-        h_surface_new(e + 0x4c, R32(img, 4), R32(img, 8), R32(img, 0));
+        LEFT_CALL(r, HC(0x1b4, f4), 4, fs98_handle(e + 0x4c), R32(img, 4), R32(img, 8), R32(img, 0));
     } else {
         R32(e, 0x4c) = 0;
     }
     R32(e, 0x30) &= 0x7fffffff;
+    if (r)
+        r[LEFT_EAX] = R32(e, 0x30);
     return 0;
 }
 
@@ -4090,33 +4532,46 @@ static uint32_t FS98_STDCALL e_9f20(uint32_t e)
 }
 
 /* 0x10009f30 -- op 4c: the bitmap converted for the window's surface type */
-static uint32_t FS98_STDCALL e_9f30(uint32_t e, uint32_t a)
+static uint32_t e_9f30(uint32_t e, uint32_t a, uint32_t *r)
 {
     (void)a;
-    if (failure_state(R32(e, 0x2c)) == 4) {
+    if (failure_state_at(R32(e, 0x2c), r) == 4) {
         mask_make(e + 0x3c);
         R32(e, 0x30) &= 0x7fffffff;
+        if (r)
+            r[LEFT_EAX] = 0;
         return 0;
     }
     surface_convert(R32(R32(e, 0x20), 0x40), e + 0x3c, e + 8, R32(e, 0x30));
     R32(e, 0x30) &= 0x7fffffff;
+    if (r)
+        r[LEFT_EAX] = R32(e, 0x30);
     return 0;
 }
 
 /* 0x10009f80 -- op 50: draw it (saving what it covers first, for flag 2);
  * an element that is off, and drawn, is taken down instead */
-static uint32_t FS98_STDCALL e_9f80(uint32_t e)
+static uint32_t e_9f80(uint32_t e, uint32_t *r)
 {
     uint32_t f = R32(e, 0x30), img, win;
 
     if (f & 0x40000000) {
         if (f & 0x80000000)
-            tree_op17e0(e);
+            tree_op17e0_at(e, r);
+        else if (r) {
+            r[LEFT_EAX] = f;
+            r[LEFT_ECX] = 0;
+        }
         return 0;
     }
-    if (R32(e, 0x40) == 0 || (f & 0x80000000))
+    if (R32(e, 0x40) == 0 || (f & 0x80000000)) {
+        if (r) {
+            r[LEFT_EAX] = f;
+            r[LEFT_ECX] = R32(e, 0x40);
+        }
         return 0;
-    tree_op17e0(e);
+    }
+    tree_op17e0_at(e, r);
     win = R32(R32(e, 0x20), 0x3c);
     if (R32(e, 0x30) & 2)
         blit(R32(e, 0x4c), win + 0x80, DA(0x10010e60), e + 8, R32(e, 0x4c) + 4,
@@ -4127,17 +4582,18 @@ static uint32_t FS98_STDCALL e_9f80(uint32_t e)
     D32(0x10025578) = R32(img, 4) + R32(e, 8);
     D32(0x10025574) = R32(e, 0xc);
     D32(0x1002557c) = R32(img, 8) + R32(e, 0xc);
-    h_window_invalidate(R32(R32(e, 0x20), 0x3c), DA(0x10025570));
+    LEFT_CALL(r, HC(0x088, f2), 2, R32(R32(e, 0x20), 0x3c), DA(0x10025570));
     R32(e, 0x30) |= 0x80000000;
     return 0;
 }
 
 /* 0x1000a070 -- op 17e0: take it down, putting back what it covered */
-static uint32_t FS98_STDCALL e_a070(uint32_t e)
+static uint32_t e_a070(uint32_t e, uint32_t *r)
 {
     uint32_t f = R32(e, 0x30), keep;
 
     R32(e, 0x30) = f & 0x7fffffff;
+    hide_left(f, r);
     if ((f & 0x80000000) && (R32(e, 0x30) & 2) && R32(e, 0x4c) != 0) {
         keep = R32(e, 0x4c);
         blit(R32(R32(e, 0x20), 0x3c) + 0x80, keep, e + 8, DA(0x10010e60), keep + 4,
@@ -4146,17 +4602,19 @@ static uint32_t FS98_STDCALL e_a070(uint32_t e)
         D32(0x10025578) = R32(R32(e, 0x4c), 4) + R32(e, 8);
         D32(0x10025574) = R32(e, 0xc);
         D32(0x1002557c) = R32(R32(e, 0x4c), 8) + R32(e, 0xc);
-        h_window_invalidate(R32(R32(e, 0x20), 0x3c), DA(0x10025570));
+        LEFT_CALL(r, HC(0x088, f2), 2, R32(R32(e, 0x20), 0x3c), DA(0x10025570));
     }
     return 0;
 }
 
 /* 0x1000a110 -- op 58: free its surfaces */
-static uint32_t FS98_STDCALL e_a110(uint32_t e)
+static uint32_t e_a110(uint32_t e, uint32_t *r)
 {
-    surfaces_free(e + 0x3c);
+    surfaces_free(e + 0x3c, r);
+    if (R32(e, 0x4c) == 0 && r)
+        r[LEFT_EAX] = 0;
     if (R32(e, 0x4c) != 0)
-        h_surface_free(R32(e, 0x4c));
+        LEFT_CALL(r, HC(0x1b8, f1), 1, R32(e, 0x4c));
     return 0;
 }
 
@@ -4181,14 +4639,14 @@ static uint32_t e_a140(void)
  * what it covers. */
 
 /* 0x1000a170 -- op 40 */
-static uint32_t FS98_STDCALL e_a170(uint32_t e, uint32_t hmod)
+static uint32_t e_a170(uint32_t e, uint32_t hmod, uint32_t *r)
 {
     uint32_t img, g, tbl, i, off, n, mem;
     int32_t a, b, c, d;
     float sx, sy;
     dirty_set(R32(e, 0x34));
     failures_reset(R32(e, 0x2c));
-    resource_bitmap(hmod, R32(e, 4), e + 0xbc, R32(e, 0x20), 0, 0, R32(e, 0x30), 0);
+    resource_bitmap(hmod, R32(e, 4), e + 0xbc, R32(e, 0x20), 0, 0, R32(e, 0x30), 0, NULL);
     g = R32(e, 0x20);
     sx = RF(g, 0x34);
     sy = RF(g, 0x38);
@@ -4260,9 +4718,15 @@ static uint32_t FS98_STDCALL e_a170(uint32_t e, uint32_t hmod)
                 RDB(mem, 0x10) = (double)((long double)RDB(mem, 0x10) - PN_RD(0x1000e188));
         }
     }
-    e_a470(e);
+    if (r)                                   /* edx going in: the needle loop leaves its table, else [0x1c] */
+        r[LEFT_EDX] = R32(e, 0x70) != 0 && (int32_t)R32(e, 0x74) > 0 ? R32(e, 0x70) : R32(e, 0x1c);
+    e_a470(e, r);
     R32(e, 0x8c) = R32(e, 0x84);
     R32(e, 0x90) = R32(e, 0x88);
+    if (r) {
+        r[LEFT_EAX] = R32(e, 0x84);
+        r[LEFT_ECX] = R32(e, 0x88);
+    }
     return 0;
 }
 
@@ -4270,30 +4734,40 @@ static uint32_t FS98_STDCALL e_a170(uint32_t e, uint32_t hmod)
  * variable, the function at +0x58 over it, the one at +0x5c over that, the
  * table's interpolation (either direction), the one at +0x60, then the
  * function at +0x64 or the rate limit at +0x78 */
-static uint32_t FS98_STDCALL e_a470(uint32_t e)
+static uint32_t e_a470(uint32_t e, uint32_t *r)
 {
-    uint32_t k = failure_state(R32(e, 0x2c)), tbl, n, i;
+    uint32_t k = failure_state_at(R32(e, 0x2c), r), tbl, n, i;
     uint32_t fn;
     long double v, t, p;
     int32_t lim, q;
 
+    if (r)
+        r[LEFT_EAX] = k;
     if (k == 4 || k == 1)
         return 0;
     if (k == 2) {
         R32(e, 0x48) = 0;
         R32(e, 0x4c) = 0;
     } else {
-        var_lookup(e + 0x3c);
+        var_lookup_at(e + 0x3c, r);
     }
     fn = R32(e, 0x58);
+    if (r)
+        r[LEFT_EAX] = fn;
     if (fn != 0)
-        RDB(e, 0x48) = ((pn_fd1)(uintptr_t)fn)(e + 0x3c);
+        RDB(e, 0x48) = LEFT_CALLD(with(r, LEFT_EDX, e + 0x3c), fn, 1, e + 0x3c);
     fn = R32(e, 0x5c);
+    if (r)
+        r[LEFT_EAX] = fn;
     if (fn != 0) {
-        RDB(e, 0x7c) = ((pn_fd2)(uintptr_t)fn)(RDB(e, 0x48));
+        RDB(e, 0x7c) = LEFT_CALLD(with(with(r, LEFT_EAX, R32(e, 0x4c)), LEFT_ECX, R32(e, 0x48)), fn, 2, RDB(e, 0x48));
     } else {
         R32(e, 0x7c) = R32(e, 0x48);
         R32(e, 0x80) = R32(e, 0x4c);
+        if (r) {
+            r[LEFT_EDX] = R32(e, 0x48);
+            r[LEFT_EAX] = R32(e, 0x4c);
+        }
     }
     tbl = R32(e, 0x70);
     if (tbl != 0) {
@@ -4315,6 +4789,8 @@ static uint32_t FS98_STDCALL e_a470(uint32_t e)
                     break;
                 }
             }
+            if (r && (int32_t)R32(e, 0x74) > 1)
+                r[LEFT_EDX] = tbl + 0x18 * i;
         } else {
             int32_t c = (int32_t)R32(e, 0x74) - 2;
 
@@ -4332,21 +4808,31 @@ static uint32_t FS98_STDCALL e_a470(uint32_t e)
                     break;
                 }
             }
+            if (r && (int32_t)R32(e, 0x74) >= 2)
+                r[LEFT_EDX] = tbl + 8 + 0x18 * (uint32_t)c;
         }
 #undef TV
 #undef TA
     }
     fn = R32(e, 0x60);
+    if (r)
+        r[LEFT_EAX] = fn;
     if (fn != 0) {
-        RDB(e, 0x84) = ((pn_fd2)(uintptr_t)fn)(RDB(e, 0x7c));
+        RDB(e, 0x84) = LEFT_CALLD(with_double(r, RDB(e, 0x7c)), fn, 2, RDB(e, 0x7c));
     } else {
         R32(e, 0x84) = R32(e, 0x7c);
         R32(e, 0x88) = R32(e, 0x80);
+        if (r) {
+            r[LEFT_EAX] = R32(e, 0x7c);
+            r[LEFT_ECX] = R32(e, 0x80);
+        }
     }
     lim = (int32_t)R32(e, 0x78);
     if (lim > 0 && (R32(e, 0x30) & 0x80000000)) {
         v = (long double)RDB(e, 0x8c) - (long double)RDB(e, 0x84);
         q = (int32_t)FTOL(v);
+        if (r)
+            r[LEFT_EDX] = q < 0 ? 0xffffffffu : 0;
         q = q < 0 ? -q : q;
         if (q > lim) {
             if (v < PN_RD(0x1000e180))
@@ -4356,34 +4842,46 @@ static uint32_t FS98_STDCALL e_a470(uint32_t e)
         } else {
             R32(e, 0x8c) = R32(e, 0x84);
             R32(e, 0x90) = R32(e, 0x88);
+            if (r) {
+                r[LEFT_EDX] = R32(e, 0x84);
+                r[LEFT_EAX] = R32(e, 0x88);
+            }
         }
         return 0;
     }
     fn = R32(e, 0x64);
+    if (r)
+        r[LEFT_EAX] = fn;
     if (fn != 0) {
-        RDB(e, 0x8c) = ((pn_fd2)(uintptr_t)fn)(RDB(e, 0x84));
+        RDB(e, 0x8c) = LEFT_CALLD(with_double(r, RDB(e, 0x84)), fn, 2, RDB(e, 0x84));
     } else {
         R32(e, 0x8c) = R32(e, 0x84);
         R32(e, 0x90) = R32(e, 0x88);
+        if (r) {
+            r[LEFT_EAX] = R32(e, 0x84);
+            r[LEFT_ECX] = R32(e, 0x88);
+        }
     }
     return 0;
 }
 
 /* 0x1000a6f0 -- op 4c: the needle's bitmap converted, then drawn into the
  * 256-square surface and the host's handle for that re-made */
-static uint32_t FS98_STDCALL e_a6f0(uint32_t e, uint32_t a)
+static uint32_t e_a6f0(uint32_t e, uint32_t a, uint32_t *r)
 {
     uint32_t img = e + 0xbc;
 
     (void)a;
-    if (failure_state(R32(e, 0x2c)) == 4)
+    if (failure_state_at(R32(e, 0x2c), r) == 4)
         mask_make(img);
     else
         surface_convert(R32(R32(e, 0x20), 0x40), img, e + 8, R32(e, 0x30));
     HG(0xb0, f2)(R32(e, 0xd0), 1);
     blit(R32(e, 0xcc), R32(img, 0), DA(0x10010e60), DA(0x10010e60), R32(img, 0) + 4, 0);
-    R32(e, 0xd0) = HG(0xac, f2)(R32(e, 0xcc), 0);
+    R32(e, 0xd0) = LEFT_CALL(r, HG(0xac, f2), 2, R32(e, 0xcc), 0);
     R32(e, 0x30) &= 0x7fffffff;
+    if (r)
+        r[LEFT_EAX] = R32(e, 0x30);
     return 0;
 }
 
@@ -4392,7 +4890,7 @@ static uint32_t FS98_STDCALL e_a6f0(uint32_t e, uint32_t a)
  * what it covers (saved first for flag 2); the four go to HG2D as a
  * textured quad of the bitmap, the corners held inside the window (the
  * second corner's x has no lower bound, as in retail). */
-static uint32_t FS98_STDCALL e_a790(uint32_t e)
+static uint32_t e_a790(uint32_t e, uint32_t *r)
 {
     uint32_t g = R32(e, 0x20), win;
     float sx = RF(g, 0x34), sy = RF(g, 0x38);
@@ -4400,12 +4898,23 @@ static uint32_t FS98_STDCALL e_a790(uint32_t e)
     uint32_t f;
     double ang;
 
-    if (R32(e, 0xbc) == 0)
+    if (R32(e, 0xbc) == 0) {
+        if (r) {
+            r[LEFT_EAX] = 0;
+            r[LEFT_ECX] = R32(R32(e, 0x20), 0x34);
+            r[LEFT_EDX] = R32(R32(e, 0x20), 0x38);
+        }
         return 0;
+    }
     f = R32(e, 0x30);
     if (f & 0x40000000) {
         if (f & 0x80000000)
-            tree_op17e0(e);
+            tree_op17e0_at(e, r);
+        else if (r) {
+            r[LEFT_EAX] = f;
+            r[LEFT_ECX] = R32(R32(e, 0x20), 0x34);
+            r[LEFT_EDX] = R32(R32(e, 0x20), 0x38);
+        }
         return 0;
     }
     ang = RDB(e, 0x8c);
@@ -4416,8 +4925,14 @@ static uint32_t FS98_STDCALL e_a790(uint32_t e)
         rx = o[0];
         ry = o[1];
     }
-    if ((R32(e, 0x30) & 0x80000000) && (int32_t)R32(e, 0x94) == rx && (int32_t)R32(e, 0x98) == ry)
+    if ((R32(e, 0x30) & 0x80000000) && (int32_t)R32(e, 0x94) == rx && (int32_t)R32(e, 0x98) == ry) {
+        if (r) {
+            r[LEFT_EAX] = R32(e, 0x98);
+            r[LEFT_ECX] = R32(e, 0x94);
+            r[LEFT_EDX] = ry < 0 ? 0xffffffffu : 0;    /* the last _ftol, in rotate */
+        }
         return 0;
+    }
     R32(e, 0x94) = rx;
     R32(e, 0x98) = ry;
     rotate(e + 0x9c, ang, fs98_handle(p[0]));
@@ -4436,7 +4951,7 @@ static uint32_t FS98_STDCALL e_a790(uint32_t e)
         if (p[i][0] > maxx) maxx = p[i][0];
         if (p[i][1] > maxy) maxy = p[i][1];
     }
-    tree_op17e0(e);
+    tree_op17e0_at(e, r);
     win = R32(R32(e, 0x20), 0x3c);
     if (R32(e, 0x30) & 2) {
         size[0] = maxx - minx + 1;
@@ -4489,17 +5004,18 @@ static uint32_t FS98_STDCALL e_a790(uint32_t e)
     D32(0x10025570) = minx;
     D32(0x1002557c) = maxy;
     D32(0x10025574) = miny;
-    h_window_invalidate(R32(R32(e, 0x20), 0x3c), DA(0x10025570));
+    LEFT_CALL(r, HC(0x088, f2), 2, R32(R32(e, 0x20), 0x3c), DA(0x10025570));
     R32(e, 0x30) |= 0x80000000;
     return 0;
 }
 
 /* 0x1000acf0 -- op 17e0: take it down, putting back what it covered */
-static uint32_t FS98_STDCALL e_acf0(uint32_t e)
+static uint32_t e_acf0(uint32_t e, uint32_t *r)
 {
     uint32_t f = R32(e, 0x30), keep;
 
     R32(e, 0x30) = f & 0x7fffffff;
+    hide_left(f, r);
     if ((f & 0x80000000) && (R32(e, 0x30) & 2) && R32(e, 0xd4) != 0) {
         keep = R32(e, 0xd4);
         blit(R32(R32(e, 0x20), 0x3c) + 0x80, keep, e + 0xd8, DA(0x10010e60), keep + 4,
@@ -4508,19 +5024,19 @@ static uint32_t FS98_STDCALL e_acf0(uint32_t e)
         D32(0x10025578) = R32(R32(e, 0xd4), 4) + R32(e, 0xd8);
         D32(0x10025574) = R32(e, 0xdc);
         D32(0x1002557c) = R32(R32(e, 0xd4), 8) + R32(e, 0xdc);
-        h_window_invalidate(R32(R32(e, 0x20), 0x3c), DA(0x10025570));
+        LEFT_CALL(r, HC(0x088, f2), 2, R32(R32(e, 0x20), 0x3c), DA(0x10025570));
     }
     return 0;
 }
 
 /* 0x1000adb0 -- op 58 */
-static uint32_t FS98_STDCALL e_adb0(uint32_t e)
+static uint32_t e_adb0(uint32_t e, uint32_t *r)
 {
     HG(0xb0, f2)(R32(e, 0xd0), 1);
-    surfaces_free(e + 0xbc);
-    h_surface_free(R32(e, 0xcc));
+    surfaces_free(e + 0xbc, r);
+    LEFT_CALL(r, HC(0x1b8, f1), 1, R32(e, 0xcc));
     if (R32(e, 0xd4) != 0)
-        h_surface_free(R32(e, 0xd4));
+        LEFT_CALL(r, HC(0x1b8, f1), 1, R32(e, 0xd4));
     return 0;
 }
 
@@ -4547,7 +5063,7 @@ static uint32_t e_ae10(void)
 #define HGDI(x) ((void *)(uintptr_t)(x))
 
 /* 0x1000ae40 -- op 40 */
-static uint32_t FS98_STDCALL e_ae40(uint32_t e, uint32_t hmod)
+static uint32_t e_ae40(uint32_t e, uint32_t hmod, uint32_t *r)
 {
     uint32_t g = R32(e, 0x20), bits = 0, i, v, dc, font, n, win;
     float sx = RF(g, 0x34), sy = RF(g, 0x38);
@@ -4583,7 +5099,7 @@ static uint32_t FS98_STDCALL e_ae40(uint32_t e, uint32_t hmod)
         R32(e, 0xf4) = fs98_handle(SelectObject(HGDI(R32(e, 0xdc)), HGDI(R32(e, 0xf0))));
         h = (int32_t)R32(e, 0xc4);
         n = R16(e, 0x124);
-        h_alloc(1, 4 * n + 1, e + 0xb8, 0);
+        LEFT_CALL(r, HC(0x20c, f4), 4, 1, 4 * n + 1, fs98_handle(e + 0xb8), 0);
         if (R32(e, 0xb8) == 0)
             return 0;
         i = 0;
@@ -4625,9 +5141,15 @@ static uint32_t FS98_STDCALL e_ae40(uint32_t e, uint32_t hmod)
     surface_over(e + 0xc8, R32(e, 0xc0), R32(e, 0xc4), R32(win, 0x80), fs98_handle(&bits));
     if (R32(e, 0x30) & 2) {
         i = R32(e, 0xc8);
-        h_surface_new(e + 0xcc, R32(i, 4), R32(i, 8), R32(i, 0));
+        LEFT_CALL(r, HC(0x1b4, f4), 4, fs98_handle(e + 0xcc), R32(i, 4), R32(i, 8), R32(i, 0));
     } else {
         R32(e, 0xcc) = 0;
+        if (r) {
+            i = R32(e, 0xc8);             /* 10007300's last row pointer */
+            r[LEFT_EAX] = 0;
+            r[LEFT_ECX] = e + 0xc8;
+            r[LEFT_EDX] = R32(i, 0x18) + ((int32_t)R32(i, 8) > 0 ? R32(i, 8) * R32(i, 0xc) : 0);
+        }
     }
     R32(e, 0x30) &= 0x7fffffff;
     return 0;
@@ -4635,10 +5157,12 @@ static uint32_t FS98_STDCALL e_ae40(uint32_t e, uint32_t hmod)
 
 /* 0x1000b1a0 -- op 48: the three variables, each through its function, the
  * first then through the one over it */
-static uint32_t FS98_STDCALL e_b1a0(uint32_t e)
+static uint32_t e_b1a0(uint32_t e, uint32_t *r)
 {
-    uint32_t k = failure_state(R32(e, 0x2c)), i, fn;
+    uint32_t k = failure_state_at(R32(e, 0x2c), r), i, fn;
 
+    if (r)
+        r[LEFT_EAX] = k;
     if (k == 4 || k == 1)
         return 0;
     for (i = 0; i < 3; i++) {
@@ -4648,38 +5172,44 @@ static uint32_t FS98_STDCALL e_b1a0(uint32_t e)
             R32(var, 0xc) = 0;
             R32(var, 0x10) = 0;
         } else {
-            var_lookup(var);
+            var_lookup_at(var, r);
         }
         fn = R32(e, 0xa8 + 4 * i);
+        if (r)
+            r[LEFT_EAX] = fn;
         if (fn != 0)
-            RDB(var, 0xc) = ((pn_fd1)(uintptr_t)fn)(var);
+            RDB(var, 0xc) = LEFT_CALLD(with(r, LEFT_EDX, var), fn, 1, var);
     }
     fn = R32(e, 0xb4);
+    if (r)
+        r[LEFT_EAX] = fn;
     if (fn != 0)
-        RDB(e, 0x48) = ((pn_fd2)(uintptr_t)fn)(RDB(e, 0x48));
+        RDB(e, 0x48) = LEFT_CALLD(with_double(r, RDB(e, 0x48)), fn, 2, RDB(e, 0x48));
     return 0;
 }
 
 /* 0x1000b250 -- op 4c: a blanked element (4) is off, else on */
-static uint32_t FS98_STDCALL e_b250(uint32_t e, uint32_t a)
+static uint32_t e_b250(uint32_t e, uint32_t a, uint32_t *r)
 {
     (void)a;
-    if (failure_state(R32(e, 0x2c)) == 4)
+    if (failure_state_at(R32(e, 0x2c), r) == 4)
         R32(e, 0x30) |= 0x40000000;
     else
         R32(e, 0x30) &= 0xbfffffff;
+    if (r)
+        r[LEFT_EAX] = R32(e, 0x30);
     return 0;
 }
 
 /* 0x1000b280 -- op 50: draw it when a value, or the situation, has changed */
-static uint32_t FS98_STDCALL e_b280(uint32_t e)
+static uint32_t e_b280(uint32_t e, uint32_t *r)
 {
     uint32_t f = R32(e, 0x30), tbl, sit, idx, k, i, n, bg, text;
     int32_t from, to;
 
     if (f & 0x40000000) {
         if (f & 0x80000000)
-            tree_op17e0(e);
+            tree_op17e0_at(e, r);
         return 0;
     }
     for (i = 0; i < 3; i++) {
@@ -4690,10 +5220,20 @@ static uint32_t FS98_STDCALL e_b280(uint32_t e)
     }
     sit = D32(0x10010e8c);
     if ((f & 0x80000000) && i == 3) {
-        if (R32(e, 0x12c) == 0)
+        if (R32(e, 0x12c) == 0) {
+            if (r) {
+                r[LEFT_ECX] = 3;
+                r[LEFT_EDX] = R32(e, 0xa8);
+            }
             return 0;
-        if (R32(e, 0x130) == sit)
+        }
+        if (R32(e, 0x130) == sit) {
+            if (r) {
+                r[LEFT_ECX] = 3;
+                r[LEFT_EDX] = R32(e, 0xa8);
+            }
             return 0;
+        }
     }
     tbl = R32(e, 0x12c);
     if (tbl != 0) {
@@ -4720,7 +5260,7 @@ static uint32_t FS98_STDCALL e_b280(uint32_t e)
             R16(e, 0x12a) = 0xffff;
         }
     }
-    tree_op17e0(e);
+    tree_op17e0_at(e, r);
     if (R32(e, 0x30) & 2)
         blit(R32(e, 0xcc), R32(R32(e, 0x20), 0x3c) + 0x80, DA(0x10010e60), e + 8,
              R32(e, 0xcc) + 4, R32(e, 0x30) & ~1u);
@@ -4758,22 +5298,28 @@ static uint32_t FS98_STDCALL e_b280(uint32_t e)
     D32(0x10025578) = R32(R32(e, 0xc8), 4) + R32(e, 8);
     D32(0x10025574) = R32(e, 0xc);
     D32(0x1002557c) = R32(R32(e, 0xc8), 8) + R32(e, 0xc);
-    h_window_invalidate(R32(R32(e, 0x20), 0x3c), DA(0x10025570));
+    LEFT_CALL(r, HC(0x088, f2), 2, R32(R32(e, 0x20), 0x3c), DA(0x10025570));
     for (i = 0; i < 3; i++) {
         R32(e, 0x90 + 8 * i) = R32(e, 0x48 + 0x1c * i);
         R32(e, 0x94 + 8 * i) = R32(e, 0x4c + 0x1c * i);
     }
     R32(e, 0x130) = D32(0x10010e8c);
     R32(e, 0x30) |= 0x80000000;
+    if (r) {                                        /* the copy loop and the flags follow the host call */
+        r[LEFT_EAX] = R32(e, 0x30);
+        r[LEFT_ECX] = e + 0x48 + 3 * 0x1c;
+        r[LEFT_EDX] = D32(0x10010e8c);
+    }
     return 0;
 }
 
 /* 0x1000b580 -- op 17e0: take it down, putting back what it covered */
-static uint32_t FS98_STDCALL e_b580(uint32_t e)
+static uint32_t e_b580(uint32_t e, uint32_t *r)
 {
     uint32_t f = R32(e, 0x30), keep;
 
     R32(e, 0x30) = f & 0x7fffffff;
+    hide_left(f, r);
     if ((f & 0x80000000) && (R32(e, 0x30) & 2) && R32(e, 0xcc) != 0) {
         keep = R32(e, 0xcc);
         blit(R32(R32(e, 0x20), 0x3c) + 0x80, keep, e + 8, DA(0x10010e60), keep + 4,
@@ -4782,39 +5328,43 @@ static uint32_t FS98_STDCALL e_b580(uint32_t e)
         D32(0x10025578) = R32(R32(e, 0xcc), 4) + R32(e, 8);
         D32(0x10025574) = R32(e, 0xc);
         D32(0x1002557c) = R32(R32(e, 0xcc), 8) + R32(e, 0xc);
-        h_window_invalidate(R32(R32(e, 0x20), 0x3c), DA(0x10025570));
+        LEFT_CALL(r, HC(0x088, f2), 2, R32(R32(e, 0x20), 0x3c), DA(0x10025570));
     }
     return 0;
 }
 
 /* 0x1000b630 -- op 58: the surfaces, the GDI objects (the brush only if
  * there was a font, as in retail), the DC and the text */
-static uint32_t FS98_STDCALL e_b630(uint32_t e)
+static uint32_t e_b630(uint32_t e, uint32_t *r)
 {
     uint32_t dc;
 
     if (R32(e, 0xc8) != 0)
-        surface_over_free(R32(e, 0xc8));
+        surface_over_free_at(R32(e, 0xc8), r);
     R32(e, 0xc8) = 0;
     if (R32(e, 0xcc) != 0)
-        h_surface_free(R32(e, 0xcc));
+        LEFT_CALL(r, HC(0x1b8, f1), 1, R32(e, 0xcc));
     dc = R32(e, 0xdc);
     if (dc != 0 && R32(e, 0xe4) != 0)
-        SelectObject(HGDI(dc), HGDI(R32(e, 0xe4)));
+        LEFT_CALL(r, SelectObject, 2, HGDI(dc), HGDI(R32(e, 0xe4)));
     if (R32(e, 0xdc) != 0 && R32(e, 0xec) != 0)
-        SelectObject(HGDI(R32(e, 0xdc)), HGDI(R32(e, 0xec)));
+        LEFT_CALL(r, SelectObject, 2, HGDI(R32(e, 0xdc)), HGDI(R32(e, 0xec)));
+    if (r)
+        r[LEFT_ECX] = R32(e, 0xdc);
     if (R32(e, 0xdc) != 0 && R32(e, 0xf4) != 0)
-        SelectObject(HGDI(R32(e, 0xdc)), HGDI(R32(e, 0xf4)));
+        LEFT_CALL(r, SelectObject, 2, HGDI(R32(e, 0xdc)), HGDI(R32(e, 0xf4)));
     if (R32(e, 0xe8) != 0)
-        DeleteObject(HGDI(R32(e, 0xe8)));
+        LEFT_CALL(r, DeleteObject, 1, HGDI(R32(e, 0xe8)));
     if (R32(e, 0xe0) != 0)
-        DeleteObject(HGDI(R32(e, 0xe0)));
+        LEFT_CALL(r, DeleteObject, 1, HGDI(R32(e, 0xe0)));
     if (R32(e, 0xe0) != 0)
-        DeleteObject(HGDI(R32(e, 0xf0)));
+        LEFT_CALL(r, DeleteObject, 1, HGDI(R32(e, 0xf0)));
     if (R32(e, 0xdc) != 0)
-        DeleteDC(HGDI(R32(e, 0xdc)));
+        LEFT_CALL(r, DeleteDC, 1, HGDI(R32(e, 0xdc)));
+    if (R32(e, 0xb8) == 0 && r)
+        r[LEFT_EAX] = 0;
     if (R32(e, 0xb8) != 0)
-        h_free(e + 0xb8);
+        LEFT_CALL(r, HC(0x214, f1), 1, fs98_handle(e + 0xb8));
     R32(e, 0xb8) = 0;
     R32(e, 0xe4) = 0;
     R32(e, 0xf4) = 0;
@@ -4843,7 +5393,7 @@ static uint32_t e_b740(void)
  * x and y scales. */
 
 /* 0x1000b770 -- op 40 */
-static uint32_t FS98_STDCALL e_b770(uint32_t e, uint32_t hmod)
+static uint32_t e_b770(uint32_t e, uint32_t hmod, uint32_t *r)
 {
     uint32_t g, img;
     float sx, sy;
@@ -4851,7 +5401,7 @@ static uint32_t FS98_STDCALL e_b770(uint32_t e, uint32_t hmod)
 
     dirty_set(R32(e, 0x34));
     failures_reset(R32(e, 0x2c));
-    resource_bitmap(hmod, R32(e, 4), e + 0x94, R32(e, 0x20), 0, 0, R32(e, 0x30), 1);
+    resource_bitmap(hmod, R32(e, 4), e + 0x94, R32(e, 0x20), 0, 0, R32(e, 0x30), 1, NULL);
     g = R32(e, 0x20);
     sx = RF(g, 0x34);
     sy = RF(g, 0x38);
@@ -4869,16 +5419,23 @@ static uint32_t FS98_STDCALL e_b770(uint32_t e, uint32_t hmod)
     R32(e, 0x1c) = y + R32(g, 0x48);
     RDB(e, 0x5c) = (double)((long double)sx * RDB(e, 0x5c));
     R32(e, 0x30) &= 0x7fffffff;
+    if (r) {
+        r[LEFT_EAX] = R32(e, 0x30);
+        r[LEFT_ECX] = R32(g, 0x48);
+        r[LEFT_EDX] = y < 0 ? 0xffffffffu : 0;    /* the last _ftol's high half */
+    }
     RDB(e, 0x88) = (double)((long double)sy * RDB(e, 0x88));
     return 0;
 }
 
 /* 0x1000b860 -- op 48 */
-static uint32_t FS98_STDCALL e_b860(uint32_t e)
+static uint32_t e_b860(uint32_t e, uint32_t *r)
 {
-    uint32_t k = failure_state(R32(e, 0x2c)), fn;
+    uint32_t k = failure_state_at(R32(e, 0x2c), r), fn;
     double v;
 
+    if (r)
+        r[LEFT_EAX] = k;
     if (k == 4 || k == 1)
         return 0;
     if (k == 2) {
@@ -4887,63 +5444,85 @@ static uint32_t FS98_STDCALL e_b860(uint32_t e)
         R32(e, 0x4c) = 0;
         R32(e, 0x78) = 0;
     } else {
-        var_lookup(e + 0x3c);
-        var_lookup(e + 0x68);
+        var_lookup_at(e + 0x3c, r);
+        var_lookup_at(e + 0x68, r);
     }
     fn = R32(e, 0x58);
+    if (r)
+        r[LEFT_EAX] = fn;
     if (fn != 0)
-        RDB(e, 0x48) = ((pn_fd1)(uintptr_t)fn)(e + 0x3c);
+        RDB(e, 0x48) = LEFT_CALLD(with(r, LEFT_EAX, e + 0x3c), fn, 1, e + 0x3c);
     v = (double)((long double)RDB(e, 0x5c) * RDB(e, 0x48));
     fn = R32(e, 0x64);
+    if (r)
+        r[LEFT_EAX] = fn;
     RDB(e, 0x48) = v;
     if (fn != 0)
-        RDB(e, 0x48) = ((pn_fd2)(uintptr_t)fn)(v);
+        RDB(e, 0x48) = LEFT_CALLD(with_double(r, v), fn, 2, v);
     fn = R32(e, 0x84);
+    if (r)
+        r[LEFT_EAX] = fn;
     if (fn != 0)
-        RDB(e, 0x74) = ((pn_fd1)(uintptr_t)fn)(e + 0x68);
+        RDB(e, 0x74) = LEFT_CALLD(with(r, LEFT_EAX, e + 0x68), fn, 1, e + 0x68);
     v = (double)((long double)RDB(e, 0x88) * RDB(e, 0x74));
     fn = R32(e, 0x90);
+    if (r)
+        r[LEFT_EAX] = fn;
     RDB(e, 0x74) = v;
     if (fn != 0)
-        RDB(e, 0x74) = ((pn_fd2)(uintptr_t)fn)(v);
+        RDB(e, 0x74) = LEFT_CALLD(with_double(r, v), fn, 2, v);
     return 0;
 }
 
 /* 0x1000b940 -- op 4c */
-static uint32_t FS98_STDCALL e_b940(uint32_t e, uint32_t a)
+static uint32_t e_b940(uint32_t e, uint32_t a, uint32_t *r)
 {
     (void)a;
-    if (failure_state(R32(e, 0x2c)) == 4) {
+    if (failure_state_at(R32(e, 0x2c), r) == 4) {
         mask_make(e + 0x94);
         R32(e, 0x30) &= 0x7fffffff;
+        if (r)
+            r[LEFT_EAX] = 0;
         return 0;
     }
     surface_convert(R32(R32(e, 0x20), 0x40), e + 0x94, e + 8, R32(e, 0x30));
     R32(e, 0x30) &= 0x7fffffff;
+    if (r)
+        r[LEFT_EAX] = R32(e, 0x30);
     return 0;
 }
 
 /* 0x1000b9a0 -- op 50: put it where the variables say, moving it from where
  * it was */
-static uint32_t FS98_STDCALL e_b9a0(uint32_t e)
+static uint32_t e_b9a0(uint32_t e, uint32_t *r)
 {
     uint32_t f = R32(e, 0x30), img, bg;
     int32_t x, y;
 
     if (f & 0x40000000) {
         if (f & 0x80000000)
-            tree_op17e0(e);
+            tree_op17e0_at(e, r);
         return 0;
     }
-    if (R32(e, 0x94) == 0)
+    if (R32(e, 0x94) == 0) {
+        if (r) {
+            r[LEFT_EAX] = 0;
+        }
         return 0;
+    }
     x = FTOL(RDB(e, 0x48)) + R32(e, 0x18);
     R32(e, 8) = x;
     y = FTOL(RDB(e, 0x74)) + R32(e, 0x1c);
     R32(e, 0xc) = y;
-    if ((f & 0x80000000) && (uint32_t)x == R32(e, 0x10) && (uint32_t)y == R32(e, 0x14))
+    if ((f & 0x80000000) && (uint32_t)x == R32(e, 0x10) && (uint32_t)y == R32(e, 0x14)) {
+        if (r) {
+            r[LEFT_EAX] = R32(e, 0xc);
+            r[LEFT_ECX] = R32(e, 0x18);
+            r[LEFT_EDX] = R32(e, 0x1c);
+        }
         return 0;
-    tree_op17e0(e);
+    }
+    tree_op17e0_at(e, r);
     if (R32(e, 0x30) & 2) {
         bg = R32(e, 0xa4);
         blit(bg, R32(R32(e, 0x20), 0x3c) + 0x80, DA(0x10010e60), e + 8, bg + 4,
@@ -4955,19 +5534,24 @@ static uint32_t FS98_STDCALL e_b9a0(uint32_t e)
     D32(0x10025578) = R32(R32(e, 0x94), 4) + R32(e, 8);
     D32(0x10025574) = R32(e, 0xc);
     D32(0x1002557c) = R32(R32(e, 0x94), 8) + R32(e, 0xc);
-    h_window_invalidate(R32(R32(e, 0x20), 0x3c), DA(0x10025570));
+    LEFT_CALL(r, HC(0x088, f2), 2, R32(R32(e, 0x20), 0x3c), DA(0x10025570));
     R32(e, 0x14) = R32(e, 0xc);
     R32(e, 0x10) = R32(e, 8);
     R32(e, 0x30) |= 0x80000000;
+    if (r) {
+        r[LEFT_EAX] = R32(e, 0x30);
+        r[LEFT_EDX] = R32(e, 8);
+    }
     return 0;
 }
 
 /* 0x1000bae0 -- op 17e0: put back what it covered, where it was */
-static uint32_t FS98_STDCALL e_bae0(uint32_t e)
+static uint32_t e_bae0(uint32_t e, uint32_t *r)
 {
     uint32_t f = R32(e, 0x30), keep;
 
     R32(e, 0x30) = f & 0x7fffffff;
+    hide_left(f, r);
     if ((f & 0x80000000) && (R32(e, 0x30) & 2) && R32(e, 0xa4) != 0) {
         keep = R32(e, 0xa4);
         blit(R32(R32(e, 0x20), 0x3c) + 0x80, keep, e + 0x10, DA(0x10010e60), keep + 4,
@@ -4976,17 +5560,19 @@ static uint32_t FS98_STDCALL e_bae0(uint32_t e)
         D32(0x10025578) = R32(R32(e, 0xa4), 4) + R32(e, 0x10);
         D32(0x10025574) = R32(e, 0x14);
         D32(0x1002557c) = R32(R32(e, 0xa4), 8) + R32(e, 0x14);
-        h_window_invalidate(R32(R32(e, 0x20), 0x3c), DA(0x10025570));
+        LEFT_CALL(r, HC(0x088, f2), 2, R32(R32(e, 0x20), 0x3c), DA(0x10025570));
     }
     return 0;
 }
 
 /* 0x1000bb90 -- op 58 */
-static uint32_t FS98_STDCALL e_bb90(uint32_t e)
+static uint32_t e_bb90(uint32_t e, uint32_t *r)
 {
-    surfaces_free(e + 0x94);
+    surfaces_free(e + 0x94, r);
+    if (R32(e, 0xa4) == 0 && r)
+        r[LEFT_EAX] = 0;
     if (R32(e, 0xa4) != 0)
-        h_surface_free(R32(e, 0xa4));
+        LEFT_CALL(r, HC(0x1b8, f1), 1, R32(e, 0xa4));
     return 0;
 }
 
@@ -5008,14 +5594,17 @@ static uint32_t e_bbc0(void)
  * (value + +0x6c) / +0x64, 2 and 3 the same stepping), +0x80 what it covers. */
 
 /* 0x1000bbf0 -- op 40 */
-static uint32_t FS98_STDCALL e_bbf0(uint32_t e, uint32_t hmod)
+static uint32_t e_bbf0(uint32_t e, uint32_t hmod, uint32_t *r)
 {
     uint32_t keep = 0, x, y, i;
     int32_t n;
 
-    if (R32(e, 0x70) == 0)
+    if (R32(e, 0x70) == 0) {
+        if (r)
+            r[LEFT_EAX] = 0;
         return 0;
-    if (h_alloc(1, R32(e, 0x70) << 4, e + 0x7c, 1) != 0)
+    }
+    if (LEFT_CALL(r, HC(0x20c, f4), 4, 1, R32(e, 0x70) << 4, fs98_handle(e + 0x7c), 1) != 0)
         return 0;
     dirty_set(R32(e, 0x34));
     failures_reset(R32(e, 0x2c));
@@ -5029,48 +5618,54 @@ static uint32_t FS98_STDCALL e_bbf0(uint32_t e, uint32_t hmod)
             R32(e, 8) = x;
             R32(e, 0xc) = y;
             resource_bitmap(hmod, R32(e, 4) + 3 * i, R32(e, 0x7c) + 16 * i, R32(e, 0x20),
-                            keep, e + 8, R32(e, 0x30), 1);
+                            keep, e + 8, R32(e, 0x30), 1, r);
         }
     }
     if (R32(e, 0x7c) != 0 && (R32(e, 0x30) & 2)) {
         uint32_t s = R32(R32(e, 0x7c), 4);
 
-        h_surface_new(e + 0x80, R32(s, 4), R32(s, 8), 1);
+        LEFT_CALL(r, HC(0x1b4, f4), 4, fs98_handle(e + 0x80), R32(s, 4), R32(s, 8), 1);
     } else {
         R32(e, 0x80) = 0;
     }
-    var_init(e + 0x3c);
+    var_init_at(e + 0x3c, r);
     R32(e, 0x30) &= 0x7fffffff;
     RDB(e, 0x64) = (double)(RDB(e, 0x64) / FI(R32(e, 0x70)));
+    if (r)
+        r[LEFT_EAX] = R32(e, 0x30);
     return 0;
 }
 
 /* 0x1000bd30 -- op 48 */
-static uint32_t FS98_STDCALL e_bd30(uint32_t e)
+static uint32_t e_bd30(uint32_t e, uint32_t *r)
 {
-    uint32_t k = failure_state(R32(e, 0x2c)), fn;
+    uint32_t k = failure_state_at(R32(e, 0x2c), r), fn;
 
+    if (r)
+        r[LEFT_EAX] = k;
     if (k == 4 || k == 1)
         return 0;
     if (k == 2) {
         R32(e, 0x48) = 0;
         R32(e, 0x4c) = 0;
     } else {
-        var_lookup(e + 0x3c);
+        var_lookup_at(e + 0x3c, r);
     }
     fn = R32(e, 0x58);
+    if (r)
+        r[LEFT_EAX] = fn;
     if (fn != 0)
-        RDB(e, 0x48) = ((pn_fd1)(uintptr_t)fn)(e + 0x3c);
+        RDB(e, 0x48) = LEFT_CALLD(with(r, LEFT_EDX, e + 0x3c), fn, 1, e + 0x3c);
     return 0;
 }
 
 /* 0x1000bd80 -- op 4c: every frame converted */
-static uint32_t FS98_STDCALL e_bd80(uint32_t e, uint32_t a)
+static uint32_t e_bd80(uint32_t e, uint32_t a, uint32_t *r)
 {
     int32_t i;
 
     (void)a;
-    if (failure_state(R32(e, 0x2c)) == 4) {
+    if (failure_state_at(R32(e, 0x2c), r) == 4) {
         for (i = 0; i < (int32_t)R32(e, 0x70); i++)
             mask_make(R32(e, 0x7c) + 16 * i);
     } else {
@@ -5079,12 +5674,14 @@ static uint32_t FS98_STDCALL e_bd80(uint32_t e, uint32_t a)
                             R32(e, 0x30));
     }
     R32(e, 0x30) &= 0x7fffffff;
+    if (r)
+        r[LEFT_EAX] = failure_state(R32(e, 0x2c)) == 4 && (int32_t)R32(e, 0x70) > 0 ? R32(e, 0x70) : R32(e, 0x30);
     return 0;
 }
 
 /* 0x1000be10 -- op 50: show the frame the value says (modes 3 and 4 a frame
  * nearer a time, to +0x78) */
-static uint32_t FS98_STDCALL e_be10(uint32_t e)
+static uint32_t e_be10(uint32_t e, uint32_t *r)
 {
     uint32_t frames = R32(e, 0x7c), f, bg, fr, cur, want, latch;
     int32_t n;
@@ -5116,16 +5713,32 @@ static uint32_t FS98_STDCALL e_be10(uint32_t e)
     f = R32(e, 0x30);
     if ((f & 0x40000000) || want == 0xffffffff) {
         if (f & 0x80000000)
-            tree_op17e0(e);
+            tree_op17e0_at(e, r);
+        else if (r) {
+            r[LEFT_EAX] = want;
+            r[LEFT_ECX] = latch;
+            r[LEFT_EDX] = f;
+        }
         return 0;
     }
     if (latch) {
         R32(e, 0x78) = want;
-        if ((f & 0x80000000) && want == R32(e, 0x74))
+        if ((f & 0x80000000) && want == R32(e, 0x74)) {
+            if (r) {
+                r[LEFT_EAX] = want;
+                r[LEFT_ECX] = latch;
+                r[LEFT_EDX] = f;
+            }
             return 0;
+        }
         cur = R32(e, 0x74);
         want = (int32_t)want > (int32_t)cur ? cur + 1 : cur - 1;
     } else if ((f & 0x80000000) && want == R32(e, 0x74)) {
+        if (r) {
+            r[LEFT_EAX] = want;
+            r[LEFT_ECX] = latch;
+            r[LEFT_EDX] = f;
+        }
         return 0;
     }
     n = (int32_t)R32(e, 0x70);
@@ -5135,9 +5748,15 @@ static uint32_t FS98_STDCALL e_be10(uint32_t e)
     if ((int32_t)R32(e, 0x74) < 0)
         R32(e, 0x74) = 0;
     fr = frames + 16 * R32(e, 0x74);
-    if (R32(fr, 4) == 0)
+    if (R32(fr, 4) == 0) {
+        if (r) {
+            r[LEFT_EAX] = R32(e, 0x74) * 16;
+            r[LEFT_ECX] = 0;
+            r[LEFT_EDX] = f;
+        }
         return 0;
-    tree_op17e0(e);
+    }
+    tree_op17e0_at(e, r);
     if (R32(e, 0x30) & 2) {
         bg = R32(e, 0x80);
         blit(bg, R32(R32(e, 0x20), 0x3c) + 0x80, DA(0x10010e60), e + 8, bg + 4,
@@ -5152,17 +5771,18 @@ static uint32_t FS98_STDCALL e_be10(uint32_t e)
     D32(0x10025574) = R32(e, 0xc);
     fr = R32(e, 0x7c) + 16 * R32(e, 0x74);
     D32(0x1002557c) = R32(R32(fr, 4), 8) + R32(e, 0xc);
-    h_window_invalidate(R32(R32(e, 0x20), 0x3c), DA(0x10025570));
+    LEFT_CALL(r, HC(0x088, f2), 2, R32(R32(e, 0x20), 0x3c), DA(0x10025570));
     R32(e, 0x30) |= 0x80000000;
     return 0;
 }
 
 /* 0x1000bff0 -- op 17e0 */
-static uint32_t FS98_STDCALL e_bff0(uint32_t e)
+static uint32_t e_bff0(uint32_t e, uint32_t *r)
 {
     uint32_t f = R32(e, 0x30), keep;
 
     R32(e, 0x30) = f & 0x7fffffff;
+    hide_left(f, r);
     if ((f & 0x80000000) && (R32(e, 0x30) & 2) && R32(e, 0x80) != 0) {
         keep = R32(e, 0x80);
         blit(R32(R32(e, 0x20), 0x3c) + 0x80, keep, e + 8, DA(0x10010e60), keep + 4,
@@ -5171,21 +5791,21 @@ static uint32_t FS98_STDCALL e_bff0(uint32_t e)
         D32(0x10025578) = R32(R32(e, 0x80), 4) + R32(e, 8);
         D32(0x10025574) = R32(e, 0xc);
         D32(0x1002557c) = R32(R32(e, 0x80), 8) + R32(e, 0xc);
-        h_window_invalidate(R32(R32(e, 0x20), 0x3c), DA(0x10025570));
+        LEFT_CALL(r, HC(0x088, f2), 2, R32(R32(e, 0x20), 0x3c), DA(0x10025570));
     }
     return 0;
 }
 
 /* 0x1000c0a0 -- op 58 */
-static uint32_t FS98_STDCALL e_c0a0(uint32_t e)
+static uint32_t e_c0a0(uint32_t e, uint32_t *r)
 {
     int32_t i;
 
     for (i = 0; i < (int32_t)R32(e, 0x70); i++)
-        surfaces_free(R32(e, 0x7c) + 16 * i);
-    h_free(e + 0x7c);
+        surfaces_free(R32(e, 0x7c) + 16 * i, r);
+    LEFT_CALL(r, HC(0x214, f1), 1, fs98_handle(e + 0x7c));
     R32(e, 0x7c) = 0;
-    h_surface_free(R32(e, 0x80));
+    LEFT_CALL(r, HC(0x1b8, f1), 1, R32(e, 0x80));
     R32(e, 0x80) = 0;
     return 0;
 }
@@ -5210,7 +5830,7 @@ static uint32_t e_c100(void)
  * it was last drawn and +0xf0 what it covers. */
 
 /* 0x1000c130 -- op 40 */
-static uint32_t FS98_STDCALL e_c130(uint32_t e, uint32_t hmod)
+static uint32_t e_c130(uint32_t e, uint32_t hmod, uint32_t *r)
 {
     uint32_t g = R32(e, 0x20), s;
     float sx, sy;
@@ -5219,8 +5839,8 @@ static uint32_t FS98_STDCALL e_c130(uint32_t e, uint32_t hmod)
 
     dirty_set(R32(e, 0x34));
     failures_reset(R32(e, 0x2c));
-    resource_bitmap(hmod, R32(e, 4), e + 0xcc, g, 0, 0, R32(e, 0x30), 1);
-    resource_bitmap(hmod, R32(e, 4) + 3, e + 0xdc, g, 0, 0, R32(e, 0x30), 1);
+    resource_bitmap(hmod, R32(e, 4), e + 0xcc, g, 0, 0, R32(e, 0x30), 1, NULL);
+    resource_bitmap(hmod, R32(e, 4) + 3, e + 0xdc, g, 0, 0, R32(e, 0x30), 1, NULL);
     sx = RF(R32(e, 0x20), 0x34);
     sy = RF(R32(e, 0x20), 0x38);
     h_surface_new(e + 0xec, R32(R32(e, 0xe0), 4), R32(R32(e, 0xe0), 8),
@@ -5229,7 +5849,7 @@ static uint32_t FS98_STDCALL e_c130(uint32_t e, uint32_t hmod)
     R32(e, 8) = FTOL(FI(R32(e, 8)) * sx) + R32(g, 0x44);
     R32(e, 0xc) = FTOL(FI(R32(e, 0xc)) * sy) + R32(g, 0x48);
     var_init(e + 0x3c);
-    var_init(e + 0x70);
+    var_init_at(e + 0x70, r);
     range = (long double)RDB(e, 0x64) - (long double)RDB(e, 0x5c);
     if (!(range < PN_RD(0x1000e190) || range > PN_RD(0x1000e190))) {
         R32(e, 0xa4) = 0;
@@ -5250,20 +5870,31 @@ static uint32_t FS98_STDCALL e_c130(uint32_t e, uint32_t hmod)
     RDB(e, 0xbc) = -(long double)RDB(e, 0x90);
     if (R8(e, 0x30) & 2) {
         s = R32(e, 0xdc);
-        h_surface_new(e + 0xf0, R32(s, 4), R32(s, 8), R32(s, 0));
+        LEFT_CALL(r, HC(0x1b4, f4), 4, fs98_handle(e + 0xf0), R32(s, 4), R32(s, 8), R32(s, 0));
     } else {
         R32(e, 0xf0) = 0;
+        if (r) {
+            r[LEFT_ECX] = 0;
+            if (__builtin_islessgreater(RDB(e, 0x98), RDB(e, 0x90)))
+                r[LEFT_EDX] = R32(R32(e, 0xcc), 8) - R32(R32(e, 0xdc), 8);
+            else if (__builtin_islessgreater(RDB(e, 0x64), RDB(e, 0x5c)))
+                r[LEFT_EDX] = R32(R32(e, 0xdc), 4);
+        }
     }
     R32(e, 0x30) &= 0x7fffffff;
+    if (r)
+        r[LEFT_EAX] = R32(e, 0x30);
     return 0;
 }
 
 /* 0x1000c300 -- op 48: both variables, each through its functions, then
  * moved to the strip's offset and scaled to it */
-static uint32_t FS98_STDCALL e_c300(uint32_t e)
+static uint32_t e_c300(uint32_t e, uint32_t *r)
 {
-    uint32_t k = failure_state(R32(e, 0x2c)), fn;
+    uint32_t k = failure_state_at(R32(e, 0x2c), r), fn;
 
+    if (r)
+        r[LEFT_EAX] = k;
     if (k == 4 || k == 1)
         return 0;
     if (k == 2) {
@@ -5272,58 +5903,76 @@ static uint32_t FS98_STDCALL e_c300(uint32_t e)
         R32(e, 0x4c) = 0;
         R32(e, 0x80) = 0;
     } else {
-        var_lookup(e + 0x3c);
-        var_lookup(e + 0x70);
+        var_lookup_at(e + 0x3c, r);
+        var_lookup_at(e + 0x70, r);
     }
     fn = R32(e, 0x58);
+    if (r)
+        r[LEFT_EAX] = fn;
     if (fn != 0)
-        RDB(e, 0x48) = ((pn_fd1)(uintptr_t)fn)(e + 0x3c);
+        RDB(e, 0x48) = LEFT_CALLD(with(r, LEFT_EAX, e + 0x3c), fn, 1, e + 0x3c);
     fn = R32(e, 0x6c);
+    if (r)
+        r[LEFT_EAX] = fn;
     if (fn != 0)
-        RDB(e, 0x48) = ((pn_fd2)(uintptr_t)fn)(RDB(e, 0x48));
+        RDB(e, 0x48) = LEFT_CALLD(with_double(r, RDB(e, 0x48)), fn, 2, RDB(e, 0x48));
     fn = R32(e, 0x8c);
+    if (r)
+        r[LEFT_EAX] = fn;
     RDB(e, 0x48) = (double)(((long double)RDB(e, 0xb4) + RDB(e, 0x48)) * RDB(e, 0xa4));
     if (fn != 0)
-        RDB(e, 0x7c) = ((pn_fd1)(uintptr_t)fn)(e + 0x70);
+        RDB(e, 0x7c) = LEFT_CALLD(with(r, LEFT_EAX, e + 0x70), fn, 1, e + 0x70);
     fn = R32(e, 0xa0);
+    if (r)
+        r[LEFT_EAX] = fn;
     if (fn != 0)
-        RDB(e, 0x7c) = ((pn_fd2)(uintptr_t)fn)(RDB(e, 0x7c));
+        RDB(e, 0x7c) = LEFT_CALLD(with_double(r, RDB(e, 0x7c)), fn, 2, RDB(e, 0x7c));
     RDB(e, 0x7c) = (double)(((long double)RDB(e, 0xbc) + RDB(e, 0x7c)) * RDB(e, 0xac));
     return 0;
 }
 
 /* 0x1000c3e0 -- op 4c: both bitmaps converted */
-static uint32_t FS98_STDCALL e_c3e0(uint32_t e, uint32_t a)
+static uint32_t e_c3e0(uint32_t e, uint32_t a, uint32_t *r)
 {
     (void)a;
-    if (failure_state(R32(e, 0x2c)) == 4) {
+    if (failure_state_at(R32(e, 0x2c), r) == 4) {
         mask_make(e + 0xcc);
         mask_make(e + 0xdc);
         R32(e, 0x30) &= 0x7fffffff;
+        if (r)
+            r[LEFT_EAX] = 0;
         return 0;
     }
     surface_convert(R32(R32(e, 0x20), 0x40), e + 0xcc, e + 8, R32(e, 0x30));
     surface_convert(R32(R32(e, 0x20), 0x40), e + 0xdc, e + 8, R32(e, 0x30));
     R32(e, 0x30) &= 0x7fffffff;
+    if (r)
+        r[LEFT_EAX] = R32(e, 0x30);
     return 0;
 }
 
 /* 0x1000c460 -- op 50: show the strip at the offset the variables say */
-static uint32_t FS98_STDCALL e_c460(uint32_t e)
+static uint32_t e_c460(uint32_t e, uint32_t *r)
 {
     uint32_t f = R32(e, 0x30), bg, small;
     int32_t x, y;
 
     if (f & 0x40000000) {
         if (f & 0x80000000)
-            tree_op17e0(e);
+            tree_op17e0_at(e, r);
         return 0;
     }
     x = FTOL(RDB(e, 0x48)) + R32(e, 0x18);
     y = FTOL(RDB(e, 0x7c)) + R32(e, 0x1c);
-    if ((f & 0x80000000) && R32(e, 0xc4) == (uint32_t)x && R32(e, 0xc8) == (uint32_t)y)
+    if ((f & 0x80000000) && R32(e, 0xc4) == (uint32_t)x && R32(e, 0xc8) == (uint32_t)y) {
+        if (r) {
+            r[LEFT_EAX] = (uint32_t)y - R32(e, 0x1c);
+            r[LEFT_ECX] = R32(e, 0x1c);
+            r[LEFT_EDX] = (int32_t)((uint32_t)y - R32(e, 0x1c)) < 0 ? 0xffffffffu : 0;
+        }
         return 0;
-    tree_op17e0(e);
+    }
+    tree_op17e0_at(e, r);
     if (R32(e, 0x30) & 2) {
         bg = R32(e, 0xf0);
         blit(bg, R32(R32(e, 0x20), 0x3c) + 0x80, DA(0x10010e60), e + 8, bg + 4,
@@ -5342,17 +5991,18 @@ static uint32_t FS98_STDCALL e_c460(uint32_t e)
     D32(0x10025578) = R32(R32(e, 0xec), 4) + R32(e, 8);
     D32(0x10025574) = R32(e, 0xc);
     D32(0x1002557c) = R32(R32(e, 0xec), 8) + R32(e, 0xc);
-    h_window_invalidate(R32(R32(e, 0x20), 0x3c), DA(0x10025570));
+    LEFT_CALL(r, HC(0x088, f2), 2, R32(R32(e, 0x20), 0x3c), DA(0x10025570));
     R32(e, 0x30) |= 0x80000000;
     return 0;
 }
 
 /* 0x1000c5f0 -- op 17e0 */
-static uint32_t FS98_STDCALL e_c5f0(uint32_t e)
+static uint32_t e_c5f0(uint32_t e, uint32_t *r)
 {
     uint32_t f = R32(e, 0x30), keep;
 
     R32(e, 0x30) = f & 0x7fffffff;
+    hide_left(f, r);
     if ((f & 0x80000000) && (R32(e, 0x30) & 2) && R32(e, 0xf0) != 0) {
         keep = R32(e, 0xf0);
         blit(R32(R32(e, 0x20), 0x3c) + 0x80, keep, e + 8, DA(0x10010e60), keep + 4,
@@ -5361,20 +6011,22 @@ static uint32_t FS98_STDCALL e_c5f0(uint32_t e)
         D32(0x10025578) = R32(R32(e, 0xec), 4) + R32(e, 8);
         D32(0x10025574) = R32(e, 0xc);
         D32(0x1002557c) = R32(R32(e, 0xec), 8) + R32(e, 0xc);
-        h_window_invalidate(R32(R32(e, 0x20), 0x3c), DA(0x10025570));
+        LEFT_CALL(r, HC(0x088, f2), 2, R32(R32(e, 0x20), 0x3c), DA(0x10025570));
     }
     return 0;
 }
 
 /* 0x1000c6a0 -- op 58 */
-static uint32_t FS98_STDCALL e_c6a0(uint32_t e)
+static uint32_t e_c6a0(uint32_t e, uint32_t *r)
 {
-    surfaces_free(e + 0xcc);
-    surfaces_free(e + 0xdc);
+    surfaces_free(e + 0xcc, r);
+    surfaces_free(e + 0xdc, r);
+    if (R32(e, 0xec) == 0 && r)
+        r[LEFT_EAX] = 0;
     if (R32(e, 0xec) != 0)
-        h_surface_free(R32(e, 0xec));
+        LEFT_CALL(r, HC(0x1b8, f1), 1, R32(e, 0xec));
     if (R32(e, 0xf0) != 0)
-        h_surface_free(R32(e, 0xf0));
+        LEFT_CALL(r, HC(0x1b8, f1), 1, R32(e, 0xf0));
     return 0;
 }
 
@@ -5397,7 +6049,7 @@ static uint32_t e_c6f0(void)
  * covers. */
 
 /* 0x1000c720 -- op 40 */
-static uint32_t FS98_STDCALL e_c720(uint32_t e, uint32_t hmod)
+static uint32_t e_c720(uint32_t e, uint32_t hmod, uint32_t *r)
 {
     uint32_t g, img2, win;
     float sx, sy;
@@ -5405,8 +6057,8 @@ static uint32_t FS98_STDCALL e_c720(uint32_t e, uint32_t hmod)
 
     dirty_set(R32(e, 0x34));
     failures_reset(R32(e, 0x2c));
-    resource_bitmap(hmod, R32(e, 4), e + 0x10c, R32(e, 0x20), 0, 0, R32(e, 0x30), 0);
-    resource_bitmap(hmod, R32(e, 4) + 3, e + 0x124, R32(e, 0x20), 0, 0, R32(e, 0x30), 1);
+    resource_bitmap(hmod, R32(e, 4), e + 0x10c, R32(e, 0x20), 0, 0, R32(e, 0x30), 0, NULL);
+    resource_bitmap(hmod, R32(e, 4) + 3, e + 0x124, R32(e, 0x20), 0, 0, R32(e, 0x30), 1, NULL);
     g = R32(e, 0x20);
     sx = RF(g, 0x34);
     sy = RF(g, 0x38);
@@ -5488,20 +6140,28 @@ static uint32_t FS98_STDCALL e_c720(uint32_t e, uint32_t hmod)
     R32(e, 0x108) <<= 16;
     if (R8(e, 0x30) & 2) {
         img2 = R32(e, 0x124);
-        h_surface_new(e + 0x138, R32(img2, 4), R32(img2, 8), R32(img2, 0));
+        LEFT_CALL(r, HC(0x1b4, f4), 4, fs98_handle(e + 0x138), R32(img2, 4), R32(img2, 8), R32(img2, 0));
     } else {
         R32(e, 0x138) = 0;
+        if (r) {
+            r[LEFT_ECX] = R32(e, 0x108);
+            r[LEFT_EDX] = R32(e, 0x104);
+        }
     }
     R32(e, 0x30) &= 0x7fffffff;
+    if (r)
+        r[LEFT_EAX] = R32(e, 0x30);
     return 0;
 }
 
 /* 0x1000cbf0 -- op 48: the three variables, each through its function and
  * its multiplier */
-static uint32_t FS98_STDCALL e_cbf0(uint32_t e)
+static uint32_t e_cbf0(uint32_t e, uint32_t *r)
 {
-    uint32_t k = failure_state(R32(e, 0x2c)), fn;
+    uint32_t k = failure_state_at(R32(e, 0x2c), r), fn;
 
+    if (r)
+        r[LEFT_EAX] = k;
     if (k == 4 || k == 1)
         return 0;
     if (k == 2) {
@@ -5512,33 +6172,39 @@ static uint32_t FS98_STDCALL e_cbf0(uint32_t e)
         R32(e, 0x74) = 0;
         R32(e, 0x9c) = 0;
     } else {
-        var_lookup(e + 0x3c);
-        var_lookup(e + 0x64);
-        var_lookup(e + 0x8c);
+        var_lookup_at(e + 0x3c, r);
+        var_lookup_at(e + 0x64, r);
+        var_lookup_at(e + 0x8c, r);
     }
     fn = R32(e, 0x58);
+    if (r)
+        r[LEFT_EAX] = fn;
     if (fn != 0)
-        RDB(e, 0x48) = ((pn_fd1)(uintptr_t)fn)(e + 0x3c);
+        RDB(e, 0x48) = LEFT_CALLD(with(r, LEFT_ECX, e + 0x3c), fn, 1, e + 0x3c);
     RDB(e, 0x48) = (double)((long double)RDB(e, 0x5c) * RDB(e, 0x48));
     fn = R32(e, 0x80);
+    if (r)
+        r[LEFT_EAX] = fn;
     if (fn != 0)
-        RDB(e, 0x70) = ((pn_fd1)(uintptr_t)fn)(e + 0x64);
+        RDB(e, 0x70) = LEFT_CALLD(with(r, LEFT_EDX, e + 0x64), fn, 1, e + 0x64);
     RDB(e, 0x70) = (double)((long double)RDB(e, 0x84) * RDB(e, 0x70));
     fn = R32(e, 0xa8);
+    if (r)
+        r[LEFT_EAX] = fn;
     if (fn != 0)
-        RDB(e, 0x98) = ((pn_fd1)(uintptr_t)fn)(e + 0x8c);
+        RDB(e, 0x98) = LEFT_CALLD(with(r, LEFT_EAX, e + 0x8c), fn, 1, e + 0x8c);
     RDB(e, 0x98) = (double)((long double)RDB(e, 0xac) * RDB(e, 0x98));
     return 0;
 }
 
 /* 0x1000ccd0 -- op 4c: both bitmaps converted, the first drawn into the
  * 256-square surface and the host's handle for it re-made */
-static uint32_t FS98_STDCALL e_ccd0(uint32_t e, uint32_t a)
+static uint32_t e_ccd0(uint32_t e, uint32_t a, uint32_t *r)
 {
     uint32_t img = e + 0x10c;
 
     (void)a;
-    if (failure_state(R32(e, 0x2c)) == 4) {
+    if (failure_state_at(R32(e, 0x2c), r) == 4) {
         mask_make(img);
         mask_make(e + 0x124);
     } else {
@@ -5547,22 +6213,27 @@ static uint32_t FS98_STDCALL e_ccd0(uint32_t e, uint32_t a)
     }
     HG(0xb0, f2)(R32(e, 0x120), 1);
     blit(R32(e, 0x11c), R32(img, 0), DA(0x10010e60), DA(0x10010e60), R32(img, 0) + 4, 0);
-    R32(e, 0x120) = HG(0xac, f2)(R32(e, 0x11c), 0);
+    R32(e, 0x120) = LEFT_CALL(r, HG(0xac, f2), 2, R32(e, 0x11c), 0);
     R32(e, 0x30) &= 0x7fffffff;
+    if (r)
+        r[LEFT_EAX] = R32(e, 0x30);
     return 0;
 }
 
 /* 0x1000cda0 -- op 50: the shape turned by the angle (+0x98) about its
  * pivot, its corners placed by the variables, the quad drawn through HG2D
  * and the companion (the composite of it and the window) blitted over */
-static uint32_t FS98_STDCALL e_cda0(uint32_t e)
+static uint32_t e_cda0(uint32_t e, uint32_t *r)
 {
     uint32_t f = R32(e, 0x30), win, bg, comp, i;
     int32_t c[2], q[4][2], px, py, bx, by;
 
     if (f & 0x40000000) {
         if (f & 0x80000000)
-            tree_op17e0(e);
+            tree_op17e0_at(e, r);
+        else if (r) {
+            r[LEFT_EAX] = f;
+        }
         return 0;
     }
     rotate(e + 0xbc, RDB(e, 0x98), fs98_handle(c));
@@ -5570,9 +6241,15 @@ static uint32_t FS98_STDCALL e_cda0(uint32_t e)
     c[1] += FTOL(RDB(e, 0x70));
     px = c[0];
     py = c[1];
-    if ((R32(e, 0x30) & 0x80000000) && R32(e, 0xc4) == (uint32_t)px && R32(e, 0xc8) == (uint32_t)py)
+    if ((R32(e, 0x30) & 0x80000000) && R32(e, 0xc4) == (uint32_t)px && R32(e, 0xc8) == (uint32_t)py) {
+        if (r) {
+            r[LEFT_EAX] = py;
+            r[LEFT_ECX] = px;
+            r[LEFT_EDX] = py;
+        }
         return 0;
-    tree_op17e0(e);
+    }
+    tree_op17e0_at(e, r);
     if (R32(e, 0x30) & 2) {
         bg = R32(e, 0x138);
         blit(bg, R32(R32(e, 0x20), 0x3c) + 0x80, DA(0x10010e60), e + 8, bg + 4,
@@ -5618,17 +6295,18 @@ static uint32_t FS98_STDCALL e_cda0(uint32_t e)
     D32(0x10025578) = R32(R32(e, 0x134), 4) + R32(e, 8);
     D32(0x10025574) = R32(e, 0xc);
     D32(0x1002557c) = R32(R32(e, 0x134), 8) + R32(e, 0xc);
-    h_window_invalidate(R32(R32(e, 0x20), 0x3c), DA(0x10025570));
+    LEFT_CALL(r, HC(0x088, f2), 2, R32(R32(e, 0x20), 0x3c), DA(0x10025570));
     R32(e, 0x30) |= 0x80000000;
     return 0;
 }
 
 /* 0x1000d1d0 -- op 17e0 */
-static uint32_t FS98_STDCALL e_d1d0(uint32_t e)
+static uint32_t e_d1d0(uint32_t e, uint32_t *r)
 {
     uint32_t f = R32(e, 0x30), keep;
 
     R32(e, 0x30) = f & 0x7fffffff;
+    hide_left(f, r);
     if ((f & 0x80000000) && (R32(e, 0x30) & 2) && R32(e, 0x138) != 0) {
         keep = R32(e, 0x138);
         blit(R32(R32(e, 0x20), 0x3c) + 0x80, keep, e + 8, DA(0x10010e60), keep + 4,
@@ -5637,21 +6315,21 @@ static uint32_t FS98_STDCALL e_d1d0(uint32_t e)
         D32(0x10025578) = R32(R32(e, 0x134), 4) + R32(e, 8);
         D32(0x10025574) = R32(e, 0xc);
         D32(0x1002557c) = R32(R32(e, 0x134), 8) + R32(e, 0xc);
-        h_window_invalidate(R32(R32(e, 0x20), 0x3c), DA(0x10025570));
+        LEFT_CALL(r, HC(0x088, f2), 2, R32(R32(e, 0x20), 0x3c), DA(0x10025570));
     }
     return 0;
 }
 
 /* 0x1000d280 -- op 58 */
-static uint32_t FS98_STDCALL e_d280(uint32_t e)
+static uint32_t e_d280(uint32_t e, uint32_t *r)
 {
     HG(0xb0, f2)(R32(e, 0x120), 1);
-    surfaces_free(e + 0x10c);
-    surfaces_free(e + 0x124);
-    h_surface_free(R32(e, 0x11c));
-    h_surface_free(R32(e, 0x134));
+    surfaces_free(e + 0x10c, r);
+    surfaces_free(e + 0x124, r);
+    LEFT_CALL(r, HC(0x1b8, f1), 1, R32(e, 0x11c));
+    LEFT_CALL(r, HC(0x1b8, f1), 1, R32(e, 0x134));
     if (R32(e, 0x138) != 0)
-        h_surface_free(R32(e, 0x138));
+        LEFT_CALL(r, HC(0x1b8, f1), 1, R32(e, 0x138));
     return 0;
 }
 
@@ -5668,9 +6346,9 @@ static uint32_t e_d300(void)
 /* ---- type 7: nothing but a place to hang children ---- */
 
 /* 0x1000d330 -- ops 40 and 4c */
-static uint32_t FS98_STDCALL e_d330(uint32_t e, uint32_t a)
+static uint32_t e_d330(uint32_t e, uint32_t a, uint32_t *r)
 {
-    (void)e; (void)a;
+    (void)e; (void)a; (void)r;
     return 0;
 }
 
@@ -6420,23 +7098,23 @@ static uint32_t routine(uint32_t a)
     case 0x10001420: return fs98_handle(windows_toggle);
     case 0x10001440: return fs98_handle(windows_options);
     case 0x10001510: return fs98_handle(windows_any_shown);
-    case 0x10001950: return fs98_handle(element_failures);
-    case 0x10001580: return fs98_handle(element_install);
-    case 0x10001610: return fs98_handle(element_unmark);
-    case 0x10001630: return fs98_handle(element_op48);
-    case 0x100016b0: return fs98_handle(element_op4c);
-    case 0x10001760: return fs98_handle(element_op50);
-    case 0x10001b50: return fs98_handle(tree_op17e0_entry);
-    case 0x10001860: return fs98_handle(element_op58);
+    case 0x10001950: return fs98_handle(PN_LEFT(element_failures_abi, element_failures));
+    case 0x10001580: return fs98_handle(PN_LEFT(element_install_abi, element_install));
+    case 0x10001610: return fs98_handle(FS98_KEPT(element_unmark_entry, element_unmark));
+    case 0x10001630: return fs98_handle(PN_LEFT(element_op48_abi, element_op48));
+    case 0x100016b0: return fs98_handle(PN_LEFT(element_op4c_abi, element_op4c));
+    case 0x10001760: return fs98_handle(PN_LEFT(element_op50_abi, element_op50));
+    case 0x10001b50: return fs98_handle(PN_LEFT(tree_op17e0_entry_abi, tree_op17e0_entry));
+    case 0x10001860: return fs98_handle(PN_LEFT(element_op58_abi, element_op58));
     case 0x100018e0: return fs98_handle(element_op5c);
-    case 0x10001970: return fs98_handle(tree_failures);
-    case 0x100019b0: return fs98_handle(tree_install);
+    case 0x10001970: return fs98_handle(PN_LEFT(tree_failures_abi, tree_failures));
+    case 0x100019b0: return fs98_handle(PN_LEFT(tree_install_abi, tree_install));
     case 0x10001a30: return fs98_handle(tree_unmark_entry);
-    case 0x10001a50: return fs98_handle(tree_op48);
-    case 0x10001a80: return fs98_handle(tree_op4c);
-    case 0x10001ac0: return fs98_handle(tree_op50);
-    case 0x10001b10: return fs98_handle(tree_op17e0);
-    case 0x10001b60: return fs98_handle(tree_op58);
+    case 0x10001a50: return fs98_handle(PN_LEFT(tree_op48_abi, tree_op48));
+    case 0x10001a80: return fs98_handle(PN_LEFT(tree_op4c_abi, tree_op4c));
+    case 0x10001ac0: return fs98_handle(PN_LEFT(tree_op50_abi, tree_op50));
+    case 0x10001b10: return fs98_handle(PN_LEFT(tree_op17e0_abi, tree_op17e0));
+    case 0x10001b60: return fs98_handle(PN_LEFT(tree_op58_abi, tree_op58));
     case 0x10001ba0: return fs98_handle(mouse_place);
     case 0x10001c40: return fs98_handle(mouse_add);
     case 0x10001c70: return fs98_handle(mouse_remove);
@@ -6444,7 +7122,7 @@ static uint32_t routine(uint32_t a)
     case 0x10001d20: return fs98_handle(post_command);
     case 0x10008830: return fs98_handle(named_add);
     case 0x100088b0: return fs98_handle(var_init);
-    case 0x10008920: return fs98_handle(named_find);
+    case 0x10008920: return fs98_handle(PN_LEFT(named_find_abi, named_find));
     case 0x10008980: return fs98_handle(var_lookup);
     case 0x10008ce0: return fs98_handle(named_remove);
     case 0x10008d70: return fs98_handle(named_clear);

@@ -51,6 +51,7 @@ ofs_target(numericdiff-run
   DEPENDS openfs98 difftests
   COMMANDS
     [==[cp orig/Modules/NUMERIC.DLL bin/difftest/NUMERIC_retail.dll]==]
+    [==[cp bin/NUMERIC.DLL bin/difftest/NUMERIC_ours.dll]==]
     [==[cd bin/difftest && WINEDEBUG=-all wine numericdiff.exe]==]
   )
 
@@ -356,6 +357,13 @@ ofs_target(fe-chain-breaks
     [==[python3 -B tools/fe_chain_breaks.py ${N:-200}]==]
   )
 
+ofs_target(library-regs-breaks
+  DEPENDS openfs98 difftests
+  COMMANDS
+    [==[python3 -B tools/break_select.py --target library-regs-breaks]==]
+    [==[python3 -B tools/library_regs_breaks.py]==]
+  )
+
 ofs_target(module-regs-breaks
   DEPENDS openfs98 difftests
   COMMANDS
@@ -457,6 +465,8 @@ ofs_target(controlsdiff-run
   DEPENDS openfs98 difftests
   COMMANDS
     [==[cp orig/Modules/CONTROLS.DLL bin/difftest/CONTROLS_retail.dll]==]
+    [==[cp orig/Modules/GLOBAL.DLL bin/difftest/GLOBAL_retail.dll]==]
+    [==[cp bin/GLOBAL.DLL bin/difftest/GLOBAL_ours.dll]==]
     [==[cp bin/CONTROLS.DLL bin/difftest/CONTROLS_ours.dll]==]
     [==[cp orig/Modules/UTIL.DLL bin/difftest/UTIL_retail.dll]==]
     [==[cp orig/Modules/NUMERIC.DLL bin/difftest/NUMERIC_retail.dll]==]
@@ -470,6 +480,8 @@ ofs_target(controls-breaks
   COMMANDS
     [==[python3 -B tools/break_select.py --target controls-breaks]==]
     [==[cp orig/Modules/CONTROLS.DLL bin/difftest/CONTROLS_retail.dll]==]
+    [==[cp orig/Modules/GLOBAL.DLL bin/difftest/GLOBAL_retail.dll]==]
+    [==[cp bin/GLOBAL.DLL bin/difftest/GLOBAL_ours.dll]==]
     [==[cp bin/CONTROLS.DLL bin/difftest/CONTROLS_ours.dll]==]
     [==[cp orig/Modules/UTIL.DLL bin/difftest/UTIL_retail.dll]==]
     [==[cp orig/Modules/NUMERIC.DLL bin/difftest/NUMERIC_retail.dll]==]
@@ -1235,6 +1247,8 @@ ofs_target(controlsdiff
   DEPENDS openfs98 difftests
   COMMANDS
     [==[cp orig/Modules/CONTROLS.DLL bin/difftest/CONTROLS_retail.dll]==]
+    [==[cp orig/Modules/GLOBAL.DLL bin/difftest/GLOBAL_retail.dll]==]
+    [==[cp bin/GLOBAL.DLL bin/difftest/GLOBAL_ours.dll]==]
     [==[cp bin/CONTROLS.DLL bin/difftest/CONTROLS_ours.dll]==]
     [==[cp orig/Modules/UTIL.DLL bin/difftest/UTIL_retail.dll]==]
     [==[cp orig/Modules/NUMERIC.DLL bin/difftest/NUMERIC_retail.dll]==]

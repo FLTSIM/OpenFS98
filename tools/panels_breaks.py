@@ -27,7 +27,8 @@ The mutants of a run are independent, so they run in parallel, each in a
 directory of its own (bin/difftest_brk<k>, beside bin/difftest so that the
 game's path is the same).
 
-Usage: tools/panels_breaks.py [N] [COUNT] [SEED] [name...] [--freeze FILE | --cases FILE]
+Usage: tools/panels_breaks.py --registers [N] [name...]: the named register breaks of Story 1.9j5b1 alone (N 50).
+       tools/panels_breaks.py [N] [COUNT] [SEED] [name...] [--freeze FILE | --cases FILE]
        [--build-only DIR]   (from the repository root, after tools/ofs panelsdiff panelsunit)
   N      scenarios of the whole-module mode per mutant (default 150)
   COUNT  how many mutants to try (default 200)
@@ -53,7 +54,7 @@ import shutil
 import subprocess
 import sys
 
-_SEL = break_select.Sel("panels_breaks.py", "[N [COUNT [SEED]]] [NAME...] [--freeze FILE | --cases FILE] [--divmode MODE] [--build-only DIR]")
+_SEL = break_select.Sel("panels_breaks.py", "[--registers] [N [COUNT [SEED]]] [NAME...] [--freeze FILE | --cases FILE] [--divmode MODE] [--build-only DIR]")
 
 
 def _flag(name):
@@ -66,6 +67,7 @@ CASES = _flag("--cases")
 DIVMODE = _flag("--divmode")
 if FREEZE and CASES:
     _SEL.die("--freeze and --cases exclude each other")
+REGISTERS = _SEL.switch("--registers")
 args = _SEL.args[:]
 
 
@@ -259,7 +261,122 @@ def attempt(item, k, source_lines):
     return name, "MISSED", " ".join("%s ok" % f for f, _ in outs)
 
 
+# Story 1.9j5b1: one register altered a row; `panelsdiff` must count it.  `--registers [N] [name...]`
+REGISTER_N = 50         # the value rows are all met from 42 scenarios on
+# module_regs_breaks.py's two helpers; importing that module would count this runner as reading the CD's files (check_raw_dumps)
+def keep_ecx_edx(entry, symbol, size, spoil):
+    return ('FS98_KEEP_ECX_EDX(%s, "%s", %d)' % (entry, symbol, size),
+            'FS98_ENTRY(%s, "%s", %d, 2, "pushl %%ecx\\n\\tpushl %%edx\\n\\t", "popl %%edx\\n\\tpopl %%ecx\\n\\t%s\\n\\t")'
+            % (entry, symbol, size, spoil))
+
+
+_HELD = "        r[LEFT_EAX] = 0;\n}\n\nstatic __attribute__((unused)) uint32_t FS98_STDCALL "
+_NULL = "static void %s(%s)\n{\n    uint32_t %s;\n\n    if (e == 0)\n        return;"
+
+
+def _null(function, params, locals_, spoil):
+    old = _NULL % (function, params, locals_)
+    return (old, old.replace("        return;", "{\n        if (r)\n            %s\n        return;\n    }" % spoil)
+            .replace("if (e == 0)\n{", "if (e == 0) {"))
+
+
+REGISTER_ROWS = [
+    ("unmark-edx",) + keep_ecx_edx("element_unmark_entry", "_element_unmark@4", 4, "incl %edx"),
+    ("walk-null-eax",) + _null("tree_install_at", "uint32_t e, uint32_t a, uint32_t *r", "c", "r[LEFT_EAX] = 0;"),
+    ("walk-edx",) + _null("tree_op4c_at", "uint32_t e, uint32_t a, uint32_t *r", "c", "r[LEFT_EDX] += 1;"),
+    ("find-empty-eax", "    R32(v, 8) = 0;\n    for (rec = D32(0x10010e88);",
+     "    R32(v, 8) = 0;\n    if (r && D32(0x10010e88) == 0)\n        r[LEFT_EAX] += 1;\n    for (rec = D32(0x10010e88);"),
+    ("find-empty-ecx", "    R32(v, 8) = 0;\n    for (rec = D32(0x10010e88);",
+     "    R32(v, 8) = 0;\n    if (r && D32(0x10010e88) == 0)\n        r[LEFT_ECX] += 1;\n    for (rec = D32(0x10010e88);"),
+    ("find-edx", "r[LEFT_EDX] = R32(rec, 4);", "r[LEFT_EDX] = R32(rec, 4) + 1;"),
+    ("failures-null-eax",) + _null("tree_failures_at", "uint32_t e, uint32_t *r", "c", "r[LEFT_EAX] = 0;"),
+    ("operate-edx", "        r[LEFT_ECX] = EL_TYPE(e);\n    }\n    switch (EL_TYPE(e)) {\n    case 0: return e_9f20(e);",
+     "        r[LEFT_ECX] = EL_TYPE(e);\n        if (EL_TYPE(e) == 0)\n            r[LEFT_EDX] += 1;\n    }\n"
+     "    switch (EL_TYPE(e)) {\n    case 0: return e_9f20(e);"),
+    ("redraw-edx",) + _null("tree_op50_at", "uint32_t e, uint32_t *r", "c, k", "r[LEFT_EDX] += 1;"),
+    ("walk-array-eax", _HELD + "tree_install(", _HELD.replace("= 0;", "= 1;") + "tree_install("),
+    ("walk-emptyarray-eax", "    while (M32(c) != 0) {\n        tree_op50_at(M32(c), r);\n        c += 4;\n    }\n    if (r)\n",
+     "    while (M32(c) != 0) {\n        tree_op50_at(M32(c), r);\n        c += 4;\n    }\n    if (r && c != EL_CHILDREN(e))\n"),
+    ("failures-mode-eax", "(flags & 0xff);", "((flags + 1) & 0xff);"),
+    ("show-hidden-ecx", "r[LEFT_ECX] = f & 2 ? 0 : f & 0x80000000;", "r[LEFT_ECX] = (f & 2 ? 0 : f & 0x80000000) + 1;"),
+    ("install-unknown-ecx", "        r[LEFT_ECX] = a;\n        r[LEFT_EDX] = EL_TYPE(e);",
+     "        r[LEFT_ECX] = a + (EL_TYPE(e) > 7);\n        r[LEFT_EDX] = EL_TYPE(e);"),
+    ("state-stop-edx", "        r[LEFT_ECX] = p;\n", "        r[LEFT_ECX] = p;\n        r[LEFT_EDX] = p;\n"),
+    ("root-ecx", "    r[LEFT_EAX] = e;\n    tree_op17e0_at(e, r);\n", "    r[LEFT_EAX] = e;\n    tree_op17e0_at(e, r);\n    r[LEFT_ECX] += 1;\n"),
+    ("element-failures-edx", "    element_failures_at(e, r);\n}\nFS98_LEFT", "    element_failures_at(e, r);\n    r[LEFT_EDX] += 1;\n}\nFS98_LEFT"),
+    # the four of new code that only the register comparison sees (the inputs are directed_slots')
+    ("value-left-ecx", "    case 0x21: c = M32(p + 4); d = M32(p); break;", "    case 0x20: c = M32(p + 4); d = M32(p); break;"),
+    ("needle-table-edx", "r[LEFT_EDX] = tbl + 8 + 0x18 * (uint32_t)c;", "r[LEFT_EDX] = tbl - 8 + 0x18 * (uint32_t)c;"),
+    ("needle-angle-eax", "        r[LEFT_EAX] = R32(e, 0x84);\n        r[LEFT_ECX] = R32(e, 0x88);",
+     "        r[LEFT_EAX] = R32(e, 0x88);\n        r[LEFT_ECX] = R32(e, 0x88);"),
+    ("frames-failed-eax", "(int32_t)R32(e, 0x70) > 0 ? R32(e, 0x70) : R32(e, 0x30);", "(int32_t)R32(e, 0x70) > 0 ? R32(e, 0x74) : R32(e, 0x30);"),
+]
+
+
+def mutate(text, old, new):
+    """`text` with the row's replacement, or None if it does not match exactly once."""
+    return text.replace(old, new) if text.count(old) == 1 else None
+
+
+def register_run(name, text, k, n):
+    """`text` as ours, run in the whole-module mode: (word, the harness's register lines)"""
+    d = "bin/difftest_brk%d" % k
+    os.makedirs(d, exist_ok=True)
+    for f in ("panelsdiff.exe", "PANELS_retail.dll"):
+        shutil.copy(os.path.join("bin/difftest", f), os.path.join(d, f))
+    tmp, out = os.path.join(d, "panels_break.c"), os.path.join(d, "PANELS_ours.dll")
+    open(tmp, "w").write(text)
+    if os.path.exists(out):
+        os.remove(out)
+    build = run(["tools/ofs", "panels-break-build", "PANELS_SRC=" + tmp, "PANELS_OUT=" + out,
+                 "PANELS_DEF=src/panels/panels.def", "PANELS_BREAK_FLAGS="])
+    if build.returncode != 0 or not os.path.exists(out):
+        return "BUILD-ERROR", build.stderr[-600:]
+    r = run(["wine", "panelsdiff.exe", str(n)], cwd=d, env=clean_env(), timeout=1800)
+    lines = [l for l in r.stdout.splitlines() if l.startswith("registers: ") and "comparison" not in l and "pinned" not in l]
+    lane = bv.lane("regs")
+    if lane.clean(r.returncode, r.stdout, r.stderr):
+        return "clean", ""
+    return lane.word(r.returncode, r.stdout, r.stderr), " | ".join(lines)[:200]
+
+
+def register_main():
+    import queue
+    names = _SEL.resolve([row[0] for row in REGISTER_ROWS], ONLY)
+    rows = [row for row in REGISTER_ROWS if row[0] in names]
+    n = nums[0] if nums else REGISTER_N
+    source = open(SRC).read()
+    word, note = register_run("unbroken", source, 0, n)
+    if word != "clean":
+        print("unbroken: %s %s" % (word, note))
+        return 2
+    slots = queue.Queue()
+    for k in range(WORKERS):
+        slots.put(k)
+
+    def task(row):
+        name, old, new = row
+        text = mutate(source, old, new)
+        if text is None:
+            return name, "cannot apply", ""
+        k = slots.get()
+        try:
+            return (name,) + register_run(name, text, k, n)
+        finally:
+            slots.put(k)
+
+    caught = 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as ex:
+        for name, word, note in ex.map(task, rows):
+            caught += word == "caught"
+            print("%-22s %-8s %s" % (name, word, note), flush=True)
+    print("%d/%d caught" % (caught, len(rows)))
+    return bv.runner_exit(caught, len(rows))
+
+
 def main():
+    if REGISTERS:
+        return register_main()
     import queue
     lines = open(SRC).read().split("\n")
     cands = candidates(lines)

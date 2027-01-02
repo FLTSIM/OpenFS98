@@ -33,6 +33,10 @@
 #include <float.h>
 #include <math.h>
 
+/* Story 1.9j5b1: the calls of the module lane go through regslots.h's thunks, at the call (the table itself is compared). */
+#define REGS_STUBS 512
+#include "regslots.h"
+
 #define STDCALL __attribute__((stdcall))
 
 #ifndef GAME_DIR
@@ -973,7 +977,6 @@ static int32_t STDCALL h_memmove(void *d, const void *s, uint32_t n)
     if (region_of((uint32_t)(uintptr_t)s) >= 0 ||
         ((uint32_t)(uintptr_t)s >= arena_base && (uint32_t)(uintptr_t)s < arena_base + ARENA_SIZE))
         put_ptr((uint32_t)(uintptr_t)s);
-#ifdef GAUGES_DIFF
     else {
         struct blk *block = blk_of(d);
         uint32_t destination = (uint32_t)(uintptr_t)d;
@@ -982,14 +985,10 @@ static int32_t STDCALL h_memmove(void *d, const void *s, uint32_t n)
             block && block->live && block->kind == K_PIXELS &&
             destination - arena_base - block->off < block->size)
             pixels = 1;
-        /* A pixel word can equal the replacement's module base (seed 149).
-         * Compare pixels literally, as the surface hashes already do. */
+        /* A copy to or from a pixel buffer is compared byte for byte, as the surface hashes are (user, 2027-01-01): a pixel
+         * word can equal a loaded module's address (seed 149, scenarios 2010 and 2146). */
         put("local:%016llx", (unsigned long long)hash_words(s, n < 0x1000 ? n : 0x1000, !pixels));
     }
-#else
-    else
-        put("local:%016llx", (unsigned long long)hash_words(s, n < 0x1000 ? n : 0x1000, 1));
-#endif
     put(",%#x)", n);
     memmove(d, s, n);
     return 0;
@@ -1658,21 +1657,35 @@ static void patch_import(HMODULE m, const char *dll, const char *func, void *hoo
     printf("no import %s!%s to hook\n", dll, func);
 }
 
+static void hook_import(HMODULE m, const char *dll, const char *func, void *hook)
+{
+    static struct { const void *hook; void *stub; } made[32];
+    unsigned i;
+
+    for (i = 0; made[i].hook && made[i].hook != hook; i++)
+        ;
+    if (!made[i].hook) {
+        made[i].hook = hook;
+        made[i].stub = regs_stub(hook, 0);
+    }
+    patch_import(m, dll, func, made[i].stub);
+}
+
 static void hook_gdi(HMODULE m)
 {
-    patch_import(m, "GDI32.dll", "CreateDIBSection", hk_CreateDIBSection);
-    patch_import(m, "GDI32.dll", "CreateCompatibleDC", hk_CreateCompatibleDC);
-    patch_import(m, "GDI32.dll", "CreateSolidBrush", hk_CreateSolidBrush);
-    patch_import(m, "GDI32.dll", "CreateFontA", hk_CreateFontA);
-    patch_import(m, "GDI32.dll", "SelectObject", hk_SelectObject);
-    patch_import(m, "GDI32.dll", "DeleteObject", hk_DeleteObject);
-    patch_import(m, "GDI32.dll", "DeleteDC", hk_DeleteDC);
-    patch_import(m, "GDI32.dll", "SetBkMode", hk_SetBkMode);
-    patch_import(m, "GDI32.dll", "SetBkColor", hk_SetBkColor);
-    patch_import(m, "GDI32.dll", "SetTextColor", hk_SetTextColor);
-    patch_import(m, "GDI32.dll", "PatBlt", hk_PatBlt);
-    patch_import(m, "USER32.dll", "FillRect", hk_FillRect);
-    patch_import(m, "USER32.dll", "DrawTextA", hk_DrawTextA);
+    hook_import(m, "GDI32.dll", "CreateDIBSection", hk_CreateDIBSection);
+    hook_import(m, "GDI32.dll", "CreateCompatibleDC", hk_CreateCompatibleDC);
+    hook_import(m, "GDI32.dll", "CreateSolidBrush", hk_CreateSolidBrush);
+    hook_import(m, "GDI32.dll", "CreateFontA", hk_CreateFontA);
+    hook_import(m, "GDI32.dll", "SelectObject", hk_SelectObject);
+    hook_import(m, "GDI32.dll", "DeleteObject", hk_DeleteObject);
+    hook_import(m, "GDI32.dll", "DeleteDC", hk_DeleteDC);
+    hook_import(m, "GDI32.dll", "SetBkMode", hk_SetBkMode);
+    hook_import(m, "GDI32.dll", "SetBkColor", hk_SetBkColor);
+    hook_import(m, "GDI32.dll", "SetTextColor", hk_SetTextColor);
+    hook_import(m, "GDI32.dll", "PatBlt", hk_PatBlt);
+    hook_import(m, "USER32.dll", "FillRect", hk_FillRect);
+    hook_import(m, "USER32.dll", "DrawTextA", hk_DrawTextA);
 }
 
 static void gdi_reset(void)
@@ -2200,6 +2213,7 @@ static int32_t STDCALL host_unexpected(void)
 }
 
 #define SLOT(blob, off, fn) (*(void **)((blob) + (off)) = (void *)(fn))
+#define STUB(blob, off, fn) SLOT(blob, off, regs_stub((const void *)(fn), 0))
 
 static void build_tables(void)
 {
@@ -2209,68 +2223,68 @@ static void build_tables(void)
     for (i = 4; i < 0x320; i += 4)
         SLOT(host_blob, i, host_unexpected);
     *(uint32_t *)host_blob = 1;
-    SLOT(host_blob, 0x03c, h_post);
-    SLOT(host_blob, 0x050, h_busy);
-    SLOT(host_blob, 0x064, h_window_create);
-    SLOT(host_blob, 0x068, h_window_destroy);
-    SLOT(host_blob, 0x07c, h_window_update);
-    SLOT(host_blob, 0x088, h_window_invalidate);
-    SLOT(host_blob, 0x0a8, h_cfg_get);
-    SLOT(host_blob, 0x0ac, h_cfg_put);
-    SLOT(host_blob, 0x0d0, h_profile_int);
-    SLOT(host_blob, 0x0e0, h_profile_num);
-    SLOT(host_blob, 0x0f0, h_profile_string);
-    SLOT(host_blob, 0x158, h_exists);
-    SLOT(host_blob, 0x184, h_path_join);
-    SLOT(host_blob, 0x1b4, h_surface_new);
-    SLOT(host_blob, 0x1b8, h_surface_free);
-    SLOT(host_blob, 0x1bc, h_surface_resize);
-    SLOT(host_blob, 0x20c, h_alloc);
-    SLOT(host_blob, 0x214, h_free);
-    SLOT(host_blob, 0x218, h_memset);
-    SLOT(host_blob, 0x21c, h_memmove);
-    SLOT(host_blob, 0x26c, h_module_load);
-    SLOT(host_blob, 0x270, h_module_release);
-    SLOT(host_blob, 0x27c, h_child_add);
-    SLOT(host_blob, 0x284, h_child_remove);
-    SLOT(host_blob, 0x28c, h_palette_copy);
-    SLOT(host_blob, 0x298, h_module_enter);
-    SLOT(host_blob, 0x29c, h_module_leave);
-    SLOT(host_blob, 0x2a0, h_load_string);
-    SLOT(host_blob, 0x2a8, h_strcpy);
-    SLOT(host_blob, 0x2b4, h_strdup);
-    SLOT(host_blob, 0x2b8, h_strlen);
-    SLOT(host_blob, 0x2bc, h_strcmp);
-    SLOT(host_blob, 0x2f8, h_list_add);
-    SLOT(host_blob, 0x2fc, h_list_free);
-    SLOT(host_blob, 0x300, h_list_remove);
-    SLOT(host_blob, 0x304, h_list_reset);
-    SLOT(host_blob, 0x308, h_list_walk);
-    SLOT(host_blob, 0x310, h_list_find);
+    STUB(host_blob, 0x03c, h_post);
+    STUB(host_blob, 0x050, h_busy);
+    STUB(host_blob, 0x064, h_window_create);
+    STUB(host_blob, 0x068, h_window_destroy);
+    STUB(host_blob, 0x07c, h_window_update);
+    STUB(host_blob, 0x088, h_window_invalidate);
+    STUB(host_blob, 0x0a8, h_cfg_get);
+    STUB(host_blob, 0x0ac, h_cfg_put);
+    STUB(host_blob, 0x0d0, h_profile_int);
+    STUB(host_blob, 0x0e0, h_profile_num);
+    STUB(host_blob, 0x0f0, h_profile_string);
+    STUB(host_blob, 0x158, h_exists);
+    STUB(host_blob, 0x184, h_path_join);
+    STUB(host_blob, 0x1b4, h_surface_new);
+    STUB(host_blob, 0x1b8, h_surface_free);
+    STUB(host_blob, 0x1bc, h_surface_resize);
+    STUB(host_blob, 0x20c, h_alloc);
+    STUB(host_blob, 0x214, h_free);
+    STUB(host_blob, 0x218, h_memset);
+    STUB(host_blob, 0x21c, h_memmove);
+    STUB(host_blob, 0x26c, h_module_load);
+    STUB(host_blob, 0x270, h_module_release);
+    STUB(host_blob, 0x27c, h_child_add);
+    STUB(host_blob, 0x284, h_child_remove);
+    STUB(host_blob, 0x28c, h_palette_copy);
+    STUB(host_blob, 0x298, h_module_enter);
+    STUB(host_blob, 0x29c, h_module_leave);
+    STUB(host_blob, 0x2a0, h_load_string);
+    STUB(host_blob, 0x2a8, h_strcpy);
+    STUB(host_blob, 0x2b4, h_strdup);
+    STUB(host_blob, 0x2b8, h_strlen);
+    STUB(host_blob, 0x2bc, h_strcmp);
+    STUB(host_blob, 0x2f8, h_list_add);
+    STUB(host_blob, 0x2fc, h_list_free);
+    STUB(host_blob, 0x300, h_list_remove);
+    STUB(host_blob, 0x304, h_list_reset);
+    STUB(host_blob, 0x308, h_list_walk);
+    STUB(host_blob, 0x310, h_list_find);
 
     memset(chain_blob, 0, sizeof chain_blob);
     *(uint32_t *)chain_blob = 4;
-    SLOT(chain_blob, 0x18, ch_add);
-    SLOT(chain_blob, 0x1c, ch_remove);
-    SLOT(chain_blob, 0x20, ch_dispatch);
+    STUB(chain_blob, 0x18, ch_add);
+    STUB(chain_blob, 0x1c, ch_remove);
+    STUB(chain_blob, 0x20, ch_dispatch);
     memset(acontain_blob, 0, sizeof acontain_blob);
     *(uint32_t *)acontain_blob = 23;
-    SLOT(acontain_blob, 0x30, ac_query);
+    STUB(acontain_blob, 0x30, ac_query);
     memset(main_blob, 0, sizeof main_blob);
     *(uint32_t *)main_blob = 3;
-    SLOT(main_blob, 0x5c, mn_begin);
-    SLOT(main_blob, 0x60, mn_write);
-    SLOT(main_blob, 0x64, mn_end);
-    SLOT(main_blob, 0x80, mn_get);
+    STUB(main_blob, 0x5c, mn_begin);
+    STUB(main_blob, 0x60, mn_write);
+    STUB(main_blob, 0x64, mn_end);
+    STUB(main_blob, 0x80, mn_get);
     memset(sound_blob, 0, sizeof sound_blob);
     *(uint32_t *)sound_blob = 39;
-    SLOT(sound_blob, 0x44, sn_state);
+    STUB(sound_blob, 0x44, sn_state);
     memset(window_blob, 0, sizeof window_blob);
     *(uint32_t *)window_blob = 10;
-    SLOT(window_blob, 0x78, wn_new);
-    SLOT(window_blob, 0x7c, wn_free);
-    SLOT(window_blob, 0x80, wn_list);
-    SLOT(window_blob, 0x8c, wn_find);
+    STUB(window_blob, 0x78, wn_new);
+    STUB(window_blob, 0x7c, wn_free);
+    STUB(window_blob, 0x80, wn_list);
+    STUB(window_blob, 0x8c, wn_find);
 }
 
 /* ---- scenarios ------------------------------------------------------------------------ */
@@ -2600,11 +2614,88 @@ typedef uint32_t (STDCALL *f2_t)(uint32_t, uint32_t);
 typedef uint32_t (STDCALL *f3_t)(uint32_t, uint32_t, uint32_t);
 typedef uint32_t (STDCALL *f4_t)(uint32_t, uint32_t, uint32_t, uint32_t);
 
-#define LK(off) (cur->linkage[(off) / 4])
+static int checked;                 /* the module lane: each call below goes through its thunk */
+static HMODULE checked_base[2];
+
+static uint32_t linked(uint32_t off)
+{
+    static struct { uint32_t target, thunk; } bound[2][0xac / 4];
+    const int side = cur == &sides[1];
+    const uint32_t target = cur->linkage[off / 4];
+
+    if (!checked)
+        return target;
+    if (bound[side][off / 4 - 1].target != target) {        /* binding reads the DLL's symbols */
+        bound[side][off / 4 - 1].thunk = regs_bind("PANELS", 0, off, side, checked_base[side], target);
+        bound[side][off / 4 - 1].target = target;
+    }
+    return bound[side][off / 4 - 1].thunk;
+}
+#define LK(off) linked(off)
+/* both sides of a scenario have run */
+static void compare_registers(void)
+{
+    if (checked)
+        regs_compare();
+}
+/* the CD defines nothing on the path taken (none yet) */
+static uint32_t panels_scrap(const struct regs_call *retail, uint32_t offset)
+{
+    (void)retail;
+    (void)offset;
+    return 0;
+}
+
+/* +0x40 past kind 7: ecx is the argument.  The value lists mask a whole slot's register, so this path has its own rule. */
+static void panels_entry(struct regs_call *call, uint32_t offset)
+{
+    if (offset == 0x40) {
+        const uint32_t *e = *(const uint32_t *const *)(uintptr_t)call->args;
+
+        if (e != NULL && !IsBadReadPtr(e, 4))
+            call->saved[0] = e[0];
+    }
+}
+
+static int panels_rule(const struct regs_call *retail, const struct regs_call *ours, uint32_t offset)
+{
+    /* +0x40: kind 1 leaves the needle's angle in ecx, kinds above 7 keep it; both definite despite the row */
+    return offset == 0x40 && (retail->saved[0] > 7 || retail->saved[0] == 1) && retail->out[1] != ours->out[1];
+}
 
 static uint32_t window_pick(uint32_t k)
 {
     return nwins ? wins[k % nwins] : 0;
+}
+
+/* The element trees live in the gauges' own data and reach the module only as arguments of Linkage +0x64, which the gauges call
+ * from the table.  While they load, +0x64 is a recorder that touches no register and jumps on to the module's routine. */
+__attribute__((used)) static uint32_t root_list[64], root_count, root_orig;
+__attribute__((naked)) static void root_record(void)
+{
+    __asm__("pushl %eax\n\t"
+            "pushl %ecx\n\t"
+            "movl _root_count, %ecx\n\t"
+            "cmpl $64, %ecx\n\t"
+            "jae 1f\n\t"
+            "movl 12(%esp), %eax\n\t"
+            "movl %eax, _root_list(,%ecx,4)\n\t"
+            "incl _root_count\n"
+            "1:\n\t"
+            "popl %ecx\n\t"
+            "popl %eax\n\t"
+            "jmp *_root_orig\n\t");
+}
+
+static void roots_hook(int on)
+{
+    if (!checked)
+        return;
+    if (on) {
+        root_orig = cur->linkage[0x64 / 4];
+        cur->linkage[0x64 / 4] = (uint32_t)(uintptr_t)root_record;
+    } else
+        cur->linkage[0x64 / 4] = root_orig;
 }
 
 static void tweak_global(const struct op *o)
@@ -2687,7 +2778,11 @@ static void run_op(const struct op *o)
         k = 1 + o->a % 7;
 #endif
         put("\nAIRCRAFT %u", k);
-        r = ((f1_t)LK(0x18))(k);
+        r = LK(0x18);
+        root_count = 0;
+        roots_hook(1);
+        r = ((f1_t)(uintptr_t)r)(k);
+        roots_hook(0);
         put("=%#x", r);
         break;
     case OP_FRAMES:
@@ -2870,25 +2965,221 @@ static void run_op(const struct op *o)
 
 static volatile DWORD last_progress;
 
+static const char recovery;          /* the key of the two places a fault lands */
+
 static void call_op_guarded(const struct op *o)
 {
+    regs_mark(&recovery);
     last_progress = GetTickCount();
     __asm__ volatile("movl %%esp, %0" : "=m"(saved_esp));
     if (__builtin_setjmp(fault_jb) == 0) {
         in_module = 1;
         run_op(o);
+    } else {
+        regs_recover(&recovery);
+        if (checked && cur->linkage[0x64 / 4] == (uint32_t)(uintptr_t)root_record)
+            roots_hook(0);
     }
     in_module = 0;
 }
 
 static void call_init_guarded(int deinit)
 {
+    regs_mark(&recovery);
     __asm__ volatile("movl %%esp, %0" : "=m"(saved_esp));
     if (__builtin_setjmp(fault_jb) == 0) {
         in_module = 1;
-        ((f0_t)LK(deinit ? 0x08 : 0x04))();
+        uint32_t f = LK(deinit ? 0x08 : 0x04);
+
+        if (!deinit) {
+            root_count = 0;
+            roots_hook(1);
+        }
+        ((f0_t)(uintptr_t)f)();
+        if (!deinit)
+            roots_hook(0);
+    } else {
+        regs_recover(&recovery);
+        if (checked && cur->linkage[0x64 / 4] == (uint32_t)(uintptr_t)root_record)
+            roots_hook(0);
     }
     in_module = 0;
+}
+
+/* One directed Linkage call, guarded alone; `result`: what it returns means something. */
+static void directed(uint32_t off, int argc, uint32_t a, uint32_t b, int result)
+{
+    const int was = faulted;           /* a directed fault does not take the deinit away */
+
+    regs_mark(&recovery);
+    last_progress = GetTickCount();
+    __asm__ volatile("movl %%esp, %0" : "=m"(saved_esp));
+    if (__builtin_setjmp(fault_jb) == 0) {
+        uint32_t r = 0, f;
+
+        in_module = 1;
+        put("\n d%02x ", off);
+        put_ptr(a);
+        f = LK(off);
+        if (argc == 0)
+            r = ((f0_t)(uintptr_t)f)();
+        else if (argc == 1)
+            r = ((f1_t)(uintptr_t)f)(a);
+        else
+            r = ((f2_t)(uintptr_t)f)(a, b);
+        if (result)
+            put("=%#x", norm(r));
+    } else
+        regs_recover(&recovery);
+    in_module = 0;
+    faulted = was;
+}
+
+/* The slots no script op reaches: the element routines and tree walkers on the gauges' trees, on a null element, and on elements
+ * of no kind (9) with no child array, an empty one and one child. */
+/* A kind-1 element below `e`, installed (+0x40) with a needle table that holds every value: a non-zero angle. */
+static void needle_install(uint32_t e, uint32_t a, unsigned depth)
+{
+    uint32_t *w = (uint32_t *)(uintptr_t)e, *kids, *tbl, was, n70, k;
+
+    if (!e || depth > 3 || IsBadReadPtr(w, 0x78))
+        return;
+    if (w[0] == 1 && (tbl = arena_get(2 * 0x18, K_HEAP)) != NULL) {
+        was = w[0x70 / 4];
+        n70 = w[0x74 / 4];
+        memset(tbl, 0, 2 * 0x18);
+        for (k = 0; k < 2; k++) {
+            tbl[6 * k] = 1000 + 300 * k;
+            tbl[6 * k + 1] = 400;
+            ((double *)tbl)[3 * k + 1] = k ? 1e9 : -1e9;
+        }
+        w[0x70 / 4] = (uint32_t)(uintptr_t)tbl;
+        w[0x74 / 4] = 2;
+        directed(0x40, 2, e, a, 0);
+        w[0x70 / 4] = was;
+        w[0x74 / 4] = n70;
+    }
+    kids = (uint32_t *)(uintptr_t)w[10];
+    for (k = 0; kids && k < 16 && !IsBadReadPtr(kids + k, 4) && kids[k]; k++)
+        needle_install(kids[k], a, depth + 1);
+}
+
+static void directed_slots(void)
+{
+    static const uint8_t walkers[] = { 0x60, 0x64, 0x44, 0x68, 0x6c, 0x70, 0x74, 0x3c, 0x40, 0x48, 0x4c, 0x50, 0x54, 0x58, 0x7c, 0x78 };
+    uint32_t i, k, *made, *kids;
+    unsigned n = root_count;
+
+    put("\nDIRECTED %u", n);
+    if (getenv("PANELS_ROOTS"))
+        printf("directed: %u element trees\n", n);
+    directed(0x1c, 0, 0, 0, 0);
+    for (i = 0; i < 3 && i < nwins; i++) {
+        directed(0x24, 1, window_pick(i), 0, 1);
+        directed(0x20, 1, window_pick(i), 0, 1);
+    }
+    for (k = 0; k < sizeof walkers; k++) {
+        const uint32_t off = walkers[k];
+
+        /* +0x48 4c 50 58 read a null element's kind */
+        if (!(off == 0x48 || off == 0x4c || off == 0x50 || off == 0x58 || off == 0x3c))
+            directed(off, off == 0x64 || off == 0x70 || off == 0x40 ? 2 : 1, 0, 7, off == 0x44 || off == 0x68);
+    }
+    made = arena_get(0xc8, K_HEAP);
+    kids = arena_get(0x10, K_HEAP);
+    if (made && kids) {
+        uint32_t shape, *child = arena_get(0xc8, K_HEAP), *hdr = arena_get(0x60, K_HEAP);
+
+        if (child && hdr)
+            for (shape = 0; shape < 3; shape++) {
+                memset(made, 0, 0xc8);
+                memset(child, 0, 0xc8);
+                memset(hdr, 0, 0x60);
+                made[0] = child[0] = 9;
+                made[8] = child[8] = (uint32_t)(uintptr_t)hdr;
+                kids[0] = shape == 2 ? (uint32_t)(uintptr_t)child : 0;
+                kids[1] = 0;
+                made[10] = shape ? (uint32_t)(uintptr_t)kids : 0;
+                for (k = 0; k < sizeof walkers; k++)
+                    if (walkers[k] != 0x3c)
+                        directed(walkers[k], walkers[k] == 0x64 || walkers[k] == 0x70 || walkers[k] == 0x40 || walkers[k] == 0x4c ? 2 : 1,
+                                 (uint32_t)(uintptr_t)made, 7, walkers[k] == 0x44 || walkers[k] == 0x68);
+            }
+    }
+    /* a lone element of kind 2 (digits) and one of kind 4 with no parts: the two whose +0x4c and +0x70 pass edx through */
+    for (k = 2; k <= 4; k += 2) {
+        made = arena_get(0x12c, K_HEAP);
+        if (made) {
+            memset(made, 0, 0x12c);
+            made[0] = k;
+            directed(0x4c, 2, (uint32_t)(uintptr_t)made, 7, 0);
+            directed(0x70, 2, (uint32_t)(uintptr_t)made, 7, 0);
+        }
+    }
+    /* Inputs the aircraft's own gauges do not give: every built-in variable type read by a kind-4 element through +0x48,
+     * which returns with the reader's ecx and edx ... */
+    made = arena_get(0x12c, K_HEAP);
+    kids = arena_get(0x10, K_HEAP);
+    if (made && kids)
+        for (k = 1; k <= 0x26; k++) {
+            memset(made, 0, 0x12c);
+            made[0] = 4;
+            made[0x40 / 4] = (uint32_t)(uintptr_t)kids;
+            made[0x44 / 4] = k;
+            kids[0] = 0x91a283f4u; kids[1] = 0x00035c7du; kids[2] = kids[3] = 0;
+            directed(0x48, 1, (uint32_t)(uintptr_t)made, 0, 0);
+            put(" var %u %08x %08x", k, made[0x48 / 4], made[0x4c / 4]);
+        }
+    {   /* ... a kind-1 needle with a falling table, and a kind-4 element on a failure list in state 4 */
+        uint32_t *e1 = arena_get(0x12c, K_HEAP), *data = arena_get(16, K_HEAP), *list = arena_get(16, K_HEAP),
+                 *fail = arena_get(16, K_HEAP), *e4 = arena_get(0x12c, K_HEAP), *masks = arena_get(64, K_HEAP);
+        double *tbl = arena_get(3 * 0x18, K_HEAP);
+
+        if (e1 && data && list && fail && e4 && masks && tbl) {
+            memset(e1, 0, 0x12c); memset(data, 0, 16); memset(list, 0, 16); memset(fail, 0, 16);
+            memset(e4, 0, 0x12c); memset(masks, 0, 64); memset(tbl, 0, 3 * 0x18);
+            for (k = 0; k < 3; k++) { tbl[3 * k + 1] = 10.0 - 5.0 * k; tbl[3 * k + 2] = 1.0 + k; }
+            data[0] = 3;
+            e1[0] = 1; e1[0x40 / 4] = (uint32_t)(uintptr_t)data; e1[0x44 / 4] = 0x14;
+            e1[0x70 / 4] = (uint32_t)(uintptr_t)tbl; e1[0x74 / 4] = 3;
+            directed(0x48, 1, (uint32_t)(uintptr_t)e1, 0, 0);
+            fail[0] = 2; list[2] = (uint32_t)(uintptr_t)fail;
+            e4[0] = 4; e4[0x2c / 4] = (uint32_t)(uintptr_t)list;
+            e4[0x70 / 4] = 2; e4[0x7c / 4] = (uint32_t)(uintptr_t)masks;
+            directed(0x4c, 2, (uint32_t)(uintptr_t)e4, 7, 0);
+        }
+    }
+    for (i = 0; i < n && !arena_full && !toverflow; i++) {
+        const uint32_t e = root_list[i];
+        uint32_t a;
+
+        if (!e || IsBadReadPtr((void *)(uintptr_t)e, 0x50) || IsBadReadPtr((void *)(uintptr_t)((uint32_t *)(uintptr_t)e)[8], 0x44))
+            continue;
+        a = ((uint32_t *)(uintptr_t)((uint32_t *)(uintptr_t)e)[8])[0x28 / 4];
+        put("\n ROOT %u type %u", i, ((uint32_t *)(uintptr_t)e)[0]);
+        needle_install(e, a, 0);
+        for (k = 0; k < sizeof walkers; k++)
+            directed(walkers[k], walkers[k] == 0x64 || walkers[k] == 0x70 || walkers[k] == 0x40 || walkers[k] == 0x4c ? 2 : 1, e, a, walkers[k] == 0x44 || walkers[k] == 0x68);
+        put_state();
+    }
+    /* +0xa4: two names added, then the head, the older one and a missing one removed */
+    made = arena_get(16, K_HEAP);
+    if (made && !faulted && !arena_full) {
+        static const char *const names[3] = { "DIRECTED_A", "DIRECTED_B", "DIRECTED_C" };
+        const uint32_t add = LK(0x94);
+
+        for (k = 0; k < 2; k++)
+            ((f3_t)(uintptr_t)add)((uint32_t)(uintptr_t)made, 1, (uint32_t)(uintptr_t)names[k]);
+        /* a name found and a name not found: +0x9c's two paths past an empty list */
+        directed(0x9c, 2, (uint32_t)(uintptr_t)made, (uint32_t)(uintptr_t)names[0], 0);
+        directed(0x9c, 2, (uint32_t)(uintptr_t)made, (uint32_t)(uintptr_t)names[2], 0);
+        directed(0xa4, 1, (uint32_t)(uintptr_t)names[0], 0, 0);
+        directed(0xa4, 1, (uint32_t)(uintptr_t)names[2], 0, 0);
+        directed(0xa4, 1, (uint32_t)(uintptr_t)names[1], 0, 0);
+    }
+    for (k = 0; k < 10; k++)
+        directed(0x5c, 1, k, 0, 0);
+    put_state();
 }
 
 static unsigned scenario_no;
@@ -3003,6 +3294,10 @@ static void run_side(struct side *s, const struct scenario *sc)
         snprintf(pd_phase, sizeof pd_phase, "op%d", i);
         call_op_guarded(&sc->op[i]);
         put_state();
+    }
+    if (checked && !faulted && !arena_full && !toverflow) {
+        snprintf(pd_phase, sizeof pd_phase, "directed");
+        directed_slots();
     }
     if (arena_full)
         put("\nARENA FULL");
@@ -4449,6 +4744,15 @@ int main(int argc, char **argv)
             return 2;
         return bad != 0;
     }
+#ifndef GAUGES_DIFF
+    checked = 1;
+    for (i = 0; i < 2; i++)
+        checked_base[i] = sides[i].h;
+    regs_images(sides[0].imports, sides[1].imports, IMAGE_SIZE);
+    regs_scrap = panels_scrap;
+    regs_on_entry = panels_entry;
+    regs_rule = panels_rule;
+#endif
     for (v = start; v < start + n; v++) {
         make_scenario(&sc, v);
 #ifdef GAUGES_ALL_DIFF
@@ -4476,6 +4780,7 @@ int main(int argc, char **argv)
         free(rlog);
         rlog = strdup(tlog);
         run_side(&sides[1], &sc);
+        compare_registers();
         d = logs_differ(rlog, tlog);
         pd_record("module", v, "compared", rlog, tlog, 0, d);
         if (d) {
@@ -4490,6 +4795,7 @@ int main(int argc, char **argv)
                 free(rlog);
                 rlog = strdup(tlog);
                 run_side(&sides[1], &sc);
+                compare_registers();
                 pd_diag = 0;
                 if (logs_differ(rlog, tlog)) {
                     printf("-- in detail:\n");
@@ -4551,5 +4857,7 @@ int main(int argc, char **argv)
 #endif
     if (pd_fail_n)
         return PD_FAIL_EXIT;
+    if (checked && regs_report())
+        return 1;
     return bad != 0;
 }

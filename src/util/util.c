@@ -113,6 +113,19 @@ int32_t FS98_STDCALL fs98_util_alert_modal(uint32_t, uint32_t, uint32_t, uint32_
 void FS98_STDCALL fs98_util_alert_open(void **, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, int32_t);
 void FS98_STDCALL fs98_util_alert_close(void **);
 
+/* The entries that leave what the CD's leave (include/fs98/left.h) are win32-retail's only. */
+#if defined(FS98_RETAIL_ABI)
+void fs98_util_init_abi(void);
+void fs98_util_exchange_put_entry(void);
+void fs98_util_exchange_get_abi(void);
+void fs98_util_list_tree_abi(void);
+void fs98_util_catalogue_abi(void);
+void fs98_util_alert_open_abi(void);
+#define UTIL_LEFT(entry, function) entry
+#else
+#define UTIL_LEFT(entry, function) function
+#endif
+
 /* slot at byte offset `off` from the start of Linkage */
 #define SLOT(off, fn) [(off) / 4 - 1] = (void *)(fn)
 
@@ -120,7 +133,7 @@ struct {
     uint32_t id;
     void    *slot[50];          /* +0x04 .. +0xc8 */
 } Linkage = { FS98_MOD_UTIL, {
-    SLOT(0x04, fs98_util_init),
+    SLOT(0x04, UTIL_LEFT(fs98_util_init_abi, fs98_util_init)),
     SLOT(0x08, fs98_util_deinit),
     /* +0x0c, +0x10 null; +0x14 null: no dialog table */
     SLOT(0x18, FS98_KEPT(fs98_util_sqrt64_entry, fs98_util_sqrt64)),
@@ -152,14 +165,14 @@ struct {
     SLOT(0x80, FS98_KEPT(fs98_util_v48_equal_entry, fs98_util_v48_equal)),
     SLOT(0x84, FS98_KEPT(fs98_util_shr48_entry, fs98_util_shr48)),
     SLOT(0x88, FS98_KEPT(fs98_util_marshal_entry, fs98_util_marshal)),
-    SLOT(0x8c, fs98_util_exchange_put),
-    SLOT(0x90, fs98_util_exchange_get),
-    SLOT(0x94, fs98_util_list_tree),
-    SLOT(0x98, fs98_util_catalogue),
+    SLOT(0x8c, FS98_KEPT(fs98_util_exchange_put_entry, fs98_util_exchange_put)),
+    SLOT(0x90, UTIL_LEFT(fs98_util_exchange_get_abi, fs98_util_exchange_get)),
+    SLOT(0x94, UTIL_LEFT(fs98_util_list_tree_abi, fs98_util_list_tree)),
+    SLOT(0x98, UTIL_LEFT(fs98_util_catalogue_abi, fs98_util_catalogue)),
     SLOT(0x9c, fs98_util_longer_string),
     SLOT(0xa0, fs98_util_is_dir),
     SLOT(0xa4, fs98_util_alert_modal),
-    SLOT(0xa8, fs98_util_alert_open),
+    SLOT(0xa8, UTIL_LEFT(fs98_util_alert_open_abi, fs98_util_alert_open)),
     SLOT(0xac, fs98_util_alert_close),
     SLOT(0xb0, FS98_KEPT(fs98_util_double_to_int_entry, fs98_util_double_to_int)),
     SLOT(0xb4, FS98_KEPT(fs98_util_double_to_int64_low_entry, fs98_util_double_to_int64_low)),

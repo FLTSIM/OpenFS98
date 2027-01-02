@@ -14,23 +14,20 @@ src/hg2d/hg2d.c|FS98_ENTRY|draw_depth_point_entry|"_draw_depth_point@16"|16, 0, 
 src/hg2d/hg2d.c|FS98_KEEP_EDX|colour_convert_entry|"_colour_convert@12"|12|colour_convert_entry->colour_convert|colour_convert|c|colour_convert||
 src/hg2d/hg2d.c|FS98_KEEP_ECX_EDX|palette_select_entry|"_palette_select"|4|palette_select_entry->palette_select|palette_select|thunk-out|palette_select_body||
 src/hg2d/hg2d.c|FS98_KEEP_EDX|colour_remap_entry|"_colour_remap@8"|8|colour_remap_entry->colour_remap|colour_remap|c|colour_remap||
-src/hg2d/hg2d.c|FS98_KEEP_EDX|texture_create_entry|"_texture_create@8"|8|texture_create_entry->texture_create|texture_create|c|texture_create||
-src/hg2d/hg2d.c|FS98_KEEP_EDX|texture_pixels_entry|"_texture_pixels@4"|4|texture_pixels_entry->texture_pixels|texture_pixels|c|texture_pixels||
+src/hg2d/hg2d.c|FS98_KEEP_ECX_EDX|texture_create_entry|"_texture_create@8"|8|texture_create_entry->texture_create|texture_create|c|texture_create||
 src/atc/atc.c|FS98_KEEP_ALL|atc_atis_entry|"_atc_atis@4"|4|atc_atis_entry->atc_atis|atc_atis|c|atc_atis||
 src/atc/atc.c|FS98_KEEP_ALL|atc_clear_entry|"_atc_clear"|0|atc_clear_entry->atc_clear|atc_clear|c|atc_clear||
 src/atc/atc.c|FS98_KEEP_ECX_EDX|atc_busy_entry|"_atc_busy"|0|atc_busy_entry->atc_busy|atc_busy|c|atc_busy||
 src/sound/sound.c|FS98_KEEP_ECX_EDX|snd_get_fader_entry|"_snd_get_fader@4"|4|snd_get_fader_entry->snd_get_fader|snd_get_fader|c|snd_get_fader||
 src/acontain/acontain.c|FS98_KEEP_ECX_EDX|ac_model_kind_entry|"_ac_model_kind@4"|4|ac_model_kind_entry->ac_model_kind|ac_model_kind|c|ac_model_kind||
 src/analysis/analysis.c|FS98_KEEP_ALL|set_count_entry|"_set_count@4"|4|set_count_entry->set_count|set_count|c|set_count||
-src/numeric/numeric.c|FS98_KEEP_ECX|numeric_format_entry|"_fs98_numeric_format@12"|12|numeric_format_entry->fs98_numeric_format|fs98_numeric_format|c|fs98_numeric_format||
-src/numeric/numeric.c|FS98_KEEP_ECX|numeric_parse_entry|"_fs98_numeric_parse@12"|12|numeric_parse_entry->fs98_numeric_parse|fs98_numeric_parse|c|fs98_numeric_parse||
-src/numeric/numeric.c|FS98_KEEP_ECX|numeric_parse_internal_entry|"_fs98_numeric_parse_internal@16"|16|numeric_parse_internal_entry->fs98_numeric_parse_internal|fs98_numeric_parse_internal|c|fs98_numeric_parse_internal||
 src/main/main.c|FS98_KEEP_EDX|clouds_textures_entry|"_clouds_textures@0"|0|clouds_textures_entry->clouds_textures|clouds_textures|c|clouds_textures||
 src/main/main.c|FS98_KEEP_ECX_EDX|nav_eye_entry|"_nav_eye@4"|4|nav_eye_entry->nav_eye|nav_eye|c|nav_eye||
 src/landme/landme.c|FS98_KEEP_ALL|landme_start_entry|"_landme_start"|0|landme_start_entry->landme_start|landme_start|c|landme_start||
 src/slew/slew.c|FS98_KEEP_ALL|slew_update_entry|"_slew_update"|0|slew_update_entry->slew_update|slew_update|c|slew_update||
 src/reality/reality.c|FS98_KEEP_ALL|clear_damage_entry|"_clear_damage@0"|0|clear_damage_entry->clear_damage|clear_damage|c|clear_damage||
 thunk|_palette_select|pushl 4(%esp); call _palette_select_body@4; btl $0,_hg2d_palette_changed; ret $4
+src/panels/panels.c|FS98_KEEP_ECX_EDX|element_unmark_entry|"_element_unmark@4"|4|element_unmark_entry->element_unmark|element_unmark|c|element_unmark||
 src/util/util_math.c|FS98_KEEP_ECX_EDX|fs98_util_sqrt64_entry|"_fs98_util_sqrt64@4"|4|fs98_util_sqrt64_entry->fs98_util_sqrt64|fs98_util_sqrt64|c|fs98_util_sqrt64|src/util/util.c|0x18
 src/util/util_math.c|FS98_KEEP_ECX_EDX|fs98_util_sqrt32_entry|"_fs98_util_sqrt32@4"|4|fs98_util_sqrt32_entry->fs98_util_sqrt32|fs98_util_sqrt32|c-asm|fs98_util_sqrt32|src/util/util.c|0x1c
 src/util/util_math.c|FS98_KEEP_ECX_EDX|fs98_util_sqrt16_entry|"_fs98_util_sqrt16@4"|4|fs98_util_sqrt16_entry->fs98_util_sqrt16|fs98_util_sqrt16|c-asm|fs98_util_sqrt16|src/util/util.c|0x20
@@ -56,6 +53,7 @@ src/util/util_math.c|FS98_ENTRY|fs98_util_copy24_entry|"_fs98_util_copy24@8"|8, 
 src/util/util_math.c|FS98_ENTRY|fs98_util_v48_equal_entry|"_fs98_util_v48_equal@8"|8, 0, "", "movl 4(%esp), %ecx\n\tmovl 8(%esp), %edx\n\t"|fs98_util_v48_equal_entry->fs98_util_v48_equal|fs98_util_v48_equal|c|fs98_util_v48_equal|src/util/util.c|0x80
 src/util/util_math.c|FS98_ENTRY|fs98_util_shr48_entry|"_fs98_util_shr48@12"|12, 0, "", "movl 4(%esp), %eax\n\tmovzwl 2(%eax), %edx\n\tmovl 4(%eax), %eax\n\tmovl 12(%esp), %ecx\n\t"|fs98_util_shr48_entry->fs98_util_shr48|fs98_util_shr48|c|fs98_util_shr48|src/util/util.c|0x84
 src/util/util_math.c|FS98_KEEP_ALL|fs98_util_marshal_entry|"_fs98_util_marshal@12"|12|fs98_util_marshal_entry->fs98_util_marshal|fs98_util_marshal|c|fs98_util_marshal|src/util/util.c|0x88
+src/util/util_exchange.c|FS98_KEEP_ECX_EDX|fs98_util_exchange_put_entry|"_fs98_util_exchange_put@16"|16|fs98_util_exchange_put_entry->fs98_util_exchange_put|fs98_util_exchange_put|c|fs98_util_exchange_put|src/util/util.c|0x8c
 src/util/util_math.c|FS98_KEEP_ECX_EDX|fs98_util_double_to_int_entry|"_fs98_util_double_to_int@8"|8|fs98_util_double_to_int_entry->fs98_util_double_to_int|fs98_util_double_to_int|c-asm|fs98_util_double_to_int|src/util/util.c|0xb0
 src/util/util_math.c|FS98_KEEP_ECX_EDX|fs98_util_double_to_int64_low_entry|"_fs98_util_double_to_int64_low@8"|8|fs98_util_double_to_int64_low_entry->fs98_util_double_to_int64_low|fs98_util_double_to_int64_low|c-asm|fs98_util_double_to_int64_low|src/util/util.c|0xb4
 src/util/util_math.c|FS98_ENTRY|fs98_util_double_to_fixed48_entry|"_fs98_util_double_to_fixed48@8"|8, 1, "pushl %ecx\n\t", "popl %ecx\n\t"|fs98_util_double_to_fixed48_entry->fs98_util_double_to_fixed48|fs98_util_double_to_fixed48|c|fs98_util_double_to_fixed48|src/util/util.c|0xbc

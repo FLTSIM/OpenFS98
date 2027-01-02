@@ -252,8 +252,9 @@ def hg2d(suite):
                  (names, HEX, HEX, HEX, HEX, HEX, HEX),
                  r'drawing scenario \d+ step \d+ slot %s differs: register \d+ %s/%s' % (HEX, HEX, HEX),   # hg2d_draw_suite.inc's helper, hardcoded prefix, shared by every suite that draws
                  r'device_upload differs: scenario \d+ operation \d+ surface \d+ pixel \+%s, %s != %s' % (HEX, HEX, HEX)
-                 if suite == 'device_upload' else r'(?!)'],
-                vetoes=[r'fixture failed.*'])
+                 if suite == 'device_upload' else r'(?!)',
+                 r'registers: HG2D (?:init|deinit|slot) %s, ours, .*' % HEX],                  # regslots.h, Story 1.9j5b1
+                vetoes=[r'fixture failed.*', r'regslots: .*'])
 
 
 # --- the lane registry ---------------------------------------------------------------------------------------------------

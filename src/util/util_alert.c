@@ -18,6 +18,7 @@
 #include <fs98/host.h>
 
 #include "util_imports.h"
+#include "fs98/left.h"
 
 
 #define H FS98_UTIL_HOST
@@ -152,9 +153,8 @@ int32_t FS98_STDCALL fs98_util_alert_modal(uint32_t flags, uint32_t tag,
  * and the text from +0x14 to +0x24.  Alerts.DLL's two create functions each
  * read their own.
  */
-void FS98_STDCALL fs98_util_alert_open(void **out, uint32_t tag,
-                                       uint32_t p1, uint32_t p2, uint32_t p3,
-                                       uint32_t p4, uint32_t p5, int32_t lines)
+static void fs98_util_alert_open_body(void **out, uint32_t tag, uint32_t p1, uint32_t p2, uint32_t p3,
+                                      uint32_t p4, uint32_t p5, int32_t lines, uint32_t *r)
 {
     unsigned char *o;
 
@@ -168,8 +168,31 @@ void FS98_STDCALL fs98_util_alert_open(void **out, uint32_t tag,
     *(void **)(o + 0x04)    = (void *)fs98_util_alert_no_handler;
     *(uint32_t *)(o + 0x08) = tag;
     *(char **)(o + 0x24)    = fs98_util_alert_text(p1, p2, p3, p4, p5, lines);
+#if defined(FS98_RETAIL_ABI) && defined(FS98_UTIL_MODULE)
+    if (r) {
+        fs98_left_call(r, *(void **)((uint8_t *)(H) + FS98_HOST_S_DIALOG_REG), 2, 3, o);
+        r[LEFT_ECX] = (uintptr_t)o;             /* .text+0x3421 */
+        return;
+    }
+#endif
+    (void)r;
     FS98_HOST_DIALOG_REG(H)(3, o);
 }
+
+void FS98_STDCALL fs98_util_alert_open(void **out, uint32_t tag, uint32_t p1, uint32_t p2, uint32_t p3,
+                                       uint32_t p4, uint32_t p5, int32_t lines)
+{
+    fs98_util_alert_open_body(out, tag, p1, p2, p3, p4, p5, lines, 0);
+}
+
+#if defined(FS98_RETAIL_ABI) && defined(FS98_UTIL_MODULE)
+void __attribute__((used)) FS98_STDCALL fs98_util_alert_open_left(void **out, uint32_t tag, uint32_t p1, uint32_t p2, uint32_t p3,
+                                                                  uint32_t p4, uint32_t p5, int32_t lines, uint32_t *r)
+{
+    fs98_util_alert_open_body(out, tag, p1, p2, p3, p4, p5, lines, r);
+}
+FS98_LEFT(fs98_util_alert_open_abi, fs98_util_alert_open_left, 8, 36);
+#endif
 
 /* ---- slot 0xac: close a modeless alert -------------------------------------
  *

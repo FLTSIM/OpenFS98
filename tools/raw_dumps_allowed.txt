@@ -13,6 +13,7 @@ oracle:check_sim1_bindings.py  # imports check_data_image (an oracle module) onl
 oracle:fe_chain_breaks.py  # a break runner: names orig/ only as the scenery folder it passes to fediff; compiles no retail data
 oracle:regs_breaks.py  # a break runner: links orig/ into the tree a harness runs in; compiles no retail data
 oracle:module_regs_breaks.py  # a break runner: passes orig/ to landmediff, its target copies retail DLLs beside the harness; compiles no retail data
+oracle:library_regs_breaks.py  # a break runner: copies the retail NUMERIC and UTIL DLLs beside their harnesses; compiles no retail data
 oracle:check_reg_entries.py  # compares the list of entries in tools/difftest/regs_entries.inc with the CD binaries; prints the verdict only
 resource:gen_help_runtime.py  # resources by type and id and the SIMSUI ui_new export by name; the resource-view pin
 resource:gen_host_resources.py  # FLTSIM98.EXE resources, by type and id; the resource-view pin

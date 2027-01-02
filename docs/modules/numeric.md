@@ -126,4 +126,8 @@ SLEW and UTIL modules. The full `tools/ofs smoke` boot reaches the panel with al
 
 ## Registers
 
-Retail's `+0x18`, `+0x1c` and `+0x20` leave ecx alone, and retail ATC reads it after `+0x18`: without that the ATIS ceiling printed as `Scattered -`. The slots enter through `include/fs98/keep.h`; see [open-differences.md](../open-differences.md#our-modules-alone-in-a-retail-game).
+Retail's `+0x18`, `+0x1c` and `+0x20` keep ecx but where `+0x18` writes it, and retail ATC reads it after `+0x18`: without that the ATIS ceiling printed as `Scattered -`. Since Story 1.9j5b1 the three enter through `include/fs98/left.h`'s adapter and leave the CD's eax, ecx and edx (the tables are in [the story's spec](../implementation/spec-1-9j5b-register-repairs-and-cover-main-panels-and-libraries.md)); the scrap of `+0x18`'s digit loops in edx is not reproduced. `numericdiff` compares them through both DLLs.
+
+The same pass found our decompiled parser accepting a number too large for formats `16 3d 4e`, `1d`, `1e` and `50`, where retail returns 11 (the high dword of the 16.16 value beyond +-0xffff; `.text+0x1bc5`, `0x1eed`, `0x1f66`, `0x3046`). Fixed 2026-12-27.
+
+Fixed 2026-12-28 as well: formats `3e` and `3f` accepted up to 3 in the high dword and `47b1ffff` below it; the CD returns 11 above `00000003 000047b1` (`20872c95`-`20872ca4`). `numericdiff` parses texts on both sides of the limit.

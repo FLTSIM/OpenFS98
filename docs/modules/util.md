@@ -304,8 +304,11 @@ the other way to get this wrong.
 | eax the output, ecx the high dword, edx the fraction | `+0xc0` |
 | eax the input, ecx the output, edx the high dword | `+0xc8` |
 
-The compiled-C slots (`+0x8c` to `+0xac`, `+0xb8`) are not modelled: their ecx and edx are
-whatever the compiler left. `+0x50`..`+0x5c` have no stub because their C clobbers nothing,
+Since Story 1.9j5b1 `+0x8c` keeps ecx and edx, and `+0x04`, `+0x90`, `+0x94`, `+0x98` and `+0xa8` leave retail's through
+`include/fs98/left.h`'s adapter: `+0x04` as the last clock read left them; `+0x90` keeps ecx and edx and leaves the last
+handler's eax (UTIL-14, now kept); `+0x94` ecx the first argument and edx the count; `+0x98` ecx and edx as the last host call
+left them, ecx the array when it is not sorted; `+0xa8` ecx the new record. `utildiff` compares all 47 slots through both
+DLLs' Linkages. `+0xb8` differs (MSVCRT `modf`'s leftovers): Story 1.9j5c's, `tools/regs_values.txt`. `+0x50`..`+0x5c` have no stub because their C clobbers nothing,
 which `utildiff` checks.
 
 Removing one stub at a time from UTIL in an otherwise retail game, 300 passes of `PARIS`,

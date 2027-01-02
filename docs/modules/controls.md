@@ -173,6 +173,10 @@ scale and null, and 64 buttons' down event, repeat interval and up event.
 
 ### Force feedback (`+0x5c`, `.text+0xa400`..`+0xbd10`)
 
+In the retail-ABI build the slot is `controls_force_abi`, which keeps the
+caller's `ecx` and `edx`, as retail does on the exits that write neither
+(to `2067b8a2`). An ABI-off build installs the C `controls_force`.
+
 - **Settings**: seven ints in `[CONTROLS]` (`force_master_enabled`,
   `force_master_gain` and five per effect), read by the begin and saved by the
   end and by op 2.

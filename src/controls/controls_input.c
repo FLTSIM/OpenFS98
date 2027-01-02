@@ -23,6 +23,7 @@
 #include <windows.h>
 #include <stdint.h>
 
+#include "fs98/left.h"
 #include "fs98/linkage.h"
 #include "controls.h"
 
@@ -2133,6 +2134,16 @@ uint32_t FS98_STDCALL controls_force(uint32_t op, uint32_t blk)
     }
     return r;
 }
+
+#if defined(FS98_RETAIL_ABI)
+/* The slot: retail keeps ecx and edx on the paths that return without writing them (2067b8a2), so keep the caller's. */
+void FS98_STDCALL controls_force_abi(uint32_t op, uint32_t blk);
+static __attribute__((used)) void FS98_STDCALL controls_force_left(uint32_t op, uint32_t blk, uint32_t *r)
+{
+    r[LEFT_EAX] = controls_force(op, blk);
+}
+FS98_LEFT(controls_force_abi, controls_force_left, 2, 12);
+#endif
 
 /* install what controls.c's DllMain needs from this half: the code pointers
  * in the dialog's block */

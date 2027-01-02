@@ -37,6 +37,36 @@ MULTIP 1c ecx j5c
 MULTIP 20 ecx j5c
 MULTIP 24 eax j5c
 MULTIP 24 ecx j5c
+# PANELS, by the path behind each group (traced at N=50, Story 1.9j5b1).
+# Variable callbacks. Decided 2026-12-28, user. The value readers 10008980 / 100088b0 pass to a variable's own callback (37 ids, our C
+# routines), so ecx and edx are those routines' leftovers: 64 and 6c, and part of 98 and a0.
+# Pixel routines, not restructured: the converters behind 100091a0 (a bitmap whose word 1 is 1): 40, 64. The loops 10005fb0 / 100060d0: 4c, 70.
+PANELS 40 ecx j5c
+PANELS 40 edx j5c
+PANELS 4c ecx j5c
+PANELS 4c edx j5c
+# 5c: the template allocators leave the new record in ecx and edx. An adapter is enough.
+PANELS 5c ecx j5c
+PANELS 5c edx j5c
+PANELS 64 ecx j5c
+PANELS 64 edx j5c
+PANELS 6c ecx j5c
+PANELS 6c edx j5c
+PANELS 70 ecx j5c
+PANELS 70 edx j5c
+# Not repaired by 1.9j5b1, each a value an adapter can give. 80: ecx holds the scale or point word last loaded. 94: ecx the new record.
+# 98, a0: eax the variable, ecx and edx by its type, at the built-in exits (a callback's exits: the group above). a4: a name not found,
+# eax the last compare's. a8: an empty list, ecx the head popped.
+PANELS 80 ecx j5c
+PANELS 94 ecx j5c
+PANELS 98 eax j5c
+PANELS 98 ecx j5c
+PANELS 98 edx j5c
+PANELS a0 eax j5c
+PANELS a0 ecx j5c
+PANELS a0 edx j5c
+PANELS a4 eax j5c
+PANELS a8 ecx j5c
 SOUND 18 ecx j5c
 SOUND 18 edx j5c
 SOUND 20 eax j5c
@@ -58,3 +88,68 @@ WINMSG 1c ecx j5c
 WINMSG 1c edx j5c
 WINMSG 20 ecx j5c
 WINMSG 20 edx j5c
+UTIL b8 eax j5c
+UTIL b8 ecx j5c
+UTIL b8 edx j5c
+HG2D 04 ecx j5c
+HG2D 04 edx j5c
+HG2D 18 edx j5c
+HG2D 24 ecx j5c
+HG2D 24 edx j5c
+HG2D 28 ecx j5c
+HG2D 28 edx j5c
+HG2D 48 eax j5c
+HG2D 48 ecx j5c
+HG2D 48 edx j5c
+HG2D 4c ecx j5c
+HG2D 50 eax j5c
+HG2D 50 ecx j5c
+HG2D 50 edx j5c
+HG2D 54 eax j5c
+HG2D 54 ecx j5c
+HG2D 58 ecx j5c
+HG2D 58 edx j5c
+HG2D 5c ecx j5c
+HG2D 5c edx j5c
+HG2D 60 eax j5c
+HG2D 60 ecx j5c
+HG2D 60 edx j5c
+HG2D 64 eax j5c
+HG2D 64 ecx j5c
+HG2D 64 edx j5c
+HG2D 68 ecx j5c
+HG2D 68 edx j5c
+HG2D 6c ecx j5c
+HG2D 70 ecx j5c
+HG2D 74 eax j5c
+HG2D 74 ecx j5c
+HG2D 74 edx j5c
+HG2D 78 ecx j5c
+HG2D 78 edx j5c
+HG2D 7c ecx j5c
+HG2D 7c edx j5c
+HG2D 88 eax j5c
+HG2D 9c ecx j5c
+HG2D 9c edx j5c
+HG2D a0 ecx j5c
+HG2D a0 edx j5c
+HG2D a4 ecx j5c
+HG2D a4 edx j5c
+HG2D a8 ecx j5c
+HG2D a8 edx j5c
+HG2D ac ecx j5c
+HG2D ac edx j5c
+HG2D bc ecx j5c
+HG2D bc edx j5c
+# CONTROLS (Story 1.9j5b1, controlsdiff with seeded import stubs; the paths are not traced).
+# +04 08 44 are stub-dependent entries that still differ; +08's and +04's retail values are leftovers of the imports and its own addresses.
+CONTROLS 04 edx j5c
+CONTROLS 08 ecx j5c
+CONTROLS 08 edx j5c
+CONTROLS 44 edx j5c
+CONTROLS 4c edx j5c
+CONTROLS 58 edx j5c
+# +5c is behind an adapter that keeps the caller's ecx and edx (retail's exits to 2067b8a2 that write neither); where retail
+# writes them (op 1 and 2, the calls into the force-feedback code) the values are 1.9j5c's.
+CONTROLS 5c ecx j5c
+CONTROLS 5c edx j5c
